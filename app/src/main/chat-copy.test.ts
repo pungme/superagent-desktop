@@ -26,6 +26,8 @@ const chats = new Map<string, { cwd?: string; workspaceId?: string; title?: stri
 const kv = new Map<string, string>()
 const workspaces = new Map<string, { path: string }>()
 vi.mock('./store', () => ({
+  // No other chat anywhere: whether one holds a copy is shared-copy-delete.test.ts.
+  getDb: () => ({ prepare: () => ({ all: () => [] }) }),
   chatIdByCwd: (cwd: string) => [...chats].find(([, c]) => c.cwd === cwd)?.[0] ?? null,
   getChat: (id: string) => chats.get(id),
   setChatCwd: (id: string, cwd: string) => chats.set(id, { ...chats.get(id), cwd }),

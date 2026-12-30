@@ -125,6 +125,31 @@ describe('the whole table', () => {
   })
 })
 
+it.each([
+  ['a silent outage', FAILURES[0], 20_000],
+  ['a silent outage, longer stalls', FAILURES[0], 50_000],
+  ['a 500 after 180 s', FAILURES[1], 20_000]
+])('%s while the app stalls once a minute: the stalls are not counted, and forget nothing', async (_n, f, stall) => {
+  const r = setup()
+  r.say('work')
+  let awakeMs = 0
+  while (!r.ends()) {
+    const run = r.runs.length
+    for (let ms = 0; ms < f.runMs; ms += MIN) { await awake(MIN); awakeMs += MIN; asleep(stall) }
+    r.die(f.why)
+    while (r.runs.length === run && !r.ends()) await awake(500)
+    expect(awakeMs).toBeLessThanOrEqual((f.name === 'silent' ? 40 : 10) * MIN)
+  }
+  expect(r.drawn().at(-1)).toMatch(/[Pp]aused after .* kept/)
+})
+it('a stall is not counted as waiting', async () => {
+  const r = setup()
+  r.say('work')
+  for (let i = 0; i < 4; i++) { await awake(MIN); asleep(50_000) }
+  r.die(FAILURES[0].why)
+  await awake(4000)
+  expect([r.runs.length, r.ends()]).toEqual([2, 0])
+})
 it('a night with short wakes in it is no waiting either', async () => {
   const r = setup()
   r.say('work')

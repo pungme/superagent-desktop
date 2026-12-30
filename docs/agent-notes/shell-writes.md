@@ -17,7 +17,8 @@
 
 When an agent's process has ended, `main/copy-shrink.ts` turns worktrees it never touched back into links. `main/chat-copy.ts`
 `touched` lists what keeps one (any ignored file but the seeded caches does); it is asked twice, the second time right before
-the removal, and anything git cannot say keeps the worktree. Off in test runs and with COVE_PERF_DATA. Lines
+the removal, and anything git cannot say keeps the worktree. While another chat uses the copy, asleep or archived too, none of it
+becomes a link (`folderUse`, asked last; tests in `shared-copy-delete.test.ts`). Off in test runs and with COVE_PERF_DATA. Lines
 `copy … linked again … kept …` in memory.log.
 
 Tests: `shell-writes.test.ts` (the tables), `chat-copy.test.ts`.

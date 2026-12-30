@@ -24,7 +24,7 @@ vi.mock('./store', () => ({
   setChatTitle: () => undefined
 }))
 
-const { watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
+const { failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
 const { enableConductor, connectChat, getConductor } = await import('./conductor-store')
 
 let logBus: EventEmitter
@@ -94,5 +94,28 @@ describe('conductor: what the workers say without being asked', () => {
     })
     logBus.emit('event', { event: { chatId: 'other', data: { kind: 'turn_end' } } })
     expect(h.sent).toEqual([])
+  })
+
+  it('keeps a Stop pressed after the retries ran out, so a restart does not read it as an error', () => {
+    const say = (data: object): unknown => logBus.emit('event', { event: { chatId: 'wk', data } })
+    const fail = (): void => {
+      say({ kind: 'assistant', text: 'API Error: 500 Internal server error' })
+      say({ kind: 'turn_end', ok: true, paused: true })
+    }
+    const saved = (): unknown =>
+      (h.db as InstanceType<typeof Database>).prepare("SELECT conductorStateWhy AS why FROM chats WHERE id = 'wk'").get()
+    fail()
+    expect(saved()).toEqual({ why: 'stopped on an error' })
+    expect(failedAgentStopped('wk')).toBe(true)
+    expect(saved()).toEqual({ why: 'stopped' })
+    expect(failedAgentStopped('wk')).toBe(false)
+    // A new message is new work: the next failure is one again.
+    say({ kind: 'user', text: 'go on' })
+    fail()
+    expect(saved()).toEqual({ why: 'stopped on an error' })
+    // Mid-turn the Stop is the turn's own business.
+    setGeneratingProbe(() => true)
+    expect(failedAgentStopped('wk')).toBe(false)
+    expect(saved()).toEqual({ why: 'stopped on an error' })
   })
 })

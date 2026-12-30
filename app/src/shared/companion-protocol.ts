@@ -110,6 +110,8 @@ export type WireEventData =
   | {
       kind: 'turn_end'
       ok: boolean
+      /** The automatic retries ran out and it waits for a message: not finished, whatever `ok` says. */
+      paused?: boolean
       subtype: string
       costUsd?: number
       /** Every token the turn's requests carried, cache re-reads included. */
@@ -1279,6 +1281,8 @@ export interface ChatDeleteResult {
   unkept?: { readable: boolean; repos: string[]; why?: string }
   /** Keep did not go through, in words. The chat and its copy are still there. */
   notKept?: string
+  /** Deleted, but its folder stayed (another chat works there, or the Mac could not tell), in words. */
+  stays?: string
 }
 
 export interface ChatSendParams {

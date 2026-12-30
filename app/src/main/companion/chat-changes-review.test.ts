@@ -21,6 +21,8 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] }
 }))
 vi.mock('../store', () => ({
+  // No other chat anywhere: whether one holds a copy is shared-copy-delete.test.ts.
+  getDb: () => ({ prepare: () => ({ all: () => [] }) }),
   chatIdByCwd: () => null,
   getChat: () => undefined,
   setChatCwd: () => undefined,

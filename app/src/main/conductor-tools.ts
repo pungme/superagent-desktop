@@ -280,7 +280,7 @@ import { dirname, resolve, sep } from 'path'
 import { setConductorProbe } from './prompts'
 import { addPersonWaitApprovalProbe, answeredItself, waitsOnPerson } from './person-wait'
 import { createKeeper } from './conductor-keepgoing'
-import { createStallWatcher, type StallWatcher } from './conductor-stall'
+import { createStallWatcher, endForConductor, type StallWatcher } from './conductor-stall'
 import { giveUpMessage, revivalNote } from '../shared/conductor-stall'
 import { createPersister, type Persister, type PersistLive } from './keep-until-done'
 import { costAskNotice, saysMoreToDo, UNTIL_DONE_OFF, type UntilDoneState } from '../shared/keep-until-done'
@@ -299,6 +299,7 @@ import { judgeIdle } from '../shared/conductor-keepgoing'
 import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
 import { refreshUnreleased, unreleasedOf } from './release-overview'
 import { unreleasedBlock } from '../shared/release-overview'
+import { ALL_ADDED } from '../shared/folder-stays'
 import {
   WAIT_TICK_MS,
   checkWaits,
@@ -3347,6 +3348,26 @@ export function untilDoneStopped(chatId: string): void {
   persist?.personStopped(chatId)
 }
 
+/**
+ * The person pressed Stop on an agent whose turn had already failed. Its card says so, and that is kept:
+ * read after a restart as "stopped on an error", the sweep sent it on. True when there was one to stop.
+ */
+export function failedAgentStopped(chatId: string): boolean {
+  try {
+    const db = getDb()
+    const info = conductorOfWorker(db, chatId)
+    if (!info || isGenerating(chatId) || getHandMark(db, chatId)) return false
+    const row = listSessions(db, info.workspaceId, { includeClosed: true }).find((r) => r.chatId === chatId)
+    if (row?.saved?.why !== 'stopped on an error') return false
+    lastTurnEnd.set(chatId, 'stopped')
+    setState(db, chatId, { state: 'waiting', why: 'stopped', by: 'agent', version: STATE_RULES_VERSION })
+    broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+    return true
+  } catch {
+    return false // no store in this run
+  }
+}
+
 /** After a start: agents with the switch on that are idle carry on by themselves. */
 export function sweepKeepUntilDone(): void {
   persist?.sweep()
@@ -3697,6 +3718,7 @@ export function watchConductor(
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     stopped: (id) => stoppedProbe(id),
+    stoppedAt: (id) => stoppedAtProbe(id),
     isLimitText: (text) => isLimitReply(text),
     online: apiReachable,
     lastTurn: (chatId) => {
@@ -3902,9 +3924,10 @@ export function watchConductor(
   logBus.on('event', (({
     event
   }: {
-    event: { chatId: string; data: { kind: string; text?: string; ok?: boolean } }
+    event: { chatId: string; data: { kind: string; text?: string; ok?: boolean; paused?: boolean } }
   }) => {
-    const { chatId, data } = event
+    const { chatId } = event
+    const data = endForConductor(event.data)
     watcher?.onEvent(chatId, data.kind, data)
     // A worker's agent_status call is its turn's last word (shared/agent-status.ts): at the turn's
     // end it is folded into the reply every reader below judges (state, finish report, keeper,
@@ -8134,13 +8157,15 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           )
         }
       }
+      let stays: string | undefined
       if (how === 'merge' && chat?.cwd) {
         const wsRow = getWorkspace(ws)
         if (!wsRow) return said('That project is gone.', true)
         const { mergeCopy } = await import('./chat-copy')
         const r = await whileMerging(ws, () =>
-          mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
+          mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
         )
+        if (r.ok && r.stays) stays = `${r.stays} ${ALL_ADDED}`
         forgetGit(chat.cwd)
         if (!r.ok && r.reason !== 'nothing')
           return said(
@@ -8155,8 +8180,8 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       if (how === 'discard' && chat?.cwd) {
         const wsRow = getWorkspace(ws)
         if (wsRow) {
-          const { removeCopy } = await import('./chat-copy')
-          await removeCopy(wsRow.path, chat.cwd)
+          const { removeAndSay } = await import('./chat-copy')
+          stays = (await removeAndSay(wsRow.path, chat.cwd, [s.chatId])).stays
         }
       }
       // Never with unsaved work in its folder: settled first, or it stays open (closeIfSafe). The
@@ -8201,10 +8226,10 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         ws,
         sessionKey(s.chatId),
         'history',
-        `${prev?.text ?? `Title: ${s.title}`}\nStatus: ${how === 'merge' ? 'merged and closed' : how === 'discard' ? 'discarded and closed' : 'closed'} on ${new Date().toISOString().slice(0, 10)}`
+        `${prev?.text ?? `Title: ${s.title}`}\nStatus: ${how === 'merge' ? 'merged and closed' : how === 'discard' && !stays ? 'discarded and closed' : 'closed'} on ${new Date().toISOString().slice(0, 10)}`
       )
       refresh()
-      return said(`Closed ${(nameOf(s) || s.title)}.`, false, s.chatId)
+      return said(`Closed ${(nameOf(s) || s.title)}.${stays ? ` ${stays}` : ''}`, false, s.chatId)
     }
   )
 
@@ -8659,7 +8684,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       if (!wsRow) return said('That project is gone.', true)
       const { mergeCopy } = await import('./chat-copy')
       const r = await whileMerging(ws, () =>
-        mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
+        mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
       )
       if (r.ok || r.reason === 'nothing' || r.reason === 'late') refresh()
       if (!r.ok && r.reason !== 'nothing') {
@@ -8669,7 +8694,12 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           true
         )
       }
-      return said(`Merged ${label} into the main branch. The session stays open.`, false, s.chatId)
+      const also = r.ok && r.stays ? ` ${r.stays} ${ALL_ADDED}` : ''
+      return said(
+        `Merged ${label} into the main branch. The session stays open.${also}`,
+        false,
+        s.chatId
+      )
     }
   )
 
@@ -9739,7 +9769,7 @@ export function conductorForgetFor(workspaceId: string, key: string): boolean {
 export async function conductorMergeFor(
   workspaceId: string,
   chatId: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; stays?: string }> {
   const db = getDb()
   if (!getConductor(db, workspaceId) || !conductorOfWorker(db, chatId))
     return { ok: false, error: 'not a session of this Conductor' }
@@ -9749,11 +9779,13 @@ export async function conductorMergeFor(
   if (!chat?.cwd || !wsRow) return { ok: false, error: 'no folder to merge' }
   if (!((await freshGit(chat.cwd)).unmerged ?? 0)) return { ok: false, error: 'nothing to merge' }
   const { mergeCopy } = await import('./chat-copy')
-  const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor session')
+  const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor session', {
+    leaving: [chatId]
+  })
   if (r.ok || r.reason === 'nothing' || r.reason === 'late') changed(workspaceId)
   if (!r.ok && r.reason !== 'nothing')
     return { ok: false, error: mergeWords(r) ?? String(r.reason) }
-  return { ok: true }
+  return r.ok && r.stays ? { ok: true, stays: `${r.stays} ${ALL_ADDED}` } : { ok: true }
 }
 
 /** A session's latest messages, for the phone's inspector (only sessions of a Conductor). */

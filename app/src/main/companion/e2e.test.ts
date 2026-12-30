@@ -392,10 +392,11 @@ vi.mock('../chat-copy', () => ({
     if (h.cutTo) h.chatCwd.set(chatId, h.cutTo)
     return h.cutTo
   },
-  removeCopy: async (_project: string, path: string) => {
+  removeAndSay: async (_project: string, path: string) => {
     h.removedCopies.push(path)
-    return true
+    return { removed: true }
   },
+  copyUse: () => ({ state: 'free' }),
   // What the copy holds: the real answers are in chat-delete.test.ts, on real repos.
   unkeptWork: async () => ({ state: h.unkept, repos: [] }),
   copyUnchanged: async () => true,
@@ -541,6 +542,7 @@ afterEach(async () => {
 })
 afterAll(() => {
   stopCompanion()
+  vi.unstubAllEnvs()
   server.close()
 })
 

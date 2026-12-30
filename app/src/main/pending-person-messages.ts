@@ -8,12 +8,14 @@ export function pendingFromEvents(events: { data: string; ts: number }[]): Route
     try {
       const d = JSON.parse(e.data) as {
         ok?: boolean
+        /** Its automatic retries ran out: a failed turn too, though it ends quietly. */
+        paused?: boolean
         kind?: string
         text?: string
         source?: string
         replyTo?: { text?: string }
       }
-      if (d.kind === 'turn_end' && d.ok !== false) pending = []
+      if (d.kind === 'turn_end' && d.ok !== false && !d.paused) pending = []
       else if (d.kind === 'assistant' && d.text?.trim())
         prevMain = { text: d.text.slice(0, 4000), at: e.ts }
       else if (

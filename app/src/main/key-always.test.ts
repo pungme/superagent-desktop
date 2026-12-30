@@ -17,6 +17,8 @@ import { commandHash } from './key-run'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'sa-always-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
+// A missing input belongs to this test: /tmp/x may be another process's directory.
+const missingInput = join(root, 'missing-input')
 const proj = join(root, 'proj')
 const bin = join(root, 'bin')
 for (const d of [proj, bin, join(proj, 's'), join(proj, 's/deep')]) mkdirSync(d)
@@ -94,7 +96,7 @@ it('ordinary commands of the listed programs keep theirs', () => {
     kube('-n', 'shop', 'get', 'pods', '-o', 'wide'),
     kube('-nkube-system', 'get', 'pods', '-lk8s-app=dns'),
     kube('auth', 'can-i', '--list'),
-    kube('cp', '/tmp/x', 'a:/x'),
+    kube('cp', missingInput, 'a:/x'),
     kube('exec', 'web', '--', 'python3', 'x.py', '-k'), // in the cluster
     kube('create', 'secret', 'generic', 'x', '--from-literal=a=b'),
     kube('create', '-f', '/tmp/none.yaml'),
@@ -192,7 +194,7 @@ it.skipIf(!CURL)('curl keeps its own, and gets none for a file that is not found
     ['-H', 'Authorization: Bearer {{K}}'],
     ['--variable', '%K', '--expand-data', '{{K}}'],
     ['--variable', '%K', '--expand-header', 'Authorization: Bearer {{K}}'],
-    ['-F', 'f=@/tmp/x']
+    ['-F', `f=@${missingInput}`]
   ])
     expect(curl(...a), a.join(' ')).toBe('Always')
   for (const a of [
@@ -213,7 +215,7 @@ it.skipIf(!CURL)('review 5, curl: none when a variable that is not the key hides
   expect(curl('--variable', '%USER=me', '-d', 'x')).toContain(UNCHECKED)
   expect(curl('--variable', '%K', '--expand-data', '@/tmp/{{K}}')).toContain(UNCHECKED)
   expect(curl('--variable', '%K', '--expand-json', '{"mail":"a@b.c","k":"{{K}}"}')).toBe('Always')
-  expect(curl('-d', '@/tmp/x')).toBe('Always')
+  expect(curl('-d', `@${missingInput}`)).toBe('Always')
 })
 
 it('review 5, aws: none for file:// with a home in it', () => {

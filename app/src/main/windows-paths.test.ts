@@ -47,7 +47,7 @@ describe('worktrees on paths with spaces', () => {
       expect(lstatSync(join(wt!.path, 'node_modules')).isSymbolicLink()).toBe(true)
       // The link is never committed from the copy.
       expect(git(wt!.path, 'status', '--porcelain')).toBe('')
-      expect(await removeWorktree(project, wt!.path)).toBe(true)
+      expect(await removeWorktree(project, wt!.path, { mayGo: () => true })).toBe(true)
       expect(existsSync(wt!.path)).toBe(false)
       // Removing the copy leaves the original's node_modules alone.
       expect(existsSync(join(project, 'node_modules', 'left-pad', 'index.js'))).toBe(true)
