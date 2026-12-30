@@ -228,13 +228,12 @@ export function SkillsPanel({
               </div>
             )}
           </div>
-          <button
-            className="skills-action"
-            onClick={saveAsSkill}
-            {...settingMark('skills.save-session')}
-          >
-            + Save last session as a skill
-          </button>
+          {/* The search lands on the wrapper: a focused button would send on the next Return. */}
+          <div className="skills-save" {...settingMark('skills.save-session')}>
+            <button className="skills-action" onClick={saveAsSkill}>
+              + Save last session as a skill
+            </button>
+          </div>
         </div>
 
         {sheetOpen && (

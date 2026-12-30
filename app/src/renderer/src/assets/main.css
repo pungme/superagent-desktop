@@ -6825,6 +6825,12 @@ html:not(.platform-win):not(.platform-linux)
   background: var(--accent-soft);
 }
 
+.skills-save {
+  display: flex;
+  flex: 0 1 100%;
+  border-radius: 8px;
+}
+
 /* Add skill: the menu, the sheet, and Remove on a card. */
 .skills-wrap {
   position: relative;
@@ -9212,6 +9218,9 @@ html:not(.platform-win):not(.platform-linux)
 }
 /* width:100% is right in a 380px drawer and absurd across a window — these are
    buttons, not banners. */
+.section-body .skills-save {
+  flex: 0 1 auto;
+}
 .section-body .skills-action {
   width: auto;
   padding: 9px 16px;

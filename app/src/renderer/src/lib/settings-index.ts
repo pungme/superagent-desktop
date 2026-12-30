@@ -21,8 +21,21 @@ export type SettingsSection =
   | 'advanced'
   | 'about'
 
-/** Each page: its name in the list, the line under its heading, and other words for it. */
-export const SECTIONS: { id: SettingsSection; label: string; blurb: string; keywords: string }[] = [
+/** A place to open Settings at: a page, and on it a setting. */
+export interface SettingsTarget {
+  section: SettingsSection
+  setting?: SettingId
+}
+
+/** Each page: its name in the list, the line under its heading, and other words for it. `aka` are other
+ *  names of the page itself: searched like its name, so the page stays above its rows. */
+export const SECTIONS: {
+  id: SettingsSection
+  label: string
+  blurb: string
+  keywords: string
+  aka?: string
+}[] = [
   {
     id: 'general',
     label: 'General',
@@ -40,6 +53,7 @@ export const SECTIONS: { id: SettingsSection; label: string; blurb: string; keyw
     id: 'statistics',
     label: 'Statistics',
     blurb: 'How much you and your agents have done, and what it used. All counted on this Mac.',
+    aka: 'analytics usage stats dashboard insights metrics',
     keywords:
       'stats usage tokens cost spend dashboard activity turns streak projects limits plan history finished'
   },
@@ -591,7 +605,7 @@ export const SETTINGS = def({
     group: '',
     title: 'Tokens processed',
     desc: 'What your agents used, day by day, over 7, 14, 30 or 90 days.',
-    words: 'usage cost spend chart graph',
+    words: 'analytics statistics usage cost spend chart graph',
     icon: 'bars'
   },
   'stats.plan': {
@@ -599,7 +613,7 @@ export const SETTINGS = def({
     group: '',
     title: 'Plan usage',
     desc: 'How much of each account’s limit is used, and when it resets.',
-    words: 'limits quota remaining left weekly session accounts',
+    words: 'analytics statistics limits quota remaining left weekly session accounts',
     icon: 'gauge'
   },
 
