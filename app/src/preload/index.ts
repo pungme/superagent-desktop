@@ -1256,7 +1256,7 @@ export interface CoveApi {
       basePaneId: string
       op: 'open' | 'switch' | 'close'
       url?: string
-      index?: number
+      tabId?: string
     }) => void
   ) => () => void
   /** A typed `/loop …`, run by main (main/loops.ts); returns the line to show. */

@@ -40,3 +40,10 @@ then "or no its more like its add more to the split view?".
   shows one built in the window (no main round trip).
 - Tests: `lib/desk-tabs.test.ts`, `e2e/desk-tabs-real.spec.ts` (COVE_PERF_DATA), `e2e/desk-beside.spec.ts`
   (fixture; DESK_BESIDE_SHOTS=<dir> for light/dark pictures).
+- **The browser pane's own tabs** (2026-12-30, "i should be able to reorder please"): drag (same feel and
+  `lib/reorder.ts` as the strip), right-click → Move Tab Left / Right, ⌥← / ⌥→ on a focused tab. Order is the saved
+  `browserTabs:<pane>` list; the chat's base tab can be anywhere in it. The panes render in id order, so a move never
+  touches a page. Agents know a tab by a NUMBER that stays with it (`tabNumber`, main/chat-browser-tabs.ts), not by
+  its place, and it is never reused, so `browser_tabs` can read 0, 2, 3. Commands to the window carry the tab id.
+  The user's own browser (Brave…) has no tab row of ours. Real data: `e2e/browser-tab-reorder-real.spec.ts`
+  (COVE_PERF_DATA, TAB_SHOTS).

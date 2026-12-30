@@ -56,6 +56,25 @@ export function agentChatTab(basePaneId: string): string {
   return id
 }
 
+/**
+ * The number the agent knows each tab by. It stays with the tab: the person drags tabs
+ * about while an agent works, and a position would then name a different page.
+ */
+const numbersByChat = new Map<string, Map<string, number>>()
+
+export function tabNumber(basePaneId: string, tabId: string): number {
+  let numbers = numbersByChat.get(basePaneId)
+  if (!numbers) numbersByChat.set(basePaneId, (numbers = new Map()))
+  let n = numbers.get(tabId)
+  // Never reused, so a closed tab's number cannot come to mean another one.
+  if (n === undefined) numbers.set(tabId, (n = numbers.size))
+  return n
+}
+
+export function tabByNumber(basePaneId: string, n: number): ChatTabInfo | undefined {
+  return chatTabs(basePaneId).find((t) => tabNumber(basePaneId, t.id) === n)
+}
+
 /** The agent opened or switched to this tab: its tools act here from now on. */
 export function setAgentChatTab(basePaneId: string, tabId: string): void {
   agentTabByChat.set(basePaneId, tabId)
@@ -63,6 +82,8 @@ export function setAgentChatTab(basePaneId: string, tabId: string): void {
 
 export function registerChatBrowserTabsIpc(): void {
   ipcMain.on('browser:tabs-report', (_e, basePaneId: string, tabs: ChatTabInfo[]) => {
+    // Numbered as they arrive, so the first numbers follow the order on screen.
+    for (const t of tabs) tabNumber(basePaneId, t.id)
     if (tabs.length) tabsByChat.set(basePaneId, tabs)
     else tabsByChat.delete(basePaneId)
   })
