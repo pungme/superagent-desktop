@@ -415,6 +415,8 @@ export interface WirePackages {
   macSettings?: number
   /** The Builds page (`builds.*`). */
   builds?: number
+  /** The person's own apps (`apps.*`). */
+  apps?: number
 }
 
 export interface WireMachine {
@@ -1060,7 +1062,60 @@ export interface WireBuildsProjects {
   looking: boolean
 }
 
+/** The person's own apps, opened on the phone. Answered by main/companion/apps-rpc.ts. */
+export type AppsMethod =
+  /** → `WireAppList` */
+  | 'apps.list'
+  /** `{id, files: hashes held, data?: rev held}` → `WireAppOpen` */
+  | 'apps.open'
+  /** `{id}` → `WireAppState`: asked now and then while an app is open. */
+  | 'apps.state'
+  /** `{id, path?, hash, offset}` → `{body, size}` or `{changed: true}`. Without a path: what the app keeps. */
+  | 'apps.piece'
+  /** `{id, save, part, of, text}` → `WireAppSaved`. The parts together: `[key, value | null, hash it started from | null][]` */
+  | 'apps.save'
+
+export interface WireAppList {
+  apps: { id: string; name: string; icon: string; color: string; spaceId: string | null }[]
+  /** How many more there are that somebody else made: they open on the Mac only, and are not named. */
+  others: number
+}
+export interface WireAppFile {
+  path: string
+  type: string
+  size: number
+  hash: string
+  /** base64, when the phone lacks it and it fitted. */
+  body?: string
+}
+export interface WireAppOpen {
+  page: string
+  files: WireAppFile[]
+  /** What the app keeps, as JSON text (key → JSON text), when the phone lacks it and it fitted. */
+  data: { rev: string; bytes: number; text?: string }
+}
+export interface WireAppState {
+  page: string
+  data: string
+  /** The Mac has it, but could not write it to its disk yet. */
+  unsaved: boolean
+}
+export type WireAppSaved =
+  /** On the Mac's disk. `was`: its rev just before, so the phone sees whether anything else changed too. */
+  | { saved: true; data: string; was: string }
+  /** The Mac holds it and could not write it: not saved yet, send it again. */
+  | { unsaved: true }
+  /** Changed on the Mac since the phone read them. Nothing was written. */
+  | { conflict: string[] }
+  | { full: true }
+  /** The app's page on the Mac did not answer. Nothing was written. */
+  | { busy: true }
+  | { more: true }
+  /** A part is missing: from the start. */
+  | { again: true }
+
 export type RpcMethod =
+  | AppsMethod
   | BuildsMethod
   | AgentsMethod
   | HistoryMethod

@@ -518,6 +518,8 @@ export interface CoveApi {
       bounds: { x: number; y: number; width: number; height: number } | null
     ) => void
     still: (id: string) => Promise<string | null>
+    /** Shows what a page here had for entries the phone changed too: Copy, or delete them. */
+    aside: (id: string) => Promise<void>
     onChanged: (cb: (apps: UserApp[]) => void) => () => void
     onOpen: (cb: (p: { id: string; chatId: string }) => void) => () => void
     onGone: (cb: (id: string) => void) => () => void
@@ -2522,6 +2524,7 @@ const cove: CoveApi = {
     reload: (id) => ipcRenderer.send('user-apps:reload', id),
     place: (id, bounds) => ipcRenderer.send('user-apps:place', id, bounds),
     still: (id) => ipcRenderer.invoke('user-apps:still', id),
+    aside: (id) => ipcRenderer.invoke('user-apps:aside', id),
     onChanged: (cb) => subscribe('user-apps:changed', (apps) => cb(apps as UserApp[])),
     onOpen: (cb) => subscribe('user-apps:open', (p) => cb(p as { id: string; chatId: string })),
     onGone: (cb) => subscribe('user-apps:gone', (id) => cb(id as string))

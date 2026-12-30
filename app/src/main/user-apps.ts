@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { asideText } from './companion/apps-core'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,9 +33,12 @@ import {
   onAppUnsaved,
   appsWindowFocused,
   closeAppsOf,
+  dropAside,
   flushAllAppData,
   forgetApp,
+  hasAside,
   placeApp,
+  readAside,
   reloadApp,
   setUserAppsRoot
 } from './user-app-view'
@@ -78,7 +82,7 @@ export const pathsOf = (id: string): AppPaths => appPaths(root(), id)
 
 function full(a: AppRow): UserApp {
   const p = pathsOf(a.id)
-  return { ...a, undo: undoSteps(p), empty: !existsSync(join(p.files, 'index.html')), working: isGenerating(a.chatId), unsaved: appUnsaved(a.id) }
+  return { ...a, undo: undoSteps(p), empty: !existsSync(join(p.files, 'index.html')), working: isGenerating(a.chatId), unsaved: appUnsaved(a.id), aside: hasAside(a.id) }
 }
 export const listUserApps = (): UserApp[] => appRowsIn(getDb(), activeSpaceId()).map(full)
 export const everyUserApp = (): UserApp[] => allAppRows(getDb()).map(full)
@@ -312,6 +316,26 @@ export function userAppPrompt(chatId?: string): string {
   ].join(' ')
 }
 
+/** What a page had for entries the phone changed too: the person takes it along, or lets it go. */
+async function showAside(win: BrowserWindow | null, id: string): Promise<void> {
+  const a = userApp(id)
+  if (!a?.aside) return
+  const aside = readAside(id)
+  const text = asideText(aside)
+  const gone = aside.skipped ? `\n\n${aside.skipped === 1 ? 'One more version' : `${aside.skipped} more versions`} did not fit and could not be kept.` : ''
+  const o = {
+    type: 'question' as const,
+    message: `${a.name}: older entries from this Mac`,
+    detail: `Your phone changed the same entries, and the phone's were kept. This is what the app on this Mac had:\n\n${text.length > 600 ? `${text.slice(0, 600)}…` : text}${gone}`,
+    buttons: ['Copy', 'Delete Them', 'Not Now'],
+    defaultId: 0,
+    cancelId: 2
+  }
+  const { response } = await (win ? dialog.showMessageBox(win, o) : dialog.showMessageBox(o))
+  if (response === 0) clipboard.writeText(text)
+  if (response === 1) dropAside(id)
+}
+
 export function registerUserApps(): void {
   setUserAppsRoot(root())
   sweepStaged()
@@ -363,6 +387,7 @@ export function registerUserApps(): void {
   )
   ipcMain.handle('user-apps:undo', (_e, id: string) => undoUserApp(String(id)))
   ipcMain.handle('user-apps:delete', (e, id: string) => askAndDelete(winOf(e), String(id)))
+  ipcMain.handle('user-apps:aside', (e, id: string) => showAside(winOf(e), String(id)))
   ipcMain.on('user-apps:reload', (_e, id: string) => reloadApp(String(id)))
   ipcMain.on('user-apps:place', (e, id: string, bounds: Electron.Rectangle | null) => {
     const win = winOf(e)

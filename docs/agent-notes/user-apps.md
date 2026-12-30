@@ -90,7 +90,7 @@ Say what an app should do (Apps → Create an app, ⌘K, or in any chat) and an 
   in the same step (`addChildView` names the owner again). It uses Electron's internal `_setOwnerWindow` and throws when that did
   not take: run `e2e/user-apps-crash.spec.ts` after every Electron update. Electron's file window needs the owner, so file inputs
   go through `user-app-pick.ts`. Pages in the browser pane are not covered.
-- Not built: mail and other data, network, links out, downloads, schedule, iPhone, publishing to others.
+- Not built: mail and other data, network, links out, downloads, schedule, publishing to others.
 
 Tests: `main/user-app-files.test.ts`, `shared/user-apps.test.ts`, `e2e/user-apps.spec.ts` (confinement with a control that
 does get out; restart, change, Undo), `e2e/user-apps-names.spec.ts` (network log),
@@ -200,3 +200,27 @@ Checks: `shared/strip-apps.test.ts`, existing `lib/desk-tabs.test.ts`, typecheck
 checks fresh/upgrade/restart, Add/Remove, temporary Files/Browser/Terminal/Contacts, own app data across
 removal and restart, and 0/4/12 apps in light/dark at wide/narrow widths, plus actual scrolling with 20 apps. Screenshots include an own
 native app next to the real project chat. No live stores or real agent runs are used.
+
+## Own apps on iPhone and iPad (2026-12-29, "and i can open this app on ios?")
+
+The person picked "run the page on the phone": iOS shows the page itself in a locked web view. Plan, lock measurements, App
+Review note: `.superagent/apps-ios/PLAN.md`. iOS side: `SuperAgent/Sources/Features/YourApps/`.
+
+- `companion/apps-rpc.ts`: `apps.list / open / state / piece / save`, offered as `packages.apps` (1). **Only rows whose origin is
+  `made` or `ours`**: a received app is counted (`others`), never named, opened, read or saved. Nothing here makes, adds, shares
+  or deletes an app. `companion/apps-core.ts` is the pure part (pieces that fit a relay frame, versions, joining changes).
+- **One truth, on the Mac.** The phone sends `[key, value or null, fingerprint of the value it started from or null]`. All of a
+  save is written or none. A value that is there already is fine (a lost answer sent twice); a different one is `conflict`, which
+  the phone asks the person about. "Saved" is said only after `keep.flush` wrote the disk; else `unsaved`, `full` or `busy`.
+- **The Mac's own open page** (`savePhoneChanges`, user-app-view.ts): it is asked to hand over what it has and hold (`sa-app:hold`
+  in the preload), then loads again with the phone's entries. Half-typed words in a form there are lost in that load. An older
+  page that still writes one of those keys gets it put in `kept-aside.json` in the app's folder, not over the phone's. One file per app under the app's own
+  5 MB limit, so a page cannot fill the disk with it: per entry the first version and the newest four, and a count of what did
+  not fit (`addAside`). The person finds it under "Older entries" on the app; a disk that takes nothing keeps it in memory.
+  Only the browser's own `pagehide`/`visibilitychange` (`isTrusted`) hand over, never one the page makes up.
+- **Text goes to the phone whole** (`wellFormed`, apps-core.ts): half an emoji, which JavaScript cuts without a word, becomes
+  U+FFFD, names that would collide get one more. Only in what is sent: a phone's change is written under the
+  name the entry has here (`joinChanges`), and nothing else is touched. Swift cannot read it otherwise. The phone compares names and values by bytes.
+- The phone looks at `apps.state` every 4 s while an app is open there; nothing is pushed.
+- Tests: `companion/apps-core.test.ts`, `apps-rpc.test.ts`, `e2e/user-app-on-phone.spec.ts` (the real handlers, store and page in
+  a small host of their own, `_apps-host.ts`: no relay, no agents; "stays up for iOS" keeps it up for iOS `AppHostTests`).
