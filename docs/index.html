@@ -1225,6 +1225,140 @@
       .job h3 { margin-top: 14px; font-size: 21px; }
       .jobs-own { margin-top: 48px; }
     }
+    /* The app as it looks today (sizes and colours read off the running app), for the tour's four drawings */
+    .n-side { position: absolute; left: 10px; top: 0; bottom: 0; width: 224px; font-size: 13px; color: rgba(0, 0, 0, 0.85); }
+    .n-side .g-tl { padding: 18px 8px 0; }
+    .n-ws { display: flex; align-items: center; gap: 10px; margin: 16px 8px 0; height: 30px; font-size: 14px; font-weight: 650; line-height: 1.2; }
+    .n-ws i { width: 30px; height: 30px; border-radius: 50%; background: #17181d; display: grid; place-items: center; }
+    .n-ws i::after { content: ""; width: 10px; height: 10px; border-radius: 3px; background: #fff; }
+    .n-ws small { display: block; font-size: 11.5px; font-weight: 400; color: rgba(0, 0, 0, 0.5); }
+    .n-ws svg { margin-left: auto; width: 11px; height: 11px; color: rgba(0, 0, 0, 0.36); }
+    .n-dash { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 11px; }
+    .n-dash span { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 9px; border-radius: 8px; background: rgba(0, 0, 0, 0.043); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.051); font-size: 12px; font-weight: 550; }
+    .n-dash span:last-child { grid-column: span 2; }
+    .n-dash svg { width: 14px; height: 14px; color: rgba(0, 0, 0, 0.5); }
+    .n-sec { display: flex; align-items: center; height: 12px; margin: 20px 8px 0; font-size: 10px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(0, 0, 0, 0.5); }
+    .n-sec svg { width: 12px; height: 12px; color: rgba(0, 0, 0, 0.36); }
+    .n-sec svg:first-child { margin-right: 16px; }
+    .n-sec em { margin-left: 4px; font: 400 11px var(--font); letter-spacing: 0; }
+    .n-sec.big { font-size: 11px; margin-top: 21px; }
+    .n-sec.big svg { width: 14px; height: 14px; margin: 0 0 0 9px; }
+    .n-sec.big svg:first-of-type { margin-left: auto; }
+    .n-rule { height: 1px; margin: 16px 0 -5px; background: rgba(0, 0, 0, 0.08); }
+    .n-cc { position: relative; height: 80px; margin-top: 10px; padding: 10px 10px 0 50px; border-radius: 12px; background: rgba(255, 255, 255, 0.55); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.05); }
+    .n-cc + .n-cc { margin-top: 6px; }
+    .n-cc.on { background: #fff; box-shadow: 0 0 0 0.5px rgba(23, 24, 29, 0.38), 0 2px 8px rgba(0, 0, 0, 0.08); }
+    .n-cc .tile { position: absolute; left: 8px; top: 14px; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: rgba(0, 0, 0, 0.05); box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12); color: rgba(0, 0, 0, 0.5); }
+    .n-cc b { display: block; line-height: 17px; }
+    .n-cc small { display: block; height: 15px; font-size: 11.5px; line-height: 15px; color: rgba(0, 0, 0, 0.42); }
+    .n-cc .tot { position: absolute; right: 10px; top: 12px; font-size: 11px; color: rgba(0, 0, 0, 0.36); }
+    .n-cc .ics { display: flex; margin-top: 6px; }
+    .n-cc .ics > span + span { margin-left: -4px; }
+    .n-ic { flex: none; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; }
+    .gfx-stage .n-ic svg { width: 13px; height: 13px; }
+    .n-ic.bug { color: #d9534f; background: #f9e7e6; } .n-ic.feature { color: #df7430; background: #fbebe0; } .n-ic.design { color: #8a5cd6; background: #ece6f8; } .n-ic.idle { filter: grayscale(1); opacity: 0.55; }
+    .n-ic.s { width: 16px; height: 16px; border-radius: 5px; }
+    .gfx-stage .n-ic.s svg { width: 10px; height: 10px; }
+    .n-new { margin: 9px 0 0 6px; height: 20px; font-size: 12px; line-height: 20px; color: rgba(0, 0, 0, 0.36); }
+    .n-rows { margin-top: 13px; }
+    .n-row { position: relative; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 13.5px; font-weight: 500; }
+    .n-row.on { background: rgba(0, 0, 0, 0.08); }
+    .gfx-stage .n-row svg { width: 18px; height: 18px; stroke-width: 1.2; color: rgba(0, 0, 0, 0.36); }
+    .n-row .g-end { margin-left: auto; }
+    .n-br { margin: 1px 0 1px 20px; padding: 5px 0 5px 22px; border-radius: 8px; background: rgba(0, 0, 0, 0.08); font-size: 12px; line-height: 15px; }
+    .n-br small { display: block; font-size: 10.5px; color: rgba(0, 0, 0, 0.42); }
+    .n-dock { position: absolute; left: 0; right: 0; bottom: 10px; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 11px; border-radius: 12px; background: #e9e9eb; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06), 0 -10px 18px -16px rgba(0, 0, 0, 0.35); font-size: 11.5px; color: rgba(0, 0, 0, 0.5); }
+    .n-dock .r { margin-left: auto; display: flex; gap: 16px; font-size: 15px; }
+    .gfx-stage svg.n-mk { width: 12px; height: 12px; stroke: none; color: #17181d; }
+    .n-app { position: absolute; left: 247px; top: 8px; right: 8px; bottom: 8px; display: flex; flex-direction: column; overflow: hidden; background: #fff; border-radius: 12px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 1px 8px rgba(0, 0, 0, 0.12); }
+    .n-bar { flex: none; display: flex; align-items: center; gap: 9px; height: 46px; padding: 0 14px; border-bottom: 1px solid rgba(0, 0, 0, 0.08); font-size: 13px; }
+    .n-bar b { font-size: 13px; }
+    .n-bar .pj { margin-left: 3px; color: rgba(0, 0, 0, 0.5); }
+    .n-bar .sep { color: rgba(0, 0, 0, 0.36); }
+    .n-chip { display: inline-flex; align-items: center; gap: 5px; height: 19px; margin-left: 2px; padding: 0 10px; border-radius: 999px; background: rgba(0, 0, 0, 0.045); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.09); font-size: 11.5px; color: rgba(0, 0, 0, 0.5); }
+    .n-more { margin-left: auto; width: 28px; height: 24px; border-radius: 7px; display: grid; place-items: center; transition: background 0.2s; }
+    .n-more.on { background: rgba(0, 0, 0, 0.06); }
+    .n-body { flex: 1; min-height: 0; display: flex; }
+    .n-rail { flex: none; width: 46px; padding-top: 15px; border-right: 1px solid rgba(0, 0, 0, 0.08); display: flex; flex-direction: column; align-items: center; gap: 19px; color: rgba(0, 0, 0, 0.55); }
+    .gfx-stage .n-rail svg { width: 15px; height: 15px; }
+    .n-chat { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .n-chat .g-stream { gap: 8px; padding: 13px 16px 8px; }
+    .n-chat .g-u, .n-chat .g-a { padding: 10px 13px; font-size: 13px; line-height: 1.55; }
+    .n-chat .g-u { max-width: 78%; border-radius: 14px 14px 4px 14px; background: #17181d; }
+    .n-chat .g-a { max-width: 90%; border-radius: 14px 14px 14px 4px; background: #f2f2f2; }
+    .n-chat .g-steps { font-size: 11px; color: rgba(0, 0, 0, 0.36); }
+    .n-chat .g-work { font-size: 12px; padding-left: 0; }
+    .n-chat .g-logo { border-radius: 5px; background: #17181d; }
+    .n-chat .g-logo::after { width: 6px; height: 6px; border-radius: 50%; animation: n-breathe 1.6s ease-in-out infinite; }
+    @keyframes n-breathe { 0%, 100% { transform: scale(0.7); opacity: 0.65; } 50% { transform: none; opacity: 1; } }
+    .n-chat .g-comp { gap: 8px; padding: 10px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
+    .n-chat .g-field { height: 38px; padding: 0 12px; background: #f1f1f1; font-size: 13px; }
+    .n-chat .g-field svg { color: rgba(0, 0, 0, 0.42); }
+    .gfx-stage .n-chat .g-field svg.n-mk { width: 16px; height: 16px; color: #17181d; }
+    .n-chat .g-send { width: 34px; height: 34px; background: #a2a2a5; }
+    .n-chat .g-send.go { background: #17181d; }
+    .n-note { padding: 8px 13px; border: 1px solid rgba(0, 0, 0, 0.16); border-radius: 8px; background: #f6f6f8; font-size: 12px; }
+    .n-chat .g-work .g-spin { display: none; }
+    .n-rc { width: 345px; max-width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 10px; background: #f6f6f8; font-size: 13px; font-weight: 600; white-space: nowrap; }
+    .n-rc > em { margin-right: 6px; font-style: normal; color: #2fb47a; }
+    .n-num { padding: 1px 5px; border-radius: 5px; background: rgba(127, 127, 127, 0.11); box-shadow: inset 0 0 0 0.5px rgba(127, 127, 127, 0.3); font: 500 11px/16px ui-monospace, Menlo, monospace; color: rgba(0, 0, 0, 0.5); }
+    /* The Conductor: its chat is a card, its agents hang from a line beside it */
+    .n-cond { position: relative; flex: 1; min-width: 0; }
+    .n-cond .n-chat { position: absolute; left: 22px; top: 22px; bottom: 22px; width: 396px; overflow: hidden; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.1); }
+    .n-ch { flex: none; display: flex; align-items: center; gap: 7px; height: 39px; padding: 0 17px; border-bottom: 1px solid rgba(0, 0, 0, 0.08); background: #f6f6f8; font-size: 13.5px; font-weight: 600; }
+    .n-ch em { font-style: normal; font-weight: 400; color: rgba(0, 0, 0, 0.42); }
+    .n-ch .bx { width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; background: rgba(0, 0, 0, 0.06); color: rgba(0, 0, 0, 0.5); }
+    .gfx-stage .n-ch svg { width: 11px; height: 11px; }
+    .n-cond .lab { position: absolute; left: 456px; font-size: 11px; font-weight: 600; letter-spacing: 0.1em; color: rgba(0, 0, 0, 0.36); transition: top 0.6s cubic-bezier(0.22, 0.8, 0.24, 1); }
+    .n-cond .lab.w { color: #4f82e0; }
+    .n-cond .lab .c { display: inline-block; min-width: 19px; margin-left: 5px; border-radius: 999px; background: rgba(127, 127, 127, 0.18); color: rgba(0, 0, 0, 0.5); text-align: center; letter-spacing: 0; }
+    .n-cond .all { position: absolute; left: 663px; top: 43px; display: flex; align-items: center; gap: 5px; height: 19px; padding: 0 8px; border-radius: 9px; background: rgba(127, 127, 127, 0.12); font-size: 11px; font-weight: 500; color: rgba(0, 0, 0, 0.5); }
+    .gfx-stage .n-cond .all svg { width: 10px; height: 10px; }
+    .gfx-stage .n-cond svg.g-art { position: absolute; left: 0; top: 0; width: 460px; height: 400px; overflow: visible; }
+    .n-cond svg.g-art path { fill: none; stroke: #b0b0b0; stroke-width: 1.6; }
+    .n-ag { position: absolute; left: 456px; width: 262px; height: 62px; box-sizing: border-box; padding: 8px 11px; border: 1px solid rgba(84, 130, 220, 0.52); border-radius: 11px; background: #edf0f7; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 14px -8px rgba(0, 0, 0, 0.16); transition: top 0.6s cubic-bezier(0.22, 0.8, 0.24, 1), height 0.5s cubic-bezier(0.22, 0.8, 0.24, 1), background 0.4s, border-color 0.4s; }
+    .n-ag::before { content: ""; position: absolute; left: -6px; top: 14px; width: 9px; height: 9px; border-radius: 50%; background: #5b8def; box-shadow: 0 0 0 2px #fff; transition: background 0.4s; }
+    .n-ag .h { display: flex; align-items: center; gap: 6px; height: 22px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+    .n-ag .pc { margin-left: auto; padding: 0 6px; border-radius: 999px; background: rgba(47, 128, 237, 0.12); font-size: 10.5px; line-height: 14px; color: #2f80ed; }
+    .n-ag .l { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 12px; color: rgba(0, 0, 0, 0.5); white-space: nowrap; transition: opacity 0.3s; }
+    .n-ag .l i { width: 22px; height: 3px; margin-left: auto; border-radius: 2px; overflow: hidden; background: rgba(0, 0, 0, 0.1); }
+    .n-ag .l i::after { content: ""; display: block; width: var(--p, 50%); height: 100%; background: #3ecf8e; transition: width 0.6s; }
+    .n-ag.done { height: 40px; border-color: rgba(0, 0, 0, 0.08); background: #f6f6f8; }
+    .n-ag.done::before { background: #3ecf8e; }
+    .n-ag.done .l, .n-ag.done .pc { opacity: 0; }
+    /* The chat's own ⋯ menu, with Keep changes */
+    .n-menu { position: absolute; right: 12px; top: 41px; z-index: 6; width: 190px; box-sizing: border-box; padding: 5px; border-radius: 10px; background: #f6f6f8; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 12px 32px rgba(0, 0, 0, 0.28); font-size: 13px; opacity: 0; transition: opacity 0.2s; }
+    .n-menu.on { opacity: 1; }
+    .n-menu span { display: block; padding: 4px 10px; border-radius: 6px; line-height: 18px; transition: background 0.2s; }
+    .n-menu span.hov { background: rgba(0, 0, 0, 0.07); }
+    .n-menu span + i { display: block; height: 1px; margin: 4px 7px; background: rgba(0, 0, 0, 0.1); }
+    .n-menu .red { color: #d9534f; }
+    /* The simulator beside the chat */
+    .n-sim { flex: 0 0 366px; display: flex; flex-direction: column; border-right: 1px solid rgba(0, 0, 0, 0.08); background: #e6e6ec; }
+    .n-simbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; font-size: 11px; color: rgba(0, 0, 0, 0.5); }
+    .n-simbar > span { width: 24px; height: 24px; box-sizing: border-box; border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 7px; background: #f6f6f8; display: grid; place-items: center; }
+    .n-simbar > .dev { flex: 1; width: auto; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; color: rgba(0, 0, 0, 0.85); }
+    .n-simbar .dev i { width: 7px; height: 7px; border-radius: 50%; background: rgba(0, 0, 0, 0.2); }
+    .n-simbar .dev i.on { background: #34a885; }
+    .gfx-stage .n-simbar svg { width: 11px; height: 11px; margin-left: auto; }
+    .n-sim .st { position: relative; flex: 1; }
+    /* The accounts, opened from the foot of the sidebar */
+    .n-pop { position: absolute; left: 10px; bottom: 54px; z-index: 7; width: 320px; box-sizing: border-box; padding: 6px; border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 12px; background: #f6f6f8; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); }
+    .n-pop .hd { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: rgba(0, 0, 0, 0.36); }
+    .n-pop .hd em { margin-left: auto; font-style: normal; font-weight: 400; text-transform: none; letter-spacing: 0; }
+    .n-acc + .hd { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
+    .n-acc { padding: 4px 10px 5px; border-radius: 8px; font-size: 12px; transition: background 0.3s; }
+    .n-acc.cur { background: rgba(0, 0, 0, 0.08); }
+    .n-acc.cur .nm { font-weight: 600; }
+    .n-acc.cur .nm::before { content: "✓"; margin-right: 5px; }
+    .n-acc .w { display: grid; grid-template-columns: 38px 1fr 34px 38px; align-items: center; gap: 8px; margin-top: 2px; font-size: 11px; color: rgba(0, 0, 0, 0.42); }
+    .n-acc .tr { height: 4px; border-radius: 2px; overflow: hidden; background: rgba(0, 0, 0, 0.09); }
+    .n-acc .tr i { display: block; height: 100%; border-radius: 2px; background: #9a9a9e; }
+    .n-acc b { text-align: right; color: rgba(0, 0, 0, 0.5); font-variant-numeric: tabular-nums; }
+    .n-acc .rs { text-align: right; }
+    .n-acc.warn .tr i { background: #c98a1b; } .n-acc.warn b { color: #c98a1b; }
+    .n-acc.high .tr i { background: #d64545; } .n-acc.high b { color: #d64545; }
+
     .tint { background: linear-gradient(180deg, #f5f5f7, #eef2ff 70%, #f5f5f7); }
     .shot-frame { width: min(1140px, 87.5%); margin: 80px auto 0; }
     .shot-frame img { width: 100%; border-radius: 14px; box-shadow: 0 40px 80px -30px rgba(30, 30, 60, 0.40), 0 0 0 1px rgba(0, 0, 0, 0.06); }
@@ -1516,7 +1650,7 @@
           <p class="more"><a class="link" href="docs/#chats">Learn more</a></p>
         </div>
       </div>
-      <div class="media clip"><div class="gfx" data-g="worktrees" role="img" aria-label="Animated drawing of a worktree chat: a branch splits off from main while the chat works, then Keep changes merges it back" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="media/worktrees.jpg" alt="" /></noscript></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="media clip"><div class="gfx" data-g="worktrees" role="img" aria-label="Animated drawing of a worktree chat: a branch splits off from main while the chat works, then Keep changes merges it back" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="media/worktrees-2026-12-30.jpg" alt="" /></noscript></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
       <div class="content">
                 <div class="both">
           <div><h3>If you build software</h3><p>Every chat can have its own git worktree and branch. Run several at once on one repo, then merge the ones you like.</p></div>
@@ -1997,6 +2131,45 @@
       const projects = (on, x = {}) => seg(false) + (x.computer ? row("Computer", { icon: ic.monitor, on: true }) : "") + (x.before || "") + Hd("Projects") +
         ["landing-page", "mobile-app", "design-system", "notes-app"].map((n) => row(n, { on: n === on, k: "p-" + n, end: x.ends && x.ends[n] })).join("");
 
+      // The app as it looks today, for the tour's drawings: sidebar, header, icon rail, chat (the .n-* styles)
+      const ni = {
+        dir: S(P("M2 4.6c0-.6.4-1 1-1h2.9l1.4 1.6H13c.6 0 1 .4 1 1v5.2c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1V4.6z")),
+        down: S(P("M4.5 6.5 8 10l3.5-3.5")),
+        sun: S('<circle cx="8" cy="8" r="2.6"/>' + P("M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1")),
+        rout: S(P("M13.5 8a5.5 5.5 0 1 1-1.8-4.1M13.8 2.2v3h-3M8 5v3l2 1.2")),
+        apps: S(P("M2.2 2.2h4.6v4.6H2.2zM9.2 2.2h4.6v4.6H9.2zM2.2 9.2h4.6v4.6H2.2zM9.2 9.2h4.6v4.6H9.2z")),
+        fork: S('<circle cx="3" cy="8" r="1.8" fill="currentColor"/>' + P("M5 8h7M7 8c0-3.5 1.4-4.5 5-4.5M7 8c0 3.5 1.4 4.5 5 4.5")),
+        pen: S(P("M13 8.4V12a1.4 1.4 0 0 1-1.4 1.4H4A1.4 1.4 0 0 1 2.6 12V4.400A1.4 1.4 0 0 1 4 3h3.600M12.2 2.200l1.6 1.600L8.4 9.200l-2.1.5.5-2.100z")),
+        ghost: S(P("M3 14V7.5a5 5 0 0 1 10 0V14l-1.7-1.300L9.7 14 8 12.7 6.3 14l-1.6-1.300zM6.2 7.400v.1M9.8 7.400v.1")),
+        fold: S(P("M1.8 4.200a1 1 0 0 1 1-1h3.400l1.4 1.600h5.600a1 1 0 0 1 1 1v6.900a1 1 0 0 1-1 1H2.800a1 1 0 0 1-1-1zM8 7.300v4M6 9.300h4")),
+        stack: S('<rect x="2" y="5.2" width="8.8" height="8.8" rx="1.6"/>' + P("M5.2 3.4A1.4 1.4 0 0 1 6.6 2h6A1.4 1.4 0 0 1 14 3.4v6a1.4 1.4 0 0 1-1.4 1.4M6.4 7.6v4M4.4 9.6h4")),
+        list: S(P("M1.8 4l1.2 1.200L5.2 3M7.5 4.200h6.700M1.8 8l1.2 1.200L5.2 7M7.5 8.200h6.700M7.5 12.200h6.700M2 12.200h2.6")),
+        term: S('<rect x="1.6" y="3" width="12.8" height="10" rx="1.6"/>' + P("M4.4 6.200L6.2 8l-1.8 1.800M7.8 9.800h3")),
+        plus: S(P("M8 4.500v7M4.5 8h7")),
+        dots: S('<g fill="currentColor" stroke="none"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></g>'),
+        lib: S(P("M2.5 2.750h2.750v10.500H2.500zM5.250 4.500H8v8.750H5.250zM9.2 4.350l2.6-.750 2.350 8.950-2.6.700z")),
+        clip: S(P("M13 7.200l-5.3 5.300a3 3 0 0 1-4.2-4.200l5.6-5.600a2 2 0 0 1 2.8 2.800l-5.5 5.500a1 1 0 0 1-1.4-1.400L10 4.7")),
+        bug: S(P("M5.5 5.500a2.5 2.5 0 0 1 5 0v4a2.5 2.5 0 0 1-5 0zM3 8h2.500M10.5 8H13M3.5 4.500l2 1.500M12.5 4.500l-2 1.500M3.5 12l2-1.500M12.5 12l-2-1.5")),
+        feature: S(P("M8 2.200l1.5 3.9 3.9 1.5-3.9 1.500L8 13l-1.5-3.9-3.9-1.5 3.9-1.500z")),
+        design: S(P("M8 2.500a5.5 5.5 0 1 0 0 11c1 0 1.3-.7 1-1.4-.5-1 .1-1.9 1.2-1.900h1.300c1.2 0 2-.9 2-2.200A5.5 5.5 0 0 0 8 2.500zM5.2 7.800v.1M7 5.300v.1M10 5.500v.1")),
+      };
+      const nmk = (p) => `<svg class="n-mk" viewBox="0 0 24 24"><use href="#mk-${p}"/></svg>`;
+      const nic = (kind, k, x = "") => `<span class="n-ic ${kind} ${x}"${K(k)}>${ni[kind]}</span>`;
+      // cards: the projects with a Conductor; rows: the projects (html may follow a row, for its branches)
+      const nside = (cards, rows, foot = "Claude") => `<aside class="n-side"><div class="g-tl"><i></i><i></i><i></i></div>` +
+        `<div class="n-ws"><i></i><span>Default<small>${rows.length} projects</small></span>${ni.down}</div>` +
+        `<div class="n-dash"><span>${ni.sun}Today</span><span>${ni.rout}Routines</span><span>${ni.apps}Apps</span></div>` +
+        `<div class="n-sec">${ic.clock}Recents${ic.right}<em>5</em></div><div class="n-rule"></div><div class="n-sec">${ni.fork}Conductor${ni.down}</div>` +
+        cards.map((c) => `<div class="n-cc${c.on ? " on" : ""}"><span class="tile">${ni.dir}</span><b>${c.name}</b><span class="tot"${K(c.k && c.k + "-n")}>${c.n ?? ""}</span><small${K(c.k && c.k + "-s")}>${c.sub ?? ""}</small><div class="ics">${c.ics ?? ""}</div></div>`).join("") +
+        `<div class="n-sec big">Chats${ni.pen}${ni.ghost}</div><div class="n-new">+ New chat, no project needed</div>` +
+        `<div class="n-sec big">Projects${ic.globe}${ni.stack}${ni.fold}</div><div class="n-rows">${rows.map((o) => `<div class="n-row${o.on ? " on" : ""}">${ni.dir}<span>${o.name}</span><span class="g-end"${K(o.k)}></span></div>${o.html ?? ""}`).join("")}</div>` +
+        `<div class="n-dock"><span${K("dock")} style="display:flex;align-items:center;gap:10px">${nmk("claude")}${foot}</span><span class="r"><span>⚙</span><span>⇤</span></span></div></aside>`;
+      const nbar = (proj, title, x = "") => `<div class="n-bar">${ni.dir}${title ? `<span class="pj">${proj}</span><span class="sep">›</span><b>${title}</b>` : `<b>${proj}</b>`}${x}</div>`;
+      const MORE = `<span class="n-more"${K("more")}>${ni.dots}</span>`;
+      const RAIL = `<div class="n-rail">${ni.dir}${ni.list}${ni.term}${ic.globe}${ni.plus}</div>`;
+      const napp = (bar, body, x = "") => `<div class="n-app">${bar}<div class="n-body">${RAIL}${body}</div>${x}</div>`;
+      const ncomp = (long) => `<div class="g-comp"><div class="g-field"><span${K("cm")} style="display:flex">${nmk("claude")}</span><span class="tx"${K("in")}></span><span class="ph"${K("ph")}>Message Claude…${long ? "  (/ commands · @ files · paste an image)" : ""}</span>${ni.lib}${ni.clip}${ic.mic}</div><span class="g-send">${ic.up}</span></div>`;
+
       const scenes = {};
 
       // Sidebar: several chats working; one finishes and gets its dot, and you open it
@@ -2018,9 +2191,9 @@
 
       // Worktrees: a branch splits off, then you keep it (or throw it away)
       scenes.worktrees = {
-        w: 960, h: 600, end: 7000, p0: [700, 640],
-        html: () => side(seg(false) + Hd("Projects") + row("landing-page", { on: true }) + row("Pricing cards", { sub: true, icon: ic.branch, k: "wt", hide: true, agent: "claude" }) + row("mobile-app") + row("design-system") + row("notes-app")) +
-          tile("t", F, bar("landing-page", "Pricing cards", chip(`${ic.branch}<span${K("bn")}>main</span>`)) + `<div class="g-body"><div class="g-chatc"><div class="g-stream">${U("Try the plans as cards.", "u1")}<div class="g-graph"><svg class="g-art" viewBox="0 0 640 230">
+        w: 1040, h: 650, end: 8000, p0: [760, 690],
+        html: () => nside([{ name: "landing-page", k: "cc", n: "1", sub: "", ics: nic("design") }], [{ name: "landing-page", k: "lp", html: `<div class="n-br g-hide"${K("wt")}>Pricing cards<small>⎇ pricing-cards · just now</small></div>` }, { name: "mobile-app" }]) +
+          napp(nbar("landing-page", "Pricing cards", `<span class="n-chip">⎇ <span${K("bn")}>main</span></span>${MORE}`), `<div class="n-chat"><div class="g-stream">${U("Try the plans as cards.", "u1")}${WORK("w")}${A("The three plans are cards now. Keep them?", "a1")}<div class="g-graph"><svg class="g-art" viewBox="0 0 640 230">
             <path d="M20 160H620" stroke="#d2d2d7" stroke-width="4" stroke-linecap="round" fill="none"/>
             <text x="20" y="200" class="g-gl">main</text>
             <circle cx="90" cy="160" r="8" fill="#fff" stroke="#aeaeb2" stroke-width="3"/><circle cx="180" cy="160" r="8" fill="#fff" stroke="#aeaeb2" stroke-width="3"/>
@@ -2029,16 +2202,18 @@
             ${[0, 1, 2].map((i) => `<circle${K("c" + i)} class="g-hide g-cpop" cx="${320 + i * 70}" cy="70" r="8" fill="#fff" stroke="#0071e3" stroke-width="3"/>`).join("")}
             <path${K("mg")} class="g-hide" d="M470 70C540 70 530 160 590 160" pathLength="1" stroke="#0071e3" stroke-width="4" stroke-linecap="round" fill="none" stroke-dasharray="1" stroke-dashoffset="1"/>
             <circle${K("md")} class="g-hide g-cpop" cx="590" cy="160" r="10" fill="#0071e3"/>
-          </svg><div class="g-choose fade"${K("ch")}><span class="g-btn blue"${K("keep")}>Keep changes</span><span class="g-btn ghost">Throw away</span></div></div></div>${COMP("in")}</div></div>`),
+          </svg></div></div>${ncomp(true)}</div>`,
+            `<div class="n-menu"${K("menu")}><span>New chat</span><i></i><span${K("keep")}>Keep changes</span><span class="red">Throw away changes…</span></div>`),
         steps: () => [
           type(400, "in", "Try the plans as cards."),
-          send(1600, "in", "u1"),
-          show(1900, "wt"), html(1900, "wt-e", SPIN), draw(1900, 900, "br"), html(2200, "bn", "pricing-cards"), show(2500, "bl"),
+          send(1600, "in", "u1"), html(1600, "cc-s", "Working"), show(1900, "w"), tick(1900, 2500, "w-s"),
+          show(1900, "wt"), draw(1900, 900, "br"), html(2200, "bn", "pricing-cards"), show(2500, "bl"),
           show(3000, "c0"), show(3500, "c1"), show(4000, "c2"),
-          html(4400, "wt-e", DOT), cls(4500, "ch", "fade", false),
-          ptr(4900, 800, "keep"), click(5800),
-          cls(5900, "ch", "fade"), draw(5900, 700, "mg"), show(6550, "md"), html(6550, "bn", "main"), html(6550, "wt-e", `<span class="g-ok">${ic.check}</span>`),
-          ptrOff(6500),
+          fold(4400, "w"), stream(4400, 500, "a1"), html(4400, "cc-s", "1 done"),
+          ptr(4900, 700, "more"), click(5650), cls(5700, "more", "on"), cls(5750, "menu", "on"),
+          ptr(5950, 500, "keep"), cls(6400, "keep", "hov"), click(6550),
+          cls(6700, "menu", "on", false), cls(6700, "more", "on", false), draw(6800, 700, "mg"), show(7450, "md"), html(7450, "bn", "main"),
+          ptrOff(7300),
         ],
       };
 
@@ -2135,34 +2310,45 @@
       // The simulator: an iPhone boots beside the chat and the agent taps through the app
       // Conductor: Main starts sessions, wires them in, and keeps track
       const CDC = (k, key, title, y, branch) => `<div class="g-cdc g-hide"${K(k)} style="top:${y}px"><div class="h">${key ? `<b>${key}</b>` : ""}<span class="t">${title}</span><span class="g-cds"${K(k + "-s")}>${SPIN}Working</span></div>${ln("86%", "", "margin-top:10px")}${ln("58%", "", "margin-top:6px")}<div class="br">${ic.folder}<span>${branch}</span></div></div>`;
+      const NAG = (k, kind, num, title, y, now, pct, done) => `<div class="n-ag g-hide"${K(k)} style="top:${y}px"><div class="h">${nic(kind)}<span class="n-num">${num}</span><span>${title}</span><span class="pc"${K(k + "-pc")}>${pct}%</span></div><div class="l"><span${K(k + "-l")}>${now}</span><i${K(k + "-b")} style="--p:${pct}%"></i><span${K(k + "-n")}>${done}/4</span></div></div>`;
+      const NRC = (k, kind, num, title) => `<div class="n-rc g-hide"${K(k)}><em>✦&nbsp; Started</em>${nic(kind, "", "s")}<span class="n-num">${num}</span><span>${title}</span></div>`;
+      const top = (t, k, y) => at(t, (c) => { c.q(k).style.top = y + "px"; });
+      const prog = (t, k, n, now) => at(t, (c) => { c.q(k + "-pc").textContent = n * 25 + "%"; c.q(k + "-n").textContent = n + "/4"; c.q(k + "-b").style.setProperty("--p", n * 25 + "%"); c.q(k + "-l").textContent = now; });
+      const spine = (y) => `M430 80H437Q443 80 443 86V${y - 6}Q443 ${y} 449 ${y}H456`;
       scenes.conductor = {
-        w: 960, h: 600, end: 9600,
-        html: () => side(seg(false) + row("Today", { icon: ic.cal }) + row("Routines", { icon: ic.clock }) + row("Conductor", { icon: ic.branch }) + row("Northwind", { on: true, k: "pw" }) + Hd("Projects") + row("Home") + row("outreach") + row("shop")) +
-          tile("t", F, bar("Northwind", "Main", chip(`<i class="live"></i>Conductor`)) + `<div class="g-body"><div class="g-chatc" style="flex:0 0 352px"><div class="g-stream">${U("Fix the failing checkout test, and turn my November receipts into an expense report.", "u1")}${A("Two separate jobs, so two agents.", "a1")}<div class="g-rc g-hide"${K("r1")}><b>✦ New</b>#101 Failing checkout test</div><div class="g-rc g-hide"${K("r2")}><b>✦ New</b>#102 November expenses</div>${A("The checkout test is fixed: tax was rounded twice. 48 of 48 pass, ready to merge.", "a2")}<div class="g-mem g-hide"${K("m")}><b>Saved</b> · Merge only when every test passes</div></div>${COMP("in")}</div><div class="g-cdcol"><div class="g-cdh">Sessions<span${K("cnt")}>0</span></div><svg class="g-art g-cdw" viewBox="0 0 70 600"><path${K("w1")} class="g-hide" d="M0 120C36 120 34 92 70 92" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><path${K("w2")} class="g-hide" d="M0 120C36 120 34 216 70 216" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><circle cx="0" cy="120" r="4"/></svg>${CDC("c1", "#101", "Failing checkout test", 40, "fix-checkout-test")}${CDC("c2", "#102", "November expenses", 164, "November-expenses.pdf")}</div></div>`),
+        w: 1040, h: 650, end: 10400,
+        html: () => nside([{ name: "Northwind", on: true, k: "cc", ics: nic("bug", "i1", "g-hide") + nic("feature", "i2", "g-hide") }, { name: "mobile-app", n: "1", sub: "Working", ics: nic("design") }], [{ name: "Northwind", on: true }, { name: "mobile-app" }]) +
+          napp(nbar("Northwind"), `<div class="n-cond"><div class="n-chat"><div class="n-ch"><span class="bx">${ni.dir}</span>Northwind<em>· &nbsp;Conductor</em>${ni.down}</div><div class="g-stream">${U("Fix the failing checkout test, and turn my November receipts into an expense report.", "u1")}${A("Two separate jobs, so two agents.", "a1")}${NRC("r1", "bug", "#101", "Failing checkout test")}${NRC("r2", "feature", "#102", "November expenses")}${A("<b>#101</b> is done: tax was rounded twice. 48 of 48 tests pass.", "a2")}${A("You merge only when every test passes, and they all do. Merge it?", "a3")}</div>${ncomp()}</div>` +
+            `<div class="lab" style="top:45px">AGENTS<span class="c"${K("cnt")}>0</span></div><div class="all">All <span${K("all")}>0</span>${ni.down}</div>` +
+            `<svg class="g-art" viewBox="0 0 460 400"><path${K("w1")} class="g-hide" d="${spine(128)}" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><path${K("w2")} class="g-hide" d="${spine(198)}" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><path${K("w3")} class="g-hide" d="${spine(228)}" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><circle cx="426" cy="80" r="4" fill="#fff" stroke="#b0b0b0" stroke-width="2"/></svg>` +
+            `<div class="lab w g-hide"${K("lw")} style="top:86px">WORKING &nbsp;<span${K("wn")}>1</span></div><div class="lab g-hide"${K("ld")} style="top:186px">DONE &nbsp;1</div>` +
+            NAG("c1", "bug", "#101", "Failing checkout test", 110, "Running the tests.", 25, 1) + NAG("c2", "feature", "#102", "November expenses", 180, "Reading 14 receipts.", 25, 1) + `</div>`),
         steps: () => [
           type(400, "in", "Fix the failing checkout test, and turn my November receipts into an expense report.", 34),
           send(3300, "in", "u1"),
           stream(3700, 600, "a1"),
-          show(4400, "r1"), draw(4500, 500, "w1"), show(4800, "c1"), html(4800, "cnt", "1"), cls(4800, "w1", "on"),
-          show(5300, "r2"), draw(5400, 500, "w2"), show(5700, "c2"), html(5700, "cnt", "2"), cls(5700, "w2", "on"),
-          html(7200, "c1-s", `<span class="g-ok">${ic.check}</span>Done`), cls(7200, "c1", "done"), cls(7200, "w1", "on", false),
-          stream(7600, 700, "a2"),
-          show(8500, "m"),
+          show(4400, "r1"), draw(4500, 500, "w1"), show(4700, "lw"), show(4800, "c1"), html(4800, "cnt", "1"), html(4800, "all", "1"), html(4800, "cc-n", "1"), html(4800, "cc-s", "Working"), show(4800, "i1"),
+          show(5300, "r2"), draw(5400, 500, "w2"), show(5700, "c2"), html(5700, "cnt", "2"), html(5700, "all", "2"), html(5700, "wn", "2"), html(5700, "cc-n", "2"), html(5700, "cc-s", "2 working"), show(5700, "i2"),
+          prog(6100, "c1", 2, "Fixing the tax."), prog(6700, "c1", 3, "Running the tests."), prog(6900, "c2", 2, "Adding it up."),
+          prog(7400, "c1", 4, "Done"), cls(7500, "c1", "done"), hide(7500, "w2"), top(7500, "c1", 210), top(7500, "c2", 110), show(7700, "ld"), draw(7800, 400, "w3"), html(7500, "wn", "1"), html(7500, "cc-s", "Working · 1 done"), cls(7500, "i1", "idle"),
+          stream(8000, 700, "a2"),
+          prog(8700, "c2", 3, "Making the PDF."),
+          stream(9100, 700, "a3"),
         ],
       };
 
       scenes.simulator = {
-        w: 960, h: 600, end: 6800, p0: [470, 640],
-        html: () => side(projects("mobile-app")) +
-          tile("t", F, bar("mobile-app", "Confirm button") + `<div class="g-body"><div class="g-pane"><div class="g-phone off"${K("ph")} style="left:131px;top:52px;width:200px;height:420px"><div class="g-island"></div><div class="g-app"><div class="g-hl" style="font-size:22px">Orders</div>${[0, 1, 2, 3].map((i) => `<div class="g-oc"${K("o" + i)}>${ln(70 + i * 12 + "px", "dk")}${ln(110 - i * 8 + "px", "", "margin-top:8px")}</div>`).join("")}</div><div class="g-sheet"${K("sheet")}><i class="grab"></i>${ln("60%", "dk", "height:10px")}${ln("85%", "", "margin-top:12px")}${ln("70%", "", "margin-top:8px")}<span class="g-btn"${K("cf")} style="display:flex;margin-top:auto">Confirm order</span></div></div></div>` +
-            `<div class="g-chatc" style="flex-basis:290px"><div class="g-stream">${U("Check the Confirm button on iPhone.", "u1")}${WORK("w")}${STEPS("s")}${A("It works. The sheet opens and the order goes through.", "a1")}</div>${COMP("in")}</div></div>`),
+        w: 1040, h: 650, end: 6800, p0: [470, 690],
+        html: () => nside([{ name: "landing-page", n: "1", sub: "1 done", ics: nic("design", "", "idle") }, { name: "mobile-app", on: true, k: "cc", n: "1", ics: nic("feature") }], [{ name: "landing-page" }, { name: "mobile-app", on: true }]) +
+          napp(nbar("mobile-app", "Confirm button", MORE), `<div class="n-sim"><div class="n-simbar"><span class="dev"><i${K("dev")}></i>iPhone 17 Pro${ni.down}</span><span>○</span><span>⏻</span><span>▤</span><span>⋯</span></div><div class="st"><div class="g-phone off"${K("ph")} style="left:83px;top:36px;width:200px;height:420px"><div class="g-island"></div><div class="g-app"><div class="g-hl" style="font-size:22px">Orders</div>${[0, 1, 2, 3].map((i) => `<div class="g-oc"${K("o" + i)}>${ln(70 + i * 12 + "px", "dk")}${ln(110 - i * 8 + "px", "", "margin-top:8px")}</div>`).join("")}</div><div class="g-sheet"${K("sheet")}><i class="grab"></i>${ln("60%", "dk", "height:10px")}${ln("85%", "", "margin-top:12px")}${ln("70%", "", "margin-top:8px")}<span class="g-btn"${K("cf")} style="display:flex;margin-top:auto">Confirm order</span></div></div></div></div>` +
+            `<div class="n-chat"><div class="g-stream">${U("Check the Confirm button on iPhone.", "u1")}${WORK("w")}${STEPS("s")}${A("It works. The sheet opens and the order goes through.", "a1")}</div>${ncomp()}</div>`),
         steps: () => [
           type(300, "in", "Check the Confirm button on iPhone.", 24),
-          send(1900, "in", "u1"), html(1900, "p-mobile-app-e", SPIN), show(2200, "w"), tick(2200, 3900, "w-s"),
-          cls(2300, "ph", "off", false), ...stepTo(2400, "s", 1, ["Booting"]),
+          send(1900, "in", "u1"), html(1900, "cc-s", "Working"), show(2200, "w"), tick(2200, 3900, "w-s"),
+          cls(2300, "ph", "off", false), cls(2300, "dev", "on"), ...stepTo(2400, "s", 1, ["Booting"]),
           ptr(3200, 700, "o0"), click(3950), cls(4000, "o0", "hit"), cls(4100, "sheet", "on"), ...stepTo(4100, "s", 2, ["Booting", "Tapping"]),
           ptr(4500, 600, "cf"), click(5150), cls(5200, "cf", "blue"), html(5200, "cf", "Ordered"), ...stepTo(5200, "s", 3, ["Booting", "Tapping", "Looking"]),
-          ptrOff(5600), fold(6000, "w"), stream(6000, 700, "a1"), html(6000, "p-mobile-app-e", DOT),
+          ptrOff(5600), fold(6000, "w"), stream(6000, 700, "a1"), html(6000, "cc-s", "1 done"),
         ],
       };
 
@@ -2243,6 +2429,14 @@
       const mk = (p) => `<svg class="g-mk"><use href="#mk-${p}"/></svg>`;
       const DOWN = S(P("M4 6l4 4 4-4"));
       const AGENTS = [["claude", "Claude Code", "Anthropic"], ["codex", "Codex", "OpenAI"], ["antigravity", "Antigravity", "Google Gemini"]];
+      const nacc = (k, name, pct, reset, cur) => `<div class="n-acc${cur ? " cur" : ""}${pct >= 75 ? " warn" : ""}"${K(k)}><span class="nm">${name}</span><div class="w"><span>5-hour</span><span class="tr"><i${K(k + "-bar")} style="width:${pct}%"></i></span><b${K(k + "-pc")}>${pct}%</b><span class="rs">${reset}</span></div></div>`;
+      const fill = (t, dur, k, from, to) => run(t, dur, (p, st, c) => {
+        const v = Math.round(lerp(from, to, p)), e = c.q(k);
+        c.q(k + "-bar").style.width = v + "%";
+        c.q(k + "-pc").textContent = v + "%";
+        e.classList.toggle("warn", v >= 75 && v < 90);
+        e.classList.toggle("high", v >= 90);
+      });
       const acc = (k, name, pct, label, cur) => `<div class="g-acc${cur ? " cur" : ""}"${K(k)}><span class="nm">${name}</span><span class="tr"><i${K(k + "-bar")} style="width:${pct}%"></i></span><span class="pc"${K(k + "-pc")}>${label}</span></div>`;
       const drain = (t, dur, k, from, to) => run(t, dur, (p, st, c) => {
         const v = Math.round(lerp(from, to, p));
@@ -2254,35 +2448,30 @@
       // never stops: that is the point.
       const sw = (k, icon, text) => `<div class="g-sw g-hide"${K(k)}>${icon}<span>${text}</span></div>`;
       scenes.agents = {
-        w: 960, h: 600, end: 9600, hold: 3200, p0: [560, 640],
-        html: () => `<aside class="g-side" style="width:200px"><div class="g-tl"><i></i><i></i><i></i></div>` +
-          Hd("Projects") + row("landing-page", { on: true, k: "p" }) + row("mobile-app") +
-          `<div class="g-use"><div class="hd">${mk("claude")}Claude</div>${acc("ac1", "Personal", 24, "24% left", true)}${acc("ac2", "Work", 61, "61% left")}` +
-          `<div class="hd">${mk("codex")}Codex</div>${acc("ac3", "Plus", 92, "92% left")}` +
-          `<div class="hd">${mk("antigravity")}Antigravity</div>${acc("ac4", "Pro", 100, "100% left")}</div></aside>` +
-          tile("t", F, bar("landing-page", "Pricing page", chip(`<span class="g-chipin"${K("chip")}>${mk("claude")}Personal</span>`), "") +
-          `<div class="g-body"><div class="g-chatc"><div class="g-stream">${U("Add a yearly switch to the pricing cards.", "u1")}${WORK("w")}${STEPS("s")}` +
-          sw("sw1", ic.reload, `<b>Personal</b> ran out. On <b>Claude · Work</b> now.`) +
-          sw("sw2", ic.reload, `Claude is out on both accounts. On <b>Codex</b> now, with the conversation so far.`) +
-          `${A("Done. The cards switch between monthly and yearly, and yearly shows two months free.", "a1")}</div>` +
-          `<div class="g-comp"><div class="g-field"><span class="tx"${K("in")}></span><span class="ph"${K("ph")}>Message Claude…</span>${ic.mic}</div><span class="g-send">${ic.up}</span></div></div></div>`),
+        w: 1040, h: 650, end: 9600, hold: 3200, p0: [560, 690],
+        html: () => nside([{ name: "landing-page", on: true, k: "cc", n: "1", ics: nic("feature") }, { name: "mobile-app", n: "1", sub: "1 done", ics: nic("design", "", "idle") }], [{ name: "landing-page", on: true }, { name: "mobile-app" }]) +
+          napp(nbar("landing-page", "Pricing page", `<span class="n-chip">⎇ main</span>${MORE}`), `<div class="n-chat"><div class="g-stream">${U("Add a yearly switch to the pricing cards.", "u1")}${WORK("w")}${STEPS("s")}` +
+          `<div class="n-note g-hide"${K("sw1")}>Switched to <b>Work</b> (Personal hit its 5-hour limit until 9:00 AM)</div>` +
+          `<div class="n-note g-hide"${K("sw2")}>Switched to <b>Codex</b> (Work hit its 5-hour limit until 11:00 AM)</div>` +
+          `${A("Done. The cards switch between monthly and yearly, and yearly shows two months free.", "a1")}</div>${ncomp(true)}</div>`) +
+          `<div class="n-pop"><div class="hd">${nmk("claude")}Claude<em>Resets</em></div>${nacc("ac1", "Personal", 76, "2h", true)}${nacc("ac2", "Work", 39, "4h")}` +
+          `<div class="hd">${nmk("codex")}Codex</div>${nacc("ac3", "Plus", 8, "5h")}<div class="hd">${nmk("antigravity")}Antigravity</div>${nacc("ac4", "Pro", 0, "")}</div>`,
         steps: () => [
           type(200, "in", "Add a yearly switch to the pricing cards.", 44),
           send(1300, "in", "u1"),
-          html(1400, "p-e", SPIN), show(1400, "w"), tick(1400, 6000, "w-s"),
+          html(1400, "cc-s", "Working"), show(1400, "w"), tick(1400, 6000, "w-s"),
           ...stepTo(1700, "s", 1, ["Editing"]),
-          drain(1500, 1700, "ac1", 24, 0),
+          fill(1500, 1700, "ac1", 76, 100),
           // Personal is out: Work takes over in the same breath, and the work goes on
-          html(3200, "ac1-pc", "until 9:00"), cls(3200, "ac1", "cur", false), cls(3200, "ac2", "cur"),
-          html(3200, "chip", `${mk("claude")}Work`), show(3200, "sw1"), cls(3200, "chip", "flip"),
+          cls(3200, "ac1", "cur", false), cls(3200, "ac2", "cur"), show(3200, "sw1"),
           ...stepTo(3500, "s", 2, ["Editing", "Reading"]),
-          drain(3400, 1900, "ac2", 61, 0),
+          fill(3400, 1900, "ac2", 39, 100),
           // Claude is out everywhere: Codex carries on with the conversation so far
-          html(5300, "ac2-pc", "until 11:00"), cls(5300, "ac2", "cur", false), cls(5300, "ac3", "cur"),
-          html(5300, "chip", `${mk("codex")}Plus`), html(5300, "ph", "Message Codex…"), show(5300, "sw2"), cls(5300, "chip", "flip", false),
+          cls(5300, "ac2", "cur", false), cls(5300, "ac3", "cur"), show(5300, "sw2"),
+          html(5300, "ph", "Message Codex…  (/ commands · @ files · paste an image)"), html(5300, "cm", nmk("codex")), html(5300, "dock", `${nmk("codex")}Codex`),
           ...stepTo(5600, "s", 3, ["Editing", "Reading", "Testing"]),
-          drain(5400, 2000, "ac3", 92, 88),
-          fold(7400, "w"), stream(7400, 900, "a1"), html(7400, "p-e", DOT),
+          fill(5400, 2000, "ac3", 8, 12),
+          fold(7400, "w"), stream(7400, 900, "a1"), html(7400, "cc-s", "1 done"),
         ],
       };
 
