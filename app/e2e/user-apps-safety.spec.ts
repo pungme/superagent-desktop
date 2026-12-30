@@ -480,6 +480,51 @@ test('an older page that is slow to go does not write over the newer one', async
   }
 })
 
+test('an app made only for light can be read in the dark', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  try {
+    const { id } = await made(r, app, page)
+    await app.evaluate(({ nativeTheme }) => (nativeTheme.themeSource = 'dark'))
+    await page.evaluate(() => localStorage.setItem('cove.theme', 'dark'))
+    await page.reload()
+    await openFromPage(page, id)
+    /** Behind its words: the lower right corner of its page, as red, green, blue and how solid it is. */
+    const ground = (): Promise<number[]> =>
+      app.evaluate(async ({ webContents }, id) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(`sa-app://${id}/`))!
+        wc.setBackgroundThrottling(false)
+        wc.invalidate()
+        await new Promise((r) => setTimeout(r, 400))
+        const p = (await wc.capturePage(undefined, { stayHidden: true })).toBitmap().subarray(-4)
+        return [p[2], p[1], p[0], p[3]]
+      }, id)
+    const show = async (n: number, html: string): Promise<void> => {
+      writeFileSync(join(r.data, 'apps', id, 'files', 'index.html'), `<!doctype html><title>${n}</title>${html}`)
+      await inApp(app, id, 'location.reload()')
+      await expect.poll(() => inApp(app, id, 'document.title + document.readyState')).toBe(`${n}complete`)
+    }
+    await show(1, '<h1>Words in no colour</h1>')
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true })
+      await shoot(app, page, id, join(SHOTS, 'mac-no-colours-dark.png'))
+    }
+    await expect.poll(ground).toEqual([255, 255, 255, 255])
+    // Made for both: as it was, with nothing white behind it.
+    const both = ['<meta name="color-scheme" content="light dark">', '<style>:root{color-scheme:light dark}</style>', '<style>:root{color-scheme:dark}</style>']
+    for (const [i, says] of both.entries()) {
+      await show(2 + i, `${says}<h1>Words</h1>`)
+      await expect.poll(async () => (await ground())[0], { message: says }).toBeLessThan(80)
+    }
+    // Its own ground is its own.
+    await show(9, '<style>body{background:#102030;color:#eee}</style><h1>Words</h1>')
+    // (Near enough: the picture is in the screen's own colours.)
+    await expect.poll(async () => (await ground()).every((c, i) => Math.abs(c - [16, 32, 48, 255][i]) < 6)).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
 test('what the phone took the place of is offered, not lost', async () => {
   test.setTimeout(120_000)
   const { r, app, page } = await start()

@@ -84,6 +84,63 @@ test('open on the Mac but off screen: its older page cannot write over the phone
   await expect.poll(disk).toEqual({ 'd:a': '"phone"', 'd:b': '"old page"' })
 })
 
+test('entered off screen a moment before it is shown again: kept, or beside its entries', async () => {
+  await host.ask('/show', { id: ID, on: true })
+  await expect.poll(shown).toBe('a=1,b=1')
+  await host.ask('/show', { id: ID, on: false })
+  expect(await save([['d:a', '"phone"', '"1"']])).toMatchObject({ result: { saved: true } })
+  // Its own 200 ms are not over and it is busy, so this comes with its goodbye, when the next page is there.
+  void onMac('set("a", "old page"); set("b", "old page"); { const t = Date.now(); while (Date.now() - t < 400); } 0').catch(() => undefined)
+  await new Promise((r) => setTimeout(r, 60))
+  await host.ask('/show', { id: ID, on: true })
+  await expect.poll(disk).toEqual({ 'd:a': '"phone"', 'd:b': '"old page"' })
+  await expect.poll(aside).toEqual({ entries: { 'd:a': ['"old page"'] }, skipped: 0 })
+  await expect.poll(shown).toBe('a=phone,b=old page')
+})
+
+/** The app's page is this one from now on. */
+const withPage = async (page: string): Promise<void> => {
+  await host.stop()
+  rmSync(join(data, 'apps', ID), { recursive: true })
+  host = await startAppsHost(data, [{ ...HOST_ROWS[0], page }, HOST_ROWS[1]])
+  await host.ask('/show', { id: ID, on: true })
+  await expect.poll(() => onMac('document.readyState')).toBe('complete')
+}
+/** The page on screen is so slow to go that the next one is there already, and then saves. Chromium gives it half a second in all. */
+const slowToGo = (steps: [ms: number, code: string][]): string =>
+  `addEventListener('unload', () => { ${steps.map(([ms, code]) => `{ const t = Date.now(); while (Date.now() - t < ${ms}); } ${code}`).join(';')} }); 0`
+
+test('a page that is slow to go does not write over what the phone saved', async () => {
+  await host.ask('/show', { id: ID, on: true })
+  await expect.poll(shown).toBe('a=1,b=1')
+  await onMac(slowToGo([[350, `superagent.data.set('a', 'older'); superagent.data.set('b', 'mine')`]]))
+  expect(await save([['d:a', '"phone"', '"1"']])).toMatchObject({ result: { saved: true } })
+  // What the phone did not touch is kept, the rest is beside its entries.
+  await expect.poll(() => disk()['d:b']).toBe('"mine"')
+  await expect.poll(aside).toEqual({ entries: { 'd:a': ['"older"'] }, skipped: 0 })
+  expect(disk()['d:a']).toBe('"phone"')
+  await expect.poll(shown).toBe('a=phone,b=mine')
+})
+
+test('a page that saves twice while it goes loses neither', async () => {
+  await host.ask('/show', { id: ID, on: true })
+  await expect.poll(shown).toBe('a=1,b=1')
+  await onMac(slowToGo([[200, `superagent.data.set('x', 1)`], [220, `superagent.data.set('y', 2)`]]))
+  await onMac('location.reload(); 0')
+  await expect.poll(() => disk()['d:x']).toBe('1')
+  await expect.poll(() => disk()['d:y']).toBe('2')
+})
+
+test('what a newer page took the place of is offered too', async () => {
+  // The next page writes an entry by itself as it starts.
+  await withPage(`<!doctype html><p id=a></p><script>const d = superagent.data
+    if (d.get('go')) { d.remove('go'); d.set('a', 'newer') } a.textContent = String(d.get('a'))</script>`)
+  await onMac("superagent.data.set('go', 1); " + slowToGo([[400, `superagent.data.set('a', 'older')`]]))
+  await onMac('location.reload(); 0')
+  await expect.poll(aside).toEqual({ entries: { 'd:a': ['"older"'] }, skipped: 0 })
+  expect(disk()['d:a']).toBe('"newer"')
+})
+
 test('an older page cannot fill the disk with what is kept aside, or end the hold with an event of its own', async () => {
   await host.ask('/show', { id: ID, on: true })
   await expect.poll(shown).toBe('a=1,b=1')

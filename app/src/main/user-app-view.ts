@@ -156,6 +156,16 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
   spellcheck: false
 })
 
+/** A page of an app that may still save, and what others changed since it took its entries. */
+interface PageHere {
+  frame: string
+  /** By the phone or a newer page: this one may not write over it. */
+  newer: Set<string>
+  /** By an older page that was slow to go: this one may, and what it takes the place of is kept aside. */
+  unseen: Map<string, string | null>
+}
+const pagesOf = new WeakMap<WebContents, PageHere[]>()
+
 /** The guards on the page itself, and its one channel to main. Nothing of the app loads before this. */
 async function lockPage(
   id: string,
@@ -163,10 +173,8 @@ async function lockPage(
   data: {
     get: () => AppData
     save: (d: AppData) => void
-    /** The page took everything kept as it is now. */
-    loaded?: () => void
-    /** Its changes, without what may no longer be written over. */
-    allowed?: (changes: unknown) => unknown
+    /** Entries that lost to newer ones, for the person to have after all. */
+    aside?: (rows: unknown[][]) => void
   }
 ): Promise<void> {
   const own = `${APP_SCHEME}://${id}/`
@@ -202,35 +210,44 @@ async function lockPage(
     !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
   // The page on screen and the one before it, which hands over its last entries as it goes: by then
   // another may be in its place. Only a frame that was the app's page itself is ever one of them.
-  let pages: string[] = []
-  /** What the page on screen was given: an entry that is another by now is newer than the older page's. */
-  let given: AppData = {}
+  let pages: PageHere[] = []
   let restarted = 0
+  /** The next start is ours, not one of the page's: the one still going keeps its place. */
+  let ours = false
   const frameOf = (e: Electron.IpcMainEvent): string => `${e.processId}:${e.frameId}`
   wc.ipc.on('sa-app:load', (e) => {
     const ok = fromPage(e)
-    if (ok) pages = [frameOf(e), ...pages.filter((p) => p !== frameOf(e))].slice(0, 2)
-    if (ok) given = data.get()
-    if (ok) data.loaded?.()
+    if (ok) {
+      const frame = frameOf(e)
+      pages = [{ frame, newer: new Set<string>(), unseen: new Map<string, string | null>() }, ...pages.filter((p) => p.frame !== frame)].slice(0, ours ? 3 : 2)
+      ours = false
+      pagesOf.set(wc, pages)
+    }
     e.returnValue = ok ? { ...data.get() } : {}
   })
   wc.ipc.on('sa-app:save', (e, changes) => {
-    if (!fromPage(e) && !pages.includes(frameOf(e))) return
-    const now = data.get()
-    const late = frameOf(e) !== pages[0]
-    const take =
-      late && Array.isArray(changes) ? changes.filter((c) => now[c?.[0]] === given[c?.[0]]) : data.allowed
-          ? data.allowed(changes)
-          : changes
-    const next = applyData(now, take)
+    const at = pages.findIndex((p) => p.frame === frameOf(e))
+    if (at < 0) return
+    const { newer, unseen } = pages[at]
+    const late = Array.isArray(changes) ? changes.filter((c) => Array.isArray(c) && newer.has(c[0])) : []
+    if (late.length) data.aside?.(late)
+    const take = late.length ? changes.filter((c: unknown) => !late.includes(c)) : changes
+    const next = applyData(data.get(), take)
     if (next.ok) {
-      if (late && !take.length) return
+      if (!take.length) return
       data.save(next.data)
-      if (late) given = { ...given, ...Object.fromEntries(take.map((c: [string]) => [c[0], next.data[c[0]]])) }
+      const rows = take as [string, string | null][]
+      const over = rows.filter(([k]) => unseen.has(k)).map(([k]) => [k, unseen.get(k)])
+      if (over.length) data.aside?.(over)
+      for (const [k, v] of rows) {
+        unseen.delete(k)
+        pages.forEach((p, i) => (i > at ? p.newer.add(k) : i < at && p.unseen.set(k, v)))
+      }
       // The new page already took its entries, without these: it starts once more. Not again and
       // again, for one that saves each time it goes.
-      if (late && Date.now() - restarted > 2000) {
+      if (at && Date.now() - restarted > 2000) {
         restarted = Date.now()
+        ours = true
         wc.reload()
       }
     }
@@ -305,6 +322,20 @@ function freshen(l: Live): void {
   l.view.webContents.reload()
 }
 
+/** Whether the page says it is made for the dark. Asked in a world of our own, so it only reads. */
+const SAYS_DARK = `/\\bdark\\b/.test(getComputedStyle(document.documentElement).colorScheme) ||
+  [...document.querySelectorAll('meta[name="color-scheme" i]')].some((m) => /\\bdark\\b/i.test(m.content))`
+/** One that is not has the engine's black words, and nothing behind them: on the dark ground nobody can read it. */
+function groundOf(view: WebContentsView): void {
+  const wc = view.webContents
+  wc.on('dom-ready', () => {
+    void wc.executeJavaScriptInIsolatedWorld(1001, [{ code: SAYS_DARK }]).then(
+      (dark) => !wc.isDestroyed() && view.setBackgroundColor(dark ? '#00000000' : '#ffffff'),
+      () => undefined
+    )
+  })
+}
+
 const opening = new Map<string, Promise<Live>>()
 function open(window: BrowserWindow, id: string): Promise<Live> {
   const l = live.get(id)
@@ -317,13 +348,13 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     // Clear, so the page's own ground shows and nothing flashes white in the dark.
     view.setBackgroundColor('#00000000')
     const wc = view.webContents
+    groundOf(view)
     const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, watcher: null }
     try {
       await lockPage(id, wc, {
         get: () => keep.data(id),
         save: (d) => keep.save(id, d),
-        loaded: () => void fromPhone.delete(id),
-        allowed: (changes) => notOverPhone(id, changes)
+        aside: (rows) => keepAside(id, rows)
       })
     } catch (e) {
       // Not locked is not opened.
@@ -420,7 +451,6 @@ export function closeAppsOf(window: BrowserWindow): void {
 export function forgetApp(id: string): void {
   closeApp(id)
   keep.forget(id)
-  fromPhone.delete(id)
   asideHeld.delete(id)
   wanted.delete(id)
 }
@@ -451,10 +481,7 @@ export function appKeeps(id: string): AppData {
   return keep.data(id)
 }
 
-/** Keys the phone changed since the page on this Mac took its entries: that page holds older ones. */
-const fromPhone = new Map<string, Set<string>>()
-
-/** Beside the app's entries: what an older page had for entries the phone changed. One file, no bigger than the entries. */
+/** Beside the app's entries: what an older page had for entries the phone or a newer page changed. One file, no bigger than the entries. */
 const asideFile = (id: string): string => join(paths(id).dir, 'kept-aside.json')
 /** What the disk would not take: offered until Superagent is closed. */
 const asideHeld = new Map<string, Aside>()
@@ -478,18 +505,14 @@ export function dropAside(id: string): void {
 }
 
 /**
- * An older page may not write over what the phone saved. It was held and is about to load again, so
- * only a script of its own that runs in those milliseconds, or a page off screen, gets here: what it
- * had is put beside the app's entries (addAside), and the app's bar offers it to the person.
+ * What an older page had for entries the phone or a newer page changed too: a page off screen, or one
+ * that is slow to go, whose last entries come when the next is there. It is put beside the app's
+ * entries (addAside), and the app's bar offers it to the person.
  */
-function notOverPhone(id: string, changes: unknown): unknown {
-  const keys = fromPhone.get(id)
-  if (!keys || !Array.isArray(changes)) return changes
-  const late = changes.filter((c) => Array.isArray(c) && keys.has(c[0]))
-  if (!late.length) return changes
+function keepAside(id: string, rows: unknown[][]): void {
   const now = keep.data(id)
   const had = readAside(id)
-  const next = addAside(had, late.filter(([k, v]) => typeof v === 'string' && now[k as string] !== v) as [string, string][])
+  const next = addAside(had, rows.filter(([k, v]) => typeof v === 'string' && now[k as string] !== v) as [string, string][])
   if (next !== had) {
     const told = hasAside(id)
     try {
@@ -501,7 +524,6 @@ function notOverPhone(id: string, changes: unknown): unknown {
     }
     if (!told) tellUnsaved()
   }
-  return changes.filter((c) => !late.includes(c))
 }
 
 /** The page here hands over all it has and changes nothing until told. False: it does not answer. */
@@ -546,7 +568,7 @@ export async function savePhoneChanges(id: string, changes: PhoneChange[]): Prom
     keep.save(id, joined.data)
     const now = live.get(id)
     if (now) {
-      fromPhone.set(id, new Set([...(fromPhone.get(id) ?? []), ...joined.keys]))
+      for (const p of pagesOf.get(now.view.webContents) ?? []) for (const k of joined.keys) p.newer.add(k)
       now.stale = true
       if (now.shown) {
         now.stale = false
@@ -558,7 +580,7 @@ export async function savePhoneChanges(id: string, changes: PhoneChange[]): Prom
               : now.view.webContents.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
           )
         )
-      } else goOn() // Off screen it goes on as it is until it is shown: what it saves is sorted by notOverPhone.
+      } else goOn() // Off screen it goes on as it is until it is shown: what it saves is sorted as it comes (`newer`).
     }
   } else goOn()
   return keep.flush(id) ? { saved: true, data: dataRev(wellFormed(keep.data(id))), was: dataRev(wellFormed(before)) } : { unsaved: true }

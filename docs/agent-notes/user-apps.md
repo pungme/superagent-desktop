@@ -218,6 +218,12 @@ Review note: `.superagent/apps-ios/PLAN.md`. iOS side: `SuperAgent/Sources/Featu
   5 MB limit, so a page cannot fill the disk with it: per entry the first version and the newest four, and a count of what did
   not fit (`addAside`). The person finds it under "Older entries" on the app; a disk that takes nothing keeps it in memory.
   Only the browser's own `pagehide`/`visibilitychange` (`isTrusted`) hand over, never one the page makes up.
+- **Who may save, and what is newer** (`lockPage`): each start of a page has a record of what the phone or a newer page changed since
+  it took its entries. A page that is slow to go saves when the next is there already: what is newer stays, and its own goes to
+  `kept-aside.json`. The other order too: a newer page that writes over a late entry it never saw. The start such a save causes does
+  not push the page that is still going off the list, so its second save counts.
+- **Ground:** the view is clear, so a page that does not say `color-scheme: … dark` had black words on the dark. It gets white
+  (`groundOf`; on the phone `LockedPage.setGround`). Asked in an isolated world, on `dom-ready`.
 - **Text goes to the phone whole** (`wellFormed`, apps-core.ts): half an emoji, which JavaScript cuts without a word, becomes
   U+FFFD, names that would collide get one more. Only in what is sent: a phone's change is written under the
   name the entry has here (`joinChanges`), and nothing else is touched. Swift cannot read it otherwise. The phone compares names and values by bytes.
