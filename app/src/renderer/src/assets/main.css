@@ -266,6 +266,24 @@ button {
   /* No scrollbar: the sidebar is a list you scan, and a bar down its edge
      competes with the project rows for the same few pixels. It still scrolls. */
   scrollbar-width: none;
+  /* The list ends softly, never sliced ("design details please", 2026-12-30: PINNED cut in half
+     above the foot). A static mask, not a painted gradient (the sidebar is see-through over the
+     window's vibrancy, so there is no colour to fade into) and nothing that runs on scroll; a mask
+     takes no clicks. The padding equals each fade, so at rest the first row and, scrolled to the
+     end, the last one are whole. The margin takes the top padding back out of the workspace
+     switcher's gap and the empty bottom of its button, so nothing moves. */
+  --sb-fade-top: 14px;
+  --sb-fade-bottom: 20px;
+  margin-top: calc(-1 * var(--sb-fade-top));
+  padding-block: var(--sb-fade-top) var(--sb-fade-bottom);
+  scroll-padding-block: var(--sb-fade-top) var(--sb-fade-bottom);
+  mask-image: linear-gradient(
+    transparent,
+    #000 var(--sb-fade-top),
+    #000 calc(100% - var(--sb-fade-bottom)),
+    rgba(0, 0, 0, 0.55) calc(100% - var(--sb-fade-bottom) / 2),
+    transparent
+  );
 }
 .sidebar-scroll::-webkit-scrollbar {
   width: 0;
@@ -1557,7 +1575,8 @@ button {
     0 -10px 18px -14px rgba(0, 0, 0, 0.6);
 }
 .sidebar-footer {
-  padding: 0 6px 0 0;
+  /* The buttons sit as far from the panel's end as from its top and bottom. */
+  padding: 0 4px 0 0;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1618,6 +1637,14 @@ button {
 .usage-footer-pct {
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
+}
+/* The number and its window share a baseline: two sizes, centred apart, sat 1px off. */
+.usage-footer-read {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: inherit;
+  white-space: nowrap;
 }
 /* Which window the number is: the 5-hour one or the week. */
 .usage-footer-which {
@@ -1690,7 +1717,8 @@ button {
 @container sidebar-foot (max-width: 259px) {
   .usage-footer-btn {
     gap: 6px;
-    padding: 5px 8px 5px 6px;
+    /* --sb-pad: the ring starts on the column of the cards' icons above it. */
+    padding: 5px 8px;
     width: auto;
     max-width: 100%;
   }
@@ -1926,6 +1954,10 @@ button {
 }
 
 .sidebar-settings {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
   background: none;
   color: var(--text-secondary);
@@ -6376,14 +6408,21 @@ html:not(.platform-win):not(.platform-linux)
 }
 
 .file-tree-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
   background: none;
   color: var(--text-secondary);
-  font-size: 13px;
   width: 22px;
   height: 22px;
   border-radius: 6px;
   cursor: pointer;
+}
+.ft-refresh-ic {
+  width: 14px;
+  height: 14px;
 }
 
 .file-tree-refresh:hover {
@@ -6398,15 +6437,27 @@ html:not(.platform-win):not(.platform-linux)
   padding-bottom: 8px;
 }
 
+/* One grid at every depth: chevron, icon, name. A level indents by one column, so a folder's
+   children start their chevron under its icon, with a hairline down from the folder's chevron. */
+.file-tree-row,
+.ft-none {
+  --indent: calc(var(--depth, 0) * 16px);
+  position: relative;
+  box-sizing: border-box;
+  width: calc(100% - 12px);
+  margin: 0 6px;
+  height: 26px;
+  padding: 0 8px 0 calc(4px + var(--indent));
+}
+
 .file-tree-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  width: 100%;
+  gap: 4px;
   border: none;
+  border-radius: 6px;
   background: none;
   text-align: left;
-  padding: 3px 8px;
   font-size: 12.5px;
   color: var(--text-primary);
   cursor: pointer;
@@ -6414,63 +6465,132 @@ html:not(.platform-win):not(.platform-linux)
   overflow: hidden;
 }
 
-.file-tree-file.selected {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+.file-tree-row::before,
+.ft-none::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 12px;
+  width: var(--indent);
+  background: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px 16px);
+  pointer-events: none;
 }
-.file-tree-file.selected .file-tree-name {
-  color: var(--text-primary);
-  font-weight: 600;
-}
+
 .file-tree-row:hover {
   background: var(--hover);
 }
+.file-tree-file.selected,
+.file-tree-file.selected:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.file-tree-file.selected .file-tree-name {
+  font-weight: 600;
+}
+.file-tree-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 
 .file-tree-name {
+  display: flex;
+  min-width: 0;
+  margin-left: 2px;
+  white-space: pre;
+}
+.ft-head {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.file-tree-caret {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  flex-shrink: 0;
-  font-size: 13px;
-  line-height: 1;
-  color: var(--text-secondary);
-  transition:
-    transform 0.12s ease,
-    color 0.12s ease;
+.ft-tail {
+  flex: none;
 }
-
-.file-tree-row:hover .file-tree-caret {
-  color: var(--text-primary);
-}
-
-.file-tree-caret.open {
-  transform: rotate(90deg);
-}
-
 .file-tree-dir .file-tree-name {
-  color: var(--text-primary);
   font-weight: 500;
 }
 
-.file-tree-icon {
-  display: inline-block;
-  width: 12px;
-  flex-shrink: 0;
-  font-size: 11px;
-  text-align: center;
+.file-tree-caret,
+.ft-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  pointer-events: none;
+}
+.file-tree-caret {
   color: var(--text-tertiary);
 }
-
-/* File names read at full strength — the old --text-secondary (50% black in
-   light mode) made every file look disabled/"fading". Folders stay visually
-   distinct through their carets and position, not through dimming the files. */
-.file-tree-file .file-tree-name {
+.ft-chevron {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s ease;
+}
+.file-tree-row:hover .file-tree-caret {
   color: var(--text-primary);
+}
+.file-tree-caret.open .ft-chevron {
+  transform: rotate(90deg);
+}
+
+/* Kinds differ by their mark first; the colour only helps, mixed well down into the grey. */
+.ft-icon {
+  color: var(--text-secondary);
+}
+.ft-folder .ft-fill {
+  fill: currentColor;
+  fill-opacity: 0.14;
+}
+.ft-code {
+  color: color-mix(in srgb, #3d82e8 75%, var(--text-secondary));
+}
+.ft-image {
+  color: color-mix(in srgb, #2f9e63 75%, var(--text-secondary));
+}
+.ft-pdf {
+  color: color-mix(in srgb, #e0524a 80%, var(--text-secondary));
+}
+.ft-data {
+  color: color-mix(in srgb, #c98a1d 80%, var(--text-secondary));
+}
+.ft-media {
+  color: color-mix(in srgb, #8b6cf0 75%, var(--text-secondary));
+}
+.ft-archive {
+  color: color-mix(in srgb, #a47c52 75%, var(--text-secondary));
+}
+
+.ft-thumb {
+  width: 16px;
+  height: 16px;
+  object-fit: cover;
+  border-radius: 3px;
+  box-shadow: 0 0 0 0.5px var(--border);
+  animation: ft-thumb-in 0.15s ease;
+}
+@keyframes ft-thumb-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ft-chevron {
+    transition: none;
+  }
+  .ft-thumb {
+    animation: none;
+  }
+}
+
+/* Under an open folder with nothing listed: in the names' column. */
+.ft-none {
+  display: flex;
+  align-items: center;
+  padding-left: calc(46px + var(--indent));
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 .file-tree-empty {
@@ -6791,6 +6911,12 @@ html:not(.platform-win):not(.platform-linux)
 
 .skills-action:hover {
   background: var(--accent-soft);
+}
+
+.skills-save {
+  display: flex;
+  flex: 0 1 100%;
+  border-radius: 8px;
 }
 
 /* Add skill: the menu, the sheet, and Remove on a card. */
@@ -9180,6 +9306,9 @@ html:not(.platform-win):not(.platform-linux)
 }
 /* width:100% is right in a 380px drawer and absurd across a window — these are
    buttons, not banners. */
+.section-body .skills-save {
+  flex: 0 1 auto;
+}
 .section-body .skills-action {
   width: auto;
   padding: 9px 16px;
@@ -9271,8 +9400,14 @@ html:not(.platform-win):not(.platform-linux)
   border-radius: 3px 3px 1px 1px;
   min-height: 3px;
 }
+/* A line of its own in every column, with or without a date: otherwise the columns that have one
+   stand their bar higher. A date wider than its column spills evenly into the empty ones beside it. */
 .dash-spark-day {
-  text-align: center;
+  display: flex;
+  justify-content: center;
+  height: 12px;
+  line-height: 12px;
+  white-space: nowrap;
   font-size: 9px;
   color: var(--text-tertiary);
 }
@@ -9282,7 +9417,8 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  min-height: 11px;
+  height: 11px;
+  line-height: 11px;
 }
 .dash-hours {
   display: flex;
@@ -21396,9 +21532,6 @@ html.platform-win .easy-lightbox.gallery {
   .settings-stats-card .dash-spark-val {
     visibility: hidden;
   }
-  .settings-stats-card .dash-spark.many .dash-spark-day {
-    visibility: hidden;
-  }
 }
 /* Statistics in a wide window (2026-12-08, "we waste a lot of space left and right"): the page grows
    to 1160px and its sections sit side by side, each row's cards one height. Under 760px of room it
@@ -22081,6 +22214,11 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 }
 .sidebar .ws-switch {
   margin-inline: 0;
+}
+/* The list's top fade reaches under the button's bottom padding: the button keeps its clicks. */
+.sidebar .ws-switch-btn {
+  position: relative;
+  z-index: 1;
 }
 .sidebar .ws-switch-btn {
   padding-inline: var(--sb-pad);

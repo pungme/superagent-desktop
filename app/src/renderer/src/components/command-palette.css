@@ -225,3 +225,12 @@
     animation: none;
   }
 }
+
+/* A setting: its icon in the same place as a project's, where it lives at the right. */
+.cmdk-setting-icon {
+  color: var(--text-secondary);
+}
+.cmdk-setting-icon .settings-nav-icon,
+.cmdk-setting-icon .setting-icon {
+  margin: 0;
+}

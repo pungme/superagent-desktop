@@ -46,12 +46,6 @@
 .workspace-host:not(.in-split) .workspace-view {
   container: desk / inline-size;
 }
-/* Files tree: a file's name started 2px left of a folder's (12px icon against the folders' 14px
-   caret, same gap), so a folder's children did not line up under each other. */
-.file-tree-icon {
-  width: 14px;
-}
-
 /* Settings → Agents → Order across agents: the number badge was as wide as its digit (23.1, 24.6,
    24.8px), so each row's label started at a different x. One 20px circle (the row height), centred digits. */
 .settings-account-priority,

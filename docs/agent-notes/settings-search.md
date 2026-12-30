@@ -26,3 +26,13 @@
 - Tests: `e2e/settings-search.spec.ts` opens every setting from the search, with Superagent Control off and on;
   real data `e2e/settings-search-real.spec.ts` (COVE_PERF_DATA, SETSEARCH_SHOTS, SETSEARCH_TAG=before + COVE_APP_OUT;
   heights-*.json compares row heights).
+
+## In the quick search, ⌘K (2026-12-30, "i should be able to get to the stuff in the settings as well please")
+
+- A "Settings" section in `CommandPalette.tsx`, from the same list and the same search (`lib/palette-settings.ts`):
+  at most 6, never for one letter or a long message, above "Ask the Conductor". It stays below a chat, project or
+  action that holds the query; a setting named exactly like it goes higher (`settingsSectionScore`).
+- Picking one sends `cove:open-settings` with `{section, setting, find: true}`; Settings takes it once, open or not,
+  and lands like its own search. It never changes a setting; the sealed pages stay sealed.
+- `SECTIONS[].aka` are other names of a page itself ("analytics" is Statistics).
+- Drift guard: `lib/palette-settings.test.ts` finds every entry and page by name.

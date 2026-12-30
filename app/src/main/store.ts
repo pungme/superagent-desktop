@@ -1,5 +1,12 @@
 import { stripAppsStartup } from './strip-apps-startup'
-import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
+import {
+  ensureChatSpaceColumn,
+  VISIBLE_CHATS_WHERE,
+  chatInSpace,
+  elsewhere,
+  chatRefs,
+  type ChatRef
+} from './chat-spaces'
 import { CARD_BODY_MAX } from '../shared/card-limits'
 import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
@@ -2163,6 +2170,11 @@ export function openCards(): Card[] {
       )
       .all() as unknown[]
   ).map(hydrate)
+}
+
+/** The chats Today's rows point at, in any workspace (chat-spaces.ts). */
+export function todayChatRefs(keys: string[]): ChatRef[] {
+  return chatRefs(db, keys, DESKTOP_WORKSPACE_ID, listSpaces()[0]?.id ?? DEFAULT_SPACE_ID)
 }
 
 /** Workspaces whose folder lives inside `rootPath` — the repos a root project contains. */

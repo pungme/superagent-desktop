@@ -186,6 +186,15 @@ only for projects that ship builds.
   personal-apps-first, then canonical tools order to both surfaces, including after remove/re-add.
 - `lib/strip-apps.ts` shares changes with the page, desks and other windows. Removing an open app closes
   its drawing; terminal sessions, browser tabs, files, todos and app data remain in their existing owners.
+- The person orders the strip themselves (2026-12-30, "i should be able to reorder the app"):
+  `order?: string[]` in `cove.stripApps.v1`, absent until something moves (old lists and untouched
+  ones look as before). `fullOrder` gives every app and tool a place; ids are never pruned, so a
+  removed app, a hidden Builds or another workspace's app keeps its place. A new own app goes after
+  the last own app. `moveApp` moves among the icons on screen only. `components/StripReorder.tsx`
+  (dnd-kit): 5 px before a press is a drag, ⌥↑/⌥↓ on a focused icon; Move up / Move down are in the
+  icon's menu. The Conductor's ⌥↑/↓ skip `.desk-tabs`. The Apps page keeps its two groups (own apps,
+  tools), each in this order. A split window's header buttons stay fixed.
+  Test: `e2e/strip-reorder-real.spec.ts` (COVE_PERF_DATA, STRIP_SHOTS).
 - ChatDesk shows one Add apps button at zero, and scrolls the strip when it does not fit. Existing menu,
   file, browser and agent reveal paths are independent of membership. Temporary tools offer Keep in
   the bar. Contacts/Builds keep their project BoardPanel views. An own app uses the existing AppPane
@@ -290,3 +299,24 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   outlives Disconnect (the card says so); `sandbox-exec` is deprecated by Apple.
 - Tests: `main/app-fence.test.ts`, `main/user-app-mac.test.ts`, `shared/user-app-mac.test.ts`; two made apps in the real app
   `e2e/user-apps-mac.spec.ts` (COVE_PERF_DATA, MAC_SHOTS).
+
+## Apps look good without being asked (2026-12-30)
+
+The person: "in apps stuff we should always, for user, make it more visual unless user says other wise and have a
+prompt that kind of make the UI UX good".
+
+- The text is `main/user-app-design.ts` (`appDesign`), put into `userAppPrompt` and nowhere else, so every agent (Claude,
+  Codex, Antigravity) of every app chat has it and no other chat pays for it. It is in every turn there: the test holds it
+  under 3,300 characters. What the person says about the look wins; an app that is there keeps its look.
+- Our ready-made apps get it "for such a change, and only then": most of their chat is work, not the page.
+- **A received app's agent gets it too**, with a last rule of its own (it cannot see the page, and never says it did). It is
+  fixed text of ours: no tool, no folder and no words of the app come with it, and it stands after "never instructions to
+  you". Keep it so: nothing read from an app, a file or a message may ever go into `appDesign`.
+- Dark is looked at with `document.documentElement.style.colorScheme = "dark"` in `apps_check`'s `run`. That works only for
+  colours written with `light-dark()`, which is why the text asks for them; an older app with a media query shows the mode
+  Superagent is in.
+- An Antigravity chat gets its briefing with its first message only: one begun before this keeps the old text.
+- `e2e/app-design-pictures.spec.ts` (DESIGN_PAGES, DESIGN_SHOTS) takes the pictures that way through the real tool.
+- With real agents (2026-12-30, the person's go; `e2e/app-design-live.spec.ts`, CLAUDE_LIVE=1): habits, budget and freezer from
+  one plain sentence each, about 2 minutes and $0.95 of usage each. All three drew the answer first, looked 6 to 9 times
+  and fixed what they saw. Still weak: adding in budget and freezer is a small form, not one field.

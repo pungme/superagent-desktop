@@ -1,10 +1,10 @@
-// Targeted landing-page regression checks. Run: node scripts/check-landing-hero.mjs [artifact-dir]
+// Targeted landing-page regression checks. Run: node scripts/check-landing-hero.mjs [artifact-dir] [docs-dir]
 import { chromium } from 'playwright-core'
 import { createServer } from 'node:http'
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { resolve, extname } from 'node:path'
 import assert from 'node:assert/strict'
-const root = resolve(import.meta.dirname, '../../docs')
+const root = resolve(process.argv[3] || resolve(import.meta.dirname, '../../docs'))
 const out = resolve(process.argv[2] || '../../.superagent/landing-hero-4/checks')
 await mkdir(out, { recursive: true })
 const server = createServer(async (req, res) => {
@@ -47,7 +47,8 @@ async function shot(page, name) {
   await page.screenshot({ path: `${out}/${name}.png`, clip: { x: 0, y: 0, width: page.viewportSize().width, height: Math.min(height, 1700) } })
 }
 try {
-  for (const width of [1440, 1024, 768, 390]) for (const theme of ['light', 'dark']) {
+  // Parts that don't touch each other run side by side, in three rounds.
+  await Promise.all([1440, 1024, 768, 390].flatMap(width => ['light', 'dark'].map(async theme => {
     const { context, page, errors } = await open(width, theme, width === 390 ? 'iPhone' : width === 768 ? 'iPad' : 'Mac')
     assert.equal(await page.locator('.mock').getAttribute('data-theme'), theme)
     assert.equal(await page.locator('.hl-body .cr[data-chat]').count(), 3)
@@ -75,8 +76,8 @@ try {
     assert.deepEqual(errors, [], `console ${width}/${theme}`)
     results.push(`${width}px ${theme}: words fit, fixed heading bounds, no horizontal overflow or console errors`)
     await context.close()
-  }
-  for (const identity of Object.keys(identities)) {
+  })))
+  await Promise.all([...Object.keys(identities).map(async identity => {
     const { context, page, errors } = await open(1440, 'light', identity)
     assert.equal(await page.locator('html').getAttribute('data-download-os'), identities[identity][3])
     for (const section of ['.hero', '.final']) {
@@ -106,16 +107,19 @@ try {
     assert.deepEqual(errors, [])
     results.push(`${identity}: correct downloads in both CTA groups, iPhone and footer downloads retained; load CLS < 0.01`)
     await context.close()
-  }
-  {
+  }), (async () => {
     const { context, page, errors } = await open(390, 'dark', 'iPad', { reducedMotion: 'reduce' })
     await page.clock.runFor(15000)
     assert.equal(await page.locator('.headline-words > .active').textContent(), 'control your agent.')
     assert.equal(await page.locator('.mock').getAttribute('data-step'), 'asks')
+    const names = page.locator('.mock-ex button'), marked = () => names.evaluateAll(bs => bs.map(b => b.getAttribute('aria-pressed')))
+    assert.deepEqual(await marked(), ['true', 'false'])
+    await names.nth(1).click(); await page.clock.runFor(15000)
+    assert.equal(await page.locator('.mock').getAttribute('data-step'), 'send-ask'); assert.deepEqual(await marked(), ['false', 'true'])
+    assert.equal(await page.evaluate(() => document.querySelector('.mock-ex').getAnimations({ subtree: true }).length), 0, 'a name fills up in reduced motion')
     assert.deepEqual(errors, [])
-    await context.close(); results.push('Reduced Motion: still headline and still Conductor')
-  }
-  {
+    await context.close(); results.push('Reduced Motion: still headline, one still per example, only the current name marked')
+  })(), (async () => {
     const { context, page } = await open(390, 'light', 'Mac', { javaScriptEnabled: false })
     assert.ok(await page.locator('.hero .mac-dl').isVisible()); assert.ok(await page.locator('.hero .win-dl').isVisible())
     for (const [w, seen] of [[390, '.mock-phone'], [1440, '.mock-mac img']]) {
@@ -124,9 +128,23 @@ try {
       await page.screenshot({ path: `${out}/no-js-${w}.png` })
     }
     await context.close(); results.push('JavaScript disabled: the still pictures show the Conductor; both downloads and fixed headline remain')
-  }
+  })()])
+  await Promise.all([(async () => {
+    // The example names: a click goes there, and all of it waits while out of sight.
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }), page = await context.newPage()
+    await page.goto(url); await page.waitForFunction(() => document.querySelector('.mock.live'))
+    const step = () => page.locator('.mock').getAttribute('data-step'), names = page.locator('.mock-ex button')
+    const filled = k => names.nth(k).locator('i').evaluate(e => new DOMMatrix(getComputedStyle(e).transform).a)
+    await names.nth(1).click(); await page.waitForFunction(() => document.querySelector('.mock').dataset.step === 'receipts')
+    const label = await page.locator('.hl-mac').getAttribute('aria-label'); assert.match(label, /one chat/); assert.doesNotMatch(label, /Conductor/)
+    const a = await filled(1); await page.waitForTimeout(1000); const b = await filled(1); assert.ok(b > a && b < 1, `bar ${a} ${b}`)
+    await page.evaluate(() => scrollTo({ top: document.body.scrollHeight, behavior: 'instant' })); await page.waitForTimeout(500)
+    const c = await filled(1), at = await step(); await page.waitForTimeout(5000); assert.equal(await filled(1), c, 'the bar runs out of sight'); assert.equal(await step(), at)
+    await names.nth(0).click(); await page.waitForFunction(() => document.querySelector('.mock').dataset.step === 'jobs'); assert.equal(await names.nth(0).getAttribute('aria-pressed'), 'true')
+    await context.close(); results.push('Example names: a click switches, the bar fills, all of it waits out of sight')
+  })(),
   // One whole loop in real time, every frame, all sizes and themes side by side.
-  await Promise.all([1440, 1024, 390].flatMap(width => ['light', 'dark'].map(async theme => {
+  ...[1440, 1024, 390].flatMap(width => ['light', 'dark'].map(async theme => {
     const context = await browser.newContext({ viewport: { width, height: 1700 }, colorScheme: theme }), page = await context.newPage(), errors = []
     page.on('pageerror', e => errors.push(e.message)); page.on('console', e => { if (e.type() === 'error') errors.push(e.text()) })
     await page.goto(url)
@@ -135,30 +153,36 @@ try {
       const out = { frames: 0, steps: [], failures: [], gap: Infinity, hidden: 0 }, box = e => e.getBoundingClientRect()
       const fail = why => { const f = `${mock.dataset.step}: ${why}`; if (!out.failures.includes(f)) out.failures.push(f) }
       const sample = () => {
-        const step = mock.dataset.step
+        const step = mock.dataset.step, everyday = ['receipts', 'send-ask', 'sent'].includes(step)
         if (out.steps.at(-1) !== step) { if (step === 'jobs' && out.steps.length > 1) return done(out); out.steps.push(step) }
         out.frames++
         if (document.documentElement.scrollWidth > innerWidth) fail('sideways scroll')
         if (innerWidth > 734) {
           const win = box(document.querySelector('.hl-mac')), cards = [...root.querySelectorAll('.cr[data-chat]')], rows = [...root.querySelectorAll('.sidebar-conductor-mark')].map(e => e.closest('.sidebar-conductor') || e.parentElement)
-          if (cards.length < 2 || rows.length !== 2) fail(`the Conductor is not visible: ${cards.length} agents, ${rows.length} projects`)
+          if (everyday) {
+            const text = root.querySelector('.hl-body').innerText, home = [...root.querySelectorAll('.hl-body *')].find(e => !e.childElementCount && e.textContent.trim() === 'Home' && box(e).left - win.left < 200)
+            if (/conductor|\bagents\b/i.test(text) || cards.length || root.querySelector('.sidebar-conductor-top, .sidebar-conductor-name')) fail('the everyday example shows the Conductor')
+            if (/mobile-app|storefront/i.test(text)) fail('the other example shows through')
+            if (root.querySelectorAll('.easy-guard').length !== (step === 'send-ask' ? 1 : 0)) fail('not one question in one place')
+            if (home && box(phone).top < box(home).bottom) fail('the iPhone covers the project')
+          } else if (cards.length < 2 || rows.length !== 2) fail(`the Conductor is not visible: ${cards.length} agents, ${rows.length} projects`)
           for (const c of cards) { const b = box(c); if (b.right > win.right || b.bottom > win.bottom) fail('agent card outside the window') }
           for (const c of rows) { const gap = box(phone).top - box(c).bottom; out.gap = Math.min(out.gap, gap); if (gap < 0) fail('the iPhone covers a Conductor row') }
           const page = root.querySelector('.hl-side-page'), chat = root.querySelector('.easy-scroll')
-          if (page && box(page).right > box(chat).left + 1) fail('the page covers the chat')
+          if (page && chat && box(page).right > box(chat).left + 1) fail('the page covers the chat')
           if (['answered', 'all-done'].includes(step) && root.querySelector('.easy-choices button:not([disabled])')) fail('answer buttons stay')
         } else {
           if (!box(phone).width || box(phone).left < 0 || box(phone).right > innerWidth) fail('iPhone outside the page')
-          if (box(phone).bottom > box(document.querySelector('.mock-toggle')).top) fail('iPhone over the switch')
+          if (box(phone).bottom > box(document.querySelector('.mock-bar')).top) fail('iPhone over the switch')
         }
         requestAnimationFrame(sample)
       }
       requestAnimationFrame(sample)
     }))
-    assert.deepEqual(r.failures, [], `${width}/${theme}`); assert.equal(r.steps.length, 12); assert.deepEqual(errors, [])
-    results.push(`${width}px ${theme}: whole loop, ${r.frames} frames, ${r.steps.length} steps; no overlap${width > 734 ? `, Conductor and agents in the window on every frame, iPhone ${r.gap.toFixed(1)}px below the Conductor rows` : ''}, no sideways scroll, no console errors`)
+    assert.deepEqual(r.failures, [], `${width}/${theme}`); assert.equal(r.steps.length, 8); assert.deepEqual(errors, [])
+    results.push(`${width}px ${theme}: whole loop, ${r.frames} frames, ${r.steps.length} steps; no overlap${width > 734 ? `, Conductor and agents in every software frame and in no everyday one, iPhone ${r.gap.toFixed(1)}px below the Conductor rows` : ''}, no sideways scroll, no console errors`)
     await context.close()
-  })))
+  }))])
   await writeFile(`${out}/checks.txt`, results.join('\n') + '\n')
   console.log(results.join('\n'))
 } finally { await browser.close(); await new Promise(r => server.close(r)) }

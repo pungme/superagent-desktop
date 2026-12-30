@@ -152,6 +152,7 @@ const DOCS: Doc[] = [
     title: flat(s.label),
     fields: [
       { words: plain(s.label), weight: 12 },
+      { words: plain(s.aka ?? ''), weight: 12 },
       { words: plain(s.keywords), weight: 2 }
     ]
   }))

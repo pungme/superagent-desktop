@@ -13,6 +13,13 @@ export function KindIcon({ kind, size = 15 }: { kind: string; size?: number }): 
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const
   }
+  if (kind === 'chats') {
+    return (
+      <svg {...common}>
+        <path d="M2.5 4.2c0-.8.6-1.4 1.4-1.4h8.2c.8 0 1.4.6 1.4 1.4v5.4c0 .8-.6 1.4-1.4 1.4H7l-3 2.4V11h-.1c-.8 0-1.4-.6-1.4-1.4z" />
+      </svg>
+    )
+  }
   if (kind === 'browser') {
     return (
       <svg {...common}>

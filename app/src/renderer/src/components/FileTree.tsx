@@ -1,58 +1,164 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../state'
+import {
+  LIST_BUDGET,
+  buildTree,
+  fileKind,
+  hasThumbnail,
+  splitName,
+  type TreeNode
+} from '../lib/file-tree'
+import { isMac } from '../lib/platform'
+import { rowThumbs } from '../lib/row-thumbs'
+import { ChevronGlyph, FileGlyph, FolderGlyph, RefreshGlyph } from './FileIcons'
 
 interface FileTreeProps {
   cwd: string
   workspaceId: string
 }
 
-interface TreeNode {
-  name: string
-  path: string // relative to cwd
-  dir: boolean
-  children: TreeNode[]
+/** What a row can do; one object for every row, so a row redraws only when it changed. */
+interface RowActions {
+  toggle: (path: string) => void
+  open: (path: string) => void
+  menu: (path: string) => void
+  dragOver: (path: string, e: React.DragEvent) => void
+  dragLeave: (path: string) => void
 }
 
-/** Assemble a nested tree from the flat, sorted list of relative file paths. */
-function buildTree(paths: string[]): TreeNode[] {
-  const root: TreeNode = { name: '', path: '', dir: true, children: [] }
-  for (const p of paths) {
-    // A trailing slash means the listing named this directory itself, rather
-    // than us inferring it from a file inside — which is what lets a folder
-    // whose contents were beyond the listing's budget still show up.
-    const isDirEntry = p.endsWith('/')
-    const parts = (isDirEntry ? p.slice(0, -1) : p).split('/')
-    let node = root
-    parts.forEach((part, i) => {
-      const isFile = !isDirEntry && i === parts.length - 1
-      let child = node.children.find((c) => c.name === part && c.dir === !isFile)
-      if (!child) {
-        child = { name: part, path: parts.slice(0, i + 1).join('/'), dir: !isFile, children: [] }
-        node.children.push(child)
+/** The row's picture once it is on screen (PNG and JPEG); the file's icon until then, or instead. */
+function Thumb({ abs, version }: { abs: string; version: number }): React.JSX.Element {
+  const box = useRef<HTMLSpanElement>(null)
+  const [url, setUrl] = useState<string | null>(() => rowThumbs.get(abs) ?? null)
+  useEffect(() => {
+    let cancel: (() => void) | undefined
+    let gone = false
+    const seen = new IntersectionObserver((entries) => {
+      const visible = entries[entries.length - 1].isIntersecting
+      if (visible && !cancel) {
+        cancel = rowThumbs.request(abs, (next) => {
+          if (!gone) setUrl(next)
+        })
+        return
       }
-      node = child
+      // Scrolled past before its turn: give the turn up, and ask again if it comes back.
+      if (!visible && cancel) {
+        cancel()
+        cancel = undefined
+      }
     })
-  }
-  const sort = (n: TreeNode): void => {
-    // Folders first, then files; each group alphabetical.
-    n.children.sort((a, b) => (a.dir !== b.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(b.name)))
-    n.children.forEach(sort)
-  }
-  sort(root)
-  return root.children
+    seen.observe(box.current!)
+    return () => {
+      gone = true
+      seen.disconnect()
+      cancel?.()
+    }
+  }, [abs, version])
+  return (
+    <span className="ft-slot" ref={box}>
+      {url ? (
+        <img className="ft-thumb" src={url} alt="" draggable={false} onError={() => setUrl(null)} />
+      ) : (
+        <FileGlyph kind="image" />
+      )}
+    </span>
+  )
 }
 
-function fileIcon(name: string): string {
-  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
-  if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp', 'avif'].includes(ext)) return '🖼'
-  if (['pdf'].includes(ext)) return '📕'
-  if (['md', 'mdx', 'txt'].includes(ext)) return '📄'
-  if (['json', 'yml', 'yaml', 'toml', 'ini', 'conf'].includes(ext)) return '⚙'
-  if (['css', 'scss', 'less'].includes(ext)) return '🎨'
-  if (['zip', 'tar', 'gz', 'dmg'].includes(ext)) return '🗜'
-  // Never '›' — a chevron here is indistinguishable from a collapsed-folder caret.
-  return '📄'
+/** A long name keeps its end: the middle is cut, and the whole name is in the tooltip. */
+function Name({ name }: { name: string }): React.JSX.Element {
+  const [head, tail] = splitName(name)
+  return (
+    <span className="file-tree-name">
+      <span className="ft-head">{head}</span>
+      {tail && <span className="ft-tail">{tail}</span>}
+    </span>
+  )
 }
+
+const depthStyle = (depth: number): React.CSSProperties =>
+  ({ '--depth': depth }) as React.CSSProperties
+
+const DirRow = memo(function DirRow({
+  node,
+  depth,
+  open,
+  drop,
+  actions
+}: {
+  node: TreeNode
+  depth: number
+  open: boolean
+  drop: boolean
+  actions: RowActions
+}): React.JSX.Element {
+  return (
+    <button
+      className={`file-tree-row file-tree-dir ${drop ? 'drop-target' : ''}`}
+      style={depthStyle(depth)}
+      onClick={() => actions.toggle(node.path)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        actions.menu(node.path)
+      }}
+      onDragOver={(e) => actions.dragOver(node.path, e)}
+      onDragLeave={() => actions.dragLeave(node.path)}
+      title={node.path}
+      aria-label={node.name}
+      aria-expanded={open}
+    >
+      <span className={`file-tree-caret ${open ? 'open' : ''}`} aria-hidden="true">
+        <ChevronGlyph />
+      </span>
+      <span className="ft-slot">
+        <FolderGlyph open={open} />
+      </span>
+      <Name name={node.name} />
+    </button>
+  )
+})
+
+const FileRow = memo(function FileRow({
+  node,
+  depth,
+  selected,
+  abs,
+  version,
+  actions
+}: {
+  node: TreeNode
+  depth: number
+  selected: boolean
+  abs: string
+  version: number
+  actions: RowActions
+}): React.JSX.Element {
+  return (
+    <button
+      className={`file-tree-row file-tree-file ${selected ? 'selected' : ''}`}
+      style={depthStyle(depth)}
+      onClick={() => actions.open(node.path)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        actions.menu(node.path)
+      }}
+      title={`Open ${node.path}`}
+      aria-label={node.name}
+      aria-current={selected || undefined}
+    >
+      <span className="file-tree-caret" aria-hidden="true" />
+      {/* Thumbnails are made by macOS in a process of its own; elsewhere the icon stays. */}
+      {isMac && hasThumbnail(node.name) ? (
+        <Thumb key={abs} abs={abs} version={version} />
+      ) : (
+        <span className="ft-slot">
+          <FileGlyph kind={fileKind(node.name)} />
+        </span>
+      )}
+      <Name name={node.name} />
+    </button>
+  )
+})
 
 /** Absolute paths of files dragged in from Finder (empty for in-app drags). */
 function droppedPaths(e: React.DragEvent): string[] {
@@ -76,6 +182,8 @@ export function FileTree({ cwd, workspaceId }: FileTreeProps): React.JSX.Element
     }
   })
   const [loading, setLoading] = useState(true)
+  // Counts listings, so pictures on screen are asked for again after one (a file may have changed).
+  const [version, setVersion] = useState(0)
   // Finder drag hovering the tree ('' = root) or a specific folder row.
   const [dropDir, setDropDir] = useState<string | null>(null)
 
@@ -116,7 +224,10 @@ export function FileTree({ cwd, workspaceId }: FileTreeProps): React.JSX.Element
     // fire a setState inside the mount effect); we only clear it when done.
     window.cove
       .filesList(cwd)
-      .then((list) => setPaths(list))
+      .then((list) => {
+        setPaths(list)
+        setVersion((v) => v + 1)
+      })
       .finally(() => setLoading(false))
   }, [cwd])
 
@@ -149,71 +260,72 @@ export function FileTree({ cwd, workspaceId }: FileTreeProps): React.JSX.Element
     load()
   }
 
-  const toggle = (path: string): void =>
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (next.has(path)) next.delete(path)
-      else next.add(path)
-      try {
-        localStorage.setItem(expandKey, JSON.stringify([...next]))
-      } catch {
-        /* storage disabled — expansion just won't persist */
-      }
-      return next
-    })
+  const actions = useMemo<RowActions>(
+    () => ({
+      toggle: (path) =>
+        setExpanded((prev) => {
+          const next = new Set(prev)
+          if (next.has(path)) next.delete(path)
+          else next.add(path)
+          try {
+            localStorage.setItem(expandKey, JSON.stringify([...next]))
+          } catch {
+            /* storage disabled — expansion just won't persist */
+          }
+          return next
+        }),
+      // Routing (text → in-app viewer, PDF/image → pane, else → OS) lives in the store
+      // so the agent's open_file tool opens files exactly the same way.
+      open: (path) => openPath(workspaceId, `${cwd}/${path}`),
+      menu: (path) => window.cove.filesMenu(`${cwd}/${path}`),
+      dragOver: (path, e) => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        e.stopPropagation()
+        setDropDir(path)
+      },
+      dragLeave: (path) => setDropDir((d) => (d === path ? '' : d))
+    }),
+    [cwd, workspaceId, openPath, expandKey]
+  )
 
-  // Routing (text → in-app viewer, PDF/image → pane, else → OS) lives in the store
-  // so the agent's open_file tool opens files exactly the same way.
-  const open = (relPath: string): void => openPath(workspaceId, `${cwd}/${relPath}`)
-
+  // A listing cut at its budget leaves folders unlisted: those are not known to be empty.
+  const complete = paths.length < LIST_BUDGET
   const rows: React.JSX.Element[] = []
   const render = (nodes: TreeNode[], depth: number): void => {
     for (const node of nodes) {
-      const pad = { paddingLeft: `${8 + depth * 14}px` }
       if (node.dir) {
         // Reveal folders leading to the open file, on top of the user's own picks.
         const open = expanded.has(node.path) || openAncestors.has(node.path)
         rows.push(
-          <button
-            key={node.path}
-            className={`file-tree-row file-tree-dir ${dropDir === node.path ? 'drop-target' : ''}`}
-            style={pad}
-            onClick={() => toggle(node.path)}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              window.cove.filesMenu(`${cwd}/${node.path}`)
-            }}
-            onDragOver={(e) => {
-              if (e.dataTransfer.types.includes('Files')) {
-                e.preventDefault()
-                e.stopPropagation()
-                setDropDir(node.path)
-              }
-            }}
-            onDragLeave={() => setDropDir((d) => (d === node.path ? '' : d))}
-            title={node.path}
-          >
-            <span className={`file-tree-caret ${open ? 'open' : ''}`}>▸</span>
-            <span className="file-tree-name">{node.name}</span>
-          </button>
+          <DirRow
+            key={`${node.path}/`}
+            node={node}
+            depth={depth}
+            open={open}
+            drop={dropDir === node.path}
+            actions={actions}
+          />
         )
-        if (open) render(node.children, depth + 1)
+        if (!open) continue
+        if (node.children.length) render(node.children, depth + 1)
+        else if (complete)
+          rows.push(
+            <div key={`${node.path}//none`} className="ft-none" style={depthStyle(depth + 1)}>
+              Nothing to show
+            </div>
+          )
       } else {
         rows.push(
-          <button
+          <FileRow
             key={node.path}
-            className={`file-tree-row file-tree-file ${node.path === openRel ? 'selected' : ''}`}
-            style={pad}
-            onClick={() => open(node.path)}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              window.cove.filesMenu(`${cwd}/${node.path}`)
-            }}
-            title={`Open ${node.path}`}
-          >
-            <span className="file-tree-icon">{fileIcon(node.name)}</span>
-            <span className="file-tree-name">{node.name}</span>
-          </button>
+            node={node}
+            depth={depth}
+            selected={node.path === openRel}
+            abs={`${cwd}/${node.path}`}
+            version={version}
+            actions={actions}
+          />
         )
       }
     }
@@ -236,8 +348,8 @@ export function FileTree({ cwd, workspaceId }: FileTreeProps): React.JSX.Element
     >
       <div className="file-tree-header">
         <span className="file-tree-title">Files</span>
-        <button className="file-tree-refresh" onClick={load} title="Refresh">
-          ↻
+        <button className="file-tree-refresh" onClick={load} title="Refresh" aria-label="Refresh">
+          <RefreshGlyph />
         </button>
       </div>
       <div className="file-tree-scroll">

@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { dayNotes, pickTodos, rankTodos, TODAY_ASSISTANT_RULES, type TodoLike } from './today'
+import {
+  dayNotes,
+  groupFollowUps,
+  pickTodos,
+  projectSpaces,
+  rankTodos,
+  TODAY_ASSISTANT_RULES,
+  type TodoLike
+} from './today'
 
 const card = (id: string, status: TodoLike['status'], updatedAt: number, ws = 'w1'): TodoLike => ({
   id,
@@ -73,5 +81,60 @@ describe('TODAY_ASSISTANT_RULES', () => {
     expect(TODAY_ASSISTANT_RULES.indexOf('app_send_message')).toBeLessThan(
       TODAY_ASSISTANT_RULES.indexOf('app_new_chat')
     )
+  })
+})
+
+describe('groupFollowUps', () => {
+  const c = (
+    id: string,
+    workspaceId: string,
+    ask: string
+  ): { id: string; workspaceId: string; ask: string } => ({
+    id,
+    workspaceId,
+    ask
+  })
+
+  it('says a project and a shared ask once, in the order the follow-ups came', () => {
+    const groups = groupFollowUps([
+      c('1', 'b', 'Venue?'),
+      c('2', 'a', 'Script?'),
+      c('3', 'b', 'Venue?')
+    ])
+    expect(groups.map((g) => [g.workspaceId, g.ask, g.contacts.map((x) => x.id)])).toEqual([
+      ['b', 'Venue?', ['1', '3']],
+      ['a', '', ['2']]
+    ])
+  })
+
+  it('leaves each ask on its own row when they differ, and names at most five', () => {
+    const due = Array.from({ length: 8 }, (_, i) => c(String(i), 'a', `ask ${i}`))
+    const [only] = groupFollowUps(due)
+    expect(only.ask).toBe('')
+    expect(only.contacts).toHaveLength(5)
+  })
+})
+
+describe('projectSpaces', () => {
+  const spaces = [
+    { id: 'default', name: 'Default' },
+    { id: 'work', name: 'Work' }
+  ]
+
+  it('names the workspace only for a name two workspaces share', () => {
+    const got = projectSpaces(
+      [
+        { id: 'a', name: 'portal', spaceId: null },
+        { id: 'b', name: 'Portal', spaceId: 'work' },
+        { id: 'c', name: 'shop', spaceId: 'work' },
+        { id: 'd', name: 'New Tab', spaceId: 'default' },
+        { id: 'e', name: 'New Tab', spaceId: 'default' }
+      ],
+      spaces
+    )
+    expect([...got]).toEqual([
+      ['a', 'Default'],
+      ['b', 'Work']
+    ])
   })
 })
