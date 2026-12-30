@@ -2,6 +2,7 @@ import { expect, _electron as electron, type ElectronApplication, type Locator, 
 import { join } from 'path'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
+import { ownHook } from '../src/test/own-app'
 
 /**
  * The app on a clone of real stores for the decision card's tests: stand-in agents, a home of its own, every
@@ -101,12 +102,10 @@ export async function startDecisions(o: { data: string; shots?: string; project?
   const out = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
   const entry = join(out, 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
-  // Run by an agent, this shell holds the address of the person's own running app: nothing here may know it.
-  const { COVE_HOOK_URL: theirs, COVE_MCP_URL: _m, COVE_WORKSPACE_ID: _w, ...outside } = process.env
   const app = await electron.launch({
     args: ['--force-device-scale-factor=2', '--use-mock-keychain', '--password-store=basic', entry],
     env: {
-      ...outside,
+      ...process.env,
       PATH: `${fake}:${process.env.PATH}`,
       COVE_E2E_QUIET: '1',
       COVE_USER_DATA: data,
@@ -197,10 +196,7 @@ export async function startDecisions(o: { data: string; shots?: string; project?
     const hook = async (id: string, event: string, body: object): Promise<string> => {
       await expect.poll(() => existsSync(`${log}.hook`), { timeout: 40_000 }).toBe(true)
       const sid = sql(`SELECT claudeSessionId FROM chats WHERE id = '${id}'`)
-      const url = readFileSync(`${log}.hook`, 'utf8')
-      const port = new URL(url).port
-      const owner = execFileSync('/usr/sbin/lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim()
-      if (url === theirs || owner !== String(app.process().pid)) throw new Error('That hook address is not the test app’s own')
+      const url = ownHook(readFileSync(`${log}.hook`, 'utf8'), app.process().pid)
       const r = await fetch(`${url}/${event}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-cove-workspace': ws },

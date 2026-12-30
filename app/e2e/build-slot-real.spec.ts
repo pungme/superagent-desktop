@@ -3,6 +3,7 @@ import { join } from 'path'
 import { mkdirSync, mkdtempSync, writeFileSync, chmodSync, existsSync, readFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
+import { OWN_HOOK_JS } from '../src/test/own-app'
 
 /**
  * The heavy-job gate on a COPY of the user's real stores (COVE_PERF_DATA: copies of cove.db and
@@ -19,7 +20,7 @@ const OUT = process.env.SLOT_SHOTS
 const PROJECT = process.env.SLOT_PROJECT ?? 'superagent'
 
 const FAKE = `#!${process.execPath}
-const fs = require('fs'), path = require('path')
+${OWN_HOOK_JS}const fs = require('fs'), path = require('path')
 const args = process.argv.slice(2)
 const [cmd, sub] = args
 if (cmd === '--version') { console.log('2.1.314 (Claude Code)'); process.exit(0) }
@@ -33,7 +34,7 @@ const dir = path.dirname(process.env.FAKE_LOG)
 async function heavy(tag) {
   const id = 'tu-' + tag
   out({ type: 'assistant', message: { id: 'h' + tag, role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npx vitest run' } }] } })
-  await fetch(process.env.COVE_HOOK_URL + '/PreToolUse', {
+  await fetch(ownHook() + '/PreToolUse', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-cove-workspace': process.env.COVE_WORKSPACE_ID || '' },
     body: JSON.stringify({ session_id: sid, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npx vitest run' }, tool_use_id: id })
