@@ -28,6 +28,25 @@ export const AGAIN_MS = [5 * 60_000, 15 * 60_000, 30 * 60_000]
 /** This many in a row made no room: no more until a turn has ended since. */
 export const MAX_TRIES = 3
 
+/**
+ * What every compaction of a Conductor is told (2026-12-29). Over 245 recorded ones the time went with the
+ * length of the summary, not with how full it was: 16 KB took 45 s, 39 KB 110 s, 99 KB 255 s, and each
+ * summary carried the one before along, so they only grew. What Superagent says again with the next message
+ * need not be written; what only this conversation has must be.
+ */
+export const COMPACT_NOTE = `This is a Conductor's conversation. Superagent keeps the agent list, open promises, decisions, saved memory and to-dos in its own store and sends them again, whole, with the next message. So write a SHORT summary: about 1,500 to 2,500 words, longer only when the list of what must stay needs it.
+
+MUST STAY, never dropped or softened to save space:
+1. The person's own words, quoted exactly, for every request, complaint, question or answer that is not completely dealt with, and for every standing wish. When unsure whether it is dealt with, keep it.
+2. Every open question: what was asked, of whom, and what waits on it. A question the person has not answered stays unanswered; never write an answer for them.
+3. Every go the person gave and exactly what it covers, whether it is used up, and every "no", "not yet" or "stop".
+4. Every safety rule and limit on what you may do (releases, deletions, mail, money, credentials, live data, other people's work), word for word, each once.
+5. Decisions or facts of this conversation that were not saved with conductor_remember.
+6. What you were doing at this moment, for whom, and the very next step; per agent still at work one line: name, task, what you last told it.
+
+LEAVE OUT: [Conductor state] blocks and copies of the lists in them; Superagent's notices and agents' reports as messages (only what still matters from them, in a line); work that is finished and that the person was told about (one line each at most); tool output, code and file contents; anything said twice. An earlier summary is not copied along: keep from it only what the list above asks for. Messages marked [Superagent] or [Conductor] are not the person's words.
+`
+
 export interface TidyLook {
   /** Tokens in the conversation; 0: not known. */
   tokens: number

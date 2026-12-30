@@ -78,6 +78,14 @@ describe('finishKind: which finishes wake the Conductor', () => {
 })
 
 describe('finishReportText', () => {
+  it('in short when the conversation has the whole order: every rule, the same agents', () => {
+    const [whole, short] = [finishReportText([item()]), finishReportText([item()], true)]
+    expect(short.length).toBeLessThan(whole.length - 2000)
+    for (const w of ['screenshot', 'light and dark', 'conductor_verify', 'did not check', 'mark it done, do not close it', 'next step', 'ask block', 'back to the agent', 'no tool names'])
+      expect(short).toContain(w)
+    expect(short.split('\n\n')[0]).toBe(whole.split('\n\n')[0])
+    expect(short.split('\n\n').slice(2)).toEqual(whole.split('\n\n').slice(2))
+  })
   it('names the agent, carries its report and its screenshots inline', () => {
     const t = finishReportText([item()])
     expect(t).toMatch(/^\[Superagent\] Finished: #123 "WD-231 Recommendation score badge" done\./)

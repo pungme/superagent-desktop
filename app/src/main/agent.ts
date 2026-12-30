@@ -732,6 +732,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       if (event && session?.owed.event(event)) markAnswers(event)
       session?.calls.event(event)
       if (session && event) {
+        noteFirstAnswer(session, event)
         session.phase.event(event, session.calls.list().length)
         if (event.type === 'result' && !event.parent_tool_use_id) session.quicks = []
         noteRoom(session, event)
@@ -999,7 +1000,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       // A turn its window let go of has ended and no window took it back: now it may stop.
       if (event?.type === 'result') {
         const s = sessions.get(id)
-        if (s?.releasedWhy && !s.owner && !s.inTurn)
+        if (s?.releasedWhy && !s.owner && !s.inTurn && !s.backend.kept)
           setTimeout(() => {
             const now = sessions.get(id)
             if (now?.releasedWhy && !now.owner && !now.inTurn)
@@ -1792,7 +1793,7 @@ export function sendToAgent(
   const live = sessions.get(id)
   const cut = cutRuns.get(id)?.session ?? (live?.handing ? live : undefined)
   const session = live ?? cut
-  if (!session || (!cut && !session.backend.writable)) return false
+  if (!session || (!cut && !session.backend.writable && !session.backend.blocked)) return false
   // The person wrote something new to a chat waiting on a sign-in: that is what goes next, not
   // the message that was refused (a success would otherwise send both).
   if (session.chatId && origin.source !== 'superagent' && !origin.silent && authWaitOf(session.chatId))
@@ -2029,10 +2030,16 @@ interface MidSend {
   sent: NextSend | null
 }
 
+/** To the agent, or kept by its recovery while an old process of it is still there (model-recovery.ts). */
+function put({ backend }: AgentSession, m: FoldPart, uuid: string, news = false): boolean {
+  if (backend.blocked) return backend.keep?.(m.text, m.images, m.paths, uuid, news) ?? false
+  return news ? backend.send(m.text, m.images, m.paths, uuid, false, true) : backend.send(m.text, m.images, m.paths, uuid)
+}
+
 /** Write to the agent. Mid-turn the message can be taken back until it is read. */
 function writeTo(session: AgentSession, m: Omit<MidSend, 'uuid'>, midTurn: boolean): boolean {
   const uuid = randomUUID()
-  if (!session.backend.send(m.text, m.images, m.paths, uuid)) return false
+  if (!put(session, m, uuid, m.sent?.origin.source === 'superagent')) return false
   if (!midTurn) session.mid = []
   else session.mid = [...session.mid, { ...m, uuid }].slice(-20)
   return true
@@ -2043,6 +2050,21 @@ let quickContext: { saved: (chatId: string) => string; live: (chatId: string) =>
 export function setQuickContext(probe: typeof quickContext): void {
   quickContext = probe
 }
+
+/**
+ * How long a request waited for its first word, when that was long: what the limit for a dead connection is
+ * chosen from (claude/retry-policy.ts). And each time the CLI itself gave one up.
+ */
+function noteFirstAnswer(session: AgentSession, e: Record<string, unknown>): void {
+  if (e.parent_tool_use_id) return
+  const asked = session.phase.requestAt
+  const began = e.type === 'stream_event' && (e.event as { type?: string } | undefined)?.type === 'message_start'
+  if (began && asked && Date.now() - asked >= SLOW_ANSWER_MS)
+    agentLog('first-answer', session.id, `chat=${session.chatId ?? '-'} ms=${Date.now() - asked} tokens=${session.context ?? 0}`)
+  else if (e.type === 'system' && e.subtype === 'api_retry')
+    agentLog('api-retry', session.id, `chat=${session.chatId ?? '-'} attempt=${e.attempt ?? '-'} status=${e.error_status ?? '-'} ms=${asked ? Date.now() - asked : 0} tokens=${session.context ?? 0}`)
+}
+const SLOW_ANSWER_MS = 10_000
 
 /** Keep how full the conversation is, and say when it starts to be compacted. */
 function noteRoom(session: AgentSession, event: Record<string, unknown>): void {
@@ -2119,7 +2141,7 @@ export function tidyPass(now = Date.now(), quietMs?: number): void {
   for (const s of [...sessions.values()]) {
     const { id, chatId } = s
     if (!chatId || !s.localClaude || s.inTurn || s.killed || s.handing || s.moveAfterTurn || s.modelAfterTurn) continue
-    if (s.phase.phase !== 'idle' || !s.backend.writable || cutRuns.has(id) || heldSends.has(id) || forNextRun.has(chatId)) continue
+    if (s.phase.phase !== 'idle' || !s.backend.writable || s.backend.kept || cutRuns.has(id) || heldSends.has(id) || forNextRun.has(chatId)) continue
     if (!tidyDue({ tokens: s.context ?? 0, window: s.window, now, turnEndAt: s.turnEndAt ?? 0, personAt: s.personAt ?? 0, newsAt: s.newsAt, triedAt: tidyTries.get(chatId)?.at, failed: tidyTries.get(chatId)?.failed, quietMs })) continue
     if (!isMainChat(chatId) || authWaitOf(chatId) || limitedAccountOf(s)) continue
     agentLog('tidy', id, `chat=${chatId} tokens=${s.context}`)
@@ -2635,7 +2657,7 @@ function flushHeld(id: string): void {
   const merged = mergeParts(h.parts)
   if (h.notices && h.parts.length > 1) merged.text = `${merged.text}\n\n${FOLDED_NOTICES_NOTE}`
   const session = sessions.get(id)
-  session?.backend.send(merged.text, merged.images, merged.paths, randomUUID())
+  if (session) put(session, merged, randomUUID(), h.notices)
   session?.unanswered.written()
 }
 
@@ -2858,6 +2880,13 @@ export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boole
     sessions.delete(id)
     forgetStuckSamples(id)
     noteStopping(session.chatId, session.backend.pid)
+    // A switch of account or model during a recovery pause: what was kept goes to the next run, as it was.
+    const kept = opts.final ? [] : (session.backend.takeKept?.() ?? [])
+    if (session.chatId && kept.length)
+      forNextRun.set(session.chatId, [
+        ...kept.map((part) => ({ text: part.text, images: part.images, part, origin: { from: 'desktop' as const, silent: true, announced: true } })),
+        ...(forNextRun.get(session.chatId) ?? [])
+      ])
     session.backend.kill()
     if (session.chatId && opts.final) phoneQueue.park(session.chatId)
     else if (session.chatId && session.owner && !session.owner.isDestroyed()) phoneQueue.windowRestarts(session.chatId)
@@ -2877,7 +2906,7 @@ export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boole
 export function releaseAgent(id: string, why = 'unspecified'): void {
   const session = sessions.get(id)
   if (!session) return
-  if (!session.inTurn) {
+  if (!session.inTurn && !session.backend.kept) {
     stopAgent(id, why)
     return
   }
