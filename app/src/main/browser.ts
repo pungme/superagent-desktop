@@ -45,6 +45,13 @@ import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './ut
 import { getRecentHistory } from './store'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
 import { openInSystemBrowser } from './links'
+import {
+  guardSession,
+  registerSitePermissionsIpc,
+  setSiteGrant,
+  siteGrants
+} from './site-permissions'
+import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
 // the bug has never reproduced on demand, so leave breadcrumbs where it happens.
@@ -327,6 +334,24 @@ function destroyTwin(window: BrowserWindow): void {
   twin = null
 }
 
+const wiredSessions = new WeakSet<Electron.Session>()
+
+/** Everything a page's session needs before it loads anything. */
+function wireSession(ses: Electron.Session): void {
+  if (wiredSessions.has(ses)) return
+  wiredSessions.add(ses)
+  wirePdfSaveBack(ses)
+  const paneOf = (wc: Electron.WebContents): BrowserPane | null => {
+    const id = paneIdOfWebContents(wc)
+    return (id && panes.get(id)) || null
+  }
+  guardSession(ses, paneOf)
+}
+
+/** Our own window, the only one that may answer for the person: never a page or a pop-up. */
+const isAppWindow = (e: Electron.IpcMainInvokeEvent): boolean =>
+  [...panes.values()].some((p) => !p.window.isDestroyed() && p.window.webContents === e.sender)
+
 // Sessions that already route PDF saves back to the source file.
 const pdfSaveWired = new WeakSet<Electron.Session>()
 
@@ -571,6 +596,80 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
 
     Menu.buildFromTemplate(template).popup({ window })
   })
+}
+
+/**
+ * The lock in the address bar: whether what is typed here is private on its way, what the site may use, and
+ * clearing what it keeps. A native menu: only the person's pointer or keys reach it.
+ */
+export function siteMenuTemplate(
+  url: string,
+  kept: Partial<Record<SiteKind, 'allow' | 'block'>>,
+  act: {
+    set: (site: string, kind: SiteKind, value: 'allow' | 'block' | null) => void
+    clear: (site: string) => void
+  },
+  loaded = true
+): Electron.MenuItemConstructorOptions[] {
+  const site = siteOf(url)
+  if (!site) return [{ label: 'Not a website', enabled: false }]
+  const local = ALLOWED_INSECURE.has(new URL(url).hostname)
+  const secure = url.startsWith('https:')
+  return [
+    { label: siteName(site), enabled: false },
+    {
+      label: !loaded
+        ? 'This page did not load'
+        : secure
+          ? 'The connection is secure'
+          : local
+            ? 'A page on this Mac'
+            : 'Not secure: others can read what you type here',
+      enabled: false
+    },
+    { type: 'separator' },
+    ...(Object.keys(KIND_LABEL) as SiteKind[]).filter(canRemember).map((kind) => ({
+      label: KIND_LABEL[kind],
+      submenu: (
+        [
+          ['Ask', null],
+          ['Allow', 'allow'],
+          ['Don’t Allow', 'block']
+        ] as const
+      ).map(([label, value]) => ({
+        label,
+        type: 'radio' as const,
+        checked: (kept[kind] ?? null) === value,
+        click: () => act.set(site, kind, value)
+      }))
+    })),
+    { type: 'separator' },
+    { label: 'Clear What This Site Keeps…', click: () => act.clear(site) }
+  ]
+}
+
+async function clearSite(window: BrowserWindow, id: string, site: string): Promise<void> {
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question',
+    message: `Clear what ${siteName(site)} keeps?`,
+    detail: 'Its cookies and saved data go, for you and your agents. You will be signed out there.',
+    buttons: ['Clear', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1
+  })
+  const wc = getPaneWebContents(id)
+  if (response !== 0 || !wc) return
+  await clearSiteData(wc.session, site)
+  if (siteOf(wc.getURL()) === site) wc.reloadIgnoringCache()
+}
+
+export async function clearSiteData(ses: Electron.Session, site: string): Promise<void> {
+  // By address: a site's cookies are often its whole domain's, which clearing by origin leaves.
+  for (const c of await ses.cookies.get({ url: site })) {
+    const host = (c.domain ?? new URL(site).hostname).replace(/^\./, '')
+    await ses.cookies.remove(`${c.secure ? 'https' : 'http'}://${host}${c.path ?? '/'}`, c.name)
+  }
+  await ses.clearStorageData({ origin: site })
 }
 
 const ALLOWED_INSECURE = new Set(['localhost', '127.0.0.1', '[::1]'])
@@ -1054,7 +1153,7 @@ function makePane(
       sandbox: true
     }
   })
-  wirePdfSaveBack(view.webContents.session)
+  wireSession(view.webContents.session)
   view.setBackgroundColor('#ffffff')
   if (offscreen) view.setBounds({ x: -20000, y: -20000, width: 1280, height: 800 })
   // A native view isn't clipped by the card's CSS radius, so its corners are its
@@ -2010,6 +2109,19 @@ export function registerBrowserIpc(): void {
     if (!wc || wc.isDestroyed()) return
     if (wc.isLoading()) wc.stop()
     wc.reloadIgnoringCache()
+  })
+  registerSitePermissionsIpc(isAppWindow)
+  ipcMain.handle('browser:site-menu', (e, id: string, at: { x: number; y: number }) => {
+    const pane = panes.get(id)
+    const wc = livePage(pane)
+    if (!pane || !wc || !isAppWindow(e)) return
+    const url = errorUrlByPane.get(id) ?? wc.getURL()
+    Menu.buildFromTemplate(
+      siteMenuTemplate(url, siteGrants(siteOf(url) ?? ''), {
+        set: setSiteGrant,
+        clear: (site) => void clearSite(pane.window, id, site)
+      }, !errorUrlByPane.has(id))
+    ).popup({ window: pane.window, x: Math.round(at.x), y: Math.round(at.y) })
   })
   ipcMain.handle('browser:zoom', (_e, id: string, action: 'in' | 'out' | 'reset') =>
     applyZoom(id, action)

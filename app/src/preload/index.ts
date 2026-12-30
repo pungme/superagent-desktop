@@ -1,4 +1,5 @@
 import type { BuildsPage } from '../shared/builds'
+import type { PermissionAnswer, PermissionCard } from '../main/site-permissions'
 import type { ChatRef } from '../main/chat-spaces'
 export type { ChatRef }
 import type { RemoveResult } from '../shared/folder-stays'
@@ -482,6 +483,12 @@ export interface CoveApi {
   onLinkOpenPane: (cb: (url: string) => void) => () => void
   /** Main asks every mounted pane to re-push its bounds (e.g. after the user returns). */
   onBrowserResync: (cb: () => void) => () => void
+  /** What a website asks of the person (main/site-permissions.ts); the answer is theirs alone. */
+  browserPermissionNow: (id: string) => Promise<PermissionCard | null>
+  browserPermissionAnswer: (cardId: string, answer: PermissionAnswer) => Promise<boolean>
+  onBrowserPermission: (id: string, cb: (card: PermissionCard | null) => void) => () => void
+  /** The native menu behind the address bar's lock. */
+  browserSiteMenu: (id: string, at: { x: number; y: number }) => void
   /** The person's own apps (main/user-apps.ts). */
   userApps: {
     list: () => Promise<UserApp[]>
@@ -2459,6 +2466,12 @@ const cove: CoveApi = {
   linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),
   onLinkOpenPane: (cb) => subscribe('link:open-pane', (u) => cb(String(u))),
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
+  browserPermissionNow: (id) => ipcRenderer.invoke('browser:permission-now', id),
+  browserPermissionAnswer: (cardId, answer) =>
+    ipcRenderer.invoke('browser:permission-answer', cardId, answer),
+  onBrowserPermission: (id, cb) =>
+    subscribe(`browser:permission:${id}`, (c) => cb(c as PermissionCard | null)),
+  browserSiteMenu: (id, at) => void ipcRenderer.invoke('browser:site-menu', id, at),
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
     addOurs: (id) => ipcRenderer.invoke('user-apps:add-ours', id),

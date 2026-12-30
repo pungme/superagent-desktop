@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { BrowserBars } from './BrowserBars'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
 import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
 import { useStore } from '../state'
 import { enterTarget, interpretOmnibox, topHit } from '../lib/omnibox'
+
+/** Plain http to a real site: others on the way can read it. This Mac's own pages are not that. */
+const isOpenLine = (url: string): boolean =>
+  /^http:\/\//.test(url) && !/^http:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(url)
 
 interface BrowserPaneProps {
   paneId: string
@@ -1259,7 +1264,8 @@ export function BrowserPane({
       ? {
           position: 'absolute',
           left: simFrame.left,
-          top: simFrame.top,
+          // The card is placed inside the host, which a bar above it moves down.
+          top: simFrame.top + (hostRef.current?.offsetTop ?? 0),
           width: simFrame.width,
           height: CARD_OMNIBAR_H
         }
@@ -1330,6 +1336,23 @@ export function BrowserPane({
           </span>
         </button>
         <div className="browser-omnibox">
+          {/^https?:/.test(state.url) && (
+            <button
+              className={`browser-lock${isOpenLine(state.url) ? ' open' : ''}`}
+              aria-label="About this site"
+              title="This site: connection, permissions, clear its data"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                window.cove.browserSiteMenu(paneId, { x: r.left, y: r.bottom + 4 })
+              }}
+            >
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+                <rect x="3.2" y="7" width="9.6" height="6.4" rx="1.6" />
+                <path d={isOpenLine(state.url) ? 'M5.4 7V4.8a2.6 2.6 0 0 1 5-1' : 'M5.4 7V4.8a2.6 2.6 0 0 1 5.2 0V7'} />
+              </svg>
+              {isOpenLine(state.url) && <span>Not secure</span>}
+            </button>
+          )}
           <input
             ref={inputRef}
             className={`browser-address${browsing ? ' with-browsing' : ''}`}
@@ -1511,6 +1534,7 @@ export function BrowserPane({
           )}
         </div>
       )}
+      <BrowserBars paneId={paneId} />
       <div
         ref={hostRef}
         className={`browser-host ${!mini && viewport !== 'none' ? 'sim' : ''}`}
@@ -1654,7 +1678,7 @@ export function BrowserPane({
           className="pane-dock"
           style={{
             left: simFrame.left + simFrame.width / 2,
-            top: simFrame.top + simFrame.height + 8,
+            top: simFrame.top + (hostRef.current?.offsetTop ?? 0) + simFrame.height + 8,
             transform: 'translateX(-50%)'
           }}
         >
