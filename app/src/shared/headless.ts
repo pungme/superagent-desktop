@@ -3,6 +3,10 @@
  * please", after agents kept opening test copies of an app over the person's own work). In every briefing
  * (main/prompts.ts) and every routine's (main/routines.ts); main/screen-guard.ts stops the usual commands.
  */
+/** How a brief that has an agent run an app says it (a reviewer's, a verification request's). */
+export const RUN_HEADLESS =
+  "headless: hidden windows, a Mac app's own snapshot mode, offscreen rendering or behind the other windows, iOS in the simulator; never in front on the person's screen"
+
 export const HEADLESS_RULE =
   'Headless by default: the person is using this computer, so your work never takes its screen, focus, mouse or keyboard, and nobody has to tell you so. ' +
   'Browser tests run headless and Electron with its windows hidden. Check a Mac app with unit tests, offscreen rendering and pictures of its own window, never by ' +

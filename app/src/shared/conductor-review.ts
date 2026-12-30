@@ -5,6 +5,7 @@
  * and watching are in main/conductor-tools.ts.
  */
 
+import { RUN_HEADLESS } from './headless'
 import { UNSAID } from './review-check'
 import type { ReviewPhase } from './review-followup'
 
@@ -231,10 +232,10 @@ export function reviewerBrief(b: BriefInput): string {
     `ACCEPTANCE CRITERIA:\n${b.criteria.trim()}`,
     'HOW TO VERIFY. Do all that apply and record the evidence:\n' +
       '1. Typecheck and run the tests; say the commands and the result.\n' +
-      '2. Build the real PRODUCTION app (not a dev server) and run it.\n' +
-      '3. For anything visible: open it and LOOK at the screens. Take screenshots of the built app' +
-      `${b.ui ? ', in BOTH light and dark mode, and read them back: unstyled, overlapping, clipped, empty or broken screens are a fail even when tests are green' : ' where something is visible'}. Save them under .superagent/review/ in your worktree and show them as markdown images with absolute paths.\n` +
-      '4. Exercise the flows the criteria name, as a person would, including the failure paths.\n' +
+      `2. Build the real PRODUCTION app (not a dev server) and run it ${RUN_HEADLESS}.\n` +
+      '3. For anything visible: take pictures of the built app that way, headless, and LOOK at them' +
+      `${b.ui ? ', in BOTH light and dark mode, and read them back: unstyled, overlapping, clipped, empty or broken screens are a fail even when tests are green' : ' where something is visible'}. What cannot be seen headless you do not open: report it as NOT VERIFIED. Save the pictures under .superagent/review/ in your worktree and show them as markdown images with absolute paths.\n` +
+      '4. Exercise the flows the criteria name, as a person would, headless too, including the failure paths.\n' +
       '5. Read the diff against main for the risky parts (data loss, security, shared files, migrations, removed behaviour).\n' +
       '6. Check conflicts and interactions with what other agents pushed to main recently (git fetch, git log origin/main, then merge-tree or a trial merge in your worktree).' +
       (b.how ? `\nAlso: ${b.how.trim()}` : ''),
@@ -410,7 +411,7 @@ export function reviewRequestText(i: {
     `Before you propose landing it, have it VERIFIED by an independent reviewer: call conductor_review now${i.ticket != null ? ` with ticket ${i.ticket}` : ''}, no asking the person. ` +
     `Write the brief yourself: the person's own words for this work (conductor_recall / conductor_inspect_session find them), what the agent claims in its last reply, concrete acceptance criteria, and how to verify. ` +
     (i.ui
-      ? 'It changes what people see: the reviewer must build the real production app and look at the screens in light and dark. '
+      ? 'It changes what people see: the reviewer must build the real production app, run it headless and look at pictures of the screens in light and dark. '
       : '') +
     (i.round > 1 ? 'This is the one re-review after fixes: there is no third. ' : '') +
     'Then carry on with other work; the verdict comes back to you as a [Superagent] message.'
@@ -423,7 +424,7 @@ export function combinedRequestText(i: { titles: string[]; shared: string[] }): 
     `[Superagent] ${i.titles.map((t) => `"${t}"`).join(' and ')} all changed ${i.shared.slice(0, 4).join(', ')}${i.shared.length > 4 ? ` +${i.shared.length - 4} more` : ''}, ` +
     'a place where agents overwrite each other. Nobody has looked at the combined result. Call conductor_review now with target "main" (no asking the person): ' +
     'brief the reviewer with what each of those agents was asked to do, so it checks that ALL of it still works together on current origin/main. ' +
-    'It must build the real production app and look at the screens in light and dark when anything visible is involved.'
+    'It must build the real production app, run it headless and look at pictures of the screens in light and dark when anything visible is involved.'
   )
 }
 

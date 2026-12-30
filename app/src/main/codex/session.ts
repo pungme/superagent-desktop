@@ -178,7 +178,11 @@ export function startCodexSession(
         const front = screenShellVerdict(command)
         if (front) {
           req.respond({ decision: 'decline' })
-          deliver(`[Superagent, not the person] ${front}\nThe command: ${command.slice(0, 500)}`, [])
+          explain(
+            `[Superagent, not the person] ${front}\nThe command: ${command.slice(0, 500)}`,
+            typeof p.threadId === 'string' ? p.threadId : threadId,
+            typeof p.turnId === 'string' ? p.turnId : activeTurn
+          )
           return
         }
         const reason = typeof p.reason === 'string' && p.reason ? `\n${p.reason}` : ''
@@ -226,6 +230,17 @@ export function startCodexSession(
     ...imagePaths.map((path) => ({ type: 'localImage', path })),
     ...(text ? [{ type: 'text', text, text_elements: [] }] : [])
   ]
+
+  /**
+   * Words of Superagent's own for the turn that is running, and only for that one: never a new turn (the
+   * person may have pressed Stop meanwhile), and a refused steer is dropped, not an end of the session.
+   */
+  const explain = (text: string, thread: string, turn: string | null): void => {
+    delivery = delivery.then(async () => {
+      if (ended || !turn || (thread === threadId && turn !== activeTurn)) return
+      await client.turnSteer(thread, turn, encode(text, [])).catch(() => {})
+    })
+  }
 
   const deliver = (text: string, imagePaths: string[]): void => {
     const input = encode(text, imagePaths)

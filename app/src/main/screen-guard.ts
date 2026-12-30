@@ -34,12 +34,20 @@ const SIM_WAY =
   "The simulator runs without Apple's window: use the sim_* tools (sim_boot, sim_screen, sim_tap); the person sees it in Superagent's pane."
 const WEB_WAY = 'Run it headless (without --headed, --ui or --debug), and look at screenshots or a trace.'
 
-const base = (p: string): string => p.replace(/\/+$/, '').replace(/^.*\//, '')
-/** An app someone installed, not one being built here. */
-const INSTALLED = /^(?:~|\/Users\/[^/]+|\uFFFC)?\/(?:Applications|System)\/|\/Xcode[^/]*\.app\/Contents\//
+/** Without the slashes at its end. A loop: this runs in the app's main process, and `/\/+$/` is slow on many. */
+const trim = (p: string): string => {
+  let n = p.length
+  while (n && p[n - 1] === '/') n--
+  return p.slice(0, n)
+}
+const base = (p: string): string => trim(p).slice(trim(p).lastIndexOf('/') + 1)
+/** An app someone installed or a disk image holds, not one being built here. */
+const INSTALLED = /^(?:~|\/Users\/[^/]+|\uFFFC)?\/(?:Applications|System|Volumes)\/|\/Xcode[^/]*\.app\/Contents\//
 const builtApp = (p: string): boolean => /\.app\/?$/.test(p) && p.includes('/') && !INSTALLED.test(p)
-const isSimulator = (p: string): boolean =>
-  /^Simulator(?:\.app)?$/i.test(base(p)) || p === 'com.apple.iphonesimulator'
+const isSimulator = (p: string): boolean => base(p).toLowerCase() === 'simulator.app'
+/** After -a or -b: a name, a path or a bundle id. */
+const namesSimulator = (a: string): boolean =>
+  isSimulator(a) || /^(?:simulator|com\.apple\.iphonesimulator)$/i.test(a)
 
 /** Wrappers that run the rest of their words; the options that take a value of their own. */
 const WRAPPERS: Record<string, RegExp> = {
@@ -63,18 +71,19 @@ function unwrap(c: Cmd): Cmd {
 
 function openTakesScreen(words: string[]): string | null {
   const targets: string[] = []
+  const apps: string[] = []
   for (let i = 1; i < words.length; i++) {
     const w = words[i]
     if (w === '--args') break
-    if (w === '-a' || w === '-b') targets.push(words[++i] ?? '')
+    if (w === '-a' || w === '-b') apps.push(words[++i] ?? '')
     else if (w === '--env' || w === '-s' || w === '-u' || /^--(?:stdin|stdout|stderr|arch)$/.test(w) || /^-[io]$/.test(w)) i++
     // -g and -j leave the person where they are; -R only shows it in Finder.
     else if (/^-[a-zA-Z]*[gjR]/.test(w) || /^--(?:background|hide|reveal)$/.test(w)) return null
-    else if (/^-[a-zA-Z]+[ab]$/.test(w)) targets.push(words[++i] ?? '')
+    else if (/^-[a-zA-Z]+[ab]$/.test(w)) apps.push(words[++i] ?? '')
     else if (!w.startsWith('-')) targets.push(w)
   }
-  if (targets.some(isSimulator)) return `opens Apple's Simulator app in front of the person. ${SIM_WAY}`
-  if (targets.some(builtApp)) return `opens the app you built in front of the person. ${APP_WAY}`
+  if (targets.some(isSimulator) || apps.some(namesSimulator)) return `opens Apple's Simulator app in front of the person. ${SIM_WAY}`
+  if ([...targets, ...apps].some(builtApp)) return `opens the app you built in front of the person. ${APP_WAY}`
   return null
 }
 
@@ -83,17 +92,25 @@ function macUITests(words: string[]): boolean {
   const after = (flag: string): string[] => words.filter((_, i) => words[i - 1] === flag)
   if (!after('-destination').some((d) => /platform=(?:macOS|OS X)\b/i.test(d))) return false
   const only = words.flatMap((w) => /^-only-testing:([^/]+)/.exec(w)?.[1] ?? [])
-  return (only.length ? only : after('-scheme')).some((t) => /UITests?$/i.test(t))
+  // Whole targets left out (`-skip-testing:NotesUITests`), not one test of them.
+  const skipped = words.flatMap((w) => /^-skip-testing:([^/]+)\/?$/.exec(w)?.[1] ?? [])
+  const isUI = (t: string): boolean => /UITests?$/i.test(t)
+  if (only.length) return only.some((t) => isUI(t) && !skipped.includes(t))
+  return after('-scheme').some(isUI) && !skipped.some(isUI)
 }
+
+/** Options of the runners whose next word is a text to match, not an option: `--grep "--headed"`. */
+const TAKES_TEXT = /^(?:-g|--grep|--grep-invert|-k|-m|-t|--testNamePattern)$/
 
 const RUNNERS = new Set('playwright cypress pytest npm pnpm yarn bun nx turbo'.split(' '))
 
-function headedBrowser(c: Cmd): boolean {
+function headedBrowser(c: Cmd, exported: Map<string, string>): boolean {
   let w = c.words
   if (/^(?:npx|bunx)$/.test(base(w[0]))) w = w.slice(1)
   else if (/^(?:npm|pnpm|yarn|bun)$/.test(w[0]) && /^(?:exec|dlx|x)$/.test(w[1] ?? '')) w = w.slice(2)
   else if (/^python[\d.]*$/.test(base(w[0])) && w[1] === '-m') w = w.slice(2)
   while (w[0]?.startsWith('-')) w = w.slice(1)
+  w = w.filter((_, i) => i === 0 || !TAKES_TEXT.test(w[i - 1]))
   const tool = base(w[0] ?? '').replace(/@[\w.^~-]+$/, '')
   if (!RUNNERS.has(tool)) return false
   if (w.some((x) => x === '--help' || x === '-h')) return false
@@ -103,12 +120,16 @@ function headedBrowser(c: Cmd): boolean {
   if (tool === 'playwright' && w[1] === 'test' && !w.some((x) => /^--ui-(?:host|port)/.test(x)))
     if (w.includes('--ui') || w.includes('--debug')) return true
   if (w.includes('--headed')) return true
-  const is = (name: string, value: RegExp): boolean => value.test(c.env.get(name) ?? '')
+  const is = (name: string, value: RegExp): boolean => value.test(c.env.get(name) ?? exported.get(name) ?? '')
   return is('PWDEBUG', /^(?:1|true|console)$/) || is('HEADED', /^(?:1|true)$/) || is('COVE_E2E_QUIET', /^0$/)
 }
 
+/** AppleScript without its texts and comments, where `activate` is only a word. */
+const scriptOnly = (s: string): string =>
+  s.replace(/"(?:\\[\s\S]|[^"\\])*(?:"|$)|\(\*[\s\S]*?(?:\*\)|$)|(?:--|#).*/g, (m) => (m[0] === '"' ? '""' : ' '))
+
 /** What this one command does to the screen, and the way without it; null when nothing is sure. */
-function takesScreen(c: Cmd): string | null {
+function takesScreen(c: Cmd, exported: Map<string, string>): string | null {
   const { words, env } = c
   const program = words[0]
   const name = base(program)
@@ -117,7 +138,7 @@ function takesScreen(c: Cmd): string | null {
     const app = program.replace(/\/Contents\/MacOS\/[^/]+$/, '')
     if (isSimulator(app)) return `opens Apple's Simulator app in front of the person. ${SIM_WAY}`
     // With options or variables it may be a snapshot run, a helper, node: only the bare start is sure.
-    return words.length === 1 && !env.size && builtApp(app)
+    return words.length === 1 && !env.size && !exported.size && builtApp(app)
       ? `starts the app you built on the person's screen. ${APP_WAY}`
       : null
   }
@@ -127,12 +148,12 @@ function takesScreen(c: Cmd): string | null {
           `Run the unit tests instead (-only-testing:<unit test target>, or -skip-testing:<UI test target>). ${APP_WAY}`
       : null
   if (name === 'osascript') {
-    const script = [...words.slice(1), c.heredoc].join('\n')
-    return /\bto activate\b|^\s*activate\s*$/im.test(script)
+    const script = scriptOnly([...words.slice(1), c.heredoc].join('\n'))
+    return /\bto activate\b|^[ \t]*activate[ \t\r]*$/im.test(script)
       ? 'brings an app to the front, away from what the person is doing. Leave out `activate`: AppleScript reaches an app behind the others too.'
       : null
   }
-  return headedBrowser(c) ? `opens browser windows on the person's screen. ${WEB_WAY}` : null
+  return headedBrowser(c, exported) ? `opens browser windows on the person's screen. ${WEB_WAY}` : null
 }
 
 function look(toks: ShellTok[], known: Map<string, string>, depth: number): string | null {
@@ -168,7 +189,7 @@ function look(toks: ShellTok[], known: Map<string, string>, depth: number): stri
       if (at > 0 && c.words[at + 1]) hit = look(lexShell(c.words[at + 1]), new Map(known), depth + 1)
       return
     }
-    hit = takesScreen({ ...c, env: new Map([...exported, ...c.env]) })
+    hit = takesScreen(c, exported)
   }
 
   for (const t of toks) {

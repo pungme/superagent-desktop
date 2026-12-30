@@ -197,7 +197,7 @@ export function failedCheckText(failed: string, checked?: string): string {
   return (
     `[Conductor] I checked your work and it does not pass yet: ${squash(failed)}` +
     (checked ? `\nWhat I checked: ${squash(checked)}` : '') +
-    '\nFix it, verify it yourself (the tests, the real screens in light and dark with real-shaped data, git), and report again. Do not hand the check to the person.'
+    '\nFix it, verify it yourself (the tests, pictures of the real screens in light and dark with real-shaped data, headless, git), and report again. Do not hand the check to the person.'
   )
 }
 

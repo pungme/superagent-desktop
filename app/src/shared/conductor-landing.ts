@@ -85,7 +85,7 @@ export function landingAdvice(i: LandingInput): LandingAdvice {
     return {
       ask: false,
       why: 'no real-data evidence',
-      verify: `[Superagent] "${i.title || 'Untitled'}"${i.ticket != null ? ` (#${i.ticket})` : ''} finished a UI change but its report shows no test with real-shaped data. Do not tell the person it is done and do not propose landing it. Send that session the verification request (conductor_send_to_session): test with copies of the real stores, long outputs, errors, images, thousands of messages, 17+ agents, a running agent, light and dark, attach the real-data screenshots, and re-open the exact view from any screenshot the bug came with. Until it reports back, say plainly to the person that it was not tested with real data.`
+      verify: `[Superagent] "${i.title || 'Untitled'}"${i.ticket != null ? ` (#${i.ticket})` : ''} finished a UI change but its report shows no test with real-shaped data. Do not tell the person it is done and do not propose landing it. Send that session the verification request (conductor_send_to_session): test with copies of the real stores, long outputs, errors, images, thousands of messages, 17+ agents, a running agent, light and dark, all of it headless, attach the real-data screenshots, and re-open the exact view from any screenshot the bug came with. Until it reports back, say plainly to the person that it was not tested with real data.`
     }
 
   const overlap = i.others

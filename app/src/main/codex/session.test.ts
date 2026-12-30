@@ -250,3 +250,41 @@ it('declines a command that takes the screen without a card, and tells the runni
   await vi.waitFor(() => expect(yes).toHaveBeenCalledWith({ decision: 'accept' }))
   expect(requestApproval).toHaveBeenCalledTimes(1)
 })
+
+describe('the explanation after a declined command only steers', () => {
+  const refuse = (client: ReturnType<typeof run>['client'], params = {}) =>
+    client.emit('request', { method: 'item/commandExecution/requestApproval', params: { command: 'open build/Notes.app', ...params }, respond: vi.fn(), respondError: vi.fn() })
+
+  it('starts nothing when the turn ended meanwhile (Stop)', async () => {
+    const { client, host } = run('m')
+    await settle()
+    refuse(client)
+    client.emit('notification', 'turn/completed', { threadId: 'original-thread', turn: { id: 'turn-1', status: 'interrupted' } })
+    await settle()
+    refuse(client)
+    await settle()
+    expect(client.turnSteer).not.toHaveBeenCalled()
+    expect(client.turnStart).toHaveBeenCalledTimes(1)
+    expect(host.exit).not.toHaveBeenCalled()
+  })
+  it('a refused steer does not end the session, and the next message still goes out', async () => {
+    const { client, host, backend } = run('m')
+    await settle()
+    client.turnSteer.mockRejectedValueOnce(new Error('turn is not steerable'))
+    refuse(client)
+    await settle()
+    expect(client.turnSteer).toHaveBeenCalledTimes(1)
+    expect(client.turnStart).toHaveBeenCalledTimes(1)
+    expect(host.exit).not.toHaveBeenCalled()
+    backend.send('Go on.', [], [])
+    await settle()
+    expect(client.turnSteer).toHaveBeenCalledTimes(2)
+  })
+  it("answers a child thread's command in that thread", async () => {
+    const { client } = run('m')
+    await settle()
+    refuse(client, { threadId: 'child', turnId: 'turn-c' })
+    await settle()
+    expect(client.turnSteer).toHaveBeenCalledWith('child', 'turn-c', expect.anything())
+  })
+})

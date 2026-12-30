@@ -14,6 +14,10 @@ const stopped: [string, string, RegExp][] = [
   ["Apple's Simulator", 'open -a Simulator', /sim_boot/],
   ["Apple's Simulator by path", 'open /Applications/Xcode.app/Contents/Developer/Applications/Simulator.app', /sim_boot/],
   ['macOS UI tests', `xcodebuild test -scheme Notes -destination 'platform=macOS,arch=arm64' -only-testing:NotesUITests/EditorTests`, /skip-testing/],
+  ['one UI test skipped, the rest run', 'xcodebuild test -scheme NotesUITests -destination platform=macOS -skip-testing:NotesUITests/A', /skip-testing/],
+  ['headed beside a text to match', 'npx playwright test --grep "a b" --headed', /headless/],
+  ['activate after a text and a comment', `osascript -e 'display dialog "a -- b"' -e 'tell app "Notes" to activate -- now'`, /activate/],
+  ["Apple's Simulator by id", 'open -b com.apple.iphonesimulator', /sim_boot/],
   ['a macOS UI test scheme', 'xcodebuild test-without-building -scheme NotesUITests -destination platform=macOS', /skip-testing/],
   ['playwright headed', 'cd app && npx playwright test a.spec.ts --headed', /headless/],
   ['playwright UI', 'pnpm exec playwright test --ui', /headless/],
@@ -27,6 +31,11 @@ const stopped: [string, string, RegExp][] = [
 ]
 
 const runs: [string, string][] = [
+  ['a folder called simulator', 'open docs/simulator; open ./Simulator'],
+  ['an app on a disk image', 'open "/Volumes/My Notes/Notes.app"'],
+  ['a UI test scheme without its UI tests', 'xcodebuild test -scheme NotesUITests -destination platform=macOS -skip-testing:NotesUITests'],
+  ['--headed as a text to match', 'npx playwright test --grep "--headed"; pytest -k --headed'],
+  ['activate only in a comment or a text', `osascript -e 'display notification "ready to activate"' -e '-- tell it to activate' -e '(* to activate *)'`],
   ['a file', 'open report.pdf'],
   ['a file in an app', 'open -a Preview ~/Desktop/a.jpg'],
   ['a folder', 'open ~/Desktop/shots'],
@@ -90,4 +99,19 @@ it('reads shell tools only', () => {
   expect(screenBeforeShell('Bash', {})).toBeNull()
   expect(screenBeforeShell('Bash', { command: 'open -a Simulator' })).toMatch(/^Not run/)
   expect(screenBeforeShell('run_command', { command: 'open -a Simulator' })).toMatch(/^Not run/)
+})
+
+// It runs in the app's main process: odd input must not hold it up (10 s and 3.7 s before).
+it.each([
+  ['slashes', `ls ${'/'.repeat(59_000)}x`],
+  ['slashes at the end, after a break', `ls a${'/'.repeat(29_000)}b${'/'.repeat(29_000)}`],
+  ['slashes in the program', `${'/'.repeat(59_000)}x a`],
+  ['empty lines in AppleScript', `osascript <<'EOF'\n${'\n'.repeat(58_000)}x\nEOF`],
+  ['spaces in AppleScript', `osascript -e 'x${' '.repeat(58_000)}y'`],
+  ['open texts in AppleScript', `osascript -e '${'"\\'.repeat(29_000)}'`],
+  ['open comments in AppleScript', `osascript -e '${'(*'.repeat(29_000)}'`]
+])('is quick on %s', (_n, cmd) => {
+  const t = performance.now()
+  expect(screenShellVerdict(cmd)).toBeNull()
+  expect(performance.now() - t).toBeLessThan(500)
 })

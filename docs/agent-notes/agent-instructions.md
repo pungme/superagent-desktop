@@ -19,6 +19,11 @@ to about 26,000 tokens for a Conductor, one paragraph per incident, with rules t
   or variables may be the app's snapshot mode and runs, and so does a script or a scheme that hides UI tests. The person's own "open it":
   `SUPERAGENT_ON_SCREEN=1` in front of that one command; permission questions stay as they are. Tests `main/screen-guard.test.ts`,
   `main/screen-hook.test.ts`.
+  A brief that has an agent run an app says how (`RUN_HEADLESS`, or "headless"): the reviewer's, the roles', `VERIFY_BRIEF`
+  (`shared/headless.test.ts`). Never write "run it" or "open it" alone in a brief: it is more specific than the standing rule and wins.
+  **Known limits, only the rule holds there:** Codex in full access (it asks Superagent nothing), and a built Mac app started with a variable or
+  an option (`DEMO=1 build/N.app/Contents/MacOS/N`, `... --demo`): from the command it looks the same as the app's own snapshot run. In
+  Codex the reason is steered into the running turn only (`explain` in codex/session.ts), never a new turn.
 - What arrives with a message is not repeated in the standing text: `CHECK_BEFORE_REPORTING` with every Finished message,
   `READY_CHECK_HOW` with every batch to check.
 - Rule by rule, old place to new: `.superagent/agent-instructions/RULE-MAP.md` (not in git). Not yet tried on a real model.
