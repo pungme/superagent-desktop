@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { APP_GRACE_MS, SimAppCleanup } from './sim-app-cleanup-core'
 import { SimOwners } from './sim-owners'
-import { onSimAppUse } from './sim-app-activity'
+import { setSimAppActivity } from './sim-app-activity'
 
 const U = 'D3ACAEA0-8250-470C-AE50-432B0C6E4EE2'
 const device = { udid: U, shared: true, booted: true }
@@ -64,7 +64,9 @@ describe('leftover simulator apps', () => {
     f.time(APP_GRACE_MS)
     f.cleaner.used(U.toLowerCase())
     expect(await f.cleaner.sweep(device)).toEqual([])
-    f.time(2 * APP_GRACE_MS)
+    f.time(APP_GRACE_MS + 15_000)
+    await f.cleaner.sweep(device)
+    f.time(2 * APP_GRACE_MS + 15_000)
     expect(await f.cleaner.sweep(device)).toHaveLength(6)
   })
 
@@ -73,7 +75,7 @@ describe('leftover simulator apps', () => {
     let finish!: (value: string) => void
     f.simctl.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
     const owners = new SimOwners()
-    onSimAppUse((u) => f.cleaner.used(u))
+    setSimAppActivity(f.cleaner)
     const pending = f.cleaner.sweep(device)
     await vi.waitFor(() => expect(f.simctl).toHaveBeenCalledTimes(1))
     expect(owners.claim('first', U)).toBe(true)
@@ -81,20 +83,84 @@ describe('leftover simulator apps', () => {
     finish(JSON.stringify(f.apps))
     expect(await pending).toEqual([])
     expect(f.simctl).toHaveBeenCalledTimes(1)
-    onSimAppUse(() => undefined)
+    setSimAppActivity(undefined)
   })
 
-  it('cancels an in-flight child on claim without waiting for it', async () => {
+  it('waits for one uninstall, then preserves an app installed by the new owner', async () => {
+    const f = fixture()
+    let finish!: () => void
+    const id = 'example.runner.xctrunner'
+    f.simctl.mockImplementationOnce(async () => JSON.stringify(f.apps))
+    f.simctl.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => { delete f.apps[id]; resolve('') }
+    }))
+    const sweep = f.cleaner.sweep(device)
+    await vi.waitFor(() => expect(f.simctl).toHaveBeenCalledTimes(2))
+    setSimAppActivity(f.cleaner)
+    const owners = new SimOwners()
+    expect(owners.claim('first', U)).toBe(false)
+    let handed = false
+    const handoff = f.cleaner.beforeUse(U).then(() => {
+      expect(owners.claim('first', U)).toBe(true)
+      expect(owners.claim('second', U)).toBe(false)
+      f.apps[id] = user(id)
+      handed = true
+    })
+    await Promise.resolve()
+    expect(handed).toBe(false)
+    finish()
+    await Promise.all([sweep, handoff])
+    expect(f.apps[id]).toEqual(user(id))
+    expect(f.simctl).toHaveBeenCalledTimes(2)
+    setSimAppActivity(undefined)
+  })
+
+  it('an unsettled timeout hands over with a note, fences installs and ignores a late completion', async () => {
+    const f = fixture()
+    const id = 'example.runner.xctrunner'
+    f.simctl.mockImplementationOnce(async () => JSON.stringify(f.apps))
+    f.simctl.mockRejectedValueOnce(new Error('uninstall timed out'))
+    expect(await f.cleaner.sweep(device)).toEqual([])
+    expect(await f.cleaner.beforeUse(U)).toContain('may need installing again')
+    expect(f.cleaner.used(U)).toBe(true) // ownership is available
+    expect(f.cleaner.installNote(U)).toContain('restart') // new builds cannot race the old request
+    delete f.apps[id] // the daemon's OLD uninstall finally completes, after handover
+    expect(await f.cleaner.sweep(device)).toEqual([])
+    expect(f.cleaner.installNote(U)).toContain('restart')
+    f.cleaner.restarted(U) // restart ends the old daemon session before installation is allowed
+    expect(f.cleaner.installNote(U)).toBeUndefined()
+    f.apps[id] = user(id)
+    f.busy()
+    expect(await f.cleaner.sweep(device)).toEqual([])
+    expect(f.apps[id]).toEqual(user(id))
+    expect(f.simctl.mock.calls.filter(([a]) => a[0] === 'uninstall')).toHaveLength(1)
+  })
+
+  it('reconciles an uninstall that timed out after removing the app, but pauses cleanup until restart', async () => {
     const f = fixture()
     f.simctl.mockImplementationOnce(async () => JSON.stringify(f.apps))
-    f.simctl.mockImplementationOnce((_args, signal) => new Promise((_resolve, reject) => {
-      signal.addEventListener('abort', () => reject(new Error('killed')), { once: true })
-    }))
-    const pending = f.cleaner.sweep(device)
-    await vi.waitFor(() => expect(f.simctl).toHaveBeenCalledTimes(2))
-    f.cleaner.used(U)
-    expect(await pending).toEqual([])
-    expect(f.simctl).toHaveBeenCalledTimes(2)
+    f.simctl.mockImplementationOnce(async (args) => { delete f.apps[args[2]]; throw new Error('timeout') })
+    expect(await f.cleaner.sweep(device)).toEqual(['example.runner.xctrunner'])
+    expect(f.cleaner.note(U)).toContain('paused')
+    expect(f.cleaner.installNote(U)).toBeUndefined()
+    f.time(APP_GRACE_MS)
+    expect(await f.cleaner.sweep(device)).toEqual([])
+  })
+
+  it('retains quarantine across app restart and failed inventories', async () => {
+    const f = fixture()
+    const saved: string[][] = []
+    const cleaner = new SimAppCleanup({ now: () => 0, unused: async () => true,
+      unclaimed: () => true, simctl: f.simctl, log: f.log, saveUncertain: (u) => saved.push(u) })
+    f.simctl.mockImplementationOnce(async () => JSON.stringify(f.apps))
+    f.simctl.mockRejectedValueOnce(new Error('timeout'))
+    f.simctl.mockRejectedValueOnce(new Error('inventory failed'))
+    await cleaner.sweep(device)
+    expect(saved).toEqual([[U]])
+    const restored = new SimAppCleanup({ now: () => 0, unused: async () => true,
+      unclaimed: () => true, simctl: f.simctl, log: f.log }, saved[0])
+    expect(restored.installNote(U)).toContain('restart')
+    expect(await restored.sweep(device)).toEqual([])
   })
 
   it('does not overlap two sweeps', async () => {
@@ -128,5 +194,24 @@ describe('leftover simulator apps', () => {
     f.simctl.mockRejectedValueOnce(new Error('simctl failed'))
     expect(await f.cleaner.sweep(device)).toEqual([])
     expect(await f.cleaner.sweep(device)).toEqual(['example.runner.xctrunner'])
+  })
+})
+
+describe('known shared pool only', () => {
+  it('selects only the three recorded canonical devices, never private devices or real phones', async () => {
+    const { sharedAppDevices } = await import('./sim-app-cleanup-core')
+    const devices = [
+      { udid: 'PHONE', name: 'iPhone 17', state: 'Booted' },
+      { udid: 'IPAD', name: 'iPad Pro 11-inch (M5)', state: 'Booted' },
+      { udid: 'DUO', name: 'iPhone Duo', state: 'Shutdown' },
+      { udid: 'PRIVATE', name: 'My iPad', state: 'Booted' },
+      { udid: 'REAL', name: 'Jane’s iPhone', state: 'Connected' },
+      { udid: 'EXTRA', name: 'iPhone 17 (2)', state: 'Shutdown' }
+    ]
+    expect(sharedAppDevices(devices, new Set(devices.map((d) => d.udid))).map((d) => d.udid))
+      .toEqual(['PHONE', 'IPAD', 'DUO'])
+    expect(sharedAppDevices(devices, new Set())).toEqual([])
+    expect(sharedAppDevices([...devices, { ...devices[0], udid: 'UNCERTAIN' }], new Set(['PHONE'])))
+      .toEqual([])
   })
 })

@@ -1,75 +1,140 @@
+import { POOL_NAMES, type PoolDevice } from '../shared/sim-pool'
+
 /** No Electron or real simctl here. Unknown facts always keep the device/apps. */
-export const APP_GRACE_MS = 5 * 60_000
-export interface AppCleanupDevice {
-  udid: string
-  shared: boolean
-  booted: boolean
+/** Exact, recorded and unambiguous: never infer a person's device from its familiar name. */
+export function sharedAppDevices<T extends PoolDevice>(devices: T[], created: ReadonlySet<string>): T[] {
+  return devices.filter((d) => created.has(d.udid.toUpperCase()) &&
+    Object.values(POOL_NAMES).includes(d.name) && devices.filter((other) => other.name === d.name).length === 1)
 }
+
+export const APP_GRACE_MS = 5 * 60_000
+export const APP_UNINSTALL_MS = 10_000
+const REQUEST_GRACE_MS = 15_000
+export interface AppCleanupDevice { udid: string; shared: boolean; booted: boolean }
 export interface AppCleanupDeps {
   now(): number
-  /** Includes owners, panes, reservations, tests and external Simulator.app. Unknown = false. */
+  /** Includes owners, panes, reservations, waiters, tests and external Simulator.app. Unknown = false. */
   unused(udid: string): Promise<boolean>
   /** Synchronous final check, after every asynchronous look. */
   unclaimed(udid: string): boolean
   simctl(args: string[], signal: AbortSignal): Promise<string>
   log(line: string): void
+  /** Persist before dispatch, so a crash/restart cannot forget an uncertain uninstall. */
+  saveUncertain?(udids: string[]): void
 }
+const inventory = (text: string): Record<string, unknown> => {
+  const raw: unknown = JSON.parse(text)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('unknown app inventory')
+  return raw as Record<string, unknown>
+}
+export const UNCERTAIN_APP_NOTE = 'Simulator app cleanup did not finish reliably. Your app may need installing again. Cleanup is paused until this simulator restarts; restart it before installing or testing a new build.'
 
 export class SimAppCleanup {
   private idle = new Map<string, number>()
-  private running = new Map<string, AbortController>()
+  private requested = new Map<string, number>()
+  private running = new Set<string>()
+  private flights = new Map<string, Promise<void>>()
+  private uncertain = new Set<string>()
+  private installUnsafe = new Set<string>()
 
-  constructor(private deps: AppCleanupDeps) {}
+  constructor(private deps: AppCleanupDeps, uncertain: string[] = []) {
+    this.uncertain = new Set(uncertain.map((u) => u.toUpperCase()))
+    this.installUnsafe = new Set(this.uncertain)
+  }
+  private save(): void { this.deps.saveUncertain?.([...this.uncertain]) }
 
-  /** Cancels future commands. NOT a transactional cancellation of an accepted uninstall. */
-  used(udid: string): void {
-    const key = udid.toUpperCase()
-    this.idle.delete(key)
-    this.running.get(key)?.abort()
+  /** Synchronous claim gate: no ownership can begin during the ONE dispatched uninstall. */
+  used(udid: string): boolean {
+    const u = udid.toUpperCase()
+    this.idle.delete(u)
+    this.requested.set(u, this.deps.now())
+    return !this.flights.has(u)
+  }
+  /** Stop the sweep immediately; await only its dispatched operation and bounded reconciliation. */
+  async beforeUse(udid: string): Promise<string | undefined> {
+    const u = udid.toUpperCase()
+    this.used(u)
+    await this.flights.get(u)
+    this.used(u)
+    return this.note(u)
+  }
+  note(udid: string): string | undefined {
+    return this.uncertain.has(udid.toUpperCase()) ? UNCERTAIN_APP_NOTE : undefined
+  }
+  installNote(udid: string): string | undefined {
+    return this.installUnsafe.has(udid.toUpperCase()) ? UNCERTAIN_APP_NOTE : undefined
+  }
+  /** Only a confirmed successful boot after shutdown, never an 'already booted' response. */
+  restarted(udid: string): void {
+    const u = udid.toUpperCase()
+    if (this.flights.has(u)) return
+    this.uncertain.delete(u)
+    this.installUnsafe.delete(u)
+    this.idle.delete(u)
+    this.save()
   }
 
   async sweep(device: AppCleanupDevice): Promise<string[]> {
     const udid = device.udid.toUpperCase()
-    if (!device.shared || !device.booted) return []
-    if (this.running.has(udid)) return []
-    const controller = new AbortController()
-    this.running.set(udid, controller)
+    if (!device.shared || !device.booted || this.running.has(udid) || this.uncertain.has(udid)) return []
+    this.running.add(udid)
+    const signal = new AbortController().signal
     const gone: string[] = []
-    const safe = async (): Promise<boolean> => {
-      const unused = await this.deps.unused(udid)
-      return unused && !controller.signal.aborted && this.deps.unclaimed(udid)
-    }
+    const available = (): boolean => !this.uncertain.has(udid) &&
+      this.deps.now() - (this.requested.get(udid) ?? -Infinity) >= REQUEST_GRACE_MS &&
+      this.deps.unclaimed(udid)
+    const safe = async (): Promise<boolean> => (await this.deps.unused(udid)) && available()
     try {
-      if (!(await safe())) {
-        this.idle.delete(udid)
-        return []
-      }
+      if (!(await safe())) { this.idle.delete(udid); return [] }
       const since = this.idle.get(udid) ?? this.deps.now()
       this.idle.set(udid, since)
-      const raw: unknown = JSON.parse(await this.deps.simctl(['listapps', udid], controller.signal))
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('unknown app inventory')
-      for (const [id, value] of Object.entries(raw)) {
-        if (!value || typeof value !== 'object') continue
+      const apps = inventory(await this.deps.simctl(['listapps', udid], signal))
+      for (const [id, value] of Object.entries(apps)) {
+        if (!value || typeof value !== 'object') {
+          this.deps.log(`sim app cleanup kept ${id}: ownership/type unknown`)
+          continue
+        }
         const app = value as Record<string, unknown>
-        // Both metadata and identifier must agree. Never infer user-installed from a name/path.
         if (id.toLowerCase().startsWith('com.apple.') || app.ApplicationType === 'System') continue
         if (app.ApplicationType !== 'User' || app.CFBundleIdentifier !== id || !/^[A-Za-z0-9][A-Za-z0-9.-]+$/.test(id)) {
           this.deps.log(`sim app cleanup kept ${id}: ownership/type unknown`)
           continue
         }
         if (!id.endsWith('.xctrunner') && this.deps.now() - since < APP_GRACE_MS) continue
-        if (!(await safe())) {
-          this.idle.delete(udid)
+        if (!(await safe()) || !available()) { this.idle.delete(udid); break }
+        // No await from the last synchronous owner/waiter check to establishing the lease.
+        let release!: () => void
+        const flight = new Promise<void>((resolve) => { release = resolve })
+        this.flights.set(udid, flight)
+        this.uncertain.add(udid)
+        try {
+          this.save() // If durability fails, never dispatch.
+          await this.deps.simctl(['uninstall', udid, id], signal)
+          gone.push(id)
+          this.uncertain.delete(udid)
+          this.save()
+        } catch (e) {
+          this.uncertain.add(udid)
+          this.installUnsafe.add(udid)
+          this.deps.log(`sim app cleanup uncertain on ${udid}: ${String(e)}`)
+          // Killing simctl is not a cancellation of CoreSimulator's transaction. Observe the result.
+          try {
+            const after = inventory(await this.deps.simctl(['listapps', udid], signal))
+            if (!(id in after)) {
+              gone.push(id)
+              this.installUnsafe.delete(udid)
+              this.deps.log(`sim app cleanup confirmed ${id} absent; further cleanup paused until restart`)
+            }
+          } catch { /* Unknown: hand over with a note, but fence new installs until restart. */ }
           break
+        } finally {
+          this.flights.delete(udid)
+          release()
         }
-        await this.deps.simctl(['uninstall', udid, id], controller.signal)
-        gone.push(id)
       }
     } catch (e) {
-      this.deps.log(`sim app cleanup kept remaining apps on ${udid}: ${controller.signal.aborted ? 'device claimed' : String(e)}`)
-    } finally {
-      if (this.running.get(udid) === controller) this.running.delete(udid)
-    }
+      this.deps.log(`sim app cleanup kept remaining apps on ${udid}: ${String(e)}`)
+    } finally { this.running.delete(udid) }
     return gone
   }
 }

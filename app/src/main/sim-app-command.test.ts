@@ -10,7 +10,7 @@ it('does not launch a child after cancellation', async () => {
   c.abort()
   await expect(appCleanupCommand('nonexistent-command', [], c.signal)).rejects.toThrow('device claimed')
 })
-it('converts real-shaped listapps plist without writing a file', async () => {
+it.skipIf(process.platform !== 'darwin')('converts real-shaped listapps plist without writing a file', async () => {
   const plist = '{ "example.app" = { ApplicationType = User; CFBundleIdentifier = "example.app"; }; }'
   const out = await appCleanupCommand('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], new AbortController().signal, plist)
   expect(JSON.parse(out)).toEqual({ 'example.app': { ApplicationType: 'User', CFBundleIdentifier: 'example.app' } })

@@ -1,3 +1,4 @@
+import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
 import { getChat } from './store'
 import { simulatorWentOn } from './sim-handoff'
 import {
@@ -138,6 +139,17 @@ export async function simulatorBeforeShell(
     const lost = await simulatorWentOn(chatId)
     if (lost)
       return `Not run: ${lost} If this command does not touch that simulator, run it again as it is.`
+  }
+  const targets = new Set(command.match(UDID) ?? [])
+  const mine = simulatorsByChat().get(chatId)
+  if (mine && MAY_DRIVE.test(command)) targets.add(mine)
+  for (const udid of targets) {
+    await beforeSimAppUse(udid)
+    const unsafe = simAppInstallNote(udid)
+    // Restart and read-only inspection remain available; unknown scripts/tests may install.
+    const restartOrRead = /\bsimctl\s+(shutdown|boot|bootstatus|list|listapps|help|appinfo)\b/.test(command) &&
+      !/\b(install|uninstall|launch|xcodebuild|test|maestro|fastlane)\b|[;&|]|\$\(|`/.test(command)
+    if (unsafe && MAY_DRIVE.test(command) && !restartOrRead) return `Not run: ${unsafe}`
   }
   const verdict = simShellVerdict(command, {
     mine: simulatorsByChat().get(chatId) ?? null,

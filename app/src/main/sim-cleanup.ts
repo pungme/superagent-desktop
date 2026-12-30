@@ -1,4 +1,6 @@
-import { SimAppCleanup } from './sim-app-cleanup-core'
+import { setSimAppActivity } from './sim-app-activity'
+import { simHasWaiters } from './sim-handoff'
+import { SimAppCleanup, sharedAppDevices } from './sim-app-cleanup-core'
 import { appCleanupSimctl } from './sim-app-command'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { execFile } from 'child_process'
@@ -33,7 +35,7 @@ import {
   warmStep
 } from './sim-warm'
 import { createdSims, forgetCreated, noteCreated, setStockNames } from './sim-created'
-import { choosePool, POOL_NAMES, madeByAgents, prunePlan } from '../shared/sim-pool'
+import { POOL_NAMES, madeByAgents, prunePlan } from '../shared/sim-pool'
 import { claimsToRelease } from '../shared/sim-claims'
 import { LOAD_POLICY, simBootCap } from '../shared/load-policy'
 import { loadSample, macMemory } from './conductor-load'
@@ -993,35 +995,46 @@ async function askShutDownAll(names: string[], affected: string[]): Promise<bool
 }
 
 /** Only recorded, canonical shared pool devices; a familiar name alone is not ownership. */
-const appCleaner = new SimAppCleanup({
+const APP_UNCERTAIN_KEY = 'sim.appCleanupUncertain'
+let appCleaner: SimAppCleanup | null = null
+function makeAppCleaner(uncertain: string[]): SimAppCleanup {
+  return new SimAppCleanup({
   now: Date.now,
-  unclaimed: (u) => !chatsOnSimulator(u).length && !isMirroring(u),
+  unclaimed: (u) => !chatsOnSimulator(u).length && !isMirroring(u) && !simHasWaiters(u),
   unused: async (u) => {
-    if (chatsOnSimulator(u).length || isMirroring(u)) return false
+    if (chatsOnSimulator(u).length || isMirroring(u) || simHasWaiters(u)) return false
     if (await simulatorAppOpen()) return false
+    // Tests launched outside the ownership hooks may name a destination rather than its UDID.
+    // Fail closed on any test/build process or Device Hub; only pgrep's exit 1 proves absence.
+    for (const args of [['-x', 'DeviceHub|Device Hub|xcodebuild|xctest'], ['-f', '\\.xctrunner/']]) {
+      try { await run('pgrep', args, { timeout: 5_000 }); return false }
+      catch (e) { if ((e as { code?: number }).code !== 1) return false }
+    }
     if ((await namedByCommands([u])).has(u.toUpperCase())) return false
     const devices = await scanSimulators()
-    return sharedAppDevices(devices).some((d) => d.udid.toUpperCase() === u && d.state === 'Booted')
+    return sharedAppDevices(devices, createdSims()).some((d) => d.udid.toUpperCase() === u && d.state === 'Booted')
   },
   simctl: appCleanupSimctl,
-  log: healthLog
-})
-
-function sharedAppDevices(devices: SimInfo[]): SimInfo[] {
-  const selected = Object.values(choosePool(devices, createdSims()))
-  return devices.filter((d) => selected.some((s) => s?.udid === d.udid) && Object.values(POOL_NAMES).includes(d.name))
+  log: healthLog,
+  saveUncertain: (udids) => kvSet(APP_UNCERTAIN_KEY, JSON.stringify(udids))
+  }, uncertain)
 }
 
+const appUnknownLogged = new Set<string>()
 let appSweepRunning = false
-/** DRAFT: deliberately not scheduled or called by production. A claim must wait for an in-flight
- * uninstall to finish; aborting the client cannot cancel CoreSimulator's accepted operation.
- * Do not enable until the handoff contract is resolved and tested on an exclusively owned device.
- */
+/** Automatic, independent of disk-cleanup settings; never boots a device to clean it. */
 export async function cleanLeftoverSimulatorApps(): Promise<void> {
-  if (process.env.COVE_USER_DATA || appSweepRunning) return
+  if (process.env.COVE_USER_DATA || appSweepRunning || !appCleaner) return
   appSweepRunning = true
   try {
-    const devices = sharedAppDevices(await scanSimulators())
+    const all = await scanSimulators()
+    const devices = sharedAppDevices(all, createdSims())
+    for (const d of all) {
+      if (Object.values(POOL_NAMES).includes(d.name) && !devices.includes(d) && !appUnknownLogged.has(d.udid)) {
+        appUnknownLogged.add(d.udid)
+        healthLog(`sim app cleanup kept ${d.name} (${d.udid}): shared ownership unknown or ambiguous`)
+      }
+    }
     for (const d of devices) {
       const gone = await appCleaner.sweep({ udid: d.udid, shared: true, booted: d.state === 'Booted' })
       if (gone.length) healthLog(`sim app cleanup removed ${gone.length} leftover apps from ${d.name}`)
@@ -1031,7 +1044,7 @@ export async function cleanLeftoverSimulatorApps(): Promise<void> {
   } finally { appSweepRunning = false }
 }
 
-
+let appTimer: NodeJS.Timeout | null = null
 let sleepTimer: NodeJS.Timeout | null = null
 const SLEEP_EVERY_MS = 60 * 1000
 
@@ -1040,6 +1053,15 @@ let timer: NodeJS.Timeout | null = null
 export function startSimCleanup(): void {
   if (timer) return
   if (process.env.COVE_USER_DATA) return
+  try {
+    const saved: unknown = JSON.parse(kvGet(APP_UNCERTAIN_KEY) ?? '[]')
+    if (!Array.isArray(saved) || !saved.every((u) => typeof u === 'string')) throw new Error('unknown prior uninstall state')
+    appCleaner = makeAppCleaner(saved)
+    setSimAppActivity(appCleaner)
+    void cleanLeftoverSimulatorApps()
+    appTimer = setInterval(() => void cleanLeftoverSimulatorApps(), 15_000)
+    appTimer.unref()
+  } catch (e) { healthLog(`sim app cleanup disabled: ${String(e)}`) }
   const tick = (): void => {
     void autoCleanSimulators()
       .catch(() => [])

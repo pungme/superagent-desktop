@@ -1,3 +1,4 @@
+import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { noteCreated } from './sim-created'
@@ -494,6 +495,9 @@ function buildServer(
       udid = choice.use.udid
       name = choice.use.name
     }
+    const cleanupNote = await beforeSimAppUse(udid)
+    if (cleanupNote) handoffNote = [handoffNote, cleanupNote].filter(Boolean).join(' ')
+    if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID)) return { error: TOOK_MEANWHILE }
     if (!('use' in choice) || choice.use.state !== 'Booted') {
       // Its own from here on: switched off, it was free to take while this agent waited for room.
       if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID))
@@ -516,6 +520,7 @@ function buildServer(
       udid
     })
     noteSimulatorOpen(CHAT_ID, udid)
+    reservationOver(CHAT_ID, udid)
     if (isMirroring(udid)) keepSimulatorHidden(udid)
     const guessed = 'use' in choice ? choice.guessedOver : undefined
     if (guessed)
@@ -629,7 +634,7 @@ function buildServer(
     },
     async ({ udid: asked, share }) => {
       let udid = asked
-      let swapped = ''
+      let swapped = (await beforeSimAppUse(asked)) ?? ''
       if (share) allowSharedSimulator(CHAT_ID)
       else if (chatHoldingSimulator(asked, CHAT_ID) || !reserveSimulator(CHAT_ID, asked)) {
         const own = await ownSim(asked)
@@ -779,6 +784,8 @@ function buildServer(
     async ({ appPath, bundleId }) => {
       const own = await ownSim(undefined, await appFamily(appPath))
       if ('error' in own) return { isError: true, content: [{ type: 'text', text: own.error }] }
+      const installNote = simAppInstallNote(own.udid)
+      if (installNote) return { isError: true, content: [{ type: 'text', text: installNote }] }
       await simctl(['install', simTarget(CHAT_ID), appPath])
       const out = await simctl(['launch', simTarget(CHAT_ID), bundleId])
       broadcastToWindows('app:open-simulator', {

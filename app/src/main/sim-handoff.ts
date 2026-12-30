@@ -1,3 +1,4 @@
+import { beforeSimAppUse, simAppNote } from './sim-app-activity'
 /**
  * Handing a simulator from one agent to the next (the rules and words are shared/sim-handoff.ts).
  *
@@ -104,6 +105,11 @@ export const PROMISED_MS = 5 * 60_000
 export const UNTOLD_MS = 2 * 60_000
 
 let queue = new SimLine()
+/** Includes queued calls and reserved handoffs, even when their agents are waiting. */
+export function simHasWaiters(udid: string): boolean {
+  const u = udid.toUpperCase()
+  return queue.of(u).length > 0 || promised.has(u) || [...waiters.values()].some((w) => w.udid === u)
+}
 interface LineDeps {
   tell: (chatId: string, text: string) => Promise<{ ok: boolean }>
   /** The person stopped it: theirs to start again. */
@@ -137,7 +143,12 @@ export function afterRelease(udid: string): void {
   const key = udid.toUpperCase()
   promised.delete(key)
   const n = queue.next(key)
-  if (!n || !simOwners.claim(n.chatId, key)) return
+  if (!n) return
+  if (!simOwners.claim(n.chatId, key)) {
+    // Cleanup is already uninstalling ONE app: keep the queue and retry after that lease ends.
+    if (!simOwners.ownerOf(key)) void beforeSimAppUse(key).then(() => afterRelease(key))
+    return
+  }
   // An open call sees it within two seconds; that is being told.
   const calls = waiters.get(n.chatId)?.udid === key
   const now = lineDeps.now()
@@ -189,7 +200,7 @@ async function pumpOnce(): Promise<void> {
       const name = (await listDevices().catch(() => [])).find((d) => d.udid.toUpperCase() === udid)?.name
       const sent = outOfLine(p.chatId)
         ? { ok: false }
-        : await lineDeps.tell(p.chatId, yoursNowText(deviceWord(name ?? 'iPhone'), udid)).catch(() => ({ ok: false }))
+        : await lineDeps.tell(p.chatId, [yoursNowText(deviceWord(name ?? 'iPhone'), udid), simAppNote(udid)].filter(Boolean).join(' ')).catch(() => ({ ok: false }))
       // It waits on the person, or cannot be reached: the next one.
       if (!sent.ok && promised.get(udid) === p) releaseSimulatorClaims(udid)
     } else if (now - p.at >= (p.told === null ? UNTOLD_MS : PROMISED_MS)) {
@@ -287,6 +298,7 @@ export async function waitForSimulator(
   device: { udid: string; name: string }
 ): Promise<HandoffResult> {
   const udid = device.udid
+  const cleanupNote = await beforeSimAppUse(udid)
   const r = await handOff(device.name, {
     holder: async () => {
       const h = await holderOf(udid, askerChatId)
@@ -323,6 +335,7 @@ export async function waitForSimulator(
     timeoutMs: process.env.VITEST ? 0 : LOAD_POLICY.maxWaitMs,
     pollMs: 2_000
   })
+  if (cleanupNote && r.took) r.note = [r.note, cleanupNote].filter(Boolean).join(' ')
   if (!askerChatId) return r
   if (r.took) {
     queue.taken(udid, askerChatId)
@@ -505,6 +518,7 @@ export async function simBusyState(chatId: string): Promise<SimBusyState> {
 
 /** The person picked a free device from the busy card: it becomes this conversation's to look at. */
 export async function takeFreeDevice(chatId: string, udid: string): Promise<boolean> {
+  await beforeSimAppUse(udid)
   const taken = simOwners.takenBy(chatId)
   if (taken.has(udid.toUpperCase())) return false
   const d = (await listDevices().catch(() => [])).find((x) => x.udid === udid)
