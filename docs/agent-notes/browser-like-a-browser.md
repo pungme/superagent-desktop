@@ -25,7 +25,10 @@ on its own waits as a row; until the yes it is only `<userData>/browser-download
 mark (Electron sets none). A program is never opened from the row.
 
 One click or key is one download (`createGestures`; a held key is still one, and so is a click that opened a tab): what else the page
-starts asks. At most 8 open per page and 24 in all, whatever their state. "Save As…" (`saveTo`) belongs to its page and one download, ends
+starts asks. No press known (`main/tab-openers.ts` says null): it asks, never "now" instead. At most 8 open per page and 24 in all, but
+what only waits for a yes in other pages never blocks a file the person clicked. What is refused shows as one line, first in that page's list.
+A closed tab or chat ends its page (`browser:destroy`) and what waits or is paused there (`closePaneDownloads`); a download the person agreed
+to runs on. A page that sleeps or is revived keeps its rows (`closePane`). Both in `e2e/browser-closed-tab.spec.ts`. "Save As…" (`saveTo`) belongs to its page and one download, ends
 when the page goes elsewhere or after a minute, and replaces nothing until the file is whole and marked. No mark: not kept, and the row says why.
 
 **Who may call** (`main/pane-caller.ts`). Every channel about a pane, reads too, answers only the main frame of the window that pane is in
@@ -36,6 +39,7 @@ Never test how an address begins. The lock stays at every width: it is the one w
 
 **Pop-ups** (`main/popup-window.ts`). The window's own page is our bar with the site's address (host and path, never the part after "?"); the
 site is a view under it. Made through `createWindow`, so Electron sends no `did-create-window`; that listener only closes a window without a bar.
+For a Shift-click Electron hands over no page and loads nothing: we make the view in the browser's session, wire it, then load the address.
 
 **Find words** (`lib/find-words.ts`) are kept per project.
 

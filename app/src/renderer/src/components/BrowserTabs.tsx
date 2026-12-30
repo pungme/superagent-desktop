@@ -244,6 +244,8 @@ export function BrowserTabs({
       if (id === activeId) setChosenId((from ?? next[Math.min(i, next.length - 1)] ?? next[0]).id)
       return next
     })
+    // The page itself too: left alive out of sight, it could go on starting downloads nobody can answer.
+    window.cove.browserDestroy(id)
   }
 
   // browser_open_tab / browser_switch_tab / browser_close_tab, from this

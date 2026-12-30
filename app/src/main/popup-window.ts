@@ -50,9 +50,17 @@ export function openPopupWindow(o: {
   show: boolean
   /** The site the opener was on, for a pop-up that has no address yet. */
   openedBy: string
-  /** The page Electron made for window.open; it keeps the link to its opener. */
+  /** Where it goes, and in whose cookies: the browser's own session, with its questions and guards. */
+  url: string
+  partition: string
+  /**
+   * The page Electron made for window.open; it keeps the link to its opener, and Electron loads it. For a
+   * Shift-click there is none, and then loading is ours.
+   */
   contents?: WebContents
-}): { window: BrowserWindow; page: WebContents } {
+  /** Before it loads anything. */
+  wire: (window: BrowserWindow, page: WebContents) => void
+}): WebContents {
   const window = new BrowserWindow({
     width: o.width,
     height: o.height + POPUP_BAR,
@@ -63,7 +71,9 @@ export function openPopupWindow(o: {
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
   })
   const view = new WebContentsView(
-    o.contents ? { webContents: o.contents } : { webPreferences: popupPagePreferences }
+    o.contents
+      ? { webContents: o.contents }
+      : { webPreferences: { ...popupPagePreferences, partition: o.partition } }
   )
   const page = view.webContents
   view.setBackgroundColor('#ffffff')
@@ -103,5 +113,7 @@ export function openPopupWindow(o: {
   window.on('focus', () => !page.isDestroyed() && page.focus())
   page.once('destroyed', () => !window.isDestroyed() && window.close())
   window.once('closed', () => !page.isDestroyed() && page.close())
-  return { window, page }
+  o.wire(window, page)
+  if (!o.contents) page.loadURL(o.url).catch(() => {})
+  return page
 }

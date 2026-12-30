@@ -9,7 +9,8 @@ import {
   createGestures,
   freeName,
   isRisky,
-  roomForDownload,
+  noRoomFor,
+  refusedRow,
   safeName,
   takeChoice,
   waitsForPerson,
@@ -61,6 +62,8 @@ interface Wiring {
 
 let swept = false
 const entries = new Map<string, Entry>()
+/** By pane: the line for what was not started. */
+const refused = new Map<string, { row: DownloadRow; pane: Pane }>()
 const useGesture = createGestures()
 const wirings = new WeakMap<Session, Wiring | null>()
 const choices = new WeakMap<WebContents, Choice[]>()
@@ -80,8 +83,9 @@ export function saveTo(wc: WebContents, url: string, path: string): void {
   wc.downloadURL(url)
 }
 
+/** What was not started comes first: below a full list nobody would see it. */
 const rowsOf = (paneId: string): DownloadRow[] =>
-  [...entries.values()].filter((e) => e.pane?.id === paneId).map((e) => e.row)
+  [...refused.values(), ...entries.values()].filter((e) => e.pane?.id === paneId).map((e) => e.row)
 
 function show(pane: Pane | null): void {
   if (pane && !pane.window.isDestroyed())
@@ -129,7 +133,10 @@ const markFromWeb = (file: string): Promise<void> =>
 function fail(e: Entry, why?: string): void {
   rmSync(e.part, { force: true })
   e.row = { ...e.row, state: 'failed', why }
-  if (!e.pane) dialog.showErrorBox(`${e.row.name} was not saved`, why ?? 'The download stopped.')
+  if (!e.pane) {
+    entries.delete(e.row.id)
+    dialog.showErrorBox(`${e.row.name} was not saved`, why ?? 'The download stopped.')
+  }
   show(e.pane)
 }
 
@@ -165,6 +172,23 @@ function forget(e: Entry): void {
   show(e.pane)
 }
 
+/**
+ * The page is gone, and its rows with it: nobody can answer them any more. What the person already said yes to
+ * and is running finishes, as in any browser; the rest is stopped and thrown away.
+ */
+export function closePaneDownloads(paneId: string): void {
+  refused.delete(paneId)
+  for (const e of [...entries.values()].filter((x) => x.pane?.id === paneId)) {
+    if (e.agreed && (e.row.state === 'going' || e.finishing) && !e.file) {
+      e.pane = null
+      continue
+    }
+    entries.delete(e.row.id)
+    if (!e.file) rmSync(e.part, { force: true })
+    if (e.item.getState() === 'progressing') e.item.cancel()
+  }
+}
+
 export function wireDownloads(ses: Session, wiring: Wiring): void {
   // What a crash or a quit left behind; once, a later session's downloads may be going.
   if (!swept) rmSync(join(app.getPath('userData'), 'browser-downloads'), { recursive: true, force: true })
@@ -185,10 +209,23 @@ function listen(ses: Session): void {
     if (!choice && !wiring) return
     const pane = (wc && wiring?.paneOf(wc)) || null
     if (choice) return start(item, pane, wc, choice.path)
-    const all = [...entries.values()].map((e) => e.row)
-    if (!pane || !roomForDownload(rowsOf(pane.id), all)) return event.preventDefault()
-    start(item, pane, wc, undefined, useGesture(wiring!.gestureOf(pane, wc)))
+    if (!pane) return event.preventDefault()
+    // A window that was closed took its panes along without a word.
+    for (const e of entries.values()) if (e.pane?.window.isDestroyed()) closePaneDownloads(e.pane.id)
+    const byPerson = useGesture(wiring!.gestureOf(pane, wc))
+    const others = [...entries.values()].filter((e) => e.pane && e.pane.id !== pane.id).map((e) => e.row)
+    const why = noRoomFor(rowsOf(pane.id), others, byPerson)
+    if (!why) return start(item, pane, wc, undefined, byPerson)
+    event.preventDefault()
+    const old = refused.get(pane.id)?.row
+    refused.set(pane.id, { row: refusedRow(old, randomUUID(), safeName(item.getFilename()), siteWords(wc, item), why), pane })
+    show(pane)
   })
+}
+
+const siteWords = (wc: WebContents, item: DownloadItem): string => {
+  const site = siteOf(wc.getURL()) ?? siteOf(item.getURL())
+  return site ? siteName(site) : 'This page'
 }
 
 function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: string, byPerson = true): void {
@@ -199,12 +236,11 @@ function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: stri
   const waits = !to && waitsForPerson(byPerson, risky)
   const part = join(holdDir(), `${id}.part`)
   item.setSavePath(part)
-  const site = siteOf(wc.getURL()) ?? siteOf(item.getURL())
   const e: Entry = {
     row: {
       id,
       name,
-      from: site ? siteName(site) : 'This page',
+      from: siteWords(wc, item),
       state: waits ? 'ask' : 'going',
       got: 0,
       total: item.getTotalBytes(),
@@ -218,8 +254,10 @@ function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: stri
     agreed: !waits
   }
   entries.set(id, e)
-  const over = pane ? rowsOf(pane.id).filter((r) => r.state === 'done' || r.state === 'failed') : []
-  for (const old of over.slice(0, Math.max(0, over.length - MAX_FINISHED))) forget(entries.get(old.id)!)
+  const over = [...entries.values()].filter(
+    (x) => pane && x.pane?.id === pane.id && (x.row.state === 'done' || x.row.state === 'failed')
+  )
+  for (const old of over.slice(0, Math.max(0, over.length - MAX_FINISHED))) forget(old)
   if (waits) item.pause()
   let told = 0
   item.on('updated', (_ev, state) => {
@@ -232,15 +270,17 @@ function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: stri
     }
     if (Date.now() - told < 250) return
     told = Date.now()
-    show(pane)
+    show(e.pane)
   })
   item.once('done', (_ev, state) => {
     if (!entries.has(id)) return rmSync(part, { force: true })
     e.row = { ...e.row, got: item.getReceivedBytes() }
+    // Quitting, or the app's own window: nobody needs a message about what was stopped on purpose.
+    if (state === 'cancelled' && !e.pane) return forget(e)
     if (state !== 'completed') return fail(e)
     // A small file can be whole before the pause took hold: it still waits.
     if (e.agreed) void finish(e)
-    show(pane)
+    show(e.pane)
   })
   show(pane)
 }
@@ -251,12 +291,19 @@ export type DownloadAct = (typeof ACTS)[number]
 export function registerPageDownloadsIpc(): void {
   ipcMain.handle('browser:downloads-now', (ev, paneId: unknown): DownloadRow[] =>
     isId(paneId)
-      ? [...entries.values()]
+      ? [...refused.values(), ...entries.values()]
           .filter((e) => e.pane?.id === paneId && speaksFor(ev, e.pane.window))
           .map((e) => e.row)
       : []
   )
   ipcMain.handle('browser:download-act', async (ev, id: unknown, act: unknown): Promise<boolean> => {
+    const line = isId(id) && [...refused.values()].find((r) => r.row.id === id)
+    if (line) {
+      if (act !== 'hide' || !speaksFor(ev, line.pane.window)) return false
+      refused.delete(line.pane.id)
+      show(line.pane)
+      return true
+    }
     const e = isId(id) ? entries.get(id) : undefined
     if (!e?.pane || !speaksFor(ev, e.pane.window) || !isOneOf(ACTS, act)) return false
     const { item, row } = e

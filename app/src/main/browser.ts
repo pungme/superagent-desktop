@@ -54,7 +54,8 @@ import {
   setSiteGrant,
   siteGrants
 } from './site-permissions'
-import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
+import { closePaneDownloads, registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
+import { createTabOpeners } from './tab-openers'
 import { isFindText, isId, pointOf, speaksFor, type Caller } from './pane-caller'
 import { openPopupWindow, popupPagePreferences } from './popup-window'
 import { connectionOf } from '../shared/site-address'
@@ -364,19 +365,15 @@ function wireSession(ses: Electron.Session): void {
     gestureOf: (pane, wc) => {
       if (!noAgentNear(pane.id)) return null
       // Their click opened the tab this file came in: the same click, also for the page they clicked in.
-      const own = !wc.getURL() && tabOpener.get(paneIdOfWebContents(wc) ?? '')
+      const opened = wc.getURL() ? undefined : tabOpener.gestureOf(paneIdOfWebContents(wc) ?? '')
       const at =
-        own && Date.now() - own.at < OPENED_MS
-          ? own.gesture
-          : pane.visible
-            ? personGesture(pane.window, pane.id)
-            : null
+        opened !== undefined ? opened : pane.visible ? personGesture(pane.window, pane.id) : null
       return at === null ? null : `${pane.window.id} ${at}`
     },
     paneOf: (wc) => {
       const pane = paneOf(wc) ?? panes.get(popupOpener.get(wc) ?? '') ?? null
       // A link that opened a tab only to be a file: the row goes where the person clicked, the empty tab away.
-      const from = pane && !wc.getURL() ? tabOpener.get(pane.id) : undefined
+      const from = pane && !wc.getURL() ? tabOpener.of(pane.id) : undefined
       const opener = from && panes.get(from.id)
       if (!pane || !opener) return pane
       setImmediate(() => tabsCommand(pane.window, pane.id, 'close'))
@@ -660,9 +657,7 @@ const hasTabs = (id: string): boolean => chatTabs(tabBase(id)).some((t) => t.id 
 
 /** The page a pop-up window came from. */
 const popupOpener = new WeakMap<Electron.WebContents, string>()
-/** The tab a link was opened from, until the new tab has shown a page. */
-const tabOpener = new Map<string, { id: string; at: number; gesture: number }>()
-const OPENED_MS = 10_000
+const tabOpener = createTabOpeners()
 
 function tabsCommand(window: BrowserWindow, id: string, op: string): void {
   if (!window.isDestroyed())
@@ -675,8 +670,7 @@ function openInTab(id: string, url: string, background: boolean): boolean {
   if (!pane || pane.window.isDestroyed() || !hasTabs(id)) return false
   // The tab's name is ours, so what it downloads can be told to belong here.
   const tabId = `${tabBase(id)}::t${Date.now()}-${randomUUID().slice(0, 4)}`
-  const at = Date.now()
-  tabOpener.set(tabId, { id, at, gesture: personGesture(pane.window, id) ?? at })
+  tabOpener.opened(tabId, id, personGesture(pane.window, id))
   if (!background && hasKeyboard(pane.window, id))
     keyboardMoves.set(tabBase(id), { from: id, at: Date.now() })
   pane.window.webContents.send('browser:tabs-command', {
@@ -1376,7 +1370,7 @@ function makePane(
         // Not Electron's bare window: ours, with a bar that says whose page this is (popup-window.ts).
         createWindow: (options) => {
           const site = siteOf(wc.getURL())
-          const { window: child, page } = openPopupWindow({
+          return openPopupWindow({
             parent: window,
             width,
             height,
@@ -1385,10 +1379,11 @@ function makePane(
             // Opened by an agent's click, it appears without taking the keyboard (below).
             show: process.env.COVE_E2E_QUIET !== '1' && !unseen && personActedIn(window, id),
             openedBy: site ? siteName(site) : '',
-            contents: (options as { webContents?: Electron.WebContents }).webContents
+            url,
+            partition,
+            contents: (options as { webContents?: Electron.WebContents }).webContents,
+            wire: wirePopup
           })
-          wirePopup(child, page)
-          return page
         }
       }
     }
@@ -1420,9 +1415,9 @@ function makePane(
     paneLog('popup-without-bar', id)
     bare.destroy()
   })
-  wc.once('did-navigate', () => tabOpener.delete(id))
+  wc.once('did-navigate', () => tabOpener.forget(id))
   wc.once('destroyed', () => {
-    tabOpener.delete(id)
+    tabOpener.forget(id)
     for (const w of popups) if (!w.isDestroyed()) w.close()
     popups.clear()
   })
@@ -1669,7 +1664,14 @@ export function ensureBackgroundPane(window: BrowserWindow, paneId: string): voi
   ensureOffscreenPane(window, paneId, SHARED_BROWSER_PARTITION)
 }
 
+/** The page is closed for good: a tab or a chat gone. What waits in its bars goes with it. */
 export function destroyBrowserPane(id: string): void {
+  closePane(id)
+  closePaneDownloads(id)
+}
+
+/** The page alone, when it comes back under the same name (asleep, or its renderer died): its rows stay. */
+function closePane(id: string): void {
   sleeping.delete(id)
   const pane = panes.get(id)
   if (!pane) return
@@ -1728,7 +1730,7 @@ function sleepPane(id: string): void {
     offscreen: !!pane.offscreen
   }
   paneLog('pane-sleep', id, s.url.slice(0, 100))
-  destroyBrowserPane(id)
+  closePane(id)
   sleeping.set(id, s)
 }
 
@@ -1968,7 +1970,7 @@ function reviveDeadPane(pane: BrowserPane, url?: string): BrowserPane | null {
   revivedAt.set(id, Date.now())
   const was = url ?? (recent ? undefined : lastState.get(id)?.url)
   paneLog('pane-revived', id, `${recent ? 'again, blank: ' : ''}${(was ?? '').slice(0, 100)}`)
-  destroyBrowserPane(id)
+  closePane(id)
   if (window.isDestroyed()) return null
   createBrowserPane(window, id, partition)
   const fresh = panes.get(id) ?? null
@@ -2432,7 +2434,11 @@ export function registerBrowserIpc(): void {
     const url = getPaneWebContents(id)?.getURL()
     if (url) shell.openExternal(url)
   })
-  ipcMain.on('browser:destroy', (_e, id: string) => destroyBrowserPane(id))
+  // A tab, or a chat with all its tabs.
+  ipcMain.on('browser:destroy', (_e, id: string) => {
+    destroyBrowserPane(id)
+    destroyWorkspacePanes(id)
+  })
   ipcMain.on('browser:destroy-workspace', (_e, workspaceId: string) =>
     destroyWorkspacePanes(workspaceId)
   )

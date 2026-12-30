@@ -25,6 +25,7 @@ vi.mock('child_process', async (real) => ({
 }))
 vi.mock('./computer-settings', () => ({ settingGet: () => null, settingSet: () => {} }))
 
+import * as downloads from './page-downloads'
 import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
 import { guardSession, registerSitePermissionsIpc } from './site-permissions'
 import { isFindText, isId, pointOf, speaksFor } from './pane-caller'
@@ -96,6 +97,8 @@ const from = (w: Win, over: object = {}): never =>
   ({ sender: w.webContents, senderFrame: w.webContents.mainFrame, ...over }) as never
 const call = (ch: string, ...a: unknown[]): unknown => h.handlers.get(ch)!(...a)
 
+/** Pages of other projects, made by a test. */
+const more = new Map<Wc, { id: string; window: Win; visible: boolean }>()
 let n = 0
 let gesture: string | null
 let win: Win
@@ -117,7 +120,10 @@ beforeEach(() => {
   paneId = `ws${++n}::chat`
   gesture = `g${n}`
   const pane = { id: paneId, window: win, visible: true } as never
-  wireDownloads(ses as never, { paneOf: (w) => ((w as never) === page ? pane : null), gestureOf: () => gesture })
+  wireDownloads(ses as never, {
+    paneOf: (w) => ((w as never) === page ? pane : (more.get(w as never) ?? null)) as never,
+    gestureOf: () => gesture
+  })
   guardSession(ses as never, (w) => ((w as never) === page ? pane : null))
 })
 const load = (url: string, name = url.split('/').pop()!, wc = page): Item => {
@@ -257,7 +263,8 @@ describe('a place the person picked (R2)', () => {
 describe('one click, one download (R3)', () => {
   it('the first is saved, the rest of the same click ask, and there is an end to it', async () => {
     const items = Array.from({ length: 12 }, (_, i) => load(`https://shop.example/${i}.pdf`))
-    expect(rows().map((r) => r.state)).toEqual(['going', ...Array(7).fill('ask')])
+    expect(rows().map((r) => r.state)).toEqual(['failed', 'going', ...Array(7).fill('ask')])
+    expect(rows()[0]).toMatchObject({ name: '4 downloads', why: expect.stringMatching(/^Not started: this page/) })
     expect(items.map((i) => i.prevented)).toEqual([...Array(8).fill(false), ...Array(4).fill(true)])
     items[0].end()
     await soon()
@@ -265,9 +272,87 @@ describe('one click, one download (R3)', () => {
     // A new click is one more, for as long as there is room.
     gesture = 'next'
     load('https://shop.example/more.pdf')
-    expect(rows().at(-1)).toMatchObject({ name: 'more.pdf', state: 'going' })
+    expect(rows().find((r) => r.name === 'more.pdf')?.state).toBe('going')
     gesture = 'after'
     expect(load('https://shop.example/full.pdf').prevented).toBe(true)
     clear()
+  })
+})
+
+describe('waiting downloads of other pages (N1)', () => {
+  const close = (id: string): void => (downloads as unknown as { closePaneDownloads?: (id: string) => void }).closePaneDownloads?.(id)
+  const held = (): number => {
+    const d = join(h.data, 'browser-downloads')
+    return existsSync(d) ? readdirSync(d).length : 0
+  }
+  /** Pages in other projects, each with as many waiting files as one page may have. */
+  const crowd = (pages: number): string[] => {
+    gesture = null
+    return Array.from({ length: pages }, (_, p) => {
+      const wc = new Wc(ses, 'https://other.example/')
+      const id = `crowd${++n}::chat`
+      more.set(wc, { id, window: win, visible: false })
+      for (let i = 0; i < 8; i++) load(`https://other.example/${p}-${i}.zip`, undefined, wc)
+      return id
+    })
+  }
+  const answer = (id: string): void =>
+    (call('browser:downloads-now', from(win), id) as Row[]).forEach((r) => call('browser:download-act', from(win), r.id, 'cancel'))
+
+  it('do not stop what the person clicks in another project', async () => {
+    const ids = crowd(3)
+    gesture = 'click-a'
+    const mine = load('https://shop.example/report.pdf')
+    expect(mine.prevented).toBe(false)
+    expect(rows()).toMatchObject([{ name: 'report.pdf', state: 'going' }])
+    mine.end()
+    await vi.waitFor(() => expect(saved()).toEqual(['report.pdf']))
+    // Their click on a program still asks, and is not refused either.
+    gesture = 'click-b'
+    expect(load('https://shop.example/tool.dmg').prevented).toBe(false)
+    expect(rows().at(-1)).toMatchObject({ name: 'tool.dmg', state: 'ask' })
+    ids.forEach(answer)
+    clear()
+  })
+
+  it('go with their page when it closes, and stop counting', () => {
+    const before = held()
+    const ids = crowd(3)
+    expect(held()).toBe(before + 24)
+    ids.forEach(close)
+    expect(held()).toBe(before)
+    gesture = null
+    // Nobody clicked: this one is under the limit for all, and there is room again.
+    expect(load('https://shop.example/a.pdf').prevented).toBe(false)
+    ids.forEach(answer)
+    clear()
+  })
+
+  it('a refusal is one line that says so, and goes away', async () => {
+    const ids = crowd(3)
+    for (let i = 0; i < 3; i++) expect(load(`https://shop.example/r${i}.pdf`).prevented).toBe(true)
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]).toMatchObject({ state: 'failed', name: '3 downloads' })
+    expect(rows()[0].why).toMatch(/^Not started/)
+    expect(win.webContents.sent.at(-1)).toEqual([`browser:downloads:${paneId}`, rows()])
+    expect(rows(other)).toEqual([])
+    expect(await call('browser:download-act', from(other), rows()[0]?.id, 'hide')).toBe(false)
+    expect(await call('browser:download-act', from(win), rows()[0]?.id, 'hide')).toBe(true)
+    expect(rows()).toEqual([])
+    ids.forEach(answer)
+  })
+
+  it('a download the person started goes on when its tab closes; a paused one does not', async () => {
+    gesture = 'c1'
+    const going = load('https://shop.example/big.zip')
+    gesture = 'c2'
+    const paused = load('https://shop.example/later.zip')
+    await call('browser:download-act', from(win), rows()[1].id, 'pause')
+    close(paneId)
+    expect(rows()).toEqual([])
+    expect(paused.state).toBe('cancelled')
+    going.end()
+    await vi.waitFor(() => expect(saved()).toEqual(['big.zip']))
+    expect(h.errors).toEqual([])
   })
 })

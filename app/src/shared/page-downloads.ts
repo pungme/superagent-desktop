@@ -18,9 +18,11 @@ export interface DownloadRow {
   why?: string
   /** It is saved, but macOS's "from the web" mark did not take: macOS will not check it when it is opened. */
   unmarked?: boolean
+  /** Not a download but the line for this many that were not started. */
+  refused?: number
 }
 
-/** One page's downloads that wait or run, and everybody's: past these a new one is refused. */
+/** One page's downloads that wait or run, and everybody's: past these a new one is not started. */
 export const MAX_OPEN_PER_PANE = 8
 export const MAX_OPEN = 24
 /** Finished rows kept in one pane's list (the files stay). */
@@ -28,9 +30,34 @@ export const MAX_FINISHED = 20
 
 const isOpen = (d: DownloadRow): boolean => d.state !== 'done' && d.state !== 'failed'
 
-/** Whatever state they are in: also what the person started counts. */
-export function roomForDownload(mine: DownloadRow[], all: DownloadRow[]): boolean {
-  return mine.filter(isOpen).length < MAX_OPEN_PER_PANE && all.filter(isOpen).length < MAX_OPEN
+/**
+ * Room for one more in a page: null, or whose downloads are in the way. What only waits for a yes in other
+ * pages is never in the way of a file the person clicked, only of what a page or an agent starts.
+ */
+export function noRoomFor(mine: DownloadRow[], others: DownloadRow[], byPerson: boolean): 'here' | 'elsewhere' | null {
+  const open = mine.filter(isOpen)
+  if (open.length >= MAX_OPEN_PER_PANE) return 'here'
+  const theirs = others.filter((d) => isOpen(d) && !(byPerson && d.state === 'ask'))
+  return open.length + theirs.length >= MAX_OPEN ? 'elsewhere' : null
+}
+
+/** The one line a page has for all it was not allowed to start. */
+export function refusedRow(old: DownloadRow | undefined, id: string, name: string, from: string, why: 'here' | 'elsewhere'): DownloadRow {
+  const n = (old?.refused ?? 0) + 1
+  return {
+    id: old?.id ?? id,
+    name: n === 1 ? name : `${n} downloads`,
+    from,
+    state: 'failed',
+    got: 0,
+    total: 0,
+    risky: false,
+    refused: n,
+    why:
+      why === 'here'
+        ? 'Not started: this page has too many downloads open. Finish or cancel some, then try again'
+        : 'Not started: too many downloads are open in other tabs and projects'
+  }
 }
 
 /**

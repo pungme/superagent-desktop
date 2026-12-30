@@ -6,7 +6,7 @@ import {
   downloadLine,
   freeName,
   isRisky,
-  roomForDownload,
+  noRoomFor,
   safeName,
   sizeWords,
   takeChoice,
@@ -63,14 +63,17 @@ it('one click is one download; no click is none', () => {
   expect(use('1 900')).toBe(true)
 })
 
-it('there is a limit for a page and for all, whoever started them', () => {
+it('there is a limit for a page and for all; waiting rows elsewhere never stop a click', () => {
   const rows = (n: number, state: DownloadRow['state']): DownloadRow[] =>
     Array.from({ length: n }, () => ({ id: '', name: '', from: '', state, got: 0, total: 0, risky: false }))
-  expect(roomForDownload(rows(MAX_OPEN_PER_PANE - 1, 'going'), [])).toBe(true)
-  for (const state of ['ask', 'going', 'paused'] as const)
-    expect(roomForDownload(rows(MAX_OPEN_PER_PANE, state), [])).toBe(false)
-  expect(roomForDownload(rows(50, 'done'), rows(50, 'failed'))).toBe(true)
-  expect(roomForDownload([], rows(MAX_OPEN, 'going'))).toBe(false)
+  for (const state of ['ask', 'going', 'paused'] as const) {
+    expect(noRoomFor(rows(MAX_OPEN_PER_PANE - 1, state), [], false)).toBeNull()
+    for (const byPerson of [true, false]) expect(noRoomFor(rows(MAX_OPEN_PER_PANE, state), [], byPerson)).toBe('here')
+    expect(noRoomFor([], rows(MAX_OPEN, state), false)).toBe('elsewhere')
+  }
+  expect(noRoomFor([], rows(500, 'ask'), true)).toBeNull()
+  expect(noRoomFor([], rows(MAX_OPEN, 'going'), true)).toBe('elsewhere')
+  expect(noRoomFor(rows(50, 'done'), rows(50, 'failed'), false)).toBeNull()
 })
 
 it('a picked place is for its address, once, and not for long', () => {

@@ -884,8 +884,8 @@ test('closing one of two filled tabs lets go of that one only', async () => {
   await closeTab(1)
   await win.waitForTimeout(600)
   expect(await readBack()).toMatch(HELD)
-  // The closed one is emptied there and then, the open one is left as it is.
-  expect(two.url()).toBe('about:blank')
+  // The closed one's page is gone there and then, the open one is left as it is.
+  expect(two.isClosed()).toBe(true)
   await expect(one.locator('input[type=password]')).toHaveValue(PW)
   await one.getByRole('button', { name: 'Sign in' }).click()
   await expect.poll(readBack, { timeout: 10_000 }).toContain(reversed('nothing here'))
