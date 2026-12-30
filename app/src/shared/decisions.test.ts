@@ -62,6 +62,11 @@ describe('the order and the bar', () => {
     expect(goWord(ask('Merge the search?', 'Merge it'))).toBe('merge')
     expect(goWord(ask('Delete the 14 test orders?', 'Delete them'))).toBe('delete')
     expect(goWord(ask('Which blue?', 'Lighter'))).toBeNull()
+    expect(goWord(ask('Push it live?', 'Yes'))).toBe('release')
+    expect(goWord(ask('Force-push over main?', 'Yes'))).toBe('delete')
+    expect(goWord(ask('Roll back production?', 'Yes'))).toBe('release')
+    expect(goWord(ask('Drop the orders table?', 'Yes'))).toBe('delete')
+    expect(goWord(ask('Drop the shadow?', 'Yes'))).toBeNull()
   })
 })
 

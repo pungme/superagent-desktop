@@ -36,11 +36,14 @@ export function DecisionCard({
   workspaceId,
   chatId,
   active,
+  visible,
   onAnswerOwn,
   onImage
 }: {
   workspaceId: string
   chatId: string
+  /** On screen: the Conductor's chat stays mounted behind another one. */
+  visible: boolean
   /** This chat has the keyboard (EasyChat's `focused`): only then do the keys answer. */
   active: boolean
   /** The answer to the Conductor's own question, sent as the person's message. */
@@ -48,7 +51,7 @@ export function DecisionCard({
   onImage: (src: string) => void
 }): React.JSX.Element | null {
   useEffect(() => watchDecisions(workspaceId), [workspaceId])
-  const { feed, walk, flash, back, list } = useDecisions(workspaceId)
+  const { feed, walk, flash, back, list, failed } = useDecisions(workspaceId)
   const mine = feed?.chatId === chatId
   const cur = walk.mode === 'card' && walk.cur ? walk.items[walk.cur] : undefined
   const done = cur ? walk.done[cur.id] : undefined
@@ -61,7 +64,7 @@ export function DecisionCard({
   if (found) kept.current.set(found.requestId, found)
   const ask = found ?? (reqId ? kept.current.get(reqId) : undefined)
 
-  const pause = usePressPause(cur && !done ? cur.id : null)
+  const pause = usePressPause(cur && !done && visible ? `${cur.id}|${flash}` : null)
   const box = useRef<HTMLDivElement>(null)
   const [pressed, setPressed] = useState<string | null>(null)
   const [openFor, setOpenFor] = useState<string | null>(null)
@@ -307,6 +310,7 @@ export function DecisionCard({
             d={cur}
             ask={ask}
             done={done}
+            failed={failed?.[cur.id] || undefined}
             sent={sent}
             tools={tools}
             workspaceId={workspaceId}
@@ -333,6 +337,7 @@ function Body({
   d,
   ask,
   done,
+  failed,
   sent,
   tools,
   workspaceId,
@@ -347,6 +352,8 @@ function Body({
   d: Decision
   ask?: GuardrailAsk
   done?: Settled
+  /** Why the last answer to it did not go. */
+  failed?: string
   sent?: React.ReactNode
   tools?: React.ReactNode
   workspaceId: string
@@ -372,17 +379,32 @@ function Body({
           </span>
           {tools}
         </div>
-        <div className={`dec-ask${done ? ' over' : ''}`}>
-          <LinkedChoices
-            key={d.id}
-            req={{ chatId: d.chatId, at: d.askAt ?? null, spec, open: true }}
-            via={d.main ? 'chat' : 'card'}
-            deliver={!d.main}
-            other
-            onAnswer={d.main ? onAnswerOwn : undefined}
-            onSent={(text) => settled(workspaceId, d.id, { text, by: 'here' })}
-            media={d.askImages?.length ? <AskImages images={d.askImages} onOpen={onImage} /> : undefined}
-          />
+        <div className="dec-ask">
+          {done ? (
+            // Over, whoever ended it: the question, and nothing left to press.
+            spec.question && (
+              <p className="dec-was">
+                <LinkText text={spec.question} />
+              </p>
+            )
+          ) : (
+            <LinkedChoices
+              key={d.id}
+              req={{ chatId: d.chatId, at: d.askAt ?? null, spec, open: true }}
+              via={d.main ? 'chat' : 'card'}
+              deliver={!d.main}
+              other
+              onAnswer={d.main ? onAnswerOwn : undefined}
+              onSent={(text) => settled(workspaceId, d.id, { text, by: 'here' })}
+              onFailed={(why) => decisions.failed(workspaceId, d.id, why)}
+              media={d.askImages?.length ? <AskImages images={d.askImages} onOpen={onImage} /> : undefined}
+            />
+          )}
+          {!done && failed && (
+            <span className="cr-failed" role="alert" data-testid="choices-send-failed">
+              Not sent: {failed}
+            </span>
+          )}
         </div>
         {!done && spec.next && (
           <p className="dec-next" data-testid="conductor-ask-next">

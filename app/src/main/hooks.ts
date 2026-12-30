@@ -225,7 +225,8 @@ export function answerKeyUse(
  * key's card and says not what it showed: a No counts, a Yes to the use of a key does not (Open instead).
  */
 export function answerFromDot(requestId: string, approve: boolean): boolean {
-  if (approve && isKeyUse(pendingGates.get(requestId)?.toolName ?? '')) return false
+  const gate = pendingGates.get(requestId)
+  if (approve && (gate?.login || isKeyUse(gate?.toolName ?? ''))) return false
   return resolveGate(requestId, approve, false, 'desktop')
 }
 const isKeyUse = (toolName: string): boolean => /__run_with_key$/.test(toolName)

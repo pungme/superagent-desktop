@@ -304,6 +304,27 @@ export function createAskLedger(deps: LedgerDeps): {
     }
   }
 
+  /**
+   * An answer that goes straight to the agent (a card, a phone, a notification) names the question the person
+   * read. If that one is over (answered in words, or the agent asked something newer), a bare "Yes" would
+   * reach the next question instead: it is refused. The very same question asked again, with nothing in
+   * between, is still that question.
+   */
+  const overtaken = (req: AskRequest): boolean => {
+    const sig = askSig(req.spec)
+    const now = deps.openAsk(req.chatId)
+    if (now) return askSig(now) !== sig
+    const all = deps.asksIn(req.chatId)
+    const same = all.filter((a) => askSig(a.spec) === sig)
+    const at = req.at
+    const near =
+      at == null ? same[same.length - 1] : same.reduce<AskInChat | undefined>((b, a) => (!b || Math.abs(a.at - at) < Math.abs(b.at - at) ? a : b), undefined)
+    if (!near) return false
+    let i = all.indexOf(near)
+    while (all[i].closed === 'superseded' && i + 1 < all.length && askSig(all[i + 1].spec) === sig) i++
+    return !!all[i].closed
+  }
+
   return {
     viewOf: (req) => resolve(req).view,
     viewsOf: (reqs) => reqs.map((r) => resolve(r).view),
@@ -331,6 +352,7 @@ export function createAskLedger(deps: LedgerDeps): {
       const text = answer.trim()
       // The no-double-answer rule: claimed here, before any await, so two clicks cannot both send.
       if (!text || !mayAnswer(r.view)) return { ok: false, view: r.view }
+      if (!r.sourceKey && (req.open || opts.deliver) && overtaken(req)) return { ok: false, view: { state: 'gone' } }
       const picked = choiceIn(text, req.spec)
       const rec: AskRecord = {
         choice: picked.length ? picked : [text],

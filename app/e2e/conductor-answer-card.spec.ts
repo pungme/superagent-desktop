@@ -197,9 +197,10 @@ test('Needs you is only a request with choices, and the card answers it', async 
       { tool_name: 'Bash', input: { command: 'git push origin main' } },
       made.ids.perm
     )
+    asked.catch(() => undefined) // a failure below must not be hidden by this one
     await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     const card = (id: string): Locator =>
-      page.locator(`[data-testid=conductor-session][data-chat="${id}"]`)
+      page.locator(`[data-testid=conductor-session][data-chat="${id}"]`).filter({ visible: true })
     await expect(card(made.ids.ask)).toBeVisible({ timeout: 15_000 })
 
     // 1. Only requests with choices are Needs you.
@@ -255,6 +256,8 @@ test('Needs you is only a request with choices, and the card answers it', async 
     await ask.getByTestId('choices-other').click()
     await ask.getByTestId('choices-other-input').fill('Only the login screens, please')
     await ask.getByRole('button', { name: 'Send' }).click()
+    // Over: the question may still stand there, with nothing left to press.
+    await expect(box.getByRole('button', { name: /Yes, run it/ })).toHaveCount(0)
     await expect(card(made.ids.ask)).not.toHaveAttribute('data-state', 'needs-you', {
       timeout: 2000
     })

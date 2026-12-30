@@ -140,6 +140,12 @@ describe('createPushDigest', () => {
     expect(sent).toHaveLength(1)
   })
 
+  it('two agents that ask the same words are two questions', () => {
+    const h = harness()
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'a', line: 'Merge it?', about: 'Header' }))
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'b', line: 'Merge it?', about: 'Footer' }))
+    expect(h.d.pending('w')).toHaveLength(2)
+  })
   it('the Conductor raising the same question again in a later turn does not buzz again', () => {
     const { d, sent, advance, mo } = harness()
     d.note('w', mo({ kind: 'ask', line: 'Merge 365 into main?', chatId: 'main' }))

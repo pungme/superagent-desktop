@@ -7448,9 +7448,11 @@ export const EasyChat = memo(function EasyChat({
   // The Conductor's own question, answered in the card above its message box: its newest one.
   const answerOwnAsk = useCallback(
     (a: string, question?: string) => {
+      // The message that asked this very question; an ask that came after it is another one.
+      const words = question ? JSON.stringify(question).slice(1, -1) : ''
       const last = [...itemsRef.current]
         .reverse()
-        .find((it) => it.kind === 'msg' && it.msg.role === 'assistant' && it.msg.text.includes('```ask'))
+        .find((it) => it.kind === 'msg' && it.msg.role === 'assistant' && it.msg.text.includes('```ask') && it.msg.text.includes(words))
       onRowAnswer(a, { id: last?.kind === 'msg' ? last.msg.id : '', question: question ?? '' })
     },
     [onRowAnswer]
@@ -9524,6 +9526,7 @@ export const EasyChat = memo(function EasyChat({
           workspaceId={workspaceId}
           chatId={chatId}
           active={focused}
+          visible={visible}
           onAnswerOwn={answerOwnAsk}
           onImage={openDecisionImage}
         />

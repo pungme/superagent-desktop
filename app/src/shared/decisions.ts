@@ -40,8 +40,8 @@ export interface Decision extends DecisionSource {
 /** A question that lets something out or takes something away: last in line, and named so on the bar. */
 export function goWord(ask: Pick<ChoiceSpec, 'question' | 'options'>): 'release' | 'merge' | 'delete' | null {
   const q = `${ask.question ?? ''} ${ask.options[0]?.label ?? ''}`.toLowerCase()
-  if (/\b(delete|remove|erase|wipe|drop)\b/.test(q)) return 'delete'
-  if (/\b(release|deploy|publish|ship|testflight|app store|go live|roll ?out)\b/.test(q)) return 'release'
+  if (/\b(delete|remove|erase|wipe|force[- ]?push|drop (the |this |that )?(\w+ )?(table|database|db|column|branch|stash|data))\b/.test(q)) return 'delete'
+  if (/\b(release|deploy|publish|ship|testflight|app store|go live|push (it |this )?live|roll ?(out|back)|production)\b/.test(q)) return 'release'
   if (/\b(merge|land|push to main)\b/.test(q)) return 'merge'
   return null
 }

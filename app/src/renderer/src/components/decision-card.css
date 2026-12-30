@@ -344,8 +344,11 @@ button.dec-n:hover,
   color: var(--text-secondary);
   font-size: 11.5px;
 }
-.dec-ask .easy-choices-done {
-  display: none; /* the line under it says it */
+.dec-was {
+  margin: 7px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
 }
 .dec-next {
   margin: 8px 0 0;

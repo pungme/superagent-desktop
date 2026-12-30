@@ -146,6 +146,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       { tool_name: 'Bash', input: { command: 'rm -rf build' } },
       made.a
     )
+    asked.catch(() => undefined) // a failure below must not be hidden by this one
     await expect.poll(() => tool('conductor_list_sessions')).toContain('Needs you')
     // The way in: the Conductor section under Routines opens Main as the Conductor view.
     await page.reload()
@@ -189,6 +190,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       { tool_name: 'Bash', input: { command: 'git push' } },
       made.a
     )
+    refused2.catch(() => undefined) // a failure below must not be hidden by this one
     await expect(appr.getByTestId('approval-line')).toContainText('wants to run: git push', {
       timeout: 10_000
     })
@@ -289,11 +291,11 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await expect(
       page.getByTestId('conductor-escalations').getByTestId('approval-careful')
     ).toContainText('publishes')
-    // The command folds behind Show command, which opens it upward above the strip.
+    // The command folds behind Show command, which opens it inside the card.
     await page.getByTestId('conductor-escalations').getByTestId('approval-show-command').click()
     await expect(
-      page.getByTestId('conductor-escalations').getByTestId('approval-command')
-    ).toHaveText('make deploy')
+      page.getByTestId('conductor-escalations').locator('.dec-cmd')
+    ).toContainText('make deploy')
     // Inspect opens that session in the column beside Main.
     await page.getByTestId('conductor-escalations').getByRole('button', { name: 'Open', exact: true }).click()
     await expect(page.getByTestId('conductor-inspector')).toBeVisible()

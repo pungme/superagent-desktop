@@ -34,6 +34,8 @@ interface One {
   flash: number
   /** The agent whose own chat the person came from. */
   back?: { chatId: string; label: string }
+  /** Questions whose answer did not go through, and why. */
+  failed?: Record<string, string>
   /** The card shows the list of all. */
   list?: boolean
 }
@@ -77,7 +79,7 @@ export function settled(ws: string, id: string, s: Omit<Settled, 'at'>): void {
   const before = get(ws).walk
   const walk = settle(before, id, { ...s, at: Date.now() })
   if (walk === before) return
-  put(ws, { walk })
+  put(ws, { walk, failed: { ...get(ws).failed, [id]: '' } })
   afterSettled(ws, id, s.by)
 }
 
@@ -94,6 +96,12 @@ export const decisions = {
     }),
   previous: (ws: string): void => move(ws, previous),
   fold: (ws: string): void => move(ws, fold),
+  /** The answer to a question did not reach the agent: it waits again and says why. */
+  failed: (ws: string, id: string, why: string): void => {
+    clearTimeout(timers.get(ws))
+    move(ws, (w) => reopen(w, id))
+    put(ws, { failed: { ...get(ws).failed, [id]: why } })
+  },
   seenNew: (ws: string): void => {
     const w = get(ws).walk
     if (w.fresh) put(ws, { walk: { ...w, fresh: 0 } })

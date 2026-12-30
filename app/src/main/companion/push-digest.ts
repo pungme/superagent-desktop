@@ -56,15 +56,18 @@ export function createPushDigest(deps: {
    * four times). Kept through the person's messages (one Conductor chat holds many questions, so a
    * message there says nothing about which one was answered); forgotten after MAX_AGE_MS.
    */
-  const said = new Map<string, Map<string, { at: number; chatId: string }>>()
+  const said = new Map<string, Map<string, { at: number; chatId: string; about?: string }>>()
   const sayKey = (m: Moment): string =>
     `${m.kind}|${m.line
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, ' ')
       .trim()}`
+  /** Two agents that ask the same words ("Merge it?") ask two questions; an agent and its Conductor's copy one. */
+  const twoAgents = (a: Pick<Moment, 'chatId' | 'about'>, b: Pick<Moment, 'chatId' | 'about'>): boolean =>
+    a.chatId !== b.chatId && !!a.about && !!b.about
   const saidBefore = (ws: string, m: Moment): boolean => {
     const s = said.get(ws)?.get(sayKey(m))
-    return !!s && now() - s.at <= MAX_AGE_MS
+    return !!s && now() - s.at <= MAX_AGE_MS && !twoAgents(s, m)
   }
 
   const live = (ws: string): Moment[] => {
@@ -81,7 +84,7 @@ export function createPushDigest(deps: {
       pushed.add(m)
       let w = said.get(ws)
       if (!w) said.set(ws, (w = new Map()))
-      w.set(sayKey(m), { at: now(), chatId: m.chatId })
+      w.set(sayKey(m), { at: now(), chatId: m.chatId, about: m.about })
     }
   }
 
@@ -120,7 +123,7 @@ export function createPushDigest(deps: {
       // one line in the push, and one question to answer.
       if (m.kind === 'ask')
         for (const o of l.values())
-          if (o.chatId !== m.chatId && sayKey(o) === sayKey(m)) return
+          if (o.chatId !== m.chatId && sayKey(o) === sayKey(m) && !twoAgents(o, m)) return
       l.set(m.chatId, m)
       // Already said: it stays in the ledger (counted as an open question), but is no news.
       if (saidBefore(ws, m)) {
