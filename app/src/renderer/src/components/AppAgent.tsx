@@ -162,7 +162,7 @@ export function OwnTimeSheet({ id }: { id: string }): React.JSX.Element | null {
           </select>
         </div>
         <ul>
-          <li>It sends, pays and posts nothing. What it puts in, you can take out with Undo.</li>
+          <li>It is told to send, pay and post nothing. What it puts in, you can take out with Undo.</li>
           <li>It works while Superagent is open. If it was closed then, it starts when you open it again.</li>
           <li>Each time uses some of your agent’s allowance, also when there is little to do.</li>
         </ul>

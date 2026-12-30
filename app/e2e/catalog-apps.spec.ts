@@ -149,7 +149,8 @@ test('what the agent hands in arrives once in each app, checked, and survives a 
     'follow-ups': { list: 'people', good: { name: 'Ana Ruiz', company: 'Kontor 9', next: '2030-01-15', draft: 'Hi Ana' }, bad: { company: 'No name' }, shows: 'Ana Ruiz' },
     'weekly-report': { list: 'jots', good: { text: 'New checkout is live', kind: 'done', date: '' }, bad: { kind: 'done' }, shows: 'New checkout is live' },
     research: { list: 'topics', good: { question: 'Which country first?', answer: 'Germany.' }, bad: { answer: 'No question' }, shows: 'Which country first?' },
-    bills: { list: 'bills', good: { name: 'Studio Kern', amount: 1850, cur: '€', due: '2030-01-15', paid: ['2020-01-01'] }, bad: { name: 'No amount', due: 'soon' }, shows: 'Studio Kern' }
+    bills: { list: 'bills', good: { name: 'Studio Kern', amount: 1850, cur: '€', due: '2030-01-15', paid: ['2020-01-01'] }, bad: { name: 'No amount', due: 'soon' }, shows: 'Studio Kern' },
+    'release-notes': { list: 'releases', good: { project: 'p1', version: '2.4.0', new: ['Pay on one page'] }, bad: { project: 'gone', version: '1.0' }, shows: 'Pay on one page' }
   }
   const ids: Record<string, string> = {}
   try {
@@ -161,6 +162,7 @@ test('what the agent hands in arrives once in each app, checked, and survives a 
       expect(kept(r, id, list), c).toEqual([])
       expect(await text(run.app, id), c).not.toMatch(BROKEN)
       if (c === 'meetings') await inApp(run.app, id, "{ DB.meetings.push({ id: 'm1', title: 'Plan', date: today(), notes: 'x', sorted: false }); save(); void 0 }")
+      if (c === 'release-notes') await inApp(run.app, id, "{ DB.projects.push({ id: 'p1', name: 'checkout', folder: '~/checkout' }); save(); void 0 }")
       writeFileSync(at(r, id, 'files', 'from-agent.json'), JSON.stringify([{ id: 'one', say: 'hello from the test', put: { [list]: [good, bad] } }]))
       await expect.poll(() => kept(r, id, list).length, { message: c, timeout: 15_000 }).toBe(1)
       await expect.poll(() => text(run.app, id)).toContain('From your agent: hello from the test. 1 entry left out')

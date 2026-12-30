@@ -90,7 +90,7 @@ Say what an app should do (Apps → Create an app, ⌘K, or in any chat) and an 
   in the same step (`addChildView` names the owner again). It uses Electron's internal `_setOwnerWindow` and throws when that did
   not take: run `e2e/user-apps-crash.spec.ts` after every Electron update. Electron's file window needs the owner, so file inputs
   go through `user-app-pick.ts`. Pages in the browser pane are not covered.
-- Not built: mail and other data, network, links out, downloads, schedule, iPhone, publishing to others.
+- Not built: mail and other data, network, links out, downloads, a schedule for made apps, iPhone, publishing to others.
 
 Tests: `main/user-app-files.test.ts`, `shared/user-apps.test.ts`, `e2e/user-apps.spec.ts` (confinement with a control that
 does get out; restart, change, Undo), `e2e/user-apps-names.spec.ts` (network log),
@@ -227,7 +227,7 @@ Follow-ups, Weekly report, Research, Bills (`shared/app-catalog.ts`, pages in `m
   cursor and half-written text; an edit sheet saves only the fields the person changed.
 - `LISTS` in each page says what may be set and what is needed; what cannot be shown is left out and
   counted. No new power for the page, no change to the lock. `fill` in the catalog is what the agent is told.
-- Nothing runs by itself: the words say "ask your agent" (`app-catalog.test.ts`).
+- Nothing runs by itself unless the person switched it on (next section): the words say "ask your agent" (`app-catalog.test.ts`).
 - `readDay` never cuts a name: Sam, Dom, Mar, Sun, Joe Friday. Unsure means: read the day, keep the words.
   A bill's currency is the one written or the one used last, never a guess (`curName`).
 - `apps_check` gives 20,000 characters at a time and says when there is more (`from`).
@@ -239,3 +239,22 @@ Follow-ups, Weekly report, Research, Bills (`shared/app-catalog.ts`, pages in `m
   never updated, never replaced. A redesign of them is in commit 0f0d8749, unused.
 - `e2e/catalog-pages.spec.ts` (the pages alone; PAGES=<folder> for others) and `e2e/catalog-apps.spec.ts` (the real
   app and the real tool) check this without a click; example entries for pictures are in `e2e/_catalog-data.cjs`.
+
+## Apps are agents: "There's an agent for that" (2026-12-30)
+
+The person: "Apps should be more agent like. Theres an agent for that etc". The sidebar row is still "Apps"; renaming it is their pick.
+
+- Words: `AppAgent` in `shared/app-catalog.ts`: `does` (three jobs), `first` (the button that puts it to work), `next`, and
+  `own` (a job it may do by itself). A button never sends: the job is put into the app's empty chat box
+  (`cove:insert-reference`, `ifEmpty`) and the person presses Send. Sixth agent: Release notes, for builders.
+- **The strip above an app** (`AppAgent.tsx`): now / needs / last / stopped / ready, all from main
+  (`user-app-agent.ts`: `isGenerating`, `waitsOnPerson`, the chat's tail). Never write a state the chat does not back.
+  It is Superagent's own HTML above the native view; the page itself knows nothing of it.
+- **By itself** (`user-app-own.ts`, `shared/app-schedule.ts`): a row in `routines` with `appId` and `schedule`
+  ("fri 15:00", "weekdays 08:30", "daily 08:00"), off until "Switch it on". A run is a `[Superagent]` message into the app's
+  own chat, with that chat's agent, account and mode: no new power. Only for ours, never a made or received app. Busy: tried again in 15 minutes; waiting on the person: in an hour. A missed time is caught up once, only
+  while Superagent is open. Off from the strip, the Routines page, or by removing or deleting the app.
+- `routines.ts` gets the runner through `setAppJob` in user-app-own.ts: `user-apps.ts` must not import `routines.ts`
+  (it pulls in mcp and agent).
+- Tests: `shared/app-schedule.test.ts`, `main/user-app-own.test.ts`, `e2e/agent-apps.spec.ts`; pictures
+  `e2e/agent-apps-pictures.spec.ts` (AGENT_SHOTS; COVE_APP_OUT = the build before).

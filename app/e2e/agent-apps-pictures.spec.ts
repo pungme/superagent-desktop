@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import DATA from './_catalog-data.cjs'
 import { inApp, rig, shoot } from './_user-apps'
@@ -91,6 +91,54 @@ for (const theme of ['light', 'dark'] as const)
       await page.getByTestId('sidebar-apps').click()
       await page.waitForTimeout(600)
       await shoot(app, page, null, at('6-page-in-use'))
+    } finally {
+      await app.close()
+    }
+  })
+
+for (const theme of ['light', 'dark'] as const)
+  test(`pictures: small windows, a question, an app somebody made, ${theme}`, async () => {
+    test.skip(!NEW, 'the strip is new')
+    test.setTimeout(120_000)
+    const r = rig()
+    writeFileSync(
+      join(r.pages, 'one.html'),
+      '<!doctype html><title>Freezer</title><style>:root{color-scheme:light dark}body{font:17px system-ui;margin:48px}</style><h1>Freezer</h1><p>Nothing in it yet.</p>'
+    )
+    const { app, page } = await r.launch({
+      FAKE_MAP: JSON.stringify([
+        ['Which week', '', 'Which week?\n```ask\n{"question":"Which week?","next":"I write it","multiple":false,"options":[{"label":"This one"},{"label":"Last one"}]}\n```']
+      ])
+    })
+    const at = (n: string): string => join(SHOTS!, `${n}-${theme}.png`)
+    const strip = page.getByTestId('app-agent').filter({ visible: true })
+    const wide = (w: number): Promise<void> =>
+      app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 800), w)
+    try {
+      await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), theme)
+      await page.evaluate((t) => localStorage.setItem('cove.theme', t), theme)
+      await page.reload()
+      await page.waitForSelector('.sidebar')
+      await page.addStyleTag({ content: `.sidebar,body{background:${theme === 'dark' ? '#242426' : '#ededee'}!important}` })
+      const { id } = (await page.evaluate(() => window.cove.userApps.addOurs('weekly-report')))!
+      await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 20_000 }).toBe('complete')
+      await page.locator('.uapp-desk textarea.easy-input:visible').fill('Which week')
+      await page.locator('.uapp-desk button.easy-send:visible').click()
+      await expect(strip).toHaveAttribute('data-state', 'needs', { timeout: 20_000 })
+      await page.waitForTimeout(600)
+      await shoot(app, page, id, at('9-needs-you'))
+      for (const w of [1000, 800]) {
+        await wide(w)
+        await page.waitForTimeout(900)
+        await shoot(app, page, id, at(`9-needs-you-${w}`))
+        // Nothing of the strip is cut off or pushed out.
+        expect(await strip.evaluate((e) => e.scrollWidth - e.clientWidth), `strip at ${w}`).toBeLessThanOrEqual(0)
+      }
+      await wide(1440)
+      const made = (await page.evaluate(() => window.cove.userApps.make('A freezer list page:one')))!
+      await expect(strip).toHaveAttribute('data-state', 'last', { timeout: 30_000 })
+      await page.waitForTimeout(900)
+      await shoot(app, page, made.id, at('9-made-app'))
     } finally {
       await app.close()
     }
