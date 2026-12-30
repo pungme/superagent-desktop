@@ -50,6 +50,9 @@ only the bundle id ends in `.xctrunner`, the folder does not. Any look that fail
 
 - The device is held for the first in line while the app goes (`granting` in `sim-handoff.ts`). `waitForSimulator` gives
   up the place in line only once the device is really that agent's.
+- `grant` is the hand-over itself; `afterRelease` only puts the clean-up in front of it. **When the joined test runs
+  (#810, `covers`) are on main too, `simWaiters` must also return `covers` of the line and of the promise**: agents
+  covered by a joined run leave the line, may come back to it, and their apps must stay.
 - 15 seconds of looking at most (`HANDOFF_LOOK_MS`), then the device goes on and nothing more is sent. An uninstall that
   was sent is awaited: 10 seconds, plus 5 to see whether the app is gone.
 - An uninstall that failed or timed out may still finish later. Unless the app is confirmed gone, the device is fenced

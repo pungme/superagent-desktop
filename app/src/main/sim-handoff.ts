@@ -147,38 +147,28 @@ export function reservationOver(chatId: string | null, udid: string): void {
   if (promisedTo(udid)?.chatId === chatId) promised.delete(udid.toUpperCase())
 }
 
-/** Devices between two agents while one old app is removed: nobody has them, and the first in line gets them. */
+/** Devices between two agents while one old app is removed: nobody has them, and nobody can take them. */
 const granting = new Map<string, Promise<void>>()
 
 /** Nobody holds `udid` any more: the first in line has it from this moment, so nobody can come in between. */
 export function afterRelease(udid: string): void {
   const key = udid.toUpperCase()
-  promised.delete(key)
   if (granting.has(key)) return
   const n = queue.next(key)
-  if (!n) return
-  const maintenance = beforeSimAppHandoff(key, n.chatId)
-  if (!maintenance) return grantReleased(key)
-  granting.set(
-    key,
-    maintenance
-      .catch(() => undefined)
-      .then(() => {
-        granting.delete(key)
-        grantReleased(key, n.chatId)
-      })
-  )
+  const cleaned = n && beforeSimAppHandoff(key, n.chatId)
+  if (!cleaned) return grant(key)
+  const done = (): void => {
+    granting.delete(key)
+    grant(key)
+  }
+  granting.set(key, cleaned.then(done, done))
 }
 
-/** After maintenance: to the agent it was held for, unless that one closed or left the line meanwhile. */
-function grantReleased(key: string, heldFor?: string): void {
-  const n = queue.of(key).find((e) => e.chatId === heldFor && !outOfLine(e.chatId)) ?? queue.next(key)
-  if (!n || outOfLine(n.chatId)) return
-  if (!simOwners.claim(n.chatId, key)) {
-    // Cleanup is already uninstalling ONE app: keep the queue and retry after that lease ends.
-    if (!simOwners.ownerOf(key)) void beforeSimAppUse(key).then(() => grantReleased(key, heldFor))
-    return
-  }
+function grant(udid: string): void {
+  const key = udid.toUpperCase()
+  promised.delete(key)
+  const n = queue.next(key)
+  if (!n || !simOwners.claim(n.chatId, key)) return
   // An open call sees it within two seconds; that is being told.
   const calls = waiters.get(n.chatId)?.udid === key
   const now = lineDeps.now()
@@ -218,6 +208,7 @@ export function pumpLine(): Promise<void> {
 async function pumpOnce(): Promise<void> {
   const now = lineDeps.now()
   for (const [udid, p] of [...promised]) {
+    if (granting.has(udid)) continue // between two agents: `grant` settles it
     const owner = simOwners.entries().find(([u]) => u.toUpperCase() === udid)?.[1]
     // Used since (a sim tool, or a command that names it), or no longer its own: the ordinary rules again.
     if (owner?.chatId !== p.chatId || owner.at > p.at) {
