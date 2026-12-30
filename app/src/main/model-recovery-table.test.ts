@@ -138,7 +138,7 @@ it.each([
     for (let ms = 0; ms < f.runMs; ms += MIN) { await awake(MIN); awakeMs += MIN; asleep(stall) }
     r.die(f.why)
     while (r.runs.length === run && !r.ends()) await awake(500)
-    expect(awakeMs).toBeLessThanOrEqual(10 * MIN)
+    expect(awakeMs).toBeLessThanOrEqual((f.name === 'silent' ? 40 : 10) * MIN)
   }
   expect(r.drawn().at(-1)).toMatch(/[Pp]aused after .* kept/)
 })

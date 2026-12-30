@@ -614,8 +614,8 @@ export function startWithModelRecovery(
   const waitedOut = (reason: unknown): boolean => {
     if (!pending.length) return false
     const silent = isSilentFailure(reason) || (!!held && isSilentFailure(networkLine(held)))
-    // The first failure always gets one new process, however long it took.
-    const first = !transportFailures && !attempts
+    // Silence has already retried inside the CLI; other failures get one new process.
+    const first = !transportFailures && !attempts && !silent
     tick()
     if (silent) silentMs += waited
     else failedMs += waited

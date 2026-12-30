@@ -265,7 +265,6 @@ describe('Stop, then a new message at once', () => {
     it.each([
       ['a 500', { is_error: true, result: 'API Error: 500 Internal server error' }],
       ['a network error', { is_error: true, result: 'ECONNRESET' }],
-      ['a 401', { is_error: true, result: 'API Error: 401 authentication_error' }],
       ['an empty turn', { result: '' }]
     ])('that ends in %s: the new message is sent again, once', async (_n, end) => {
       const r = stopped()
@@ -276,6 +275,17 @@ describe('Stop, then a new message at once', () => {
       expect(r.runs).toHaveLength(2)
       expect(r.given(1)).toEqual(['two'])
       expect(r.events.some(e => e.subtype === 'model_recovery')).toBe(true)
+    })
+    // agent.ts renews the sign-in, moves the chat or shows Sign in, and sends the message again.
+    it('that ends in a 401: handed on once as a failure, no second process', async () => {
+      const r = stopped()
+      for (const e of before) r.say(e)
+      r.say({ ...status('requesting'), user_message_uuids: ['one', 'two'] })
+      r.say({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 401 authentication_error', user_message_uuids: ['one', 'two'] })
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(r.runs).toHaveLength(1)
+      expect(r.results().filter(e => e.is_error)).toHaveLength(1)
+      expect(r.events.some(e => e.subtype === 'model_recovery')).toBe(false)
     })
   })
   it('two were stopped: neither comes back', async () => {

@@ -410,14 +410,14 @@ describe('a copy of a folder of repos', () => {
   })
 
   /** What index.ts hands copy-shrink.ts, with nothing running on the Mac. */
-  const shrink = (id: string, meanwhile = (): void => {}): ReturnType<typeof shrinkAfter> =>
+  const shrink = (id: string, meanwhile: () => void | Promise<void> = () => {}): ReturnType<typeof shrinkAfter> =>
     shrinkAfter(id, {
       cwdOf: (c) => store.getChat(c)?.cwd,
       running: () => [],
       chatCwds: () => store.listAllChats().flatMap((c) => (c.cwd ? [c.cwd] : [])),
       log: () => undefined,
       inUse: async () => {
-        meanwhile()
+        await meanwhile()
         return { cwds: ['/'], commands: ['/sbin/launchd'] }
       }
     })
@@ -478,7 +478,14 @@ describe('a copy of a folder of repos', () => {
     // The path as the chat has it: the clean-up waits its turn however it is written.
     const a = chat(set + end, 'Going')
     let gone: Promise<unknown> | undefined
-    await shrink(a, () => void (gone = phone('throw')(a)))
+    const result = await shrink(a, async () => {
+      gone = phone('throw')(a)
+      // Let the deletion reach the copy's lock while link-back owns it.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(existsSync(set)).toBe(true)
+      expect(existsSync(join(set, 'api', '.git'))).toBe(true)
+    })
+    expect(result).toMatchObject({ linked: ['api'], kept: [] })
     expect(await gone).toMatchObject({ result: { deleted: true } })
     expect(existsSync(set)).toBe(false)
     expect(git(join(many, 'api'), 'worktree', 'list').split('\n')).toHaveLength(1)
