@@ -248,3 +248,18 @@ it('a page of ours that is sent no longer sends anybody to an agent, and what wa
   expect(sent()).not.toContain('from-agent')
   expect(readFileSync(join(pathsOf(id).files, 'index.html'), 'utf8')).toContain('AGENT = true')
 })
+
+it.each(['work.json', 'Work.JSON', 'js/work.json'])('what its agent worked out for the person (%s) is not sent, not listed and not in the copy', async (name) => {
+  const id = mine()
+  writeFileSync(join(pathsOf(id).files, name), '[{"patient":"SECRET"}]')
+  expect(checkShare(id)).toMatchObject({ files: ['index.html', 'js/a.js'], dataFiles: [] })
+  await saveShare(null, id, { name: 'Mine', line: '' })
+  const r = readPackage(sent())
+  expect(r.ok && Object.keys(r.app.files)).toEqual(['index.html', 'js/a.js'])
+  await shareCopy(id)
+  const copy = everyUserApp().find((a) => a.id !== id)!
+  expect(readdirSync(pathsOf(copy.id).files).sort()).toEqual(['index.html', 'js'])
+  expect(readdirSync(join(pathsOf(copy.id).files, 'js'))).toEqual(['a.js'])
+  // The person's own app keeps it.
+  expect(readFileSync(join(pathsOf(id).files, name), 'utf8')).toContain('SECRET')
+})
