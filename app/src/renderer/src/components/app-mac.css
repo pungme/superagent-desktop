@@ -60,7 +60,7 @@
 .mac-panel .mac-foot { padding: 12px 18px 16px; border-top: 1px solid var(--border); }
 .mac-panel .mac-foot .appsp-bt { padding: 6px 13px; font-size: 12.5px; }
 
-.mac-connections { margin-top: 18px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
+.mac-connections { margin-top: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel); text-align: left; font-size: 13px; }
 .mac-connections > strong { font-size: 14px; }
 .mac-connections p { margin: 4px 0 0; color: var(--text-secondary); }
 .mac-connected { display: flex; align-items: center; gap: 12px; margin-top: 12px; }

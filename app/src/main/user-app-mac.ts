@@ -59,8 +59,11 @@ const tell = (): void => {
 }
 /** The list of apps carries the button's state (user-apps.ts hands in its own way to say so). */
 let changed: () => void = () => undefined
-export function onMacChanged(cb: () => void): void {
+/** Connected or disconnected from above the app: its page looks again. */
+let reloadPage: (id: string) => void = () => undefined
+export function onMacChanged(cb: () => void, reload: (id: string) => void): void {
   changed = cb
+  reloadPage = reload
 }
 
 /* ---------- the request, as it is on the disk now ---------- */
@@ -507,7 +510,10 @@ export function registerUserAppMac(): void {
     }) : []
   )
   ipcMain.handle('user-apps:mac-disconnect', (e, id: unknown) => {
-    if (own(e)) disconnect(String(id))
+    if (!own(e)) return
+    disconnect(String(id))
+    // What it read goes off the screen too.
+    reloadPage(String(id))
   })
   /** "Connect…" above the app: the person asks for the question themselves. */
   ipcMain.handle('user-apps:mac-connect', async (e, id: unknown): Promise<string | null> => {
@@ -516,7 +522,7 @@ export function registerUserAppMac(): void {
     if (!w || !a || open) return null
     const r = requestOf(a.id)
     if (!r.ok) return r.why
-    if (r.request) await connect(a, r.request, w)
+    if (r.request && (await connect(a, r.request, w))) reloadPage(a.id)
     tell()
     return null
   })

@@ -262,3 +262,27 @@ The person: "Apps should be more agent like. Theres an agent for that etc". The 
   (it pulls in mcp and agent).
 - Tests: `shared/app-schedule.test.ts`, `main/user-app-own.test.ts`, `e2e/agent-apps.spec.ts`; pictures
   `e2e/agent-apps-pictures.spec.ts` (AGENT_SHOTS; COVE_APP_OUT = the build before).
+
+## Apps that use this Mac (2026-12-30, "make it possible to build any kind of app that needs connection to your computer")
+
+An app the person's own agent made may bring small helpers (`helpers` in its `app.json`); the page calls one with
+`superagent.mac.run(name, inputs)` and gets text or JSON. Two kinds: **fenced** (a script that only reads the one folder
+the person picked, allowed once) and **full** (one command, shown exactly, asked for every time, no Always).
+
+- The way of a call is the comment at the top of `main/user-app-mac.ts`. Rules and words `shared/user-app-mac.ts`, the
+  fence `main/app-fence.ts` (sandbox-exec profile, deny by default), running and ending `main/app-mac-run.ts`, what was allowed
+  `main/app-mac-store.ts`, everything the person sees `components/AppMac.tsx`.
+- **What was allowed lives only in `<userData>/apps-allowed.vault`**, sealed, with a count in the Keychain so an older copy
+  allows nothing. Never in cove.db, the app's folder, its data or its history. One fingerprint covers the whole request
+  and every fenced script: any change is a new question.
+- Only origin `made`. `received` and `ours` get nothing and ask nothing. Never open the call to a phone or an agent's tool.
+- A question needs a real press in the page (`input-event`, 5 s) or "Connect…" above the app. Script clicks do not count.
+- No fence, no run: `fenceHolds()` tries it once per start. After a macOS update run `main/app-fence.test.ts`; if it fails,
+  fenced helpers must not ship. New ways out go into that test first.
+- An app that asks, or ever was connected, gets `APP_CSP_STRICT` (no script in the page's text), and its own agent's turn counts
+  as having read a stranger's text after `apps_check` (`readsTheMac`). `apps_check` never runs a helper: it gives the `example`.
+- Known limits: a hard link in the folder is a file of the folder; free disk space and load are visible; `.git/config` may hold
+  a token in a URL; the list of unreadable key files is known names only; a full command that leaves its process group
+  outlives Disconnect; `sandbox-exec` is deprecated by Apple.
+- Tests: `main/app-fence.test.ts`, `main/user-app-mac.test.ts`, `shared/user-app-mac.test.ts`; two made apps in the real app
+  `e2e/user-apps-mac.spec.ts` (COVE_PERF_DATA, MAC_SHOTS).

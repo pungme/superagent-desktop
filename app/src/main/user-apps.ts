@@ -388,7 +388,7 @@ export function registerUserApps(): void {
   setUserAppsRoot(root())
   sweepStaged()
   registerUserAppMac()
-  onMacChanged(tellApps)
+  onMacChanged(tellApps, reloadApp)
   onAppUnsaved(tellApps)
   setUserAppProbe(userAppPrompt)
   setStaysOnAgent((chatId) => !!receivedChatScope(chatId))
