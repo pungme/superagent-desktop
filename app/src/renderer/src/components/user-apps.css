@@ -451,6 +451,7 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-open b, .uapp-trouble b { color: var(--text-primary); font-weight: 600; margin-right: 6px; }
 .uapp-trouble { background: color-mix(in srgb, var(--uapp-warn) 13%, transparent); color: var(--text-primary); }
 .uapp-start > .uapp-act { margin: -4px 0 8px; }
+.uapp-before { max-width: 74ch; margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
 .uapp-month { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .uapp-month > div { display: flex; align-items: center; gap: 4px; flex: 1 1 200px; }
 .uapp-month > div b { min-width: 8.2em; text-align: center; font-size: 19px; font-weight: 700; letter-spacing: -0.015em; color: var(--text-primary); }

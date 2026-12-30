@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cents, cleanCompany, datesIn, looksLikeInvoice, settle, toProposal } from './invoice-facts'
+import { cents, cleanCompany, datesIn, looksLikeInvoice, openDoubts, settle, toProposal } from './invoice-facts'
 
 const STRIPE = `Invoice
 Invoice number 7F3A-0012
@@ -35,26 +35,26 @@ describe('the paper itself is what counts', () => {
   it('leaves the amount empty when the model and the paper disagree', () => {
     const f = settle(GERMAN, { amount: '1.000,00' })
     expect(f.amount).toBeUndefined()
-    expect(f.doubts.join()).toMatch(/More than one total is on it: 1190.00 and 1000.00/)
+    expect(f.doubts.map((d) => d.say).join()).toMatch(/More than one total is on it: 1190.00 and 1000.00/)
   })
   it('two totals: no amount, but the money they are in, and a short number after its label', () => {
-    expect(settle('Invoice number: 17\nInvoice date: 2026-12-16\nTotal amount 90.00 EUR\nTotal amount 95.00 EUR', null)).toEqual({ number: '17', date: '2026-12-16', cur: 'EUR', doubts: ['More than one total is on it: 90.00 and 95.00.'] })
+    expect(settle('Invoice number: 17\nInvoice date: 2026-12-16\nTotal amount 90.00 EUR\nTotal amount 95.00 EUR', null)).toEqual({ number: '17', date: '2026-12-16', cur: 'EUR', doubts: [{ of: 'amount', say: 'More than one total is on it: 90.00 and 95.00.' }] })
     expect(settle('Invoice 17 December 2026\nTotal 5.00 EUR', null).number).toBeUndefined()
   })
   it('never takes an amount that is not on the paper', () => {
     const f = settle('Invoice 12-9\nThank you for your order', { amount: '99.00' })
     expect(f.amount).toBeUndefined()
-    expect(f.doubts).toContain('The amount could not be read.')
+    expect(f.doubts).toContainEqual({ of: 'amount', say: 'The amount could not be read.' })
   })
   it('marks an amount no line calls the total', () => {
     const f = settle('Receipt\nDate: 2026-12-01\nTaxi ride 18,40 €', { amount: '18,40' })
     expect(f).toMatchObject({ amount: 1840, cur: 'EUR' })
-    expect(f.doubts[0]).toMatch(/Check the amount/)
+    expect(f.doubts[0].say).toMatch(/Check the amount/)
   })
   it('two different totals are said, not chosen', () => {
     const f = settle('Invoice\nTotal due 80.00 EUR\nInvoice total 100.00 EUR', null)
     expect(f.amount).toBeUndefined()
-    expect(f.doubts[0]).toMatch(/80.00 and 100.00/)
+    expect(f.doubts[0].say).toMatch(/80.00 and 100.00/)
   })
   it('a paid invoice says 0.00 due: the total still counts', () => {
     expect(settle('Invoice\nDate paid 2026-12-02\nTotal €50.00\nAmount paid €50.00\nAmount due €0.00', null).amount).toBe(5000)
@@ -62,7 +62,7 @@ describe('the paper itself is what counts', () => {
   it('does not say which dollar when the paper does not', () => {
     const f = settle('Invoice date 2026-12-02\nTotal $50.00', null)
     expect(f.cur).toBeUndefined()
-    expect(f.doubts).toEqual(['It only says $, not which dollar.'])
+    expect(f.doubts).toEqual([{ of: 'cur', say: 'It only says $, not which dollar.' }])
   })
 })
 
@@ -73,7 +73,7 @@ describe('days', () => {
     expect(datesIn('31.02.2026')).toEqual([])
   })
   it('03/04/2026 is two days, unless the paper settles it', () => {
-    expect(settle('Invoice date 03/04/2026\nTotal €5.00', null).doubts).toEqual(['Its date can be read two ways. Check the day.'])
+    expect(settle('Invoice date 03/04/2026\nTotal €5.00', null).doubts).toEqual([{ of: 'date', say: 'Its date can be read two ways. Check the day.' }])
     expect(settle('Invoice date 03/04/2026\nDue 03/18/2026\nTotal €5.00', null)).toMatchObject({ date: '2026-03-04', doubts: [] })
     expect(settle('Invoice date 03/04/2026\nDue 18/04/2026\nTotal €5.00', null)).toMatchObject({ date: '2026-04-03', doubts: [] })
   })
@@ -104,4 +104,12 @@ it('reads amounts as they are written, and tells an invoice from a leaflet', () 
   expect(['1.234,50', '1,234.50', '1 234,50', "1'234.50", '84.00', '1,234'].map(cents)).toEqual([123450, 123450, 123450, 123450, 8400, 123400])
   expect(looksLikeInvoice('General terms and conditions, valid from 2026')).toBe(false)
   expect(looksLikeInvoice(STRIPE)).toBe(true)
+})
+
+it('a doubt goes only with its own field, or when the person says they checked it (R7)', () => {
+  const d = [{ of: 'amount' as const, say: 'Two totals' }, { of: 'scan' as const, say: 'From a picture' }, { of: 'date' as const, say: 'Two dates' }]
+  expect(openDoubts(d, { mine: ['name', 'number'] })).toEqual(d)
+  expect(openDoubts(d, { mine: ['amount'] }).map((x) => x.of)).toEqual(['scan', 'date'])
+  expect(openDoubts(d, { mine: ['amount', 'date', 'cur', 'tax', 'name'] }).map((x) => x.of)).toEqual(['scan'])
+  expect(openDoubts(d, { mine: ['amount', 'date'], seen: ['scan'] })).toEqual([])
 })

@@ -1,9 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { csv, kindOf, monthFolder, nameFor, putFile, realFolder, sameIn, zip } from './invoice-files'
+import { csv, kindOf, nameFor, putFile, realFolder, safeTable, sameIn, TABLE } from './invoice-files'
 import { openMail } from './invoice-mime'
 
 const tmp = (): string => realpathSync.native(mkdtempSync(join(tmpdir(), 'inv-')))
@@ -39,18 +38,16 @@ describe('where it goes', () => {
     const elsewhere = join(tmp(), 'secret')
     writeFileSync(join(dir, 'a.pdf'), 'mine')
     symlinkSync(elsewhere, join(dir, 'a (2).pdf'))
-    expect(putFile(dir, 'a.pdf', PDF)).toBe(join(dir, 'a (3).pdf'))
+    expect(putFile(dir, 'a.pdf', PDF)).toBe('a (3).pdf')
     expect(readFileSync(join(dir, 'a.pdf'), 'utf8')).toBe('mine')
     expect(() => readFileSync(elsewhere)).toThrow()
     expect(readdirSync(dir).filter((f) => f.endsWith('.part'))).toEqual([])
-    expect(sameIn(dir, PDF)).toBe(join(dir, 'a (3).pdf'))
+    expect(sameIn(dir, PDF)).toBe('a (3).pdf')
   })
-  it('refuses a name that leads elsewhere, a month that is a link, and places that are no folder for papers', () => {
+  it('refuses a name that leads elsewhere, and places that are no folder for papers', () => {
     const dir = tmp()
     for (const n of ['../a.pdf', '/tmp/a.pdf', '.hidden']) expect(() => putFile(dir, n, PDF)).toThrow()
-    symlinkSync(tmp(), join(dir, '2026-12'))
-    expect(() => monthFolder(dir, '2026-12')).toThrow(/not a folder/)
-    expect(() => monthFolder(dir, '../..')).toThrow()
+    expect(readdirSync(dir)).toEqual([])
     const home = tmp()
     for (const d of ['Library/LaunchAgents', '.ssh', 'Documents/Invoices']) mkdirSync(join(home, d), { recursive: true })
     expect(realFolder(join(home, 'Library/LaunchAgents'), home)).toBeNull()
@@ -66,14 +63,24 @@ describe('where it goes', () => {
   it('the sheet runs nothing, and the zip opens', () => {
     // A credit note's sum stays a number; anything else that begins like a formula does not run.
     expect(csv([['=1+1', 'a"b', '-5.00', '-5+cmd()']]).toString()).toBe('\ufeff"\'=1+1","a""b","-5.00","\'-5+cmd()"\r\n')
-    const dir = tmp()
-    writeFileSync(join(dir, 'x.zip'), zip([{ name: 'Müller 1.pdf', data: PDF }, { name: '../b.csv', data: b('a,b') }]))
-    if (process.platform !== 'win32') {
-      execFileSync('/usr/bin/unzip', ['-tq', join(dir, 'x.zip')])
-      execFileSync('/usr/bin/ditto', ['-xk', join(dir, 'x.zip'), join(dir, 'out')])
-      expect(readdirSync(join(dir, 'out')).sort()).toEqual(['Müller 1.pdf', 'b.csv'].sort())
-      expect(readFileSync(join(dir, 'out', readdirSync(join(dir, 'out')).find((f) => f.endsWith('.pdf'))!))).toEqual(PDF)
-    }
+  })
+})
+
+describe('a table a stranger sent (R4)', () => {
+  const rows = (n: number, last: string): string => `Date,Invoice,Amount\n${'2026-12-01,A-1,12.00\n'.repeat(n)}${last}\n`
+  it('is looked at to its very last cell', () => {
+    expect(kindOf(b(rows(6000, '2026-12-01,A-1,12.00')))).toBe('csv')
+    expect(kindOf(b(rows(6000, '2026-12-01,=1+1,12.00')))).toBeNull()
+  })
+  it('one that is too large is refused, not looked at in part', () => {
+    expect(kindOf(b(rows(TABLE.rows + 5, 'x,y,z')))).toBeNull()
+    expect(safeTable(`a,b\n${'x'.repeat(TABLE.cell + 1)},1\n`)).toBe(false)
+    expect(safeTable(`a,b\n${'1,'.repeat(TABLE.columns + 1)}\n`)).toBe(false)
+    expect(safeTable('a,b\n"never closed,1\n')).toBe(false)
+  })
+  it('no cell runs, whatever stands before it and wherever a spreadsheet cuts', () => {
+    for (const c of ['=1+1', '"=1+1"', '" =1+1"', '\u00a0=1+1', '"\'=1+1"', '@SUM(1)', '+1+cmd|\' /C x\'!A0', '-2+3', '\uff1d1+1', '"two\nlines";=1+1', 'x;=1+1', 'x|=1+1']) expect([c, safeTable(`Date,Amount\n2026-12-01,${c}\n`)]).toEqual([c, false])
+    for (const c of ['-5.00', '+12', '"1,234.50"', '-', '-10%', '"a ""quoted"" word"', '"two\nlines"']) expect([c, safeTable(`Date,Amount\n2026-12-01,${c}\n`)]).toEqual([c, true])
   })
 })
 

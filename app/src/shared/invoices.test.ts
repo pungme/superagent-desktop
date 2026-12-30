@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { expected, invoicesToolRefusal, keyOf, likelyMonth, mayBill, monthAfter, openRefusal, pressRefusal, remember, saysKeepOut, senderOf, siteOfHost, tally, tallyWords, type Senders } from './invoices'
+import { expected, followRefusal, INVOICES, invoicesToolRefusal, keyOf, likelyMonth, mayBill, monthAfter, namesCompany, openRefusal, remember, requestRefusal, saysKeepOut, senderOf, siteOfHost, tally, tallyWords, type Senders } from './invoices'
 
 describe('who bills', () => {
   it('is one company however its mails are signed', () => {
@@ -26,24 +26,36 @@ describe('who bills', () => {
   })
 })
 
-describe('what is pressed on a site', () => {
-  const link = (label: string, href = 'https://a.example/x'): string | null => pressRefusal({ label, href })
-  it('goes where invoices are', () => {
-    for (const l of ['Billing', 'Invoices', 'Payment history', 'Billing & invoices', 'Download PDF', 'December 2026', 'Order history', 'Save as PDF', 'View invoice', 'Rechnungen', 'Zahlungen', 'Next page', 'Account settings']) expect([l, link(l)]).toEqual([l, null])
-    expect(pressRefusal({ label: 'Reject all' })).toBeNull()
-    expect(pressRefusal({ label: 'Download', posts: true })).toBeNull()
+describe('what a company’s site may do and where it may lead (R1, R3)', () => {
+  const site = 'northwind.example'
+  const go = (method: string, type: string, url = 'https://app.northwind.example/x', page = true, from = ''): string | null => requestRefusal({ method, type, url, page, from }, site)
+  it('nothing but plain reads leaves the page, whatever a control is called', () => {
+    for (const m of ['POST', 'PUT', 'PATCH', 'DELETE', 'CONNECT', 'post']) for (const t of ['xhr', 'ping', 'subFrame', 'mainFrame', 'other']) expect([m, t, go(m, t)]).toEqual([m, t, 'sends'])
+    expect(go('GET', 'webSocket', 'wss://app.northwind.example/')).toBe('sends')
+    expect(go('POST', 'xhr', 'https://api.elsewhere.example/pay')).toBe('sends')
+    for (const t of ['image', 'xhr', 'script', 'stylesheet']) expect(go('GET', t, 'https://cdn.elsewhere.example/x')).toBeNull()
   })
-  it('never pays, ends, changes or agrees', () => {
-    for (const l of ['Pay now', 'Pay invoice', 'Pay €24.00', 'Cancel subscription', 'Upgrade', 'Delete account', 'Confirm', 'Accept all', 'Save changes', 'Update payment method', 'Jetzt bezahlen', 'Vertrag kündigen', 'Résilier', 'Pagar', 'Fizetés', 'Log out', 'Add card', 'Download and pay'])
-      expect([l, !!link(l)]).toEqual([l, true])
-    expect(link('Invoices', 'https://a.example/checkout')).toMatch(/Not pressed/)
-    expect(link('Invoice', 'mailto:a@b.example')).toMatch(/Not pressed/)
-    expect(pressRefusal({ label: '' })).toMatch(/no name/)
-    expect(pressRefusal({ label: 'Continue' })).toMatch(/does not say/)
-    expect(pressRefusal({ label: 'Mein Konto', posts: true })).toMatch(/form/)
-    expect(pressRefusal({ label: 'I am not a robot' })).toMatch(/people/)
-    expect(pressRefusal({ label: 'Auto-renew', field: true })).toMatch(/Not pressed/)
-    expect(pressRefusal(null)).toMatch(/nothing/)
+  it('nor from its workers, which belong to no page; the person’s other pages go on', () => {
+    expect(go('POST', 'xhr', 'https://northwind.example/pay', false)).toBe('sends')
+    expect(go('POST', 'xhr', 'https://api.elsewhere.example/', false, 'https://northwind.example/sw.js')).toBe('sends')
+    expect(go('POST', 'xhr', 'https://mail.example/send', false, 'https://mail.example/sw.js')).toBeNull()
+  })
+  it('it goes nowhere else: links, redirects and windows are one rule', () => {
+    expect(go('GET', 'mainFrame', 'https://billing.northwind.example/invoices')).toBeNull()
+    for (const u of ['https://evil.example/', 'https://northwind.example.evil.example/', 'http://northwind.example/', 'https://northwind.example/checkout', 'https://northwind.example/plan?action=cancel']) expect([u, go('GET', 'mainFrame', u)]).toEqual([u, 'leaves'])
+  })
+  it('follows only an address that is a place for bills and names no act', () => {
+    for (const p of ['/billing', '/account/invoices', '/invoices/WD-404.pdf', '/download?invoice=4', '/rechnungen/12']) expect([p, followRefusal(`https://northwind.example${p}`, site)]).toEqual([p, null])
+    for (const p of ['/billing/cancel', '/invoices/new', '/invoice/4/pay', '/account/closeAccount', '/billing?do=upgrade', '/account/sign-out', '/account/%63ancel', '/blog', '/f/new']) expect([p, !!followRefusal(`https://northwind.example${p}`, site)]).toEqual([p, true])
+    expect(followRefusal('javascript:pay()', site)).toBeTruthy()
+  })
+  it('a neighbour on a shared host is not the company', () => {
+    expect(openRefusal('https://bob.github.io/invoices', ['github.io'])).toMatch(/Not opened/)
+  })
+  it('the paper has to name the company', () => {
+    expect(namesCompany('Invoice 4\nWillow Domains Ltd', 'Willow Domains', '127.0.0.1:4000')).toBe(true)
+    expect(namesCompany('Invoice 4\nbilling@northwind.example', 'NW Cloud', site)).toBe(true)
+    expect(namesCompany('Invoice 4\nSomebody Else AG', 'Willow Domains', 'willow.example')).toBe(false)
   })
   it('opens only the companies’ own sites', () => {
     const s = ['northwind.example', '127.0.0.1:4000', 'amazon.de']
@@ -61,16 +73,28 @@ describe('what is pressed on a site', () => {
 it('its agent has no shell, no mail, no other web and no other file', () => {
   const inApp = (p: string): boolean => p.startsWith('/app/')
   const no = (t: string, i: Record<string, unknown> = {}): boolean => invoicesToolRefusal(t, i, inApp) !== null
-  for (const t of ['Bash', 'WebFetch', 'Task', 'Agent', 'mcp__cove-browser__mail_send', 'mcp__cove-browser__browser_navigate', 'mcp__cove-browser__browser_evaluate', 'mcp__cove-browser__run_with_key', 'mcp__cove-browser__computer_click', 'mcp__other__anything', 'run_command']) expect([t, no(t)]).toEqual([t, true])
+  for (const t of ['Bash', 'WebFetch', 'Task', 'Agent', 'mcp__cove-browser__mail_send', 'mcp__cove-browser__browser_navigate', 'mcp__cove-browser__browser_evaluate', 'mcp__cove-browser__run_with_key', 'mcp__cove-browser__computer_click', 'mcp__cove-browser__sign_in', 'mcp__other__anything', 'run_command']) expect([t, no(t)]).toEqual([t, true])
   expect(no('Read', { file_path: '/Users/x/.ssh/id' })).toBe(true)
   expect(no('Glob', { pattern: '/Users/**' })).toBe(true)
   expect(no('Edit', { file_path: '/app/index.html' })).toBe(false)
   expect(no('mcp__cove-browser__apps_hand_in', { put: { invoices: [{ id: 'x', amount: 1 }] } })).toBe(true)
-  for (const t of ['mcp__cove-browser__invoices_open', 'mcp__cove-browser__sign_in', 'ToolSearch', 'TodoWrite']) expect([t, no(t)]).toEqual([t, false])
+  for (const t of ['mcp__cove-browser__invoices_open', 'ToolSearch', 'TodoWrite']) expect([t, no(t)]).toEqual([t, false])
 })
 
 it('a month with something missing is never called complete, and nothing unread is added up', () => {
   const t = tally([{ name: 'A', state: 'found', amount: 10.1, cur: 'EUR' }, { name: 'B', state: 'found', amount: 20.2, cur: 'EUR' }, { name: 'C', state: 'found', doubts: ['x'] }, { name: 'D', state: 'needs' }])
   expect(tallyWords(t, '2026-12')).toBe('December 2026: 3 of 4 invoices, EUR 30.30. Missing: D. 1 to check.')
   expect(tallyWords(tally([]), '2026-12')).toBe('No invoices found for December 2026.')
+})
+
+it('a month of which something was left out is never told as whole (R6)', () => {
+  expect(tallyWords(tally([{ name: 'A', state: 'found', amount: 1, cur: 'EUR' }]), '2026-12', 'One mail could not be read whole.')).toBe('December 2026: 1 of 1 invoices, EUR 1.00. Not everything was looked at: One mail could not be read whole.')
+  expect(tallyWords(tally([]), '2026-12', 'Some mails were left out.')).toContain('Not everything was looked at')
+})
+
+it('says before the first start what leaves this Mac, and promises only what is held (R8, R1)', () => {
+  const a = INVOICES.agent!
+  for (const w of [/words of each invoice go to Claude/, /your own account/, /stay on this Mac/, /To remove it/]) expect(a.start.before).toMatch(w)
+  expect(a.reads).toMatch(/go to Claude/)
+  expect(JSON.stringify(a)).not.toMatch(/never pays|never changes/i)
 })

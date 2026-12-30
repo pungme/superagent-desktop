@@ -21,7 +21,7 @@ export function stepWords(data: string | undefined): string {
   if (name === 'invoices_from_mail') return 'Looking through your mail'
   if (name === 'invoices_finish') return 'Making the table and the zip'
   if (name === 'invoices_draft') return 'Saving the draft in Mail'
-  if (/^invoices_(open|look|press|download)$/.test(name) || name === 'sign_in') return 'Fetching from their sites'
+  if (/^invoices_(open|look|download)$/.test(name)) return 'Fetching from their sites'
   if (name.startsWith('mail_')) return 'Looking at your mail'
   return 'Working on it'
 }

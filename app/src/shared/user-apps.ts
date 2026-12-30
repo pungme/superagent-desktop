@@ -97,7 +97,7 @@ export interface AppAgentState {
   /** What waits in the app and was never looked into. */
   open?: AppOpenItem[]
   /** What a start for a month begins with: the month asked for most likely now, and the folder used last. */
-  offer?: { month: string; folder: string }
+  offer?: { month: string; folder: string; /** It never ran: `before` (shared/app-catalog.ts) is said first. */ first?: true }
   /** The entry the person chose in the page, whose address or file can be opened. */
   picked?: { text: string; where: string }
 }

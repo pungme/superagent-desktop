@@ -158,6 +158,11 @@ export function AppStartField({ app, job }: { app: UserApp; job: AppAgent }): Re
           Show {items.length - shown.length} more
         </button>
       )}
+      {byMonth && g?.offer?.first && start.before && (
+        <p className="uapp-before" data-testid="app-before">
+          {start.before}
+        </p>
+      )}
       {byMonth && (
         <div className="uapp-month" data-testid="app-month">
           <div role="group" aria-label="Month">

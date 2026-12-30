@@ -31,7 +31,6 @@ const UNTRUSTED_READ_TOOLS = new Set([
   'mcp__cove-browser__browser_read_page',
   'mcp__cove-browser__invoices_look',
   'mcp__cove-browser__invoices_open',
-  'mcp__cove-browser__invoices_press',
   'mcp__cove-browser__mail_accounts',
   'mcp__cove-browser__mail_search',
   'mcp__cove-browser__mail_read'

@@ -1,8 +1,8 @@
 import { app, nativeImage } from 'electron'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { cleanCompany, type Facts } from '../shared/invoice-facts'
+import { basename, join } from 'node:path'
+import { cleanCompany, openDoubts, type Doubt, type Facts } from '../shared/invoice-facts'
 import {
   INVOICES_ID,
   isMonth,
@@ -15,13 +15,16 @@ import {
   WHY,
   type Row,
   type RowState,
+  type Tally,
   type Senders,
   type Why
 } from '../shared/invoices'
 import type { AppGiven } from '../shared/user-apps'
-import { markFromWeb, markOf, monthFolder, nameFor, putFile, realFolder, sameIn, type Kind } from './invoice-files'
+import { markFromWeb, markOf, nameFor, partName, plainFiles, putFile, realFolder, sameIn, type Kind } from './invoice-files'
+import { inPlace, reach, takePlace, type Place } from './invoice-place'
+import { grant, revoke, type Grip, type Power, type Run } from './invoice-run'
 import { mailConnected } from './mail'
-import { getChatProvider, kvGet, kvSet } from './store'
+import { getChatProvider, getDb, kvGet, kvSet } from './store'
 import { appPaths, type AppPaths } from './user-app-files'
 import { handIn } from './user-app-hand'
 import { keptIn, type Kept } from './user-app-start'
@@ -30,7 +33,19 @@ import { keptIn, type Kept } from './user-app-start'
  * The month "Get my invoices" is on, and what is known of it. The rows are main's own (kv), told to the page as
  * they change; the agent never writes one. What the person changed in the page is theirs and is read back from it.
  */
-export interface Job { month: string; folder: string; at: number; phase: 'mail' | 'sites' | 'done' | 'stopped' }
+export interface Job {
+  month: string
+  folder: string
+  /** The folders themselves, known again even when something else stands at their path (invoice-place.ts). */
+  place: Place
+  at: number
+  phase: 'mail' | 'sites' | 'done' | 'stopped'
+  /** What the last press asked for, for "Try again". What it may do now is not here but in invoice-run.ts. */
+  powers: Power[]
+  row?: string
+  /** Per month whose mails were gone through to the end: what was left out, in words, or nothing. */
+  looked?: Record<string, string>
+}
 export interface Rec {
   id: string
   key: string
@@ -41,7 +56,7 @@ export interface Rec {
   note?: string
   /** In cents. */
   facts?: Facts
-  /** The file's path, once it is in the folder, and its mark. */
+  /** Its name in the month's folder, and the mark of what it held. */
   file?: string
   mark?: string
   from?: Row['from']
@@ -56,6 +71,11 @@ const json = <T>(key: string, or: T): T => {
 }
 export const jobOf = (id: string): Job | undefined => json<Job | undefined>(`invoices.job:${id}`, undefined)
 const setJob = (id: string, j: Job): void => kvSet(`invoices.job:${id}`, JSON.stringify(j))
+/** Notes something on the job that is there. */
+export const noteJob = (id: string, o: Partial<Job>): void => {
+  const j = jobOf(id)
+  if (j) setJob(id, { ...j, ...o })
+}
 export const sendersOf = (id: string): Senders => json(`invoices.senders:${id}`, {})
 export const saveSenders = (id: string, s: Senders): void => kvSet(`invoices.senders:${id}`, JSON.stringify(s))
 export const rowsOf = (id: string, month: string): Rec[] => json(`invoices.rows:${id}:${month}`, [])
@@ -68,8 +88,8 @@ export const keepInMind = (what: 'accountant' | 'sheet', id: string, v: string):
 const documents = (): string => (process.env.COVE_USER_DATA ? join(process.env.COVE_USER_DATA, 'Documents') : app.getPath('documents'))
 const lastFolder = (id: string): string => kvGet(`invoices.folder:${id}`) || join(documents(), 'Invoices')
 
-export function invoicesOffer(a: { id: string; origin: string; catalogId: string | null }): { offer?: { month: string; folder: string } } {
-  return a.origin === 'ours' && a.catalogId === INVOICES_ID ? { offer: { month: likelyMonth(new Date()), folder: lastFolder(a.id) } } : {}
+export function invoicesOffer(a: { id: string; origin: string; catalogId: string | null }): { offer?: { month: string; folder: string; first?: true } } {
+  return a.origin === 'ours' && a.catalogId === INVOICES_ID ? { offer: { month: likelyMonth(new Date()), folder: lastFolder(a.id), ...(jobOf(a.id) ? {} : { first: true as const }) } } : {}
 }
 
 /** Before its agent hears of it. Nothing but the person's own start comes here (user-app-start.ts). */
@@ -82,11 +102,18 @@ export async function readyInvoices(a: { id: string; catalogId: string | null; c
   const was = jobOf(a.id)
   // "Get it", a button or a follow-up is about the month on the page.
   const about = [g.item?.slice(0, 7), kept.month, was?.month].find(isMonth)
-  if (g.again && was) return begin(a.id, { ...was, at: Date.now(), phase: 'mail' })
   if (g.month === undefined) {
     if (!was || !about) return { why: 'Choose a month and a folder first.' }
-    setJob(a.id, { ...was, month: about })
-    return undefined
+    const { powers, row } = g.again ? { powers: was.powers, row: was.row } : powersOf(g)
+    try {
+      // Another month of the same folder; the folder itself has to be the one that was chosen.
+      if (about === was.month) reach(was.place)
+      const place = about === was.month ? was.place : takePlace(was.folder, about)
+      if (place.is.ino !== was.place.is.ino || place.is.born !== was.place.is.born) return { why: GONE }
+      return begin(a, { ...was, month: about, place, powers, row })
+    } catch {
+      return { why: GONE }
+    }
   }
   const asked = g.paths?.[0] ?? ''
   if (!isMonth(g.month) || g.month > likelyMonth(new Date(Date.now() + 40 * 864e5))) return { why: 'That month has not come yet.' }
@@ -98,20 +125,59 @@ export async function readyInvoices(a: { id: string; catalogId: string | null; c
   }
   const folder = realFolder(asked, homedir())
   if (!folder) return { why: `“${basename(asked)}” cannot take the invoices. Choose another folder.` }
+  let place: Place
+  try {
+    place = takePlace(folder, g.month)
+  } catch (e) {
+    return { why: `${basename(folder)} cannot take the invoices: ${String((e as Error).message ?? e).slice(0, 120)}` }
+  }
   kvSet(`invoices.folder:${a.id}`, folder)
-  return begin(a.id, { month: g.month, folder, at: Date.now(), phase: 'mail' })
+  return begin(a, { month: g.month, folder, place, at: Date.now(), phase: 'mail', powers: ['mail', 'sites', 'table'], looked: was?.looked })
 }
-function begin(id: string, j: Job): undefined {
-  setJob(id, j)
-  tellMonth(id, 'mail')
+const GONE = 'The folder is not the one you chose any more. Press Start a new one and choose it again.'
+const AN_ADDRESS = /[^\s@<>,;]+@[a-z0-9-]+(\.[a-z0-9-]+)+/i
+/** What a press may do: its own work and nothing else. Typed words may add a company and fetch; a draft only with an address in them. */
+export function powersOf(g: AppGiven): { powers: Power[]; row?: string } {
+  if (g.item) return { powers: ['sites', 'table'], row: g.item }
+  if (g.action?.startsWith('Look again')) return { powers: ['mail', 'sites', 'table'] }
+  if (g.action?.startsWith('Update')) return { powers: ['table'] }
+  if (g.action?.startsWith('Send')) return { powers: ['draft'] }
+  if (g.action) return { powers: [] }
+  return { powers: ['add', 'sites', 'table', ...(AN_ADDRESS.test(g.words ?? '') ? (['draft'] as const) : [])] }
+}
+function begin(a: { id: string; chatId: string }, was: Job): undefined {
+  const run = grant(a.id, a.chatId, was.powers, was.row)
+  if (!run.powers.includes('mail')) return void setJob(a.id, was)
+  const { [was.month]: _, ...looked } = was.looked ?? {}
+  setJob(a.id, { ...was, at: run.at, phase: 'mail', looked })
+  tellMonth(a.id, 'mail', { cut: false, left: '', why: '' })
+  sweepParts(was.place)
+}
+/** Halves of ours that a crash left in the month's folder: only names nobody else gives. */
+function sweepParts(p: Place): void {
+  const [head, tail] = partName().split(/[0-9a-f]{8}-[0-9a-f-]{27}/)
+  try {
+    inPlace(p, (dir) => {
+      for (const n of readdirSync(dir)) if (n.startsWith(head) && n.endsWith(tail) && /^[0-9a-f-]{36}$/.test(n.slice(head.length, -tail.length))) rmSync(join(dir, n), { force: true })
+    })
+  } catch {
+    // Then the first file says that the folder is not there.
+  }
 }
 
 /** Its chat is quiet and the job was not finished: the page says so, instead of looking busy. */
-export function invoicesOver(id: string): void {
+export function invoicesOver(id: string, only?: Run, why = ''): void {
+  if (only && !revoke(id, only)) return
+  revoke(id)
   const j = jobOf(id)
   if (!j || j.phase === 'done' || j.phase === 'stopped') return
   for (const r of rowsOf(id, j.month)) if (r.state === 'fetching') setWhy(id, j, r.id, 'later')
-  tellMonth(id, 'stopped')
+  tellMonth(id, 'stopped', { why })
+}
+/** Its app is gone: nothing of what was kept here stays. */
+export function forgetInvoices(id: string): void {
+  revoke(id)
+  getDb().prepare("DELETE FROM kv WHERE key GLOB 'invoices.*:' || ? OR key GLOB 'invoices.*:' || ? || ':*'").run(id, id)
 }
 
 /** What the page shows of the month as a whole. */
@@ -127,12 +193,12 @@ const monthName = (j: Job): string => tilde(join(j.folder, j.month))
 
 // ---------- the rows ----------
 /** The entries as the page has them, with what the person changed: `mine` names those fields, `out` leaves one out. */
-interface Page { id: string; mine?: string[]; out?: boolean; date?: string; amount?: number; cur?: string; tax?: number; number?: string; name?: string }
+interface Page { id: string; mine?: string[]; /** Doubts they said they checked, by what they are about. */ seen?: string[]; out?: boolean; date?: string; amount?: number; cur?: string; tax?: number; number?: string; name?: string }
 const onPage = (id: string): Map<string, Page> => new Map((keptIn(paths(id)).lists('invoices') as unknown as Page[]).map((r) => [r.id, r]))
 const money = (c: number | undefined): number | undefined => (c === undefined ? undefined : c / 100)
 
 /** What stands for this one now: the paper's word, and the person's over it. */
-export interface Known { rec: Rec; name: string; date?: string; amount?: number; cur?: string; tax?: number; number?: string; doubts: string[]; state: RowState }
+export interface Known { rec: Rec; name: string; date?: string; amount?: number; cur?: string; tax?: number; number?: string; doubts: Doubt[]; state: RowState }
 export function known(id: string, month: string): Known[] {
   const page = onPage(id)
   return rowsOf(id, month)
@@ -142,10 +208,13 @@ export function known(id: string, month: string): Known[] {
       const p = page.get(rec.id)
       const mine = new Set(p?.mine ?? [])
       const own = <T>(k: keyof Page, or: T): T => (mine.has(k) ? (p![k] as T) : or)
-      return { rec, state: rec.state, name: cleanCompany(own('name', rec.name)) || rec.name, date: own('date', f?.date), amount: own('amount', money(f?.amount)), cur: own('cur', f?.cur), tax: own('tax', money(f?.tax)), number: own('number', f?.number), doubts: mine.size ? [] : (f?.doubts ?? []) }
+      return { rec, state: rec.state, name: cleanCompany(own('name', rec.name)) || rec.name, date: own('date', f?.date), amount: own('amount', money(f?.amount)), cur: own('cur', f?.cur), tax: own('tax', money(f?.tax)), number: own('number', f?.number), doubts: openDoubts(f?.doubts, p) }
     })
 }
-export const words = (id: string, month: string): string => tallyWords(tally(known(id, month)), month)
+export const tallyOf = (rows: Known[]): Tally => tally(rows.map((k) => ({ ...k, doubts: k.doubts.map((d) => d.say) })))
+/** What nobody looked at for this month. A pass that never came to its end is no whole month either. */
+export const leftOf = (id: string, month: string): string => jobOf(id)?.looked?.[month] ?? 'The mail was not gone through to the end. Press Look again.'
+export const words = (id: string, month: string): string => tallyWords(tallyOf(known(id, month)), month, leftOf(id, month))
 /** Companies the person left out because there is nothing to expect: not asked about next month. */
 export const leftOut = (id: string, month: string): Rec[] => {
   const page = onPage(id)
@@ -165,17 +234,19 @@ export function putRow(id: string, month: string, r: Rec, picture?: Buffer): voi
     month,
     name: r.name,
     state: r.state,
-    settled: r.state === 'found' || r.state === 'fetching',
+    // What is the person's to get has no "Get it" that could not help.
+    settled: r.state !== 'missing' && r.state !== 'needs',
     date: f?.date,
     amount: money(f?.amount),
     cur: f?.cur,
     tax: money(f?.tax),
     number: f?.number,
-    file: r.file ? basename(r.file) : undefined,
-    where: r.file ? tilde(r.file) : (r.site ? siteUrl(r.site) : undefined),
+    file: r.state === 'found' ? (r.file ?? '') : '',
+    where: r.state === 'found' && r.file ? tilde(join(placeOf(id, month), r.file)) : (r.site ? siteUrl(r.site) : undefined),
     from: r.from,
     note: r.note ?? (r.why ? WHY[r.why] : ''),
-    doubts: f?.doubts ?? []
+    doubts: f?.doubts.map((d) => d.say) ?? [],
+    about: f?.doubts.map((d) => d.of) ?? []
   }
   for (const k of mine) delete row[k]
   const put = (o: object): boolean => handIn(paths(id), { say: '', mine: true, put: { invoices: [{ ...row, ...o }] } }).ok
@@ -188,6 +259,12 @@ function small(jpg: Buffer): string | undefined {
 }
 export const siteUrl = (site: string): string => `${/^(localhost|127\.0\.0\.1)(:|$)/.test(site) ? 'http' : 'https'}://${site}`
 
+const placeOf = (id: string, month: string): string => join(jobOf(id)?.folder ?? '', month)
+/** Filed once, and now gone or another file: said, and not counted. */
+export function lostFile(id: string, j: Job, rowId: string): void {
+  const r = rowsOf(id, j.month).find((x) => x.id === rowId)
+  if (r) putRow(id, j.month, { ...r, state: stateOf('gone'), why: 'gone', note: undefined, file: undefined })
+}
 export function setWhy(id: string, j: Job, rowId: string, why: Why | 'fetching', note?: string): boolean {
   const r = rowsOf(id, j.month).find((x) => x.id === rowId)
   if (!r || r.state === 'found') return false
@@ -208,11 +285,14 @@ export function addMissing(id: string, j: Job, c: { key: string; name: string; s
  * One invoice into the folder and onto the page. The same paper, or the same number, is never there twice; one
  * that says the same day and sum without a number of its own is not counted, and that is said.
  */
-export function fileInvoice(id: string, j: Job, x: { key: string; company: string; site: string; facts: Facts; kind: Kind; data: Buffer; picture?: Buffer; from: 'mail' | 'site' }): 'filed' | 'had' {
+export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; site: string; facts: Facts; kind: Kind; data: Buffer; picture?: Buffer; from: 'mail' | 'site' | 'before' }): 'filed' | 'had' {
+  g.check()
+  const { id } = g.run
+  const names = inPlace(j.place, plainFiles)
   const all = rowsOf(id, j.month)
   const mark = markOf(x.data)
   const own = all.filter((r) => r.key === x.key)
-  const here = (r: Rec): boolean => !!r.file && existsSync(r.file)
+  const here = (r: Rec): boolean => r.state === 'found' && !!r.file && names.includes(r.file)
   const num = (n?: string): string => (n ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
   if (all.some((r) => r.mark === mark && here(r))) return 'had'
   for (const r of own.filter((r) => r.facts && here(r))) {
@@ -220,14 +300,17 @@ export function fileInvoice(id: string, j: Job, x: { key: string; company: strin
     if (a && a === b) return 'had'
     if (!(a && b) && x.facts.amount !== undefined && r.facts!.amount === x.facts.amount && r.facts!.cur === x.facts.cur && r.facts!.date === x.facts.date) {
       const said = 'A second paper with the same day and sum came too. It is not counted.'
-      if (!r.facts!.doubts.includes(said)) putRow(id, j.month, { ...r, facts: { ...r.facts!, doubts: [...r.facts!.doubts, said] } })
+      if (!r.facts!.doubts.some((d) => d.say === said)) putRow(id, j.month, { ...r, facts: { ...r.facts!, doubts: [...r.facts!.doubts, { of: 'second', say: said }] } })
       return 'had'
     }
   }
-  const dir = monthFolder(j.folder, j.month)
-  const same = sameIn(dir, x.data)
-  const file = same ?? putFile(dir, nameFor({ date: x.facts.date, month: j.month, company: x.company, number: x.facts.number }, x.kind), x.data)
-  if (!same) void markFromWeb(file)
+  const file = inPlace(j.place, (dir) => {
+    const same = sameIn(dir, x.data)
+    if (same) return same
+    const name = putFile(dir, nameFor({ date: x.facts.date, month: j.month, company: x.company, number: x.facts.number }, x.kind), x.data)
+    void markFromWeb(join(dir, name))
+    return name
+  })
   // Its own row when there was none, or the one that waited for it, or whose file has gone.
   const old = own.find((r) => r.mark === mark) ?? own.find((r) => r.state !== 'found')
   const free = !all.some((r) => r.id === `${j.month}:${x.key}`)
@@ -242,5 +325,3 @@ export function fileInvoice(id: string, j: Job, x: { key: string; company: strin
   saveSenders(id, s)
   return 'filed'
 }
-/** The month's own folder, as the row's path says it: a file that was put there by us. */
-export const inMonth = (j: Job, file: string): boolean => dirname(file) === join(j.folder, j.month)

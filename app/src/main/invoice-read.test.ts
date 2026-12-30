@@ -63,7 +63,7 @@ it.skipIf(!mac)('a photo is read too, and marked', async () => {
   expect(photo.picture!.length).toBeGreaterThan(1000)
   const f = await readPaper(photo, nobody)
   expect(f.amount).toBe(2400)
-  expect(f.doubts).toContain('Read from a picture. Check the numbers.')
+  expect(f.doubts).toEqual([{ of: 'scan', say: 'Read from a picture. Check the numbers.' }])
 }, 60_000)
 
 it.skipIf(!mac)('a picture that reads as empty is tried once more after the reader was made ready, with our own picture', async () => {
@@ -73,3 +73,10 @@ it.skipIf(!mac)('a picture that reads as empty is tried once more after the read
   expect((await openPaper(blank, 'jpg', async () => void times++))!.text.trim()).toBe('')
   expect(times).toBe(1)
 }, 60_000)
+
+it('a paper that was not read to its end says so (R6)', async () => {
+  const text = 'Northwind\nInvoice date 2026-12-03\nTotal 5.00 EUR\n'
+  expect((await readPaper({ text, pages: 9, part: true }, nobody)).doubts).toEqual([{ of: 'part', say: 'It has 9 pages and not all were read. Check the numbers.' }])
+  expect((await readPaper({ text: text + 'x '.repeat(8000), pages: 1 }, nobody)).doubts.map((d) => d.of)).toEqual(['part'])
+  expect((await readPaper({ text, pages: 1 }, nobody)).doubts).toEqual([])
+})

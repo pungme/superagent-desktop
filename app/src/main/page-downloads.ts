@@ -132,6 +132,8 @@ export function wireDownloads(
   ses.on('will-download', (event, item, wc) => {
     // A local PDF saved back to its own file (browser.ts).
     if (item.getSavePath()) return
+    // Refused already, by the listener before this one (own-page.ts): no row for it.
+    if (event.defaultPrevented) return
     const chosen = item.getURLChain().map((u) => picked.get(u)).find(Boolean)
     if (chosen) {
       for (const u of item.getURLChain()) picked.delete(u)

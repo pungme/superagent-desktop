@@ -134,6 +134,16 @@ describe('the mails of a month, for the invoices', () => {
     const r = run([box('Broken', [], [], true), box('INBOX', [message(1, 'new', '2026-12-04')])], month) as { messages: unknown[]; cut: boolean }
     expect([r.messages.length, r.cut]).toEqual([1, true])
   })
+  it('every limit it stops at is said (R6)', () => {
+    const many = (n: number): unknown[] => Array.from({ length: n }, (_, i) => message(i + 1, 'x', '2026-12-04'))
+    const cut = (boxes: unknown[]): [number, boolean] => ((r) => [r.messages.length, r.cut])(run(boxes as never, month) as { messages: unknown[]; cut: boolean })
+    expect(cut([box('INBOX', many(6000) as never)])).toEqual([6000, false])
+    expect(cut([box('INBOX', many(6001) as never)])).toEqual([6000, true])
+    expect(cut([box('INBOX', many(6000) as never), box('Bills', many(1) as never)])).toEqual([6000, true])
+    let deep = box('Deepest', [message(1, 'x', '2026-12-04')])
+    for (let i = 0; i < 9; i++) deep = box(`B${i}`, [], [deep] as never)
+    expect(cut([deep])).toEqual([0, true])
+  })
   it('hands over a mail as it came, and Mail is never told to save a file', () => {
     expect(run([box('INBOX', [message(1, 'new', '2026-12-04')])], { op: 'source', accountId: 'acc', mailboxPath: ['INBOX'], messageId: 1 })).toEqual({ source: 'raw', files: 1 })
     expect(MAIL_SCRIPT).not.toMatch(/\bsave\b\s*\(|\.save\b|readStatus\s*=|\.delete\b/)

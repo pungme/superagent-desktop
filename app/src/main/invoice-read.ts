@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readQuestion, settle, toProposal, type Facts } from '../shared/invoice-facts'
+import { ASKED, readQuestion, settle, toProposal, type Facts } from '../shared/invoice-facts'
 import type { Kind } from './invoice-files'
 
 /**
@@ -31,7 +31,7 @@ function run(argv) {
     pages = parseInt(doc.pageCount, 10) || 0
     if (!pages) return JSON.stringify({ ok: false })
     if (doc.isLocked) return JSON.stringify({ ok: true, locked: true, pages, text })
-    for (let i = 0; i < Math.min(pages, 6); i++) { const s = doc.pageAtIndex(i).string; if (s && s.js) text += s.js + '\\n' }
+    for (let i = 0; i < pages; i++) if (i < 4 || i >= pages - 2) { const s = doc.pageAtIndex(i).string; if (s && s.js) text += s.js + '\\n' }
     const page = doc.pageAtIndex(0), shot = (w, h) => $.NSBitmapImageRep.imageRepWithData(page.thumbnailOfSizeForBox({ width: w, height: h }, 1).TIFFRepresentation)
     save(shot(640, 900), small, 0.6)
     if (text.trim().length < 40) { save(shot(1700, 2400), large, 0.9); text = words(large); scan = true }
@@ -46,7 +46,7 @@ function run(argv) {
     save(img, small, 0.6)
     text = words(file); scan = true
   }
-  return JSON.stringify({ ok: true, pages, text: text.slice(0, 60000), scan })
+  return JSON.stringify({ ok: true, pages, text: text.slice(0, 60000), scan, part: text.length > 60000 || (scan ? pages > 1 : pages > 6) })
 }`
 
 export const WARM = `
@@ -82,6 +82,8 @@ export interface Paper {
   /** Read from a picture: letters may be wrong. */
   scan?: boolean
   locked?: boolean
+  /** Not all of it was read. */
+  part?: boolean
   picture?: Buffer
 }
 
@@ -96,14 +98,14 @@ export const warmReader = (): Promise<void> =>
     execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', WARM], { timeout: 60_000 }, () => done())
   ))
 
-export async function openPaper(data: Buffer, kind: Kind, warm: () => Promise<void> = warmReader): Promise<Paper | null> {
-  const p = await openOnce(data, kind)
-  if (!p?.scan || p.text.trim()) return p
+export async function openPaper(data: Buffer, kind: Kind, warm: () => Promise<void> = warmReader, signal?: AbortSignal): Promise<Paper | null> {
+  const p = await openOnce(data, kind, signal)
+  if (!p?.scan || p.text.trim() || signal?.aborted) return p
   await warm()
-  return (await openOnce(data, kind)) ?? p
+  return (await openOnce(data, kind, signal)) ?? p
 }
-async function openOnce(data: Buffer, kind: Kind): Promise<Paper | null> {
-  if (kind === 'xml' || kind === 'csv') return { text: kind === 'xml' ? xmlWords(data.toString('utf8')) : data.toString('utf8').slice(0, 60_000), pages: 1 }
+async function openOnce(data: Buffer, kind: Kind, signal?: AbortSignal): Promise<Paper | null> {
+  if (kind === 'xml' || kind === 'csv') return { text: kind === 'xml' ? xmlWords(data.toString('utf8')) : data.toString('utf8').slice(0, 60_000), pages: 1, ...(kind === 'csv' && data.length > 60_000 ? { part: true } : {}) }
   if (process.platform !== 'darwin') return { text: '', pages: 1 }
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'superagent-paper-')))
   const [file, small, large] = [`in.${kind}`, 'small.jpg', 'large.jpg'].map((n) => join(dir, n))
@@ -113,14 +115,14 @@ async function openOnce(data: Buffer, kind: Kind): Promise<Paper | null> {
       execFile(
         '/usr/bin/sandbox-exec',
         ['-p', readerFence(dir, realpathSync.native(homedir())), '/usr/bin/osascript', '-l', 'JavaScript', '-e', SCRIPT, file, kind, small, large],
-        { timeout: 30_000, maxBuffer: 4 * 1024 * 1024, cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir } },
+        { timeout: 30_000, signal, maxBuffer: 4 * 1024 * 1024, cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir } },
         (_err, out) => done(String(out ?? ''))
       )
     )
-    const r = JSON.parse(said.trim() || '{}') as { ok?: boolean; pages?: number; text?: string; scan?: boolean; locked?: boolean }
+    const r = JSON.parse(said.trim() || '{}') as { ok?: boolean; pages?: number; text?: string; scan?: boolean; locked?: boolean; part?: boolean }
     if (!r.ok) return null
     const picture = existsSync(small) ? readFileSync(small) : undefined
-    return { text: String(r.text ?? ''), pages: Number(r.pages) || 1, ...(r.scan ? { scan: true } : {}), ...(r.locked ? { locked: true } : {}), ...(picture && picture.length < 260_000 ? { picture } : {}) }
+    return { text: String(r.text ?? ''), pages: Number(r.pages) || 1, ...(r.scan ? { scan: true } : {}), ...(r.locked ? { locked: true } : {}), ...(r.part ? { part: true } : {}), ...(picture && picture.length < 260_000 ? { picture } : {}) }
   } catch {
     return null
   } finally {
@@ -147,9 +149,10 @@ export function xmlWords(xml: string): string {
 export type Ask = (prompt: string) => Promise<string | null>
 
 export async function readPaper(p: Paper, ask: Ask, mailed?: string): Promise<Facts> {
-  if (p.locked) return { doubts: ['It has a password, so nobody could read it.'] }
-  if (p.text.trim().length < 20) return { doubts: ['Nothing on it could be read.'] }
+  if (p.locked) return { doubts: [{ of: 'unread', say: 'It has a password, so nobody could read it.' }] }
+  if (p.text.trim().length < 20) return { doubts: [{ of: 'unread', say: 'Nothing on it could be read.' }] }
   const f = settle(p.text, toProposal(await ask(readQuestion(p.text)).catch(() => null)), mailed)
-  if (p.scan) f.doubts.push('Read from a picture. Check the numbers.')
+  if (p.scan) f.doubts.push({ of: 'scan', say: 'Read from a picture. Check the numbers.' })
+  if (p.part || p.text.length > ASKED) f.doubts.push({ of: 'part', say: p.pages > 1 ? `It has ${p.pages} pages and not all were read. Check the numbers.` : 'It is very long and not all of it was read. Check the numbers.' })
   return f
 }

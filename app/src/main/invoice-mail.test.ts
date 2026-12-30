@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Senders } from '../shared/invoices'
 import { bill, mail, pdf } from './__fixtures__/invoices/make'
-import { beginMail, goOnMail, type Found, type Head, type MailDeps } from './invoice-mail'
+import { beginMail, goOnMail, leftOutOf, type Found, type Head, type MailDeps } from './invoice-mail'
+import { FolderChanged } from './invoice-place'
 import { readPaper, type Paper } from './invoice-read'
 
 /** The text of a made-up PDF without macOS: its own words, as written. */
@@ -10,7 +11,7 @@ interface M extends Head { source: string; files?: number }
 const inv = (o: Partial<Parameters<typeof bill>[0]> & { company: string; number: string }, more?: string[]): Buffer => bill({ date: '2026-12-03', net: '20.00', tax: '4.00', total: '24.00', cur: 'EUR', ...o }, more)
 const m = (from: string, subject: string, date: string, files: Buffer[] = [], text = 'Hello'): M => ({ sender: from, subject, date: `${date}T09:00:00.000Z`, rfc: `${from}${subject}${date}`, source: mail({ from, subject, text, files: files.map((data, i) => ({ name: `f${i}.pdf`, data })) }) })
 
-async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}): Promise<{ found: Found[]; pending: string[]; senders: Senders; read: number }> {
+async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}): Promise<{ found: Found[]; pending: string[]; senders: Senders; read: number; left: string }> {
   const found: Found[] = []
   let read = 0
   const d: MailDeps<M> = {
@@ -26,7 +27,7 @@ async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}
   }
   const p = await beginMail('2026-12', senders, d)
   await goOnMail(p, d, 1e9)
-  return { found, pending: [...p.pending].map(([k, x]) => `${k}: ${x.lost ?? x.why}`), senders, read }
+  return { found, pending: [...p.pending].map(([k, x]) => `${k}: ${x.lost ?? x.why}`), senders, read, left: leftOutOf(p) }
 }
 
 describe('a made-up mailbox', () => {
@@ -95,5 +96,37 @@ describe('hostile mails', () => {
     const r = await run([{ ...good, sender: 'Bad <billing@bad.example>', rfc: 'bad' }, good], {}, { source: async (h) => { if (h.sender.startsWith('Bad')) throw new Error('gone'); return { source: h.source, files: 1 } } })
     expect(r.found.map((f) => f.key)).toEqual(['good.example'])
     expect(r.pending[0]).toMatch(/bad.example: That mail could not be read/)
+  })
+})
+
+describe('what is left out is said (R6)', () => {
+  it('more mails than are opened, more files than are looked at, and a file that is not here', async () => {
+    const many = Array.from({ length: 401 }, (_, i) => m(`C${i} <billing@c${i}.example>`, 'Invoice', '2026-12-04'))
+    expect((await run(many)).left).toContain('some mails were left out')
+    expect((await run(many.slice(0, 400))).left).toBe('')
+    const files = Array.from({ length: 13 }, (_, i) => inv({ company: 'Many', number: `M-${i + 100}`, total: `${i + 30}.00` }))
+    const r = await run([m('Many <billing@many.example>', 'Invoice', '2026-12-04', files)])
+    expect([r.found.length, r.left]).toEqual([12, 'One mail could not be read whole.'])
+    // Also when the same company has another invoice here, so that no line of its own says it.
+    const one = m('Two <billing@two.example>', 'Invoice', '2026-12-04', [inv({ company: 'Two', number: 'T-200' })])
+    const two = await run([one, { ...m('Two <billing@two.example>', 'Invoice again', '2026-12-05'), files: 1 }])
+    expect([two.found.length, two.left]).toEqual([1, 'One mail could not be read whole.'])
+  })
+})
+
+describe('a stop holds after every wait (R2)', () => {
+  const box = [m('Good <billing@good.example>', 'Invoice', '2026-12-04', [inv({ company: 'Good', number: 'G-1' })])]
+  for (const at of ['open', 'read'] as const)
+    it(`stopped while a paper is being ${at === 'open' ? 'opened' : 'read'}: it is not filed`, async () => {
+      let stopped = false
+      const r = await run(box, {}, {
+        stopped: () => stopped,
+        open: async (b) => { const p = await words(b); if (at === 'open') stopped = true; return p },
+        read: async (p, mailed) => { const f = await readPaper(p, async () => null, mailed); stopped = true; return f }
+      })
+      expect([r.found, r.pending]).toEqual([[], []])
+    })
+  it('a folder that changed ends the pass, it is no unread mail', async () => {
+    await expect(run(box, {}, { found: () => { throw new FolderChanged() } })).rejects.toThrow(/not the one you chose/)
   })
 })

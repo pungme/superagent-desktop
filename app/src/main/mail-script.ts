@@ -107,7 +107,7 @@ function run(argv) {
     var skip = /^(sent|drafts?|junk|spam|trash|bin|outbox|deleted|notes|gesendet|entw|papierkorb|gel.scht|werbung|envoy|brouillons|corbeille|ind.sirables|enviad|borrador|papelera|inviat|bozz|cestino|verzonden|concept|prullenbak|ongewenst|elk.ld|piszkozat|kuka|lev.lszem)/i;
     var inboxes = [], others = [];
     function collect(aid, parent, prefix) {
-      if (prefix.length >= 8) return;
+      if (prefix.length >= 8) { if (parent.mailboxes.length) cut = true; return; }
       var bs = parent.mailboxes;
       for (var i = 0; i < bs.length; i++) {
         if (--left < 0) { cut = true; return; }
@@ -117,6 +117,7 @@ function run(argv) {
         collect(aid, bs[i], p);
       }
     }
+    if (mail.accounts.length > 50) cut = true;
     for (var a = 0; a < Math.min(mail.accounts.length, 50); a++) {
       if (!mail.accounts[a].enabled()) continue;
       collect(mail.accounts[a].id(), mail.accounts[a], []);
@@ -131,6 +132,7 @@ function run(argv) {
         var subs = sel.subject(), froms = sel.sender(), days = sel.dateReceived(), rfc = sel.messageId();
         // Mail arrived between two of these questions: the lists no longer belong together.
         if ([subs, froms, days, rfc].some(function (l) { return l.length !== ids.length; })) { cut = true; continue; }
+        if (all.length + ids.length > 6000) cut = true;
         for (var j = 0; j < ids.length && all.length < 6000; j++)
           all.push({ accountId: boxes[k].aid, mailboxPath: boxes[k].path, messageId: ids[j], subject: clip(subs[j], 300), sender: clip(froms[j], 300), date: days[j].toISOString(), rfc: clip(rfc[j], 300) });
       } catch (_) { cut = true; }

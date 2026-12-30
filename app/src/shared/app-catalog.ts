@@ -63,6 +63,8 @@ export interface AppStart {
   choose?: ('project' | 'folder' | 'files')[]
   /** It is started for one month and into one folder, with nothing to type: a month to turn, a folder to change, the button. */
   month?: true
+  /** Said above the button until it was started once: what leaves this Mac, what stays, how to remove it. */
+  before?: string
   /** What it finds, counted while it works. */
   found: { list: string; one: string; many: string; /** Only entries with this field count. */ having?: string }
   /**

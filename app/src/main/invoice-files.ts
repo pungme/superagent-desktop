@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, constants, copyFileSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync, realpathSync, rmSync, writeSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { crc32, deflateRawSync } from 'node:zlib'
 import { cleanCompany } from '../shared/invoice-facts'
+import { readIn } from './invoice-place'
 
 /**
  * Where invoices are put: only into the folder the person chose, only what is really a PDF, a picture,
@@ -30,12 +30,62 @@ export function kindOf(b: Buffer): Kind | null {
     const root = /^(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<([\w-]+:)?(Invoice|CreditNote|CrossIndustryInvoice)[\s>]/.exec(start)
     return root && !/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|<([\w-]+:)?script/i.test(text) ? 'xml' : null
   }
-  const rows = start.split(/\r?\n/).filter(Boolean).slice(0, 5000)
-  const sep = [',', ';', '\t'].find((s) => rows.length > 1 && rows[0].split(s).length > 1)
-  if (!sep) return null
-  // A cell that a spreadsheet would run.
-  const runs = rows.some((r) => r.split(sep).some((c) => /^\s*"?\s*(=|@|[+-](?![\d.,\s]))/.test(c)))
-  return runs || /<[a-z!/]/i.test(start) ? null : 'csv'
+  return /<[a-z!/]/i.test(start) || !safeTable(start) ? null : 'csv'
+}
+
+/** More than this is no table of one invoice: refused, never looked at in part. */
+export const TABLE = { bytes: 2 * 1024 * 1024, rows: 20_000, columns: 200, cell: 5_000 }
+const NUMBER = /^[+-]?\d[\d\s.,'’]*%?( ?([A-Z]{3}|[€$£]))?$/
+/** What a spreadsheet would take for a sum to work out, whatever stands before it. */
+const runs = (cell: string): boolean => {
+  const c = cell.replace(/^[\s\u0000-\u0020\u00a0\u200b-\u200f\u2060\ufeff'"]+/, '')
+  return /^[=@＝＠|]/.test(c) || (/^[+\-＋－−]/.test(c) && !/^[+-]$/.test(c.trim()) && !NUMBER.test(c.trim()))
+}
+/** The cells one way of cutting gives; null: not a table that way, or too large. */
+function cellsOf(text: string, sep: string): string[][] | null {
+  const rows: string[][] = [[]]
+  let cell = ''
+  let quoted = false
+  const end = (): boolean => {
+    const row = rows[rows.length - 1]
+    if (cell.length > TABLE.cell || row.length >= TABLE.columns) return false
+    row.push(cell)
+    cell = ''
+    return true
+  }
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      if (c !== '"') cell += c
+      else if (text[i + 1] === '"') cell += text[++i]
+      else quoted = false
+    } else if (c === '"' && !cell.trim()) {
+      cell = ''
+      quoted = true
+    } else if (c === sep) {
+      if (!end()) return null
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++
+      if (!end() || rows.length > TABLE.rows) return null
+      rows.push([])
+    } else cell += c
+  }
+  return !quoted && end() ? rows : null
+}
+/**
+ * Every cell of the whole file, cut at each sign a spreadsheet might cut at (which one it takes depends on the
+ * person's country): none may be something it would run. One that cannot be cut cleanly is not kept.
+ */
+export function safeTable(text: string): boolean {
+  if (Buffer.byteLength(text) > TABLE.bytes) return false
+  let table = false
+  for (const sep of [',', ';', '\t', '|']) {
+    const rows = cellsOf(text, sep)
+    if (!rows) return false
+    if (rows.some((r) => r.some(runs))) return false
+    table ||= rows.length > 1 && rows[0].length > 1
+  }
+  return table
 }
 
 export const markOf = (b: Buffer): string => createHash('sha256').update(b).digest('hex').slice(0, 24)
@@ -54,15 +104,6 @@ export function realFolder(path: string, home: string): string | null {
   }
 }
 
-/** The month's own folder in it. A link there is never followed. */
-export function monthFolder(folder: string, month: string): string {
-  if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Not a month')
-  const dir = join(folder, month)
-  if (!existsSync(dir)) mkdirSync(dir)
-  if (!lstatSync(dir).isDirectory()) throw new Error(`${month} in that folder is not a folder`)
-  return dir
-}
-
 /** "2026-12-03 Northwind Cloud 7F3A-0012.pdf" */
 export function nameFor(f: { date?: string; month: string; company: string; number?: string }, kind: Kind): string {
   const company = cleanCompany(f.company).replace(/[.\s]+$/, '') || 'Unknown'
@@ -70,51 +111,58 @@ export function nameFor(f: { date?: string; month: string; company: string; numb
   return `${[f.date ?? f.month, company, number].filter(Boolean).join(' ')}.${kind}`
 }
 
-/** Written whole under a name of its own, then given its real one only if nothing has that: never over a file, never half. */
+/** Written whole under a name of its own, then given its real one only if nothing has that: never over a file, never half. Its name. */
 export function putFile(dir: string, name: string, data: Buffer): string {
-  if (basename(name) !== name || name.startsWith('.')) throw new Error('Not a file name')
-  const part = join(dir, `.superagent-${randomUUID()}.part`)
-  const fd = openSync(part, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644)
+  const part = partName()
+  const fd = openSync(join(dir, part), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644)
   try {
-    try {
-      for (let at = 0; at < data.length; ) at += writeSync(fd, data, at)
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
+    for (let at = 0; at < data.length; ) at += writeSync(fd, data, at)
+    fsyncSync(fd)
+  } catch (e) {
+    rmSync(join(dir, part), { force: true })
+    throw e
+  } finally {
+    closeSync(fd)
+  }
+  return nameIt(dir, part, name)
+}
+export const partName = (): string => `.superagent-${randomUUID()}.part`
+/** Gives a finished part its real name; the part is gone afterwards, whatever happens. */
+export function nameIt(dir: string, part: string, name: string): string {
+  const from = join(dir, part)
+  try {
+    if (basename(name) !== name || name.startsWith('.')) throw new Error('Not a file name')
     const dot = name.lastIndexOf('.')
     for (let i = 1; i < 500; i++) {
-      const file = join(dir, i === 1 ? name : `${name.slice(0, dot)} (${i})${name.slice(dot)}`)
+      const to = i === 1 ? name : `${name.slice(0, dot)} (${i})${name.slice(dot)}`
       try {
-        linkSync(part, file)
-        return file
+        linkSync(from, join(dir, to))
+        return to
       } catch (e) {
         const { code } = e as NodeJS.ErrnoException
         if (code === 'EEXIST') continue
-        // A disk without hard links (a USB stick): made fresh there, still never over anything.
+        // A disk without hard links (a USB stick): copied there, still never over anything.
         if (!['ENOTSUP', 'EPERM', 'EOPNOTSUPP', 'EMLINK'].includes(code ?? '')) throw e
-        const to = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644)
-        try {
-          for (let at = 0; at < data.length; ) at += writeSync(to, data, at)
-        } finally {
-          closeSync(to)
-        }
-        return file
+        copyFileSync(from, join(dir, to), constants.COPYFILE_EXCL)
+        return to
       }
     }
     throw new Error('Too many files with that name')
   } finally {
-    rmSync(part, { force: true })
+    rmSync(from, { force: true })
   }
 }
 
-/** The very same file is there already, from an earlier run or put there by the person. */
+/** The plain files in there, without the hidden ones. */
+export const plainFiles = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name)
+/** The very same file is there already, from an earlier run or put there by the person: its name. */
 export function sameIn(dir: string, data: Buffer): string | undefined {
   const mark = markOf(data)
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((e) => e.isFile() && !e.name.startsWith('.'))
-    .map((e) => join(dir, e.name))
-    .find((p) => lstatSync(p).size === data.length && markOf(readFileSync(p)) === mark)
+  return plainFiles(dir).find((n) => {
+    const b = lstatSync(join(dir, n)).size === data.length ? readIn(dir, n, data.length) : undefined
+    return !!b && markOf(b) === mark
+  })
 }
 
 /** The Mac's mark for "came from elsewhere": it checks such a file before it opens it. */
@@ -128,39 +176,3 @@ export const markFromWeb = (file: string): Promise<void> =>
 /** One cell: quoted, and never something a spreadsheet would run. */
 const cell = (v: string): string => `"${(/^[=+\-@\t\r]/.test(v) && !/^-\d+(\.\d+)?$/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`
 export const csv = (rows: string[][]): Buffer => Buffer.from('\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n', 'utf8')
-
-/** A plain zip of a few files, by their bare names. */
-export function zip(files: { name: string; data: Buffer }[], at = new Date()): Buffer {
-  const time = (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1)
-  const day = ((at.getFullYear() - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate()
-  const parts: Buffer[] = []
-  const list: Buffer[] = []
-  let offset = 0
-  for (const f of files) {
-    const name = Buffer.from(basename(f.name), 'utf8')
-    const body = deflateRawSync(f.data)
-    const h = Buffer.alloc(26)
-    // Version 2.0, names in UTF-8, deflate.
-    h.writeUInt16LE(20, 0)
-    h.writeUInt16LE(0x0800, 2)
-    h.writeUInt16LE(8, 4)
-    h.writeUInt16LE(time, 6)
-    h.writeUInt16LE(day, 8)
-    h.writeUInt32LE(crc32(f.data), 10)
-    h.writeUInt32LE(body.length, 14)
-    h.writeUInt32LE(f.data.length, 18)
-    h.writeUInt16LE(name.length, 22)
-    parts.push(Buffer.from('PK\x03\x04', 'latin1'), h, name, body)
-    const tail = Buffer.alloc(14)
-    tail.writeUInt32LE(offset, 10)
-    list.push(Buffer.from('PK\x01\x02\x14\x00', 'latin1'), h, tail, name)
-    offset += 30 + name.length + body.length
-  }
-  const dir = Buffer.concat(list)
-  const end = Buffer.alloc(18)
-  end.writeUInt16LE(files.length, 4)
-  end.writeUInt16LE(files.length, 6)
-  end.writeUInt32LE(dir.length, 8)
-  end.writeUInt32LE(offset, 12)
-  return Buffer.concat([...parts, dir, Buffer.from('PK\x05\x06', 'latin1'), end])
-}

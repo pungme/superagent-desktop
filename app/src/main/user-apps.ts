@@ -79,7 +79,8 @@ import { receivedChatScope } from './user-app-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
 import { startApp, startState } from './user-app-start'
-import { invoicesOffer, invoicesOver, readyInvoices } from './invoices-job'
+import { runOf } from './invoice-run'
+import { forgetInvoices, invoicesOffer, invoicesOver, readyInvoices } from './invoices-job'
 import { authWaitOf } from './auth-waits'
 import { closeAsk, disconnect, forgetMac, macState, onMacChanged, registerUserAppMac } from './user-app-mac'
 import { dropOwnTime, ownTime, runOwnJob, setAppJob, setOwnTime } from './user-app-own'
@@ -173,6 +174,7 @@ let counting: ReturnType<typeof setTimeout> | undefined
 /** The person's one action: their words, files or folder, and the agent is on it. */
 export async function startUserApp(id: string, given: AppGiven): Promise<AppStarted> {
   const { askFromDot } = await import('./companion/rpc')
+  const before = runOf(id)
   const done = await startApp(id, given, {
     app: (id) => {
       const a = isAppId(id) ? appRow(getDb(), id) : undefined
@@ -187,7 +189,9 @@ export async function startUserApp(id: string, given: AppGiven): Promise<AppStar
     now: Date.now,
     ready: readyInvoices
   })
-  if (!done.ok) invoicesOver(id)
+  // Only what this very start allowed: a second press while one works ends nothing.
+  const now = runOf(id)
+  if (!done.ok && now && now !== before) invoicesOver(id, now)
   tellApps()
   return done
 }
@@ -386,6 +390,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   forgetMac(id)
   dropOwnTime(getDb(), id)
   kvDel(`appJob:${id}`)
+  forgetInvoices(id)
   broadcastToWindows('routines:changed')
   if (getChat(a.chatId)) {
     // The conversation is kept, archived; its folder is gone, so it works from the Chats folder.

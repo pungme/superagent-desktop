@@ -1,4 +1,4 @@
-import { claimDownload } from './page-file'
+import { isHeld, refuseDownload } from './own-page'
 import { recoveringFetch } from './recovering-fetch'
 import { raiseOverlays } from './overlay-stack'
 import { APP_PLACE } from './pane-key-guard'
@@ -395,8 +395,8 @@ function wirePdfSaveBack(ses: Electron.Session): void {
   if (pdfSaveWired.has(ses)) return
   pdfSaveWired.add(ses)
   ses.on('will-download', (e, item, wc) => {
-    // Asked for by our own code, for one of its own pages: no window, no row (page-file.ts).
-    if (claimDownload(e, item, wc)) return
+    // Pushed by a page "Get my invoices" only looks at: refused, and no row for it (own-page.ts).
+    if (refuseDownload(e, wc)) return
     try {
       const pageUrl = wc.getURL()
       if (!pageUrl.startsWith('file://') || !/\.pdf$/i.test(pageUrl.split('?')[0])) return
@@ -1365,6 +1365,7 @@ function makePane(
   // (target=_blank, links) navigates the same pane: one browser per workspace.
   const popups = new Set<Electron.BrowserWindow>()
   wc.setWindowOpenHandler(({ url, disposition, features }) => {
+    if (isHeld(wc)) return { action: 'deny' }
     const how = popupDecision({ url, disposition, features })
     if (how === 'popup' && !window.isDestroyed()) {
       // From a page nobody sees (an agent's, in the background) no window comes up over what they do.

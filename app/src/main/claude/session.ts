@@ -581,10 +581,10 @@ export function titleOneShotClaude(
  * One answer from a fresh model that has only what the prompt holds, as fast as the CLI can: no MCP servers,
  * hooks, settings or tools to load (1.9 s against 2.0-5.4 s with them, at load 35, 2026-12-25).
  */
-export function askLeanClaude(prompt: string, account: Record<string, string> = {}, timeoutMs = 25_000): Promise<string | null> {
+export function askLeanClaude(prompt: string, account: Record<string, string> = {}, timeoutMs = 25_000, signal?: AbortSignal): Promise<string | null> {
   const args = ['--strict-mcp-config', '--setting-sources', '', '--tools', '', '--no-session-persistence', '--system-prompt', 'You answer short questions from the text you are given.']
   const model = process.env.COVE_E2E_CLAUDE_BIN && !process.env.COVE_QUICK_MODEL ? undefined : 'sonnet'
-  return askOneShotClaude('', prompt, model, timeoutMs, { args, env: withAccountEnv(process.env, account) })
+  return askOneShotClaude('', prompt, model, timeoutMs, { args, env: withAccountEnv(process.env, account) }, signal)
 }
 
 /**
@@ -597,8 +597,10 @@ export function askOneShotClaude(
   prompt: string,
   model?: string,
   timeoutMs = 45_000,
-  lean?: { args: string[]; env: NodeJS.ProcessEnv }
+  lean?: { args: string[]; env: NodeJS.ProcessEnv },
+  signal?: AbortSignal
 ): Promise<string | null> {
+  if (signal?.aborted) return Promise.resolve(null)
   return new Promise((resolve) => {
     const proc = spawn(
       findClaude(),
@@ -626,6 +628,7 @@ export function askOneShotClaude(
       resolve(value)
     }
     const timer = setTimeout(() => done(null), timeoutMs)
+    signal?.addEventListener('abort', () => done(null), { once: true })
     proc.stdout.on('data', (c: Buffer) => {
       out += c.toString('utf8')
     })

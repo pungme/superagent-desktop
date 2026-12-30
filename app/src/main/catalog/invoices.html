@@ -13,6 +13,7 @@ body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", syst
 main { max-width: 1180px; margin: 0 auto; padding: 24px 18px 70px } @media (min-width: 760px) { main { padding: 38px 36px 60px } }
 h1 { margin: 0; font-size: clamp(44px, 11vw, 92px); line-height: .95; font-weight: 800; letter-spacing: -.05em; text-wrap: balance } h1.words { font-size: clamp(34px, 7.4vw, 62px); letter-spacing: -.04em; max-width: 13em }
 .sum { margin: 14px 0 0; font-size: clamp(18px, 3vw, 23px); font-weight: 600; letter-spacing: -.015em; font-variant-numeric: tabular-nums } .sum em { font-style: normal; color: var(--hot) }
+button.ok { margin-left: 6px; padding: 0; color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px } .more.hot { color: var(--hot); font-weight: 600 }
 .more { margin: 5px 0 0; color: var(--dim); max-width: 44em }
 /* One small sheet for each invoice of the month: there, on its way, or missing. */
 .sheets { display: flex; flex-wrap: wrap; gap: 5px; margin: 20px 0 0 } .sheets i { width: 19px; height: 25px; border-radius: 2px 7px 2px 2px; background: var(--ink) } .sheets .missing, .sheets .needs, .sheets .stop { background: none; box-shadow: inset 0 0 0 2px var(--hot) } .sheets .fetching { background: var(--hot); animation: soft 1.1s ease-in-out infinite alternate } @keyframes soft { to { opacity: .35 } }
@@ -41,11 +42,11 @@ li .view { padding: 14px 10px 22px; max-width: 420px } @media (min-width: 900px)
   <div class="foot" id="foot"></div>
 </main>
 <script>
-// Superagent fills it from the papers themselves; the agent cannot. invoices: { id, month, name, state, settled, date, amount, cur, tax, number, file, where, picture, from, note, doubts }.
-// The person's: mine = the fields they corrected, out = left out. months: { id: '2026-12', folder, at, phase, zip, sheet, draft }. `picked` and `month` are read by Superagent.
+// Superagent fills it from the papers themselves; the agent cannot. invoices: { id, month, name, state, settled, date, amount, cur, tax, number, file, where, picture, from, note, doubts, about }; about[i] is the field doubts[i] is about.
+// The person's: mine = the fields they corrected, seen = the doubts they checked, out = left out. months: { id: '2026-12', folder, at, phase, zip, sheet, draft }. `picked` and `month` are read by Superagent.
 const LISTS = {
-  invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', date: 'day or none', amount: 'number', cur: 'currency', tax: 'number', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines' }, needs: ['month', 'name', 'state'] },
-  months: { agent: { folder: 'line', at: 'number', phase: ['mail', 'sites', 'done', 'stopped'], cut: 'yes', zip: 'line', sheet: 'line', draft: 'line' }, needs: ['at', 'phase'] }
+  invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', date: 'day or none', amount: 'number', cur: 'currency', tax: 'number', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines', about: 'lines' }, needs: ['month', 'name', 'state'] },
+  months: { agent: { folder: 'line', at: 'number', phase: ['mail', 'sites', 'done', 'stopped'], cut: 'yes', left: 'line', why: 'line', zip: 'line', sheet: 'line', draft: 'line' }, needs: ['at', 'phase'] }
 }
 /* shared.js */
 CHECK.picture = (v) => (typeof v === 'string' && v.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v) ? v : undefined)
@@ -71,34 +72,37 @@ const change = (x) => {
     if (n.amount !== undefined && !v.cur) return 'In which currency? Like EUR.'
     const now = { name: CHECK.line(v.name), date: v.date || '', number: CHECK.line(v.number ?? '') || '', ...n, cur: curName(v.cur) }
     for (const [k, y] of Object.entries(now)) if ((y ?? '') !== (was[k] ?? '')) { if (y === undefined) delete x[k]; else x[k] = y; x.mine = [...new Set([...(x.mine || []), k])] }
-    if (x.mine) { x.doubts = []; stale(x.month) }
+    if (x.mine) stale(x.month)
     save(); redraw()
   })
 }
+/** What is still open: a doubt goes with the correction of its own field, or once they say they checked it. */
+const odds = (x) => (x.doubts || []).map((say, i) => ({ say, of: x.about?.[i] || '' })).filter((d) => !d.of || !(x.mine?.includes(d.of) || x.seen?.includes(d.of)))
+const checked = (x, of) => { x.seen = [...new Set([...(x.seen || []), of])]; stale(x.month); save(); redraw() }
 const stale = (m) => { const e = DB.months.find((y) => y.id === m); if (e?.sheet) e.old = e.at }
 const leaveOut = (x, on = true) => { x.out = on; stale(x.month); if (on) superagent.data.set('picked', ''); save(); redraw(); if (on) toast(x.name + ' is left out', () => leaveOut(x, false)) }
 
 /** The paper beside its line. */
 function view(x) {
-  const has = x.state === 'found', tidy = (x.doubts || []).map((d) => el('p', 'hot', d))
+  const has = x.state === 'found', tidy = odds(x).map((d) => el('p', 'hot', d.say, ' ', d.of && button('ok', 'I checked it', 'I checked it: ' + d.say, () => checked(x, d.of))))
   const facts = [x.number && 'Number ' + x.number, x.tax !== undefined && x.cur && 'of that ' + money(x.tax, x.cur) + ' tax', { mail: 'from your mail', site: 'from their site', before: 'was in the folder' }[x.from]].filter(Boolean).join(', ')
   let top = ''
   if (x.picture) { top = el('img'); top.src = x.picture; top.alt = 'First page of the invoice from ' + x.name } else if (has) top = el('div', 'blank', 'Press Show the file above to see it')
-  return el('div', 'view', top, el('h2', '', x.name), ...tidy, facts && has ? el('p', '', facts.charAt(0).toUpperCase() + facts.slice(1)) : '', x.file && has ? el('p', '', x.file) : '', !has && el('p', '', x.note || ''), !has && x.state !== 'fetching' && el('p', '', 'Press Get it above to try again.' + (x.where ? ' Open the page takes you to their site.' : '')), el('div', 'acts', has && button('btn plain', 'Correct it', 'Correct ' + x.name, () => change(x)), button('btn plain', has ? 'Leave out' : 'Nothing to expect', 'Leave out ' + x.name, () => leaveOut(x))))
+  return el('div', 'view', top, el('h2', '', x.name), ...tidy, facts && has ? el('p', '', facts.charAt(0).toUpperCase() + facts.slice(1)) : '', x.file && has ? el('p', '', x.file) : '', !has && el('p', '', x.note || ''), !has && x.state !== 'fetching' && el('p', '', x.state === 'stop' ? 'Open the page above takes you to their site. Save the invoice into this month’s folder, then press Look again.' : 'Press Get it above to try again.' + (x.where ? ' Open the page takes you to their site.' : '')), el('div', 'acts', has && button('btn plain', 'Correct it', 'Correct ' + x.name, () => change(x)), button('btn plain', has ? 'Leave out' : 'Nothing to expect', 'Leave out ' + x.name, () => leaveOut(x))))
 }
 function line(x, picked) {
   const has = x.state === 'found', open = x.id === picked, b = button('row', '', '', () => pick(x.id))
   if (has) {
-    const d = x.doubts?.length ? el('small', 'hot', 'Check this: ' + x.doubts[0]) : x.number ? el('small', '', x.number) : ''
+    const d = odds(x).length ? el('small', 'hot', 'Check this: ' + odds(x)[0].say) : x.number ? el('small', '', x.number) : ''
     b.append(el('time', '', shortDay(x.date)), el('span', '', el('b', '', x.name), d), x.amount === undefined ? el('strong', 'none', 'No amount') : el('strong', '', money(x.amount, x.cur), x.tax !== undefined ? el('small', '', money(x.tax, x.cur) + ' tax') : ''))
-  } else b.append(el('span', '', el('b', '', x.name), el('small', '', x.note || '')), el('span', 'tag', { needs: 'Needs you', stop: 'Yours to fetch', fetching: 'Fetching…' }[x.state] || 'Missing'))
+  } else b.append(el('span', '', el('b', '', x.name), el('small', '', x.note || '')), el('span', 'tag', { needs: 'Needs you', stop: 'Get it yourself', fetching: 'Fetching…' }[x.state] || 'Missing'))
   b.setAttribute('aria-expanded', open); b.dataset.key = x.id
   return el('li', '', b, open && view(x))
 }
 function empty() {
   $('title').className = 'words'; $('title').textContent = 'Every invoice of the month, in one folder'
   $('sum').textContent = AGENT ? 'Choose the month above. The first ones are here in seconds.' : ''
-  $('more').textContent = 'Found in Apple Mail, fetched from the sites where you are signed in, named, and put in one table for your accountant.'
+  $('more').textContent = 'Found in Apple Mail, named, and put in one table for your accountant. On their sites it only follows links; what needs more is listed for you.'
   const row = (day, name, sub, sum) => el('li', '', el('div', 'row', el('time', '', day), el('span', '', el('b', '', name), el('small', '', sub)), el('strong', '', sum)))
   $('list').replaceChildren(el('div', 'sample', el('h2', '', 'An example of a finished month'), el('ul', 'gone', el('li', '', el('div', 'row', el('span', '', el('b', '', 'Harbor Hosting'), el('small', '', 'Sign in on their site, then press Get it.')), el('span', 'tag', 'Needs you')))), el('ul', '', row('3 Dec', 'Northwind Cloud', 'NW-2291', money(24, 'EUR')), row('9 Dec', 'Lantern Print', 'Rechnung 8812', money(318.5, 'EUR')), row('14 Dec', 'Tidewater Phone', 'T-55120', money(19.99, 'EUR')))))
 }
@@ -113,22 +117,25 @@ function draw() {
   // A phase left by a Mac that went off is not work going on.
   const phase = m.phase !== 'done' && Date.now() - m.at > 3 * 36e5 ? 'stopped' : m.phase, busy = phase === 'mail' || phase === 'sites'
   const sums = {}; for (const x of have) if (x.amount !== undefined && x.cur) sums[x.cur] = Math.round(((sums[x.cur] || 0) + x.amount) * 100) / 100
-  const cash = Object.entries(sums).sort((a, b) => b[1] - a[1]).map(([c, n]) => money(n, c)).join(' and '), odd = have.filter((x) => x.doubts?.length || x.amount === undefined).length
+  const cash = Object.entries(sums).sort((a, b) => b[1] - a[1]).map(([c, n]) => money(n, c)).join(' and '), odd = have.filter((x) => odds(x).length || x.amount === undefined).length
   $('title').textContent = monthName(m.id)
   $('sheets').append(...[...have, ...gone].map((x) => el('i', x.state)))
+  // Never whole while something was not looked at.
+  const left = m.cut && !busy ? m.left || 'Some mails were left out.' : ''
   if (!on.length) {
     $('sum').textContent = phase === 'mail' ? 'Looking through your mail' : phase === 'stopped' ? 'Stopped before anything was found' : 'No invoices found'
-    $('more').textContent = phase === 'mail' ? 'Each one shows up here as it is read.' : phase === 'stopped' ? 'Nothing was changed. Start it again above.' : 'No mail in Apple Mail came with an invoice for this month, and nobody who bills you regularly was missing one. If they come to another address, add that account in Mail. Or name a company and its site above, like: Northwind, northwind.example'
+    $('more').textContent = phase === 'mail' ? 'Each one shows up here as it is read.' : phase === 'stopped' ? m.why || 'Nothing was changed. Start it again above.' : left ? 'Not everything was looked at. ' + left : 'No mail in Apple Mail came with an invoice for this month, and nobody who bills you regularly was missing one. If they come to another address, add that account in Mail. Or name a company and its site above, like: Northwind, northwind.example'
     return
   }
-  $('sum').append(phase === 'mail' ? plural(have.length, 'invoice') + ' so far' : gone.length ? `${have.length} of ${on.length} invoices` : have.length === 1 ? 'The one invoice is here' : `All ${have.length} invoices are here`, cash ? ', ' + cash : '', odd ? el('em', '', `. ${odd} to check`) : '')
-  $('more').textContent = [phase === 'stopped' && 'It stopped before the end, so more may be missing. What is here is safe in the folder. Start it again above to go on.', phase === 'sites' && gone.length && 'Now fetching the missing ones, one site after the other.', m.cut && 'Your mailbox is very large: not every mail was looked at.'].filter(Boolean).join(' ')
+  $('sum').append(phase === 'mail' ? plural(have.length, 'invoice') + ' so far' : gone.length ? `${have.length} of ${on.length} invoices` : left ? plural(have.length, 'invoice') + ' found' : have.length === 1 ? 'The one invoice is here' : `All ${have.length} invoices are here`, cash ? ', ' + cash : '', odd ? el('em', '', `. ${odd} to check`) : '')
+  $('more').textContent = [m.why, phase === 'stopped' && !m.why && 'It stopped before the end, so more may be missing. What is here is safe in the folder. Start it again above to go on.', phase === 'sites' && gone.length && 'Now fetching the missing ones, one site after the other.', left && 'There may be more: not everything was looked at. ' + left].filter(Boolean).join(' ')
+  $('more').classList.toggle('hot', !!left || !!m.why)
   const picked = superagent.data.get('picked', ''), shown = on.find((x) => x.id === picked)
   if (gone.length) $('list').append(el('section', 'gone', el('h2', 'hot', busy ? 'Still missing' : 'Missing'), el('ul', '', ...gone.map((x) => line(x, picked)))))
   if (have.length) $('list').append(el('section', '', el('h2', '', gone.length ? 'Here' : 'In the folder'), el('ul', '', ...have.map((x) => line(x, picked)))))
   if (out.length) $('list').append(el('section', '', el('p', 'reads', 'Left out', ...out.map((x) => { const b = button('', x.name, 'Take back in: ' + x.name, () => leaveOut(x, false)); b.dataset.key = 'o' + x.id; return b }))))
   if (shown) { $('two').className = 'two open'; $('two').append(view(shown)) }
-  if (have.length) $('foot').append(el('p', '', 'In ', el('b', '', m.folder || 'your folder')), m.sheet && phase === 'done' ? el('p', '', m.old === m.at ? 'You changed something since the table was made. Press Update the table above.' : `With the table ${m.sheet} and everything together in ${m.zip}.`) : '', m.draft ? el('p', '', `A draft to ${m.draft} is in Mail. You send it.`) : '')
+  if (have.length) $('foot').append(el('p', '', 'In ', el('b', '', m.folder || 'your folder')), m.sheet && phase === 'done' ? el('p', '', m.old === m.at ? 'You changed something since the table was made. Press Update the table above.' : m.zip ? `With the table ${m.sheet} and everything together in ${m.zip}.` : `With the table ${m.sheet}.`) : '', m.draft ? el('p', '', `A draft to ${m.draft} is in Mail. You send it.`) : '', el('p', '', 'Claude read the words of these invoices, through your own account. The files are only in this folder.'))
 }
 const redraw = again(draw)
 redraw()

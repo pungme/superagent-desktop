@@ -11,21 +11,32 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
 - **Reading:** PDFKit and Vision in a process without internet that sees only one empty folder (`main/invoice-read.ts`), then
   a model with no tools. `settle` (`shared/invoice-facts.ts`) takes nothing that is not letter by letter on the paper;
   two totals mean no amount and a doubt.
+- **The run** (`main/invoice-run.ts`): each press of the person gives a run with only the powers it asked for (`powersOf` in
+  `invoices-job.ts`). In memory only; Stop, the end of the turn, `invoices_finish`, a failed start, a changed folder and a
+  restart revoke it. Every tool takes a `Grip`: wrap each wait in `g.wait`, and `g.check()` right before a write.
+- **The folder** (`main/invoice-place.ts`): known by inode and birth time, reached through `/.vol/<dev>/<inode>` where the disk
+  can, looked at before and after each piece of work (`inPlace`). Changed: `FolderChanged` ends the run, nothing is written.
 - **Files:** only real PDF, picture, XML or CSV by their content; our names; never over a file (`main/invoice-files.ts`).
-  The table and zip are replaced only while they are still exactly what we wrote.
-- **Sites:** one page of its own, with the built-in browser's sign-ins. `pressRefusal` / `openRefusal` (`shared/invoices.ts`)
-  hold every press and address: nothing that pays, ends, changes, agrees or sends a form. The spot is read in an isolated
-  world right before the press. `KEEP_OUT` and `saysKeepOut` are the sites that forbid programs.
-- **Downloads:** `claimDownload` (`main/page-file.ts`) runs first in the one `will-download` listener (`wirePdfSaveBack`,
-  `main/browser.ts`), only for pages made `ownPage`. The browser's own downloads (branch `browser-parity`) come after it:
-  one path, not two. What a page pushes by itself is refused.
+  A CSV is parsed whole, at each separator a spreadsheet might use; over `TABLE` it is refused.
+- **Table and zip** (`main/invoice-zip.ts`, in `invoice-zip-worker.ts`): each paper is hashed again as it goes in, the table
+  is made from what went in, a lost or changed one becomes "Missing". 250 MB / 400 files; over that a table, no zip, no draft.
+- **Sites** (`main/own-page.ts`): it only loads addresses. No click, no field, no saved login. While a page is held,
+  `requestRefusal` (`shared/invoices.ts`) is asked for every request: only GET/HEAD/OPTIONS, no socket, the page itself only on
+  the company's site, also at each redirect and for workers. `followRefusal` picks the links. The word lists there only narrow
+  it; they are not what protects. The rest is the person's ("Get it yourself"): saved into the month's folder, "Look again" takes it in.
+- **Downloads:** `fetchFile` is our own GET with the browser's sign-ins, each hop on the company's site; the paper has to name
+  the company. It is no page download, so `page-downloads.ts` never sees it. What a held page pushes is refused
+  (`refuseDownload`, first in `wirePdfSaveBack`; `wireDownloads` skips a prevented event). A pane let go is ordinary again.
+- **Left out** (`leftOutOf`, `Job.looked`): every limit in the mail script, the pass and a paper is said on the page, in the table
+  and in the draft; a month with any is never called whole. **Doubts** say what they are about (`openDoubts`): each goes with
+  its own field, or with "I checked it".
 - **The lock:** `invoicesBeforeTool` (`main/invoices-guard.ts`) in the Claude and Antigravity hooks and in `scrubOutputs`
   (`main/mcp.ts`): no shell, no other web, no mail tools, no file outside the app's folder. Codex has no such hook, so the start refuses it.
 - **State** in kv: `invoices.job|rows|senders|accountant|sheet|folder:<app id>` (`main/invoices-job.ts`). What the person
   corrected (`mine`) or left out (`out`) lives in the page's data, is read back from it and is never written over.
 
-**Limits.** Mac and Apple Mail only; Claude or Antigravity; the built-in browser only; a button inside another site's frame
-is not pressed; a site's terms are only seen when the open page says them; no "on the 1st of each month"
+**Limits.** Mac and Apple Mail only; Claude or Antigravity; the built-in browser only; a site that changes something on a plain
+GET, or a file kept on another host (a CDN), cannot be told apart or fetched; WebRTC is not covered by `requestRefusal`; a site's terms are only seen when the open page says them; no "on the 1st of each month"
 (`shared/app-schedule.ts` has no monthly time); a page cannot open a file, so the first page is shown as a picture.
 
 **Tests:** `shared/invoice*.test.ts`, `main/invoice-*.test.ts`, `e2e/invoices.spec.ts` (made-up mailbox `COVE_E2E_MAIL`,
