@@ -67,6 +67,7 @@ import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
 import { NewAppSheet } from './components/NewAppSheet'
+import { OwnTimeSheet } from './components/AppAgent'
 import { ReceivedAppSheet, SendAppSheet } from './components/AppShareSheets'
 import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
@@ -555,6 +556,7 @@ function App(): React.JSX.Element {
   // Apps people made (Apps in the sidebar).
   const askingApp = useUserApps((s) => s.asking)
   const sendingApp = useUserApps((s) => s.send)
+  const ownTimeApp = useUserApps((s) => s.ownTime)
   useEffect(() => startUserApps(), [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -1291,6 +1293,7 @@ function App(): React.JSX.Element {
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       {askingApp && <NewAppSheet />}
+      {ownTimeApp && <OwnTimeSheet key={ownTimeApp} id={ownTimeApp} />}
       {sendingApp && <SendAppSheet key={sendingApp} id={sendingApp} />}
       <ReceivedAppSheet />
       <PromptLibraryHost

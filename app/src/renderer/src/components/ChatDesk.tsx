@@ -4,6 +4,7 @@ import { BuiltinAppIcon } from './BuiltinAppIcon'
 import { buildsShown, type BuildsPage } from '../../../shared/builds'
 import { AppTile } from './AppTile'
 import { AppActions, AppBar, AppPane } from './AppPane'
+import { AppAgentStrip } from './AppAgent'
 import { appOfChat, useUserApps, showApps, changeApp } from '../lib/user-apps'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { ArchivedChip } from './ArchivedChip'
@@ -69,7 +70,7 @@ import {
   type DeskTabsOpen
 } from '../lib/desk-tabs'
 import { showLocalMenu } from '../lib/local-menu'
-import { doneByAgent } from '../../../shared/app-catalog'
+import { agentOf, doneByAgent } from '../../../shared/app-catalog'
 
 const DESK_TABS: readonly DeskTab[] = ['files', 'board', 'term', 'browser']
 /** The pane a conversation has open beside its tab (⌥-click, "Open beside"), if any. */
@@ -609,14 +610,19 @@ export const ChatDesk = memo(function ChatDesk({
     const frame = requestAnimationFrame(() => {
       next = requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent('cove:command-focus-composer'))
-        useUserApps.setState({ changing: null })
+        const { job } = useUserApps.getState()
+        if (job)
+          window.dispatchEvent(
+            new CustomEvent('cove:insert-reference', { detail: { workspaceId: ws.id, text: job, ifEmpty: true } })
+          )
+        useUserApps.setState({ changing: null, job: null })
       })
     })
     return () => {
       cancelAnimationFrame(frame)
       cancelAnimationFrame(next)
     }
-  }, [changingApp, uapp?.id, visible, focused])
+  }, [changingApp, uapp?.id, visible, focused, ws.id])
   // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
   // app, with nothing of the app over it, until that is answered.
   const [chatAsks, setChatAsks] = useState(false)
@@ -2075,6 +2081,7 @@ export const ChatDesk = memo(function ChatDesk({
                     {cdPanel && (
                       <Activity mode={conductorView ? 'visible' : 'hidden'}>{cdPanel}</Activity>
                     )}
+                    {!conductorView && uapp?.agent && <AppAgentStrip app={uapp} />}
                     {!conductorView && surface}
                   </div>
                 )}
@@ -2244,7 +2251,7 @@ export const ChatDesk = memo(function ChatDesk({
                   conductorMain={isMain}
                   hint={uapp ? (doneByAgent(uapp) ? 'Ask your agent…' : 'Change this app…') : undefined}
                   hintShort={uapp && doneByAgent(uapp) ? 'Ask…' : 'Edit…'}
-                  asks={!!uapp && doneByAgent(uapp)}
+                  asks={uapp && doneByAgent(uapp) ? (agentOf(uapp)?.does[0] ?? true) : undefined}
                   working={uapp?.working}
                   onNeedsYou={uapp ? setChatAsks : undefined}
                 />

@@ -124,7 +124,7 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
         </span>
       )}
       <span className={`uapp-where${app.unsaved ? ' unsaved' : ''}`} role="status" title={app.unsaved ? UNSAVED : KEPT}>
-        {app.unsaved ? UNSAVED : note ?? (working ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
+        {app.unsaved ? UNSAVED : note ?? (working && !app.agent ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
       </span>
       <div className="workspace-toolbar-spacer" />
       <AppActions app={app} onRename={() => setRenaming(true)} />

@@ -156,6 +156,8 @@ const curName = (v) => { const s = String(v ?? '').trim(), code = SIGNS[s.toLowe
 const CHECK = {
   line: (v) => (typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\s+/g, ' ').trim().slice(0, 400) : undefined),
   text: (v) => (typeof v === 'string' ? v.trim().slice(0, 20000) : undefined),
+  // What the person gave to keep: whole, or not at all.
+  paste: (v) => (typeof v === 'string' && v.length <= 200000 ? v.replace(/\r/g, '').trim() : undefined),
   day: (v) => (isDay(v) ? v : undefined),
   'day or none': (v) => (v === '' || isDay(v) ? v : undefined),
   number: (v) => ((typeof v === 'number' || typeof v === 'string') && String(v).trim() && Number.isFinite(+v) ? Math.round(+v * 100) / 100 : undefined),
@@ -166,7 +168,8 @@ const CHECK = {
 
 /**
  * Puts one hand-in into DB. `out`: what the app cannot use or could not show, and why. `odd`: what
- * came in without a field nobody could read. LISTS says it: `agent` fields and kinds, `needs`,
+ * came in without a field nobody could read. LISTS says it: `agent` fields and kinds, `once` for those only a new
+ * entry may bring, `needs`,
  * `whole` (one of these unreadable: not the entry), `id` and `ok` for a list with rules of its own.
  */
 function putIn(put) {
@@ -179,7 +182,7 @@ function putIn(put) {
     const id = L.id ? L.id(raw.id) : CHECK.line(raw.id) || uid()
     if (!id) { out.push(`${name}: ${L.idIs}`); continue }
     const old = DB[list].find((x) => String(x.id) === id), v = {}, bad = []
-    for (const [k, kind] of Object.entries(L.agent)) {
+    for (const [k, kind] of Object.entries(old ? L.agent : { ...L.agent, ...L.once })) {
       if (raw[k] === undefined || raw[k] === null) continue
       const good = Array.isArray(kind) ? (kind.includes(raw[k]) ? raw[k] : undefined) : CHECK[kind](raw[k])
       if (good === undefined || (good === '' && L.needs.includes(k))) bad.push(k); else v[k] = good

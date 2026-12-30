@@ -1,3 +1,4 @@
+import { scheduleWords } from '../shared/app-schedule'
 import { askToOpen } from './open-request'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -710,7 +711,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
           ? rows
               .map(
                 (r) =>
-                  `${r.id}  ·  ${names.get(r.workspaceId) ?? 'a project'}  ·  every ${Math.round(r.intervalMs / 60_000)} min  ·  ${r.enabled ? 'on' : 'paused'}  ·  last run ${r.lastRunStatus ?? 'never'}${r.lastRunAt ? ` ${ago(r.lastRunAt)}` : ''}\n    ${r.prompt.replace(/\s+/g, ' ').slice(0, 160)}`
+                  `${r.id}  ·  ${names.get(r.workspaceId) ?? 'a project'}  ·  ${r.schedule ? scheduleWords(r.schedule) : `every ${Math.round(r.intervalMs / 60_000)} min`}  ·  ${r.enabled ? 'on' : 'paused'}  ·  last run ${r.lastRunStatus ?? 'never'}${r.lastRunAt ? ` ${ago(r.lastRunAt)}` : ''}\n    ${r.prompt.replace(/\s+/g, ' ').slice(0, 160)}`
               )
               .join('\n')
           : 'There are no routines.'

@@ -72,5 +72,14 @@ module.exports = {
       { id: 'b8', name: 'Domain names', amount: 96, cur: 'EUR', every: 'year', due: d(52), note: '7 names', paid: [] },
       { id: 'b9', name: 'Team lunch', amount: 143.5, cur: 'EUR', every: 'once', due: d(-12), note: '', paid: [d(-12)] }
     ]
+  },
+  'release-notes': {
+    project: 'p1',
+    projects: [{ id: 'p1', name: 'checkout', folder: '~/code/checkout' }, { id: 'p2', name: 'pocket-api', folder: '~/code/pocket-api' }],
+    releases: [
+      { id: 'r1', project: 'p1', version: '2.4.0', date: '', intro: 'Paying is one page now, and it remembers people who have been here before.', new: ['Pay on one page instead of three steps', 'Returning customers see their address filled in'], better: ['The total updates while you type a voucher code', 'The page opens about twice as fast on a phone'], fixed: ['The company field no longer disappears after an error', 'Orders to Switzerland show the right tax'] },
+      { id: 'r2', project: 'p1', version: '2.3.1', date: d(-16), intro: 'A small one.', fixed: ['Voucher codes with a space at the end work'] },
+      { id: 'r3', project: 'p1', version: '2.3.0', date: d(-41), intro: 'Vouchers.', new: ['Voucher codes at checkout'], fixed: ['The back button keeps what you typed'] }
+    ]
   }
 }

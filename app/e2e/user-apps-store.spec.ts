@@ -58,9 +58,9 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await expect(store).toBeVisible()
       await both('01-get-apps')
       await store.getByRole('textbox').fill('plants to water')
-      await expect(store).toContainText('Nothing here does that yet')
+      await expect(store).toContainText('No agent for that yet')
       await both('02-nothing-found')
-      await store.getByRole('button', { name: 'Have it made' }).click()
+      await store.getByRole('button', { name: 'Create it' }).click()
       await expect(page.getByTestId('new-app-sheet').locator('textarea')).toHaveValue(
         'plants to water'
       )
@@ -76,7 +76,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       const ids: Record<string, string> = {}
       for (const [catalog, words] of Object.entries(USE)) {
         await page.getByTestId('sidebar-apps').click()
-        await store.locator(`[data-app="${catalog}"]`).getByRole('button', { name: 'Add' }).click()
+        await store.locator(`[data-app="${catalog}"]`).locator('.appsp-start').click()
         await expect(page.getByTestId('app-pane')).toBeVisible()
         await expect(store).toBeHidden()
         const find = (): Promise<string | undefined> =>

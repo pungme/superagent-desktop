@@ -182,6 +182,9 @@ export interface Routine {
   lastRunTokens: number
   /** The conversation that set it up, when an agent did. */
   chatId?: string | null
+  /** An app's agent working by itself, at `schedule` (shared/app-schedule.ts). */
+  appId?: string | null
+  schedule?: string | null
 }
 
 export type { Contact, FieldDef }
@@ -491,6 +494,8 @@ export interface CoveApi {
     make: (brief: string, provider?: AgentProvider) => Promise<{ id: string; chatId: string; error?: string } | null>
     open: (id: string) => Promise<{ chatId: string } | null>
     rename: (id: string, name: string) => Promise<UserApp | null>
+    /** When its agent works by itself (shared/app-schedule.ts); null stops it. */
+    ownTime: (id: string, when: string | null) => Promise<boolean>
     undo: (id: string) => Promise<{ ok: true } | { ok: false; why: string }>
     /** Asks first; true when it went to the Trash. */
     delete: (id: string) => Promise<boolean>
@@ -2442,6 +2447,7 @@ const cove: CoveApi = {
     make: (brief, provider) => ipcRenderer.invoke('user-apps:make', brief, provider),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),
     rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
+    ownTime: (id, when) => ipcRenderer.invoke('user-apps:own-time', id, when),
     undo: (id) => ipcRenderer.invoke('user-apps:undo', id),
     delete: (id) => ipcRenderer.invoke('user-apps:delete', id),
     reload: (id) => ipcRenderer.send('user-apps:reload', id),

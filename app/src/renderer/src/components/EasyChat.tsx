@@ -768,7 +768,7 @@ interface EasyChatProps {
   /** The same in a very narrow column, where the box holds a word. */
   hintShort?: string
   /** An app whose agent does part of its work: the chat is there to ask, too. */
-  asks?: boolean
+  asks?: boolean | string
   /** Main says this chat's agent is at work, on a turn this view did not start (an app being built). */
   working?: boolean
   /** Told when a card in this chat waits for the person, and when it no longer does. */
@@ -4335,13 +4335,17 @@ export const EasyChat = memo(function EasyChat({
   // Insert a file reference (clicked in the file tree) into the composer — don't send.
   useEffect(() => {
     const onInsert = (e: Event): void => {
-      const detail = (e as CustomEvent).detail as { workspaceId: string; text: string }
+      const detail = (e as CustomEvent).detail as { workspaceId: string; text: string; ifEmpty?: boolean }
       if (detail.workspaceId !== workspaceId || !focused) return
-      setInput((prev) => prev + (prev && !prev.endsWith(' ') ? ' ' : '') + detail.text)
+      // `ifEmpty`: words offered to start from never land in what the person is writing.
+      setInput((prev) => (detail.ifEmpty && prev.trim() ? prev : prev + (prev && !prev.endsWith(' ') ? ' ' : '') + detail.text))
       const el = inputRef.current
       if (el) {
         el.focus()
-        requestAnimationFrame(() => fitInput(el))
+        requestAnimationFrame(() => {
+          fitInput(el)
+          if (detail.ifEmpty) el.setSelectionRange(el.value.length, el.value.length)
+        })
       }
     }
     window.addEventListener('cove:insert-reference', onInsert)
@@ -8875,7 +8879,9 @@ export const EasyChat = memo(function EasyChat({
             <div className="easy-empty">
               <p>
                 {asks
-                  ? `Ask ${agentName} to do the work here, in the app’s words or your own.`
+                  ? typeof asks === 'string'
+                    ? `${agentName} does the work here: ${asks[0].toLowerCase()}${asks.slice(1)}. Tell it what to start with.`
+                    : `Ask ${agentName} to do the work here, in the app’s words or your own.`
                   : `Tell ${agentName} what you’d like to build or change.`}
               </p>
             </div>

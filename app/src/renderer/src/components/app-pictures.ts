@@ -9,6 +9,8 @@ import research_light from '../assets/app-pictures/research-light.jpg'
 import research_dark from '../assets/app-pictures/research-dark.jpg'
 import bills_light from '../assets/app-pictures/bills-light.jpg'
 import bills_dark from '../assets/app-pictures/bills-dark.jpg'
+import releaseNotes_light from '../assets/app-pictures/release-notes-light.jpg'
+import releaseNotes_dark from '../assets/app-pictures/release-notes-dark.jpg'
 import freezer_light from '../assets/app-pictures/freezer-light.jpg'
 import freezer_dark from '../assets/app-pictures/freezer-dark.jpg'
 import readingList_light from '../assets/app-pictures/reading-list-light.jpg'
@@ -26,6 +28,7 @@ export const APP_PICTURES: Record<string, { light: string; dark: string }> = {
   'weekly-report': { light: weeklyReport_light, dark: weeklyReport_dark },
   research: { light: research_light, dark: research_dark },
   bills: { light: bills_light, dark: bills_dark },
+  'release-notes': { light: releaseNotes_light, dark: releaseNotes_dark },
   // No longer offered; whoever has one still sees its picture.
   freezer: { light: freezer_light, dark: freezer_dark },
   'reading-list': { light: readingList_light, dark: readingList_dark },

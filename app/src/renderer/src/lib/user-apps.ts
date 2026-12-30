@@ -7,7 +7,7 @@ import { useStore } from '../state'
 /** The person's own apps, as this window knows them (main/user-apps.ts keeps them). */
 interface Apps {
   apps: UserApp[]
-  /** "What should your app do?" is open. */
+  /** "What should your agent do?" is open. */
   asking: boolean
   /** Words the person already typed for it (the Apps page). */
   draft: string
@@ -19,6 +19,10 @@ interface Apps {
   received: Exclude<Opened, null> | null
   /** The app whose chat is about to come out with the cursor in it. */
   changing: string | null
+  /** The job that goes into its message box then, for the person to finish and send. */
+  job: string | null
+  /** "Let it work by itself" is open, for this app. */
+  ownTime: string | null
   /** Apps whose conversation is folded away, by app id: used as a tool, not worked on. */
   solo: Record<string, boolean>
   /** Apps whose page stopped by itself. */
@@ -27,7 +31,7 @@ interface Apps {
   note: { id: string; text: string } | null
 }
 const soloKey = (id: string): string => `appSolo:${id}`
-export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', changing: null, view: { item: null }, send: null, received: null, solo: {}, gone: {}, note: null }))
+export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', changing: null, job: null, ownTime: null, view: { item: null }, send: null, received: null, solo: {}, gone: {}, note: null }))
 const set = useUserApps.setState
 
 function take(apps: UserApp[]): void {
@@ -65,9 +69,14 @@ export async function openAppFile(path?: string): Promise<void> {
   )
   if (got) set({ received: got })
 }
-export async function addOurApp(catalogId: string): Promise<void> {
-  await window.cove.userApps.addOurs(catalogId)
+/** Added and shown; with `job`, its message box is ready with the first one. */
+export async function addOurApp(catalogId: string, job?: string): Promise<void> {
+  const made = await window.cove.userApps.addOurs(catalogId)
+  if (made && job) giveJob(made.id, job)
 }
+export const closeOwnTime = (): void => set({ ownTime: null })
+export const setOwnTime = (id: string, when: string | null): Promise<boolean> =>
+  window.cove.userApps.ownTime(id, when).catch(() => false)
 export const closeNewApp = (): void => set({ asking: false })
 
 /** Main shows it: the same way for a click here, ⌘K and an agent's tool. */
@@ -76,7 +85,13 @@ export const openApp = (id: string): void => void window.cove.userApps.open(id)
 /** Reveal this app's existing conversation and put the cursor in its message box. */
 export function changeApp(id: string): void {
   setAppSolo(id, false)
-  set({ changing: id })
+  set({ changing: id, job: null })
+  openApp(id)
+}
+/** The same, with a job in the box. Nothing is sent: the person reads it, adds to it and presses Return. */
+export function giveJob(id: string, say: string): void {
+  setAppSolo(id, false)
+  set({ changing: id, job: say })
   openApp(id)
 }
 
