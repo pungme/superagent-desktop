@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, openPage, rig, shoot } from './_user-apps'
+import { inApp, pressToPage, rig, shoot } from './_user-apps'
 
 /**
  * Get apps, and sending one to a person. Every input goes to the hidden test copy's own pages, and
@@ -92,7 +92,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
         await expect.poll(find).toBeTruthy()
         const id = (ids[catalog] = (await find())!)
         await both(`1-${catalog}-first`)
-        await openPage(app, page, id)
+        await pressToPage(app, page, id)
         await page.waitForTimeout(700)
         const text = String(await inApp(app, id, fill(words)))
         if (words[0]) expect(text, catalog).toContain(words[0].split(/[\n,]| \d/)[0])

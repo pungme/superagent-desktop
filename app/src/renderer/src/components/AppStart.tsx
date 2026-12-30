@@ -209,6 +209,7 @@ function MonthStart({ app, job, s, first }: { app: UserApp; job: AppAgent; s: St
   )
 }
 
+const HOW_FAR = { new: 'Not started yet', begun: 'Not finished', open: 'No result yet' }
 /** Entries that wait for the agent, each with its button; the one picked in the page stands first. */
 function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starting; most: number }): React.JSX.Element {
   const [all, setAll] = useState(false)
@@ -220,7 +221,7 @@ function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starti
       {shown.map((x) => (
         <p key={x.id} className="uapp-open" data-testid="app-open-item">
           <span>
-            <b>{x.text}</b> {!open?.button && <small>Not started yet</small>}
+            <b>{x.text}</b> {!open?.button && <small>{HOW_FAR[x.how ?? 'open']}</small>}
           </span>
           <button className="uapp-stop" disabled={s.busy} onClick={() => void s.go({ item: x.id })}>
             {open?.button ?? button}

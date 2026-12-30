@@ -2,7 +2,6 @@ import { agentOf, CATALOG } from '../shared/app-catalog'
 import { writeFile } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
-import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -31,7 +30,7 @@ import {
   sweepStaged,
   takeAppFile
 } from './user-app-share'
-import { appPaths, keepVersion, listSource, undoSteps, undoVersion, type AppPaths } from './user-app-files'
+import { appPaths, keepVersion, listSource, newAppId, undoSteps, undoVersion, type AppPaths } from './user-app-files'
 import {
   appPage,
   appStill,
@@ -230,7 +229,7 @@ export function createUserApp(
   staged?: { dir: string; origin: AppRow['origin']; sourceHash?: string }
 ): UserApp {
   let id = ''
-  do id = randomBytes(6).toString('hex')
+  do id = newAppId()
   while (appRow(getDb(), id) || existsSync(pathsOf(id).dir))
   const p = pathsOf(id)
   const asked = cleanAppName(o.name)

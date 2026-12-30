@@ -19,6 +19,8 @@ export interface GivenJob {
   had: number
   /** The entry of the app it is about. */
   item?: string
+  /** The entries that waited already when it began. */
+  open?: string[]
 }
 export type JobEvent = { ts: number; kind: string; data: string }
 type Lists = (list: string) => Record<string, unknown>[]
@@ -130,6 +132,15 @@ export function openItems(a: { origin: string; catalogId: string | null }, lists
     .map((x) => ({ id: x.id as string, text: String(x[open.text]).replace(/\s+/g, ' ').trim().slice(0, 300) }))
     .reverse()
     .sort((a, b) => Number(b.id === picked) - Number(a.id === picked))
+}
+
+/**
+ * How far an entry with no result is. `begun`: the last job was about it, or it came in since that job began, so an
+ * agent had it. `new`: nothing was ever done in this app. Otherwise only that there is no result is known.
+ */
+export function howFar(id: string, given: GivenJob | undefined, answered: boolean): AppOpenItem['how'] {
+  if (!given) return answered ? 'open' : 'new'
+  return given.item === id || (given.open && !given.open.includes(id)) ? 'begun' : 'open'
 }
 
 /** Where the entry picked in the page is: a web address or a file on this Mac, nothing else. */

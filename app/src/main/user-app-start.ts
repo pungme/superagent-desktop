@@ -3,7 +3,7 @@ import { existsSync, statSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
 import { agentOf } from '../shared/app-catalog'
 import { isMonth, monthWords } from '../shared/months'
-import { countFound, jobState, openItems, pickedPlace, type GivenJob, type JobEvent } from '../shared/app-job'
+import { countFound, howFar, jobState, openItems, pickedPlace, type GivenJob, type JobEvent } from '../shared/app-job'
 import type { AppGiven, AppJobState, AppOpenItem, AppStarted } from '../shared/user-apps'
 import { handIn, waiting } from './user-app-hand'
 import { readData, type AppPaths } from './user-app-files'
@@ -98,7 +98,9 @@ export async function startApp(id: string, given: AppGiven, d: StartDeps): Promi
     if (!job) return not({ ok: false, why: 'There is nothing to start on yet.' })
     if ('why' in job) return not({ ok: false, why: job.why })
     const { what, text, item } = job as GivenJob
-    const now: GivenJob = { what, text, ...(item ? { item } : {}), at: d.now(), had: countFound(agent.start, lists) }
+    // "Try again" goes on with the same job: what came in during it was begun by it.
+    const open = given.again ? (job as GivenJob).open : agent.start.open && openItems(a, lists).map((x) => x.id)
+    const now: GivenJob = { what, text, ...(item ? { item } : {}), at: d.now(), had: countFound(agent.start, lists), ...(open ? { open } : {}) }
     const before = d.get(keyOf(id))
     d.set(keyOf(id), JSON.stringify(now))
     const sent = await d.send(a.chatId, now.text)
@@ -183,7 +185,9 @@ export function startState(
   const given = givenJob(a.id, get)
   const job = given && jobState(a, given, events(), lists, { ...o, stopped: o.stoppedAt >= given.at })
   // The one it is on, or that just stopped, has its own line.
-  const open = openItems(a, lists, picked).filter((x) => !(job?.item === x.id && (o.working || job.trouble)))
+  const waits = openItems(a, lists, picked).filter((x) => !(job?.item === x.id && (o.working || job.trouble)))
+  const answered = !given && waits.length > 0 && events().some((e) => e.kind === 'assistant')
+  const open = waits.map((x) => ({ ...x, how: howFar(x.id, given, answered) }))
   const place = pickedPlace(a, lists, picked)
   const say = doing.get(a.id)
   return {

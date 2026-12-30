@@ -436,7 +436,7 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     live.set(id, next)
     sweepWhileOpen()
     // A page that loads may bring its window forward: never over the app the person is in.
-    const load = (): Promise<void> => wc.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
+    const load = (): Promise<void> => wc.loadURL(`${APP_SCHEME}://${id}/index.html`).catch((e) => console.error('[user-apps] its page did not load', id, e))
     void (window.isFocused() ? load() : withoutStealingFocus(load))
     return next
   })().finally(() => opening.delete(id))

@@ -126,6 +126,8 @@ export interface AppTrouble {
 export interface AppOpenItem {
   id: string
   text: string
+  /** Never worked on, begun and not finished, or only known to have no result. */
+  how?: 'new' | 'begun' | 'open'
 }
 /** What the person gave an app to start on: words, files or folders, or an entry that waits there. */
 export interface AppGiven {

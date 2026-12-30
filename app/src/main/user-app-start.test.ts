@@ -74,7 +74,7 @@ describe('starting an app’s agent', () => {
     expect(givenJob(row.id, d.get)).toMatchObject({ what: 'Where next?', item: id })
     keep({ topics: [{ id: 'old1', question: 'Old one?', answer: '' }] })
     const s = startState({ ...row, catalogId: 'research' }, () => [], paths, { working: false, online: true, stoppedAt: 0 }, () => undefined)
-    expect(s.open).toEqual([{ id: 'old1', text: 'Old one?' }])
+    expect(s.open).toEqual([{ id: 'old1', text: 'Old one?', how: 'new' }])
     await startApp(row.id, { item: 'old1' }, r)
     expect(sent.at(-1)).toContain('Old one?\n\n(It is in the app already, with the id old1.)')
   })

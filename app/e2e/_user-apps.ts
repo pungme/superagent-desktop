@@ -181,6 +181,12 @@ export async function openPage(app: ElectronApplication, page: Page, id: string)
   })
 }
 
+/** The same from its first screen with one press and one wait: a press that does nothing fails here. */
+export async function pressToPage(app: ElectronApplication, page: Page, id: string): Promise<void> {
+  await page.getByRole('button', { name: 'Fill it in by hand' }).filter({ visible: true }).click()
+  await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 30_000, message: `${id}: one press opens its page` }).toBe('complete')
+}
+
 /** Runs a script in an app's own page (its main world, as its own code would run). */
 export const inApp = (app: ElectronApplication, id: string, code: string): Promise<unknown> =>
   app.evaluate(

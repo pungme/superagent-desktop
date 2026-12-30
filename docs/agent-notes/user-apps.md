@@ -376,3 +376,5 @@ the work: the page opens on the job and its result, and what is typed by hand is
 - The agent of a copy the person edited is told it is an older one and reads `LISTS` first (`userAppPrompt`).
 - Later, only once an app's agent may use the computer: mail, calendar, commands (a brief before each meeting, answers waiting in Mail).
 - Pictures: `node e2e/_shot-pages.cjs <out> [app,app]` (every state, light, dark, narrow, wide); `CATALOG=1` makes the Apps page's own.
+- An app's id is the host of its address, so it must hold a letter: twelve digits are read as an IP address and the page never opens
+  (`newAppId`, 2026-12-31). Copies made before with such an id still do not open.

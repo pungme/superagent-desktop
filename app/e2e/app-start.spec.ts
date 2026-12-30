@@ -199,6 +199,29 @@ test('offline: not started, what was typed stays; then Stop, and start again', a
   }
 })
 
+for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
+  test(`Meetings: notes in, then signed out, is not finished, never "not started" (${theme})`, async () => {
+    test.setTimeout(90_000)
+    const put = { meetings: [{ id: 'm1', title: 'Budget call', notes: 'Tom sends the quote by Friday.' }] }
+    const t = await begin('meetings', [{ when: 'Write the recap', steps: [[300, HAND, { say: 'Your notes', put }]], last: 800, end: 'auth' }], undefined, { theme })
+    try {
+      await field(t.page).fill('Tom sends the quote by Friday.')
+      await panel(t.page).getByRole('button', { name: 'Write the recap' }).click()
+      await expect(panel(t.page)).toHaveAttribute('data-state', 'trouble', { timeout: 40_000 })
+      const waits = t.page.getByTestId('app-open-item')
+      await expect(waits).toContainText('Budget call')
+      await expect(waits).toContainText('Not finished')
+      await expect(panel(t.page)).not.toContainText('Not started')
+      if (SHOTS) {
+        mkdirSync(SHOTS, { recursive: true })
+        await t.page.waitForTimeout(500)
+        await shoot(t.run.app, t.page, t.id, join(SHOTS, `meetings-signed-out-${theme}.png`))
+      }
+    } finally {
+      await t.close()
+    }
+  })
+
 const Q = 'Which countries should we ship to first?'
 const src = (id: string, title: string, side: string, take: string, where: string): Step => [1200, HAND, { say: title, put: { sources: [{ id, topic: '$', title, side, take, where, date: '2026-10-02' }] } }]
 for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
@@ -216,6 +239,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       // Never ran: a button, and nothing that looks like loading.
       const waits = page.getByTestId('app-open-item')
       await expect(waits).toContainText(old.question)
+      await expect(waits).toContainText('Not started yet')
       expect(await inApp(run.app, t.id, 'document.querySelectorAll(".search i").length')).toBe(0)
       await shot('0-typed-before')
 
