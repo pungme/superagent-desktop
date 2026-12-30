@@ -414,9 +414,10 @@ export function KeyUseCard({
     const look = (): void => {
       const pre = body.current?.querySelector('pre')?.getBoundingClientRect()
       if (!pre?.height) return
-      const [out, box] = [body.current!, body.current!.querySelector('.key-scroll') ?? body.current!].map(
-        (x) => x.getBoundingClientRect()
-      )
+      const [out, box] = [
+        body.current!,
+        body.current!.querySelector('.key-scroll') ?? body.current!
+      ].map((x) => x.getBoundingClientRect())
       const there = pre.bottom <= Math.min(out.bottom, box.bottom, window.innerHeight) + 2
       setBelow(!there)
       if (there) setSeen(true)
@@ -497,7 +498,9 @@ export function KeyUseCard({
             >
               {open ? 'Less' : whole || seen ? 'Details' : 'Show all of the command'}
             </button>
-            {below && !seen && <span data-testid="key-use-scroll-hint"> Scroll to its end to allow.</span>}
+            {below && !seen && (
+              <span data-testid="key-use-scroll-hint"> · Scroll to its end to allow.</span>
+            )}
           </p>
           {/* How far an Always goes is read before it is pressed. */}
           {short.always && <p data-testid="key-use-always-short">{short.always}</p>}

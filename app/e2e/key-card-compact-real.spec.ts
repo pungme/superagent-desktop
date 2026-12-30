@@ -85,6 +85,10 @@ test('real data: a key is allowed from the Conductor’s chat, on a short card',
       NODE_ENV: 'production'
     }
   })
+  // Should the app go away by itself, the run says how.
+  const said: string[] = []
+  app.process().stderr?.on('data', (d) => said.push(String(d)))
+  app.process().on('exit', (code, signal) => (code || signal) && console.log('the app ended:', code, signal, said.join('').slice(-1500)))
   try {
     const page: Page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
@@ -370,7 +374,6 @@ test('real data: a key is allowed from the Conductor’s chat, on a short card',
 
     // Wide: the list beside Main has room for the card as well.
     await size(1800, 1000)
-    await page.getByRole('button', { name: 'All agents' }).first().click()
     const listed = page.locator('[data-testid="conductor-approval"]:visible').getByTestId('key-use')
     // Beside the browser the column is narrow: Open there, and nothing says "Allowed" of the last one.
     await expect(page.locator('[data-testid="conductor-approval"]:visible')).toHaveCount(1)

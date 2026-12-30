@@ -511,9 +511,10 @@ export function shortUse(
   return {
     what: cut ? `${what} …` : what,
     ...(cut ? { cut } : {}),
-    where: [cwd ? `Runs in ${shortPath(cwd, o.home, o.project)}` : 'Runs in an empty folder', ...how].join(
-      ' · '
-    ),
+    where: [
+      cwd ? `Runs in ${shortPath(cwd, o.home, o.project)}` : 'Runs in an empty folder',
+      ...how
+    ].join(' · '),
     warn: warnOf(o.code, !!o.loose),
     ...(o.code || o.loose ? { code: true } : {}),
     ...(o.always
