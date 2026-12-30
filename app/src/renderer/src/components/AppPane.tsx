@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { UserApp } from '../../../shared/user-apps'
+import { doneByAgent } from '../../../shared/app-catalog'
 import { appBack, appMenu, changeApp, setAppSolo, showApps, undoApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
 import { AppName } from './AppName'
@@ -197,13 +198,13 @@ export function AppActions({
         <button
           className={`uapp-act uapp-change ${solo ? '' : 'on'}`}
           aria-expanded={!solo}
-          title="Change this app in its chat"
+          title={doneByAgent(app) ? 'Ask your agent in this app’s chat' : 'Change this app in its chat'}
           onClick={() => { chat?.set(true); changeApp(app.id) }}
         >
           <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M8 2.8c-3.2 0-5.8 2.1-5.8 4.8 0 1.3.6 2.4 1.6 3.3l-.6 2.5 2.7-1.2c.7.2 1.4.3 2.1.3 3.2 0 5.8-2.2 5.8-4.9S11.2 2.8 8 2.8z" />
           </svg>
-          Change
+          {doneByAgent(app) ? 'Ask' : 'Change'}
         </button>
       )}
     </>

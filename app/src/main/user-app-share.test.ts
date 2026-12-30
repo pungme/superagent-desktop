@@ -238,3 +238,13 @@ it('a copy of a stranger’s app is a stranger’s app before its agent starts',
   expect(everyUserApp().map((a) => a.origin)).toEqual(['received', 'received'])
   expect(receivedChatScope(h.asked[0])).toBe('app')
 })
+
+it('a page of ours that is sent no longer sends anybody to an agent, and what was handed in stays', async () => {
+  const id = mine()
+  writeFileSync(join(pathsOf(id).files, 'index.html'), '<script>const AGENT = true</script>')
+  writeFileSync(join(pathsOf(id).files, 'from-agent.json'), '[{"id":"a","say":"SECRET","put":{}}]')
+  await saveShare(null, id, { name: 'Mine', line: '' })
+  expect(sent()).toContain(Buffer.from('<script>const AGENT = false</script>').toString('base64'))
+  expect(sent()).not.toContain('from-agent')
+  expect(readFileSync(join(pathsOf(id).files, 'index.html'), 'utf8')).toContain('AGENT = true')
+})

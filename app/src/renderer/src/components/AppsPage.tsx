@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { APP_TOUCHES, CATALOG, type CatalogApp } from '../../../shared/app-catalog'
+import { APP_TOUCHES, CATALOG, OFFERED, type CatalogApp } from '../../../shared/app-catalog'
 import { APP_FILE_EXT } from '../../../shared/user-app-package'
 import type { UserApp } from '../../../shared/user-apps'
 import {
@@ -51,7 +51,7 @@ export function AppsPage(): React.JSX.Element {
     found(a.name, CATALOG.find((c) => c.id === a.catalogId)?.line ?? '')
   )
   // An added one is above, among the person's own.
-  const ours = CATALOG.filter((c) => !added(c) && found(c.name, c.line))
+  const ours = OFFERED.filter((c) => !added(c) && found(c.name, c.line))
   const builtins = BUILTIN_APPS.filter((b) => found(b.name, b.line))
   const removed = apps.filter((a) => membership.removed.includes(a.id) && found(a.name, ''))
 
@@ -340,11 +340,11 @@ export function AppsPage(): React.JSX.Element {
                     )}
                   </div>
                 )}
-                <h3>Tools from Superagent</h3>
+                {builtins.some((b) => !membership.builtins.includes(b.id)) && <h3>Tools from Superagent</h3>}
                 <div className="appsp-grid">
                   {builtins.filter((b) => !membership.builtins.includes(b.id)).map(builtinRow)}
                 </div>
-                <h3>Apps you can make your own</h3>
+                {ours.length > 0 && <h3>Apps you can make your own</h3>}
                 <div className="appsp-grid">
                   {ours.map((c) => row(c.id, c, c.name, c.line, addButton(c)))}
                 </div>
