@@ -145,6 +145,12 @@ describe('createPushDigest', () => {
     h.d.note('w', h.mo({ kind: 'ask', chatId: 'a', line: 'Merge it?', about: 'Header' }))
     h.d.note('w', h.mo({ kind: 'ask', chatId: 'b', line: 'Merge it?', about: 'Footer' }))
     expect(h.d.pending('w')).toHaveLength(2)
+    h.advance(6_000)
+    const n = h.sent.length
+    // Neither buzzes again for the words it already said.
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'a', line: 'Merge it?', about: 'Header' }))
+    h.advance(60_000)
+    expect(h.sent).toHaveLength(n)
   })
   it('the Conductor raising the same question again in a later turn does not buzz again', () => {
     const { d, sent, advance, mo } = harness()

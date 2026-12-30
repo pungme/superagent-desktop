@@ -56,7 +56,7 @@ export function createPushDigest(deps: {
    * four times). Kept through the person's messages (one Conductor chat holds many questions, so a
    * message there says nothing about which one was answered); forgotten after MAX_AGE_MS.
    */
-  const said = new Map<string, Map<string, { at: number; chatId: string; about?: string }>>()
+  const said = new Map<string, Map<string, { at: number; chatId: string; about?: string }[]>>()
   const sayKey = (m: Moment): string =>
     `${m.kind}|${m.line
       .toLowerCase()
@@ -66,8 +66,8 @@ export function createPushDigest(deps: {
   const twoAgents = (a: Pick<Moment, 'chatId' | 'about'>, b: Pick<Moment, 'chatId' | 'about'>): boolean =>
     a.chatId !== b.chatId && !!a.about && !!b.about
   const saidBefore = (ws: string, m: Moment): boolean => {
-    const s = said.get(ws)?.get(sayKey(m))
-    return !!s && now() - s.at <= MAX_AGE_MS && !twoAgents(s, m)
+    const all = said.get(ws)?.get(sayKey(m)) ?? []
+    return all.some((s) => now() - s.at <= MAX_AGE_MS && !twoAgents(s, m))
   }
 
   const live = (ws: string): Moment[] => {
@@ -84,7 +84,9 @@ export function createPushDigest(deps: {
       pushed.add(m)
       let w = said.get(ws)
       if (!w) said.set(ws, (w = new Map()))
-      w.set(sayKey(m), { at: now(), chatId: m.chatId, about: m.about })
+      const k = sayKey(m)
+      const others = (w.get(k) ?? []).filter((s) => s.chatId !== m.chatId && now() - s.at <= MAX_AGE_MS)
+      w.set(k, [...others, { at: now(), chatId: m.chatId, about: m.about }])
     }
   }
 

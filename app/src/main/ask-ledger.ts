@@ -48,6 +48,8 @@ export interface LedgerDeps {
   asksIn(chatId: string): AskInChat[]
   /** The question the chat's agent waits on right now (its latest words, unanswered). */
   openAsk(chatId: string): ChoiceSpec | undefined
+  /** A question as a window or a phone sends it back: long ones cut, empty options left out. */
+  asSent?(spec: ChoiceSpec): ChoiceSpec
   /** Send the answer to an agent as the person's message. */
   deliver(chatId: string, text: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** These chats' questions changed: windows and phones look again. */
@@ -311,17 +313,18 @@ export function createAskLedger(deps: LedgerDeps): {
    * between, is still that question.
    */
   const overtaken = (req: AskRequest): boolean => {
-    const sig = askSig(req.spec)
+    const sigOf = (s: ChoiceSpec): string => askSig(deps.asSent?.(s) ?? s)
+    const sig = sigOf(req.spec)
     const now = deps.openAsk(req.chatId)
-    if (now) return askSig(now) !== sig
+    if (now) return sigOf(now) !== sig
     const all = deps.asksIn(req.chatId)
-    const same = all.filter((a) => askSig(a.spec) === sig)
+    const same = all.filter((a) => sigOf(a.spec) === sig)
     const at = req.at
     const near =
       at == null ? same[same.length - 1] : same.reduce<AskInChat | undefined>((b, a) => (!b || Math.abs(a.at - at) < Math.abs(b.at - at) ? a : b), undefined)
     if (!near) return false
     let i = all.indexOf(near)
-    while (all[i].closed === 'superseded' && i + 1 < all.length && askSig(all[i + 1].spec) === sig) i++
+    while (all[i].closed === 'superseded' && i + 1 < all.length && sigOf(all[i + 1].spec) === sig) i++
     return !!all[i].closed
   }
 

@@ -292,6 +292,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       page.getByTestId('conductor-escalations').getByTestId('approval-careful')
     ).toContainText('publishes')
     // The command folds behind Show command, which opens it inside the card.
+    await page.waitForTimeout(800) // a card that just came takes no press
     await page.getByTestId('conductor-escalations').getByTestId('approval-show-command').click()
     await expect(
       page.getByTestId('conductor-escalations').locator('.dec-cmd')

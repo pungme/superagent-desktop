@@ -10073,7 +10073,7 @@ export function sessionMessages(chatId: string, max = 40): InspectMessage[] {
 export function registerConductorIpc(): void {
   // One question wherever it shows (main/asks.ts): the card, the agent's chat, Main's relayed copy.
   setOpenAskProbe(pendingAskOf)
-  setAskChangedProbe(changed)
+  setAskChangedProbe(changed, (chatId) => askCache.delete(chatId))
   // An open Conductor approval holds every automatic nudge to that agent (person-wait.ts).
   addPersonWaitApprovalProbe(hasOpenApprovalFor)
   registerAskIpc()

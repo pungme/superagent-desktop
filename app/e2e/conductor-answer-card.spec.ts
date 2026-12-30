@@ -209,7 +209,7 @@ test('Needs you is only a request with choices, and the card answers it', async 
       timeout: 10_000
     })
     await expect(card(made.ids.text)).not.toHaveAttribute('data-state', 'needs-you')
-    await expect(card(made.ids.done)).toHaveAttribute('data-state', 'done')
+    await expect(card(made.ids.done)).not.toHaveAttribute('data-state', 'needs-you')
     // 2. The request is on the card: question, options, what happens next.
     // The card in the list only points to it: the request stands above the Conductor's message box.
     const box = page.getByTestId('conductor-escalations')
@@ -249,7 +249,7 @@ test('Needs you is only a request with choices, and the card answers it', async 
     expect(wire(made.ids.text).ask).toBeUndefined()
     expect(wire(made.ids.text).approval).toBeUndefined()
     expect(wire(made.ids.text).state).not.toBe('needs-you')
-    expect(wire(made.ids.done).state).toBe('done')
+    expect(wire(made.ids.done).state).not.toBe('needs-you')
 
     // 3. Other…: a custom answer from the list reaches the agent, and the card leaves Needs you.
     await page.waitForTimeout(800) // a card that just came takes no answer

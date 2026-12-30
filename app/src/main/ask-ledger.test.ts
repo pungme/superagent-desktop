@@ -121,6 +121,25 @@ describe('one question across its copies (ask ledger)', () => {
     expect(w.sent).toEqual([])
   })
 
+  it('a question longer than what a window sends back can still be answered', async () => {
+    const LONG: ChoiceSpec = { ...OWN, question: 'Why? '.repeat(600) }
+    const cut = (s: ChoiceSpec): ChoiceSpec => ({ ...s, question: s.question!.slice(0, 2000) })
+    const sent: string[] = []
+    const l = createAskLedger({
+      load: () => ({ records: {}, links: {} }),
+      save: () => undefined,
+      workersOf: () => null,
+      asksIn: () => [{ spec: LONG, at: 1000 }],
+      openAsk: () => LONG,
+      asSent: cut,
+      deliver: async (_c, t) => (sent.push(t), { ok: true }),
+      changed: () => undefined,
+      now: () => 5000
+    })
+    expect((await l.answer({ chatId: 'w', at: 1000, spec: cut(LONG), open: true }, 'Not yet', { via: 'card', deliver: true })).ok).toBe(true)
+    expect(sent).toEqual(['Not yet'])
+  })
+
   it('the very same question asked again right after is still that question', async () => {
     const w = world()
     const l = w.make()

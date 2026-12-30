@@ -23,9 +23,11 @@ export function setOpenAskProbe(fn: (chatId: string) => ChoiceSpec | undefined):
   openAskProbe = fn
 }
 let changedProbe: (workspaceId: string) => void = () => undefined
-/** conductor-tools hands in its `changed` so cards look again too. */
-export function setAskChangedProbe(fn: (workspaceId: string) => void): void {
+let forgetProbe: (chatId: string) => void = () => undefined
+/** conductor-tools hands in its `changed` so cards look again too, and drops what it kept of a chat's open question. */
+export function setAskChangedProbe(fn: (workspaceId: string) => void, forget: (chatId: string) => void): void {
   changedProbe = fn
+  forgetProbe = forget
 }
 
 /** What a chat's messages say about its asks, good until its next event (its highest seq). */
@@ -109,12 +111,16 @@ export const ledger = createAskLedger({
   },
   asksIn: asksInChat,
   openAsk: (chatId) => openAskProbe(chatId),
+  asSent: (s) => spec(s) ?? s,
   deliver: async (chatId, text) => {
     const { askFromDot } = await import('./companion/rpc')
     return askFromDot(chatId, text.slice(0, 20_000))
   },
   changed: (chatIds) => {
-    for (const id of chatIds) asksCache.delete(id)
+    for (const id of chatIds) {
+      asksCache.delete(id)
+      forgetProbe(id)
+    }
     broadcastToWindows('asks:changed', { chatIds })
     const seen = new Set<string>()
     for (const id of chatIds) {
@@ -167,7 +173,7 @@ function spec(v: unknown): ChoiceSpec | null {
   const options = o.options
     .filter(
       (x): x is { label: string; hint?: string } =>
-        !!x && typeof (x as { label?: unknown }).label === 'string'
+        !!x && typeof (x as { label?: unknown }).label === 'string' && !!(x as { label: string }).label.trim()
     )
     .slice(0, 12)
     .map((x) => ({
