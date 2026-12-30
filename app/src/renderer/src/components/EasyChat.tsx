@@ -5636,7 +5636,11 @@ export const EasyChat = memo(function EasyChat({
         // A `result` marks the end of the turn (mid-turn messages steer the same
         // turn, so there's exactly one). Any message sent after this just starts a
         // fresh turn on its own. The end of a run cut for a message is not the end of the work.
-        if (!takingOverRef.current) {
+        if (event.goes_on === true) {
+          openStepsRef.current.clear()
+          setStep(null)
+          setRunningAgents((prev) => prev.filter((a) => a.background))
+        } else if (!takingOverRef.current) {
           setThinking(false)
           setGenerating(false)
         }

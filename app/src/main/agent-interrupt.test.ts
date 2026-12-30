@@ -727,7 +727,7 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     await vi.advanceTimersByTimeAsync(60_000)
     expect(sends).toHaveLength(2)
     for (const s of sends) {
-      expect(s.text.match(/DO NOT PUBLISH|PUBLISH IT|NEWS/g)).toEqual(['PUBLISH IT', 'NEWS', 'DO NOT PUBLISH'])
+      expect(s.text.match(/DO NOT PUBLISH|PUBLISH IT|NEWS/g)).toEqual(['PUBLISH IT', 'DO NOT PUBLISH', 'NEWS'])
       expect(s.images).toBe(2)
     }
     expect(state.procs[1].got).toHaveLength(1)
@@ -743,7 +743,7 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     startAgent(window_, opts)
     await vi.advanceTimersByTimeAsync(20_000)
     expect(state.procs[1].got).toHaveLength(1)
-    expect(state.procs[1].got[0].match(/DO NOT PUBLISH|PUBLISH IT|NEWS/g)).toEqual(['PUBLISH IT', 'NEWS', 'DO NOT PUBLISH'])
+    expect(state.procs[1].got[0].match(/DO NOT PUBLISH|PUBLISH IT|NEWS/g)).toEqual(['PUBLISH IT', 'DO NOT PUBLISH', 'NEWS'])
   })
 
   it('a bare /compact still goes in by itself', async () => {
@@ -849,6 +849,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
     state.read = false
     state.moves = true
     state.ends = true
+    state.ended = 0
     setQuickContext({ saved: () => '', live: () => '' })
   })
   afterEach(async () => {
@@ -900,6 +901,130 @@ describe('a quick reply beside a Conductor’s turn', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(quick()).toEqual(['Got it. I take this up as soon as the running step lets me.'])
     expect(state.procs[0].got.at(-1)).toMatch(/it is NOT done/)
+  })
+  // 2026-12-30, 15:24 to 15:31: four times "Got it. I take this up next.", twice in a row, and no answer.
+  describe('several messages wait', () => {
+    const LINE = 'Got it. I take this up next.'
+    const got = (): string => state.procs[0].got.join('\n---\n')
+    /** The turn's request is out and Claude says nothing. */
+    async function silent(): Promise<string> {
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      // Whatever an earlier test left unanswered in this chat is answered.
+      sendToAgent(id, 'Hello')
+      await vi.advanceTimersByTimeAsync(1500)
+      state.procs[0].host.event({ type: 'assistant', message: { id: 'h', content: [{ type: 'text', text: 'Hello.' }] } })
+      state.procs[0].host.event({ type: 'result', subtype: 'success', is_error: false })
+      sendToAgent(id, 'Draw the bar')
+      await vi.advanceTimersByTimeAsync(1500)
+      state.procs[0].host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+      return id
+    }
+
+    it('the fixed line once, then what goes on and how many wait, then nothing', async () => {
+      state.side = 'ORDER'
+      const id = await silent()
+      sendToAgent(id, 'test in the background please')
+      sendToAgent(id, 'it takes over my screen')
+      await vi.advanceTimersByTimeAsync(3000)
+      sendToAgent(id, 'no windows please')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(quick()).toEqual([LINE, 'A request to Claude is still running. Your 2 messages go in together next.'])
+    })
+    it('a step runs: it is named', async () => {
+      state.side = 'ORDER'
+      const id = await inStep(window_)
+      for (const t of ['one', 'two', 'three']) sendToAgent(id, t)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(quick()).toEqual([
+        'Got it. I take this up as soon as the running step lets me.',
+        'A step still runs: swift test. Your 3 messages go in together right after it.'
+      ])
+    })
+    it('answered in between: the next order gets its own line again', async () => {
+      state.side = 'ORDER'
+      const id = await silent()
+      const { host } = state.procs[0]
+      sendToAgent(id, 'one')
+      await vi.advanceTimersByTimeAsync(2000)
+      host.event({ type: 'assistant', message: { id: 'a', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] } })
+      host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1' }] } })
+      host.event({ type: 'assistant', message: { id: 'b', content: [{ type: 'text', text: 'Doing one.' }] } })
+      sendToAgent(id, 'two')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(quick()).toEqual([LINE, LINE])
+    })
+    it('Claude answers on the side and not in the turn: asked again with all of them, once, in order', async () => {
+      state.side = 'ORDER'
+      const id = await silent()
+      sendToAgent(id, 'test in the background please')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(state.ended).toBe(0)
+      sendToAgent(id, 'no windows please')
+      const before = state.procs[0].got.length
+      await vi.advanceTimersByTimeAsync(16_000)
+      expect(state.ended).toBe(1)
+      const after = state.procs[0].got.slice(before).at(-1)!
+      expect(after.indexOf('Draw the bar')).toBeGreaterThan(-1)
+      expect(after.indexOf('test in the background')).toBeGreaterThan(after.indexOf('Draw the bar'))
+      expect(after.indexOf('no windows')).toBeGreaterThan(after.indexOf('test in the background'))
+      expect(quick().at(-1)).toMatch(/^Claude gave no answer for 2\d seconds, so I asked again, with your 3 messages\.$/)
+      // The window is told that the work goes on.
+      expect(sent.some(([, e]) => (e as { type?: string; goes_on?: boolean })?.type === 'result' && (e as { goes_on?: boolean }).goes_on)).toBe(true)
+      expect(state.procs).toHaveLength(1)
+    })
+    it('Claude has begun to answer, or a step runs: nothing is ended', async () => {
+      state.side = 'ORDER'
+      const id = await silent()
+      state.procs[0].host.event({ type: 'stream_event', event: { type: 'message_start', message: { id: 'x' } } })
+      sendToAgent(id, 'one')
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(state.ended).toBe(0)
+    })
+    it.each(['stop', 'i sad stop', 'STOP it now!!'])('"%s" ends the turn at once and is answered next', async (text) => {
+      state.side = 'ORDER'
+      const id = await inStep(window_)
+      sendToAgent(id, interjectionNote('claude') + text)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(state.ended).toBe(1)
+      expect(quick()).toEqual(['Stopped what I was doing. I read your message now.'])
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(state.procs[0].got.at(-1)).toMatch(/They said stop, so Superagent ended your turn[\s\S]*swift test[\s\S]*what still runs\.\]\n\n/)
+      expect(state.procs[0].got.at(-1)!.endsWith(text)).toBe(true)
+      expect(quick()).toHaveLength(1)
+    })
+    it('a CLI that cannot end only its turn: the run ends, and the next one reads it', async () => {
+      setResendWithoutWindow(async (chatId, text) => sendToAgent(startAgent(null, { chatId, provider: 'claude' }), text, [], { from: 'desktop', announced: true }))
+      state.ends = false
+      const id = await inStep(null)
+      sendToAgent(id, 'stop', [], { from: 'ios' })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(state.procs.slice(1).flatMap((p) => p.got).filter((t) => /They said stop[\s\S]*\n\nstop$/.test(t))).toHaveLength(1)
+      expect(state.procs[0].alive).toBe(false)
+    })
+    it('an order that names what to stop is no stop of the turn', async () => {
+      state.side = 'ORDER'
+      const id = await inStep(window_)
+      sendToAgent(id, 'stop the deploy')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(state.ended).toBe(0)
+      expect(quick()).toHaveLength(1)
+    })
+    it('the person goes in ahead of the notices that wait: mid-turn, held, and for the next run', async () => {
+      state.side = null
+      const news = { from: 'desktop', source: 'superagent' } as const
+      const id = await inStep(window_)
+      sendToAgent(id, 'NOTICE 1', [], news)
+      sendToAgent(id, 'NOTICE 2', [], news)
+      const before = state.procs[0].got.length
+      sendToAgent(id, 'why no answer')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(state.procs[0].got.slice(before).map((t) => t.split('\n\n').at(-1))).toEqual(['why no answer', 'NOTICE 1', 'NOTICE 2'])
+      // Ended for it: what goes in next has the person first too.
+      void endStep(id, { why: 'answer-button', background: 1 })
+      await vi.advanceTimersByTimeAsync(6000)
+      const next = got().slice(got().lastIndexOf('why no answer'))
+      expect(next).toMatch(/NOTICE 1[\s\S]*NOTICE 2/)
+    })
   })
   it('a press on a choice, a notice and an agent’s chat get none', async () => {
     const id = await inStep(window_)

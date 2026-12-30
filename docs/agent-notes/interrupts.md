@@ -293,3 +293,13 @@ Tests: `main/model-recovery-queue.test.ts`, `main/model-recovery-review.test.ts`
 `e2e/conductor-recovery-real.spec.ts` (COVE_PERF_DATA clone, RECOVERY_SHOTS; the retry case now
 ends with a terminal failure too; not rerun in the targeted-tests-only review follow-up),
 `main/recovery-prompt-real.test.ts` (clone, BLOCK_OUT). These use stand-ins, not live agents.
+- **One "Got it" while messages wait, and it holds** (2026-12-30, "why are you not answering!!!!"). A request to Claude had
+  no word for 189 s; every message behind it got its own ORDER_LINE, and "stop" was an order like any other. Now
+  `waitingWords` (shared/quick-reply.ts; `OwedAnswer.told`): the fixed line once, then what runs and how many messages go in
+  together, once per thing that runs, then nothing. `askAgain` (agent.ts): a quick reply came back and the turn's own request
+  has had no word for 20 s (60 s the next time): it is ended (`endStep`, why `silent-request`) and made again with everything
+  unread. `stopTurn`: a message that says only stop (`saysStop`) ends the turn at once (why `typed-stop`) and is answered by
+  the next one; "stop the deploy" stays an order. The person's words go in before Superagent's notices that wait
+  (`aheadOfNews`, `personFirst`, `holdPart`). `goes_on` on the cut turn's result keeps the window at work. A message passed on
+  after a cut is not "THE PERSON IS ASKING THIS AGAIN" (conductor-tools.ts). Tests: `agent-interrupt.test.ts` ("several
+  messages wait"), `e2e/conductor-answers.spec.ts` (ANSWERS_SHOTS).

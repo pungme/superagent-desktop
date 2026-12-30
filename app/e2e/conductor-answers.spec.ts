@@ -1,0 +1,183 @@
+import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+/**
+ * 2026-12-30, 15:24 to 15:31: a Conductor whose request to Claude had no word for minutes wrote "Got it. I take this
+ * up next." under every message, and "stop" was read when that request was over. ANSWERS_SHOTS=<dir>: light and dark.
+ * COVE_APP_OUT=<dir>: another build.
+ */
+const SHOTS = process.env.ANSWERS_SHOTS
+const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
+
+const FAKE = `#!${process.execPath}
+const fs = require('fs')
+const args = process.argv.slice(2)
+if (args[0] === '--version') { console.log('2.1.358 (Claude Code)'); process.exit(0) }
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
+if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
+const r = args.indexOf('--resume')
+const sid = r >= 0 ? args[r + 1] : 's-' + process.pid
+const out = (o) => process.stdout.write(JSON.stringify({ session_id: sid, parent_tool_use_id: null, ...o }) + '\\n')
+let n = 0
+// A turn that runs: 'silent' (its request has no word) or 'step'. What comes meanwhile is unread.
+let turn = null
+let unread = []
+const say = (text) => {
+  out({ type: 'assistant', message: { id: 'a' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text }] } })
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 900 + n })
+}
+const read = (text) => {
+  fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(text) + '\\n')
+  if (/They said stop/.test(text)) return setTimeout(() => say('Stopped. No agent is running, and nothing opens on your screen.'), 900)
+  if (/without windows/.test(text)) return setTimeout(() => say('Every test now runs without windows. Sorry, I should have said so at once.'), 900)
+  out({ type: 'system', subtype: 'status', status: 'requesting' })
+  if (/timeline/.test(text)) return void (turn = 'silent')
+  if (/film/.test(text)) {
+    turn = 'step'
+    return out({ type: 'assistant', message: { id: 'm' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu' + n, name: 'Bash', input: { command: 'npm run film-test' } }] } })
+  }
+  say('Hello.')
+}
+out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [], capabilities: ['interrupt_cancel_queued_v1'] })
+let buf = ''
+process.stdin.on('data', (c) => {
+  buf += c
+  let nl
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const m = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1)
+    const answer = (response, ms = 0) => setTimeout(() => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } }), ms)
+    if (m.type === 'control_request') {
+      const q = m.request
+      if (q.subtype === 'side_question') answer({ response: 'ORDER', synthetic: false }, 900)
+      else if (q.subtype === 'background_tasks') answer({ backgrounded: false })
+      else if (q.subtype === 'cancel_async_message') {
+        const had = unread.some((x) => x.uuid === q.message_uuid)
+        unread = unread.filter((x) => x.uuid !== q.message_uuid)
+        answer({ cancelled: had })
+      } else if (q.subtype === 'interrupt') {
+        answer({})
+        if (turn) out({ type: 'result', subtype: 'error_during_execution', is_error: true, duration_api_ms: 700 + n++ })
+        turn = null
+        unread = []
+      } else answer({})
+      continue
+    }
+    if (m.type !== 'user') continue
+    const text = [].concat(m.message.content).map((p) => p.text || p).join('')
+    if (turn) unread.push({ uuid: m.uuid, text })
+    else read(text)
+  }
+})
+`
+
+async function shoot(page: Page, name: string): Promise<void> {
+  if (!SHOTS) return
+  mkdirSync(SHOTS, { recursive: true })
+  const skip = page.getByRole('button', { name: 'Skip', exact: true })
+  if (await skip.isVisible().catch(() => false)) await skip.click()
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+    await page.waitForTimeout(250)
+    await page.screenshot({ path: join(SHOTS, `${name}-${theme}.png`) })
+  }
+}
+
+async function conductor(run: (c: { page: Page; say: (t: string) => Promise<void>; read: () => string[] }) => Promise<void>): Promise<void> {
+  const tmp = mkdtempSync(join(tmpdir(), 'cove-answers-'))
+  const [data, proj, home] = ['data', 'lantern', 'home'].map((d) => join(tmp, d))
+  for (const d of [data, proj, join(home, '.claude')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  writeFileSync(join(home, '.claude.json'), '{}')
+  writeFileSync(join(proj, 'README.md'), '# e2e\n')
+  writeFileSync(join(tmp, 'claude'), FAKE)
+  chmodSync(join(tmp, 'claude'), 0o755)
+  const entry = join(APP_OUT, 'main', 'quiet-launch.cjs')
+  copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
+  const app = await electron.launch({
+    args: ['--use-mock-keychain', '--password-store=basic', entry],
+    env: {
+      ...process.env,
+      COVE_E2E_QUIET: '1',
+      COVE_NO_GIT_FETCH: '1',
+      COVE_USER_DATA: data,
+      COVE_E2E_PROJECT: proj,
+      COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'),
+      COVE_E2E_CLAUDE_DECLARE: '1',
+      COVE_E2E_CODEX_BIN: '/usr/bin/false',
+      COVE_E2E_AGY_BIN: '/usr/bin/false',
+      FAKE_LOG: join(tmp, 'log'),
+      HOME: home,
+      NODE_ENV: 'production'
+    }
+  })
+  try {
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+    await page.evaluate(async () => {
+      for (const [k, v] of [['cove.onboarded', '1'], ['cove.sidebarCollapsed', '0'], ['cove.connectionsOffered', '1']]) localStorage.setItem(k, v)
+      await window.cove.conductorEnable((await window.cove.storeTree()).flatMap((g) => g.workspaces).find((w) => w.path.endsWith('/lantern'))!.id, [])
+    })
+    await page.reload()
+    await page.waitForSelector('.sidebar', { timeout: 60_000 })
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
+    const input = page.locator('textarea.easy-input:visible').first()
+    await run({
+      page,
+      say: async (t) => {
+        await input.fill(t)
+        await input.press('Enter')
+      },
+      read: () => (existsSync(join(tmp, 'log')) ? readFileSync(join(tmp, 'log'), 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string)
+    })
+  } finally {
+    await app.close()
+  }
+}
+const msg = (page: Page, text: string | RegExp): ReturnType<Page['locator']> => page.locator('.easy-msg:visible', { hasText: text })
+
+test('messages behind a request without a word: one "Got it", and the request is made again with all of them', async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ page, say, read }) => {
+    await say('Make the timeline taller')
+    await expect.poll(() => read().length, { timeout: 30_000 }).toBe(1)
+    await say('please test without windows')
+    await page.waitForTimeout(300)
+    await say('it takes over my screen')
+    await say('hello?')
+    await expect(msg(page, 'A request to Claude is still running. Your 3 messages go in together next.')).toHaveCount(1, { timeout: 15_000 })
+    await page.waitForTimeout(2500)
+    await expect(msg(page, 'Got it.')).toHaveCount(1)
+    await shoot(page, '1-waiting')
+    await expect(msg(page, /Claude gave no answer for 2\d seconds, so I asked again, with your 4 messages\./)).toHaveCount(1, { timeout: 30_000 })
+    await expect(page.locator('.easy-composer-stop:visible, [aria-label="Stop"]:visible').first()).toBeVisible()
+    await expect(msg(page, 'Every test now runs without windows.')).toHaveCount(1, { timeout: 10_000 })
+    await expect(msg(page, 'Got it.')).toHaveCount(1)
+    await shoot(page, '2-asked-again')
+    // One request, everything in it, in the order it was written.
+    expect(read()).toHaveLength(2)
+    expect(read()[1]).not.toContain('ASKING THIS AGAIN')
+    expect(read()[1].match(/timeline taller|without windows|takes over|hello\?/g)).toEqual(['timeline taller', 'without windows', 'takes over', 'hello?'])
+  })
+})
+
+test('"stop" ends the running step at once and is answered', async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ page, say, read }) => {
+    await say('Run the film test')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run film-test', { timeout: 30_000 })
+    await page.waitForTimeout(1000)
+    const at = Date.now()
+    await say('i sad stop')
+    await expect(msg(page, 'Stopped what I was doing. I read your message now.')).toHaveCount(1, { timeout: 5000 })
+    const stopped = Date.now() - at
+    await expect(page.locator('.easy-step-now:visible')).toHaveCount(0)
+    await expect(msg(page, 'Stopped. No agent is running')).toHaveCount(1, { timeout: 10_000 })
+    console.log(`stopped after ${stopped} ms, answered after ${Date.now() - at} ms`)
+    await expect(msg(page, 'Got it.')).toHaveCount(0)
+    expect(read()[1]).toMatch(/npm run film-test[\s\S]*i sad stop$/)
+    await shoot(page, '3-stop')
+  })
+})

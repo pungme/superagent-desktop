@@ -65,6 +65,56 @@ export function shownText(q: Quick, now: { compacting: boolean; step: boolean })
   return now.compacting ? ORDER_ROOM_LINE : now.step ? ORDER_STEP_LINE : ORDER_LINE
 }
 
+/**
+ * One line of ours while messages wait together. Each waiting message used to get its own, so the person read
+ * "Got it. I take this up next." four times and no answer (2026-12-30). After the first one: what goes on and
+ * how many messages go in with it, once per thing that goes on; else nothing. `told`: the keys said so far.
+ */
+export function waitingWords(
+  q: Quick,
+  now: { compacting: boolean; step: boolean; what?: string },
+  told: ReadonlySet<string>,
+  waiting: number
+): { text: string; key?: string } | null {
+  if (q.kind === 'answer') return { text: q.text }
+  if (!told.size) return { text: shownText(q, now), key: 'got-it' }
+  const key = now.compacting ? 'room' : now.step ? 'step' : 'request'
+  if (told.has(key)) return null
+  const all = waiting > 1 ? `Your ${waiting} messages go in together` : 'Your message goes in'
+  if (key === 'room') return { key, text: `I am still tidying up my memory. ${all} right after that.` }
+  if (key === 'request') return { key, text: `A request to Claude is still running. ${all} next.` }
+  const what = (now.what ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)
+  return { key, text: `A step still runs${what ? `: ${what}` : ''}. ${all} right after it.` }
+}
+
+/** The request the messages waited for had no word from Claude: it was ended, and made again with them. */
+export const askedAgainLine = (seconds: number, waiting: number): string =>
+  `Claude gave no answer for ${seconds} seconds, so I asked again, with your ${waiting > 1 ? `${waiting} messages` : 'message'}.`
+
+export const STOPPED_FOR_YOU_LINE = 'Stopped what I was doing. I read your message now.'
+
+const STOP_FILLER = new Set(
+  'i u you we it this that all everything now just please pls plz ok okay hey no said sad say saying told can could the fuck fucking fucks fckn wtf omg dude bro man god damn already immediately right again and what are doing your'.split(' ')
+)
+/** "stop", "i said stop!!", "stop it now": nothing else is asked for. "Stop the deploy" is an order like any other. */
+export function saysStop(text: string): boolean {
+  const words = text.toLowerCase().replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(Boolean)
+  if (!words.length || words.length > 8) return false
+  const stop = (w: string): boolean => /^sto+p+$/.test(w)
+  return words.some(stop) && words.every((w) => stop(w) || STOP_FILLER.has(w))
+}
+
+/** In front of the message that said stop. No `]` before its end. */
+export function stopNote(step?: string): string {
+  const cut = step ? `This step was ended with it: ${step.replace(/\]/g, ')').replace(/\s+/g, ' ').slice(0, 300)}. ` : ''
+  return (
+    `${INTERJECTION_OPENING} They said stop, so Superagent ended your turn at once and showed them: "${STOPPED_FOR_YOU_LINE}" ${cut}` +
+    'Do not go on with it and do not start it again. If their messages mean work of your agents too, stop that now. ' +
+    'If an order to an agent was under way, look whether it arrived before you say so. ' +
+    'Then answer them in one or two short sentences: what stopped, and what still runs.]\n\n'
+  )
+}
+
 const SAME_TURN = ' Then carry on in this same turn.'
 export const PASSED_ON = '[Sent before you were interrupted.'
 /** The same note for a run that takes over, or a turn that starts with the message: there is no "same turn". */

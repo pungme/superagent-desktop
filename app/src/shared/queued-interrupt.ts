@@ -87,7 +87,7 @@ export function finishingLine(name: string): string {
 }
 
 /** Why a run was cut or its step moved, for agents.log. */
-export type CutWhy = '30s-rule' | 'early-move' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot'
+export type CutWhy = '30s-rule' | 'early-move' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot' | 'typed-stop' | 'silent-request'
 
 /**
  * What came of ending a step so a message can be read (main/agent.ts `endStep`): `ended` it, and the
