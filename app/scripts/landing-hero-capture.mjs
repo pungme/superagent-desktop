@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { openDemo } from './landing-hero-app.mjs'
-import { projects, steps, settled } from './landing-hero-scenes.mjs'
+import { projects, steps, settled, everyday } from './landing-hero-scenes.mjs'
 
 const docs = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs')
 const shots = process.argv[2] && resolve(process.argv[2])
@@ -23,6 +23,7 @@ const matchRules = (state) => {
       if (r instanceof CSSMediaRule) {
         const m = r.conditionText
         if (/prefers-reduced-motion/.test(m)) walk(r.cssRules, [...wrap, `@media ${m}`])
+        else if (/prefers-color-scheme/.test(m)) walk(r.cssRules, [...wrap, /dark/.test(m) ? '@dark' : '@light']) // follows the hero's own Light / Dark
         else if (matchMedia(m).matches) walk(r.cssRules, wrap) // this window's size, whatever the visitor's is
         else skip(r.cssRules)
       } else if (r instanceof CSSContainerRule) walk(r.cssRules, [...wrap, `@container ${r.conditionText}`])
@@ -41,7 +42,7 @@ const matchRules = (state) => {
 }
 
 /** In the page: the markup of what is on screen, without what cannot be seen, private paths, or the app's own bookkeeping. */
-const takeMarkup = ({ keep, title }) => {
+const takeMarkup = ({ keep, title, name }) => {
   const root = document.querySelector('.app'), again = new Set(keep)
   const out = (e) => {
     if (e.nodeType === 3) return document.createTextNode(e.data)
@@ -56,7 +57,7 @@ const takeMarkup = ({ keep, title }) => {
     return c
   }
   const c = out(root); c.normalize()
-  c.querySelectorAll('.workspace-path').forEach((p) => { p.textContent = '~/' + root.ownerDocument.querySelector('.workspace-title').textContent })
+  c.querySelectorAll('.workspace-path').forEach((p) => { p.textContent = '~/' + name })
   const text = document.createTreeWalker(c, NodeFilter.SHOW_TEXT)
   while (text.nextNode()) text.currentNode.data = text.currentNode.data.replace(/^New tab$/, title || 'New tab').replace(/^Type an address$/, '').replace(/Today \d+:\d+ [AP]M/, 'Today 9:41 AM')
   return c.outerHTML
@@ -93,23 +94,48 @@ try {
   const keep = await page.evaluate(() => [...new Set([...document.styleSheets].flatMap((s) => [...s.cssRules].map((r) => r.cssText).join('').match(/\[([a-z-]+)[\]=^*~$|]/g) || []).map((x) => x.slice(1, -1)))].filter((a) => a !== 'data-testid' && a !== 'title').concat('data-chat'))
   const seen = new Set(), taken = []
   let all
-  for (const step of steps) {
-    const now = settled.map((s, i) => (i === step.project ? step.agents : s))
-    await d.state(now)
-    await d.show(step.project, { main: step.talk }, 'light', step.page)
+  const take = async (id, name, title) => {
+    // The page beside the chat: where it sits, and nothing of the app's own empty browser under it (it would show through a fade).
+    const hole = title ? await page.evaluate(() => {
+      const side = [...document.querySelectorAll('.split-side.desk')].find((e) => e.getBoundingClientRect().width > 50), c = side.getBoundingClientRect()
+      const clear = (e) => { for (const k of e.children) { const r = k.getBoundingClientRect(); if (r.top >= c.top + 38) k.style.display = 'none'; else if (r.bottom > c.top + 40) clear(k) } }
+      clear(side)
+      return [c.x, c.y, c.width, c.height].map(Math.round)
+    }) : null
     const look = async (t) => {
+      await page.emulateMedia({ colorScheme: t })
       await page.evaluate((t) => { document.documentElement.setAttribute('data-theme', t); document.activeElement?.blur() }, t); await page.waitForTimeout(350)
       const m = await page.evaluate(matchRules, !all); all ??= m.all; m.hit.forEach((x) => seen.add(x))
-      if (shots) writeFileSync(join(shots, `app-${step.id}-${t}.png`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+      if (shots) writeFileSync(join(shots, `app-${id}-${t}.png`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
     }
     await look('dark'); await look('light')
-    const html = await page.evaluate(takeMarkup, { keep, title: { report: 'November expenses.pdf', dinners: 'Dinners' }[step.page] })
-    // Where the page beside the chat sits: the hero draws the made-up report and dinners there (the app shows it in a native view).
-    const hole = step.page ? await page.evaluate(() => { const c = [...document.querySelectorAll('.split-side.desk')].find((e) => e.getBoundingClientRect().width > 50)?.getBoundingClientRect(); return c && [c.x, c.y, c.width, c.height].map(Math.round) }) : null
-    taken.push({ id: step.id, page: step.page || null, hole, html })
-    console.log(step.id, html.length, hole)
+    const html = await page.evaluate(takeMarkup, { keep, title, name })
+    taken.push({ id, page: title ? 'report' : null, hole, html })
+    console.log(id, html.length, hole)
+  }
+  for (const step of steps) {
+    await d.state(settled.map((s, i) => (i === step.project ? step.agents : s)))
+    await d.show(step.project, { main: step.talk })
+    await take(step.id, projects[step.project].name)
     if (step.press) { await page.locator('.easy-msg .easy-choices button:visible', { hasText: step.press }).first().click(); await page.waitForTimeout(1200) }
   }
+  // The everyday chat: one agent, one turn, one question before the email goes out.
+  const p = everyday, e = await d.everyday(p)
+  // The landing shows this person no Conductor: the app's offer to start one stays out of the picture.
+  const plain = () => page.evaluate(() => { const c = document.querySelector('[data-testid="sidebar-conductor-empty"]'); if (c) c.style.display = 'none' })
+  const box = page.locator('textarea:visible').first()
+  await box.fill(p.asks); await box.press('Enter'); await page.waitForTimeout(1500)
+  e.words(p.first)
+  for (let i = 1; i < 14; i++) e.tool('Read', { file_path: `/Home/Receipts/receipt-${i}.jpg` }, 'ok')
+  const last = e.tool('Read', { file_path: '/Home/Receipts/receipt-14.jpg' })
+  await page.waitForTimeout(2000); await plain(); await take('receipts', p.project)
+  e.result(last, 'ok'); e.tool('Write', { file_path: `/Home/${p.title}.pdf`, content: 'x' }, 'ok'); e.words(p.ready)
+  const mail = e.tool('mcp__cove-browser__mail_send', p.mail)
+  await page.locator('.tile-browser-btn:visible').click(); await page.waitForTimeout(1200)
+  await e.send('guardrail:ask', { requestId: 'r1', workspaceId: e.ws, sessionId: e.chat, toolName: 'mcp__cove-browser__mail_send', kind: 'permission', preview: p.preview })
+  await page.waitForTimeout(1500); await plain(); await take('send-ask', p.project, p.title + '.pdf')
+  await e.send('guardrail:resolved', { requestId: 'r1' }); e.result(mail, 'sent'); e.words(p.sent); e.end()
+  await page.waitForTimeout(2500); await plain(); await take('sent', p.project, p.title + '.pdf')
   const diffs = await page.evaluate(makeDiffs, taken.map((t) => t.html))
 
   // The styles: rules that matched, the shadow root's own names for html and body, only the variables and animations in use.
@@ -117,7 +143,10 @@ try {
   for (const x of seen) { const i = x.indexOf('|'), n = +x.slice(0, i); by.set(n, [...(by.get(n) || []), x.slice(i + 1)]) }
   const px = (css) => css.replace(/(-?[\d.]+)d?vw\b/g, (_, n) => (n * W) / 100 + 'px').replace(/(-?[\d.]+)d?vh\b/g, (_, n) => (n * H) / 100 + 'px')
   const name = (s) => s.replace(/:root\b/g, '.hl-root').replace(/(^|[\s,(>])html(?![\w-])/g, '$1.hl-root').replace(/(^|[\s,(>])body(?![\w-])/g, '$1.hl-body').replace(/(^|[\s,(>])#root\b/g, '$1.hl-body').replace(/^\[data-(theme|accent|platform)/, '.hl-root[data-$1')
-  let rules = [...by].sort((a, b) => a[0] - b[0]).map(([n, sels]) => ({ wrap: all[n].wrap, sel: sels.map(name).join(','), body: all[n].body }))
+  let rules = [...by].sort((a, b) => a[0] - b[0]).map(([n, sels]) => {
+    const theme = all[n].wrap.find((w) => w === '@dark' || w === '@light'), on = theme && (theme === '@dark' ? '.hl-root.dark' : '.hl-root:not(.dark)')
+    return { wrap: all[n].wrap.filter((w) => w !== theme), sel: sels.map(name).map((x) => (!on ? x : x.startsWith('.hl-root') ? on + x.slice(8) : `${on} ${x}`)).join(','), body: all[n].body }
+  })
   const text = () => rules.map((r) => r.body).join(';') + taken.map((t) => t.html).join('')
   for (let before = -1, body = text(); before !== body.length; ) {
     before = body.length

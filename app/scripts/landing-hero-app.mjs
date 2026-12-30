@@ -2,7 +2,7 @@
 // copied from the real thing: its pictures (to compare) and its own markup and styles (docs/hero-app.js, see
 // landing-hero-capture.mjs). Nothing of the person's is read: empty home, empty stores, invented names.
 import { _electron as electron } from 'playwright'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,8 +14,11 @@ if (args[0] === '--version') { console.log('2.1.325 (Claude Code)'); process.exi
 if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'sam@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
 process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-' + process.pid, model: 'claude-opus-5-6', tools: [] }) + '\\n')
-process.stdin.on('data', () => {})
-setInterval(() => {}, 1000)
+const fs = require('fs'), script = process.env.HERO_SCRIPT
+let on = false, sent = 0
+process.stdin.on('data', (d) => { on ||= String(d).includes('receipts') })
+// A real turn, as far as the app can tell: lines appended to the script file are what the agent says and does.
+setInterval(() => { if (!on || !fs.existsSync(script)) return; const all = fs.readFileSync(script, 'utf8').split('\\n').slice(0, -1); for (; sent < all.length; sent++) process.stdout.write(all[sent] + '\\n') }, 100)
 `
 
 /** projects: [{ name, chats: [title], events: { main: [data], [i]: [data] } }] */
@@ -33,7 +36,7 @@ export async function openDemo(projects) {
   const launch = () => electron.launch({
     colorScheme: null, args: ['--use-mock-keychain', '--password-store=basic', '--force-device-scale-factor=2', entry],
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COVE_E2E_QUIET: '1', COVE_MCP_URL: '', COVE_HOOK_URL: '', COVE_NO_GIT_FETCH: '1', COVE_USER_DATA: data,
-      COVE_E2E_PROJECT: paths[0], COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'), COVE_E2E_AGY_BIN: '/usr/bin/false', COVE_RELAY_URL: 'ws://127.0.0.1:9', HOME: home, NODE_ENV: 'production' }
+      COVE_E2E_PROJECT: paths[0], COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'), COVE_E2E_AGY_BIN: '/usr/bin/false', HERO_SCRIPT: join(tmp, 'turn.jsonl'), COVE_RELAY_URL: 'ws://127.0.0.1:9', HOME: home, NODE_ENV: 'production' }
   })
   const ready = async (app) => {
     const page = await app.firstWindow()
@@ -98,5 +101,36 @@ export async function openDemo(projects) {
     if (await skip.isVisible().catch(() => false)) await skip.click()
     await page.mouse.move(900, 20); await page.waitForTimeout(1600)
   }
-  return { app, page, made, state, show, close: async () => { await app.close().catch(() => {}); rmSync(tmp, { recursive: true, force: true }) } }
+  /** An everyday person's own workspace: no Conductor, one folder, a few chats. What it asks for is sent for real. */
+  const everyday = async (p) => {
+    await state([]); const at = dir('home/everyday')
+    const ids = await page.evaluate(async ({ at, p }) => {
+      const now = (await window.cove.spacesList()).active, mine = (await window.cove.storeTree()).flatMap((g) => g.workspaces)
+      const sp = (await window.cove.spacesCreate(p.space, false)).id
+      for (const w of mine) await window.cove.spacesAssign(w.id, now) // the developer's projects stay in the developer's workspace
+      await window.cove.spacesSwitch(sp)
+      const home = (await window.cove.desktopChatHome()).workspaceId, ws = (await window.cove.createWorkspace(await window.cove.flatGroup(), p.project, at)).workspaceId
+      await window.cove.spacesAssign(ws, sp)
+      for (const t of [...p.chats].reverse()) { const c = await window.cove.chatCreate(home); await window.cove.chatUpdate(c, { title: t }) }
+      const chat = await window.cove.chatCreate(ws); await window.cove.chatUpdate(chat, { title: p.title })
+      localStorage.setItem(`split:${ws}`, '0.5'); localStorage.setItem('cove.theme', 'light'); localStorage.setItem('cove.permissionMode', 'ask')
+      return { ws, chat }
+    }, { at, p })
+    await page.reload(); await page.waitForSelector('.sidebar', { timeout: 60_000 }); await page.waitForTimeout(1500)
+    await page.locator('.sidebar').getByText(p.project, { exact: true }).filter({ visible: true }).last().click(); await page.waitForTimeout(1200)
+    const recents = page.locator('.sidebar-chats-toggle', { hasText: 'Recents' }).first()
+    if (await recents.count() && (await recents.getAttribute('aria-expanded')) !== 'false') await recents.click()
+    const say = (...lines) => { for (const o of lines) appendFileSync(join(tmp, 'turn.jsonl'), JSON.stringify({ session_id: 's-1', parent_tool_use_id: null, ...o }) + '\n') }
+    let n = 0
+    const words = (text) => say({ type: 'assistant', message: { id: `m${++n}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text }] } })
+    const tool = (name, input, result) => { const id = `t${++n}`
+      say({ type: 'assistant', message: { id: `m${n}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id, name, input }] } })
+      if (result !== undefined) say({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } })
+      return id }
+    const result = (id, content) => say({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } })
+    const end = () => say({ type: 'result', subtype: 'success', is_error: false, result: '', duration_ms: 61000, num_turns: 1 })
+    const send = (channel, data) => app.evaluate(({ BrowserWindow }, [c, x]) => BrowserWindow.getAllWindows()[0].webContents.send(c, x), [channel, data])
+    return { ...ids, words, tool, result, end, send }
+  }
+  return { app, page, made, state, show, everyday, close: async () => { await app.close().catch(() => {}); rmSync(tmp, { recursive: true, force: true }) } }
 }

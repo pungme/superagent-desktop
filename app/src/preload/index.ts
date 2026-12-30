@@ -1,4 +1,6 @@
 import type { BuildsPage } from '../shared/builds'
+import type { ChatRef } from '../main/chat-spaces'
+export type { ChatRef }
 import type { UserApp } from '../shared/user-apps'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
@@ -1889,6 +1891,8 @@ export interface CoveApi {
   batteryFloor: () => Promise<number>
   /** Today: every project's open to-dos. */
   todayCards: () => Promise<BoardCard[]>
+  /** The chats to-dos and permission asks point at, in any workspace, archived ones too. */
+  todayChatRefs: (keys: string[]) => Promise<ChatRef[]>
   /** Today's ask box: a new chat under Chats with this as its first message. */
   todayAsk: (
     text: string
@@ -3149,6 +3153,7 @@ const cove: CoveApi = {
   hasLid: () => ipcRenderer.invoke('power:has-lid'),
   batteryFloor: () => ipcRenderer.invoke('power:battery-floor'),
   todayCards: () => ipcRenderer.invoke('today:cards'),
+  todayChatRefs: (keys) => ipcRenderer.invoke('today:chat-refs', keys),
   todayAsk: (text) => ipcRenderer.invoke('today:ask', text),
   todayHand: (cardId) => ipcRenderer.invoke('today:hand', cardId),
   chatDuplicate: (chatId) => ipcRenderer.invoke('chat:duplicate', chatId),

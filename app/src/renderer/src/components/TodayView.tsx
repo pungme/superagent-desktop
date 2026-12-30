@@ -1,9 +1,9 @@
 import { visiblePoll } from '../lib/sight'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { BoardCard, CalendarEvent, Chat, Contact } from '../../../preload'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import type { BoardCard, CalendarEvent, Chat, ChatRef, Contact, Workspace } from '../../../preload'
 import { useStore } from '../state'
 import { describeApproval } from '../../../shared/approval-words'
-import { pickTodos } from '../../../shared/today'
+import { groupFollowUps, pickTodos, projectSpaces } from '../../../shared/today'
 import { agentTopic, stateLabel, stateTone, titleWithoutKey } from '../../../shared/conductor'
 import {
   attentionLine,
@@ -19,7 +19,9 @@ import { AgentRef } from './AgentRef'
 import { ProgressPill } from './AgentProgress'
 import { ReviewChip } from './ReviewChip'
 import { ProjectTile } from './ProjectIcon'
-import { useProjectIcon } from '../hooks/useProjectIcon'
+import { useProjectIcon, type ProjectIconState } from '../hooks/useProjectIcon'
+import { savedFavicon } from '../lib/favicon'
+import { revealWorkspace } from '../lib/reveal-workspace'
 import { openConductor } from '../lib/open-conductor'
 import './agent-state.css'
 import './agent-stopped.css'
@@ -56,6 +58,11 @@ function useNow(everyMs = 30_000): Date {
   }, [everyMs])
   return now
 }
+
+/** The home of the chats that belong to no project. */
+const LOOSE = '__desktop_chat__'
+const refsByKey = (refs: ChatRef[]): Record<string, ChatRef> =>
+  Object.fromEntries(refs.map((r) => [r.key, r]))
 
 const keyAsk = (a: { kind?: string; toolName: string }): boolean =>
   a.kind === 'key' || a.toolName.endsWith('__run_with_key')
@@ -95,31 +102,51 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   /** Where the last request from the box went: its chat, for a way to look. */
   const [sentTo, setSentTo] = useState<{ workspaceId: string; chatId: string } | null>(null)
 
-  const names = useMemo(() => {
-    const m = new Map<string, string>()
-    for (const g of tree) for (const w of g.workspaces) m.set(w.id, w.name)
-    return m
-  }, [tree])
+  const parked = useStore((s) => s.parked)
+  /** Every project by id. Today lists all of them, also those of the other workspaces (Spaces). */
+  const byId = useMemo(
+    () => new Map([...tree.flatMap((g) => g.workspaces), ...parked].map((w) => [w.id, w] as const)),
+    [tree, parked]
+  )
   const projects = useMemo(
     () => tree.flatMap((g) => g.workspaces).filter((w) => w.kind === 'app'),
     [tree]
   )
+  const [spaces, setSpaces] = useState<{ id: string; name: string }[]>([])
+  /** The workspace's name, for a project whose name another workspace's project also has. */
+  const spaceOf = useMemo(() => projectSpaces([...byId.values()], spaces), [byId, spaces])
+  /** The chats of to-dos and of permission asks, wherever they live. */
+  const [cardRefs, setCardRefs] = useState<Record<string, ChatRef>>({})
+  const [askRefs, setAskRefs] = useState<Record<string, ChatRef>>({})
+  const askKeys = asks.map((a) => a.sessionId).join('\n')
+  useEffect(() => {
+    if (!visible || !askKeys) return
+    void window.cove.todayChatRefs(askKeys.split('\n')).then((r) => setAskRefs(refsByKey(r)))
+  }, [visible, askKeys])
   /** Contacts in any project whose follow-up has come (ContactsPanel). */
   const [followUps, setFollowUps] = useState<Contact[]>([])
   const [todoProject, setTodoProject] = useState('')
   const project = todoProject || projects[0]?.id || ''
 
   const load = useCallback(async (): Promise<void> => {
-    const [ev, cs, all] = await Promise.all([
+    const [ev, [cs, refs], all, sp] = await Promise.all([
       window.cove.calendarList(
         today,
         ymd(new Date(new Date(`${today}T12:00`).getTime() + 86_400_000))
       ),
-      window.cove.todayCards(),
-      window.cove.chatListAll()
+      // A to-do's chat is read with the cards, never after them: a to-do that has its chat must
+      // not offer "Hand to agent".
+      window.cove.todayCards().then(async (list) => {
+        const keys = list.flatMap((c) => (c.chatId ? [c.chatId] : []))
+        return [list, await window.cove.todayChatRefs(keys)] as const
+      }),
+      window.cove.chatListAll(),
+      window.cove.spacesList()
     ])
     setEvents(ev)
+    setCardRefs(refsByKey(refs))
     setCards(cs)
+    setSpaces(sp.spaces)
     // Archived chats stay out of the day (lib/archived.ts).
     setChats(all.filter((c) => c.archivedAt == null))
     setFollowUps(await window.cove.contactsDue(today))
@@ -177,10 +204,24 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
     }
   }, [visible, load])
 
-  const open = (workspaceId: string, chatId: string): void => {
+  /** Put the project's (or the loose chat's) workspace on screen first, when it is another one. */
+  const reveal = async (workspaceId: string, spaceId?: string): Promise<boolean> => {
+    if (workspaceId !== LOOSE) {
+      await revealWorkspace(workspaceId)
+      return false
+    }
+    const st = useStore.getState()
+    if (!spaceId || !st.space || spaceId === st.space) return false
+    await st.switchSpace(spaceId).catch(() => undefined)
+    await useStore.getState().refresh()
+    return true
+  }
+  const open = async (workspaceId: string, chatId: string, spaceId?: string): Promise<void> => {
+    const switchedChats = await reveal(workspaceId, spaceId)
     setOverlay(null)
     setActive(workspaceId)
     selectChat(workspaceId, chatId)
+    if (switchedChats) window.dispatchEvent(new CustomEvent('cove:open-chats'))
   }
 
   // --- calendar --------------------------------------------------------------
@@ -192,7 +233,6 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   const nowIndex = timed.findIndex((e) => minutes(e.start) > nowMin)
 
   // --- agents ----------------------------------------------------------------
-  const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats])
   const agents = useMemo(() => buildToday(conductors, now.getTime()), [conductors, now])
   /** Chats outside every Conductor (a Main and its agents are shown as agents, not as chats). */
   const plain = useMemo(() => {
@@ -305,6 +345,8 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                     need={need}
                     ready={ready}
                     moving={moving}
+                    ws={byId.get(c.workspaceId)}
+                    space={spaceOf.get(c.workspaceId)}
                     onOpen={() => openMain(c.workspaceId)}
                   />
                 ))}
@@ -316,15 +358,27 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                 Needs you {needCount > 0 && <b>{needCount}</b>}
               </h2>
               {plainAsks.map((a) => (
-                <div key={a.requestId} className="tr tr-need tr-ask" data-agent-off="" data-agent-pending="">
+                <div
+                  key={a.requestId}
+                  className="tr tr-plain tr-need tr-ask"
+                  data-agent-off=""
+                  data-agent-pending=""
+                >
                   <div className="tr-top">
-                    <i className="tr-dot need" />
-                    <span className="tr-title">{names.get(a.workspaceId) ?? 'Chats'}</span>
+                    <ChatMark dot="needs-you" />
+                    <span className="tr-title">{askRefs[a.sessionId]?.title || 'New chat'}</span>
                     <span className="cd-pill needs-you">
                       <i />
                       Needs you
                     </span>
                   </div>
+                  <p className="tr-line tr-projline">
+                    <ProjectName
+                      id={a.workspaceId}
+                      ws={byId.get(a.workspaceId)}
+                      space={spaceOf.get(a.workspaceId)}
+                    />
+                  </p>
                   <p className="tr-line">{askLine(a)}</p>
                   <div className="tr-acts">
                     {/* About a key: only its own card in the chat takes the answer (KeyCard.tsx). */}
@@ -347,9 +401,13 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                     <button
                       className={`today-pill${keyAsk(a) ? ' strong' : ''}`}
                       onClick={() => {
-                        if (keyAsk(a)) return open(a.workspaceId, a.sessionId)
-                        setOverlay(null)
-                        setActive(a.workspaceId)
+                        const ref = askRefs[a.sessionId]
+                        if (keyAsk(a))
+                          return void open(a.workspaceId, ref?.id ?? a.sessionId, ref?.spaceId)
+                        void reveal(a.workspaceId, ref?.spaceId).then(() => {
+                          setOverlay(null)
+                          setActive(a.workspaceId)
+                        })
                       }}
                     >
                       Open
@@ -360,6 +418,8 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
               {agents.needsYou.map((a) => (
                 <TodayRow
                   key={a.s.chatId}
+                  ws={byId.get(a.workspaceId)}
+                  space={spaceOf.get(a.workspaceId)}
                   a={a}
                   line={attentionLine(a.s)}
                   onOpen={() => openAgent(a)}
@@ -382,6 +442,8 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                 {agents.ready.map((a) => (
                   <TodayRow
                     key={a.s.chatId}
+                    ws={byId.get(a.workspaceId)}
+                    space={spaceOf.get(a.workspaceId)}
                     a={a}
                     line={standingLine(a.s)}
                     onOpen={() => openAgent(a)}
@@ -390,11 +452,11 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                 {plainFinished.map((c) => (
                   <button
                     key={c.id}
-                    className="tr tr-btn"
-                    onClick={() => open(c.workspaceId, c.id)}
+                    className="tr tr-btn tr-plain"
+                    onClick={() => void open(c.workspaceId, c.id)}
                   >
                     <div className="tr-top">
-                      <i className="tr-dot ready" />
+                      <ChatMark dot="ready" />
                       <span className="tr-title">{c.title || 'New chat'}</span>
                       <span className="cd-pill ready">
                         <i />
@@ -402,7 +464,12 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                       </span>
                     </div>
                     <p className="tr-line">
-                      {names.get(c.workspaceId) ?? 'Chats'} · finished while you were away
+                      <ProjectName
+                        id={c.workspaceId}
+                        ws={byId.get(c.workspaceId)}
+                        space={spaceOf.get(c.workspaceId)}
+                      />
+                      {' · finished while you were away'}
                     </p>
                   </button>
                 ))}
@@ -419,6 +486,8 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
               {movingShown.map((a) => (
                 <TodayRow
                   key={a.s.chatId}
+                  ws={byId.get(a.workspaceId)}
+                  space={spaceOf.get(a.workspaceId)}
                   a={a}
                   line={standingLine(a.s)}
                   onOpen={() => openAgent(a)}
@@ -430,9 +499,13 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                 </button>
               )}
               {plainWorking.map((c) => (
-                <button key={c.id} className="tr tr-btn" onClick={() => open(c.workspaceId, c.id)}>
+                <button
+                  key={c.id}
+                  className="tr tr-btn tr-plain"
+                  onClick={() => void open(c.workspaceId, c.id)}
+                >
                   <div className="tr-top">
-                    <i className="tr-dot working" />
+                    <ChatMark dot="working" />
                     <span className="tr-title">{c.title || 'New chat'}</span>
                     <span className="cd-pill working">
                       <i />
@@ -440,7 +513,11 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                     </span>
                   </div>
                   <p className="tr-line">
-                    {names.get(c.workspaceId) ?? 'Chats'}
+                    <ProjectName
+                      id={c.workspaceId}
+                      ws={byId.get(c.workspaceId)}
+                      space={spaceOf.get(c.workspaceId)}
+                    />
                     {busy[c.id]?.doing ? ` · ${busy[c.id]!.doing!.slice(0, 120)}` : ''}
                   </p>
                 </button>
@@ -460,6 +537,8 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                 {landedShown.map((a) => (
                   <TodayRow
                     key={a.s.chatId}
+                    ws={byId.get(a.workspaceId)}
+                    space={spaceOf.get(a.workspaceId)}
                     a={a}
                     line={standingLine(a.s)}
                     onOpen={() => openAgent(a)}
@@ -533,35 +612,49 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                       ? '1 follow-up due'
                       : `${followUps.length} follow-ups due`}
                   </div>
-                  {followUps.slice(0, 5).map((c) => (
-                    <button
-                      key={c.id}
-                      className="today-follow-row"
-                      onClick={() => {
-                        setOverlay(null)
-                        setActive(c.workspaceId)
-                        // The project's Contacts (ChatDesk opens it).
-                        setTimeout(
-                          () =>
-                            window.dispatchEvent(
-                              new CustomEvent('cove:app-pane', { detail: { pane: 'contacts' } })
-                            ),
-                          50
-                        )
-                      }}
-                    >
-                      <span>{c.name}</span>
-                      <small>
-                        {names.get(c.workspaceId) ?? 'Project'}
-                        {c.ask ? ` · ${c.ask}` : ''}
-                      </small>
-                    </button>
+                  {groupFollowUps(followUps).map((g) => (
+                    <div key={g.workspaceId} className="today-follow-g">
+                      <div className="today-follow-p">
+                        <ProjectName
+                          id={g.workspaceId}
+                          ws={byId.get(g.workspaceId)}
+                          space={spaceOf.get(g.workspaceId)}
+                        />
+                        {g.ask && <small title={g.ask}>{g.ask}</small>}
+                      </div>
+                      {g.contacts.map((c) => (
+                        <button
+                          key={c.id}
+                          className="today-follow-row"
+                          // A deleted project has no place to open.
+                          disabled={!byId.has(c.workspaceId)}
+                          onClick={async () => {
+                            await revealWorkspace(c.workspaceId)
+                            setOverlay(null)
+                            setActive(c.workspaceId)
+                            // The project's Contacts (ChatDesk opens it).
+                            setTimeout(
+                              () =>
+                                window.dispatchEvent(
+                                  new CustomEvent('cove:app-pane', { detail: { pane: 'contacts' } })
+                                ),
+                              50
+                            )
+                          }}
+                        >
+                          <span>{c.name}</span>
+                          {!g.ask && c.ask && <small>{c.ask}</small>}
+                        </button>
+                      ))}
+                    </div>
                   ))}
                 </div>
               )}
               {cards.length === 0 && <p className="today-empty">No open to-dos in any project.</p>}
               {todos.shown.map((c) => {
-                const chat = c.chatId ? chatById.get(c.chatId) : undefined
+                const ref = c.chatId ? cardRefs[c.chatId] : undefined
+                // Archived chats stay out of the day.
+                const chat = ref && !ref.archived ? ref : undefined
                 const running = !!(c.chatId && busy[c.chatId]?.generating)
                 return (
                   <div key={c.id} className="today-td">
@@ -573,23 +666,27 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                     <div className="today-td-t">
                       <span>{c.title}</span>
                       <small>
-                        {names.get(c.workspaceId) ?? 'Project'}
-                        {c.status !== 'todo'
-                          ? ` · ${c.status === 'doing' ? 'Doing' : 'Testing'}`
-                          : ''}
+                        <ProjectName
+                          id={c.workspaceId}
+                          ws={byId.get(c.workspaceId)}
+                          space={spaceOf.get(c.workspaceId)}
+                        />
+                        {c.status !== 'todo' && (
+                          <span>· {c.status === 'doing' ? 'Doing' : 'Testing'}</span>
+                        )}
                       </small>
                     </div>
                     {running && chat ? (
                       <button
                         className="today-pill working"
-                        onClick={() => open(chat.workspaceId, chat.id)}
+                        onClick={() => void open(chat.workspaceId, chat.id, chat.spaceId)}
                       >
                         Agent working
                       </button>
                     ) : chat ? (
                       <button
                         className="today-pill"
-                        onClick={() => open(chat.workspaceId, chat.id)}
+                        onClick={() => void open(chat.workspaceId, chat.id, chat.spaceId)}
                       >
                         Open chat
                       </button>
@@ -680,7 +777,7 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
           <button
             type="button"
             className="today-sent"
-            onClick={() => open(sentTo.workspaceId, sentTo.chatId)}
+            onClick={() => void open(sentTo.workspaceId, sentTo.chatId)}
           >
             Sent to your Today assistant. Open
           </button>
@@ -702,17 +799,70 @@ const clock = (ms: number): string =>
   new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 /**
+ * A row's project: the icon the sidebar shows (a small tile) and the name the sidebar shows, cut
+ * with an ellipsis when long. A chat that belongs to no project says "Chats".
+ */
+const ProjectName = memo(function ProjectName({
+  id,
+  ws,
+  name,
+  space
+}: {
+  id: string
+  ws?: Workspace
+  name?: string
+  space?: string
+}): React.JSX.Element {
+  const icon = useRowIcon(ws)
+  // No project by that id: a chat that never had one, or a project since deleted.
+  const loose = !ws && !name && id === LOOSE
+  const said = ws?.name ?? name ?? (loose ? 'Chats' : 'Deleted project')
+  return (
+    <span className="today-proj" title={space ? `${said} (${space})` : said}>
+      <ProjectTile
+        icon={icon}
+        kind={ws?.kind ?? (loose ? 'chats' : 'folder')}
+        className="today-proj-tile"
+      />
+      <span className="today-proj-name">{said}</span>
+      {space && <span className="today-proj-space">({space})</span>}
+    </span>
+  )
+})
+
+/** The icon the sidebar shows: a browser project wears its site's saved favicon. */
+function useRowIcon(ws?: Workspace): ProjectIconState {
+  const icon = useProjectIcon(ws?.id ?? '', ws?.path ?? '', ws?.kind ?? 'folder')
+  const favicon = ws?.kind === 'browser' ? savedFavicon(ws.id) : ''
+  return favicon ? { source: 'favicon', dataUri: favicon } : icon
+}
+
+/** A chat that is no agent, in the place of an agent's topic icon, with where it stands. */
+function ChatMark({ dot }: { dot: 'needs-you' | 'ready' | 'working' }): React.JSX.Element {
+  return (
+    <span className="tr-icon">
+      <AgentIcon topic="chat" size={20} named={false} />
+      <i className={`tr-dot ${dot}`} aria-hidden="true" />
+    </span>
+  )
+}
+
+/**
  * One agent, drawn like its card in the agents list: topic icon (a dot for Needs you and Working),
  * its id, its title, its state pill (the list's own colours; the meter while it has an honest
  * progress number), and under it its project and where it stands. The whole row opens the agent.
  */
 function TodayRow({
   a,
+  ws,
+  space,
   line,
   onOpen,
   landed
 }: {
   a: TodayAgent
+  ws?: Workspace
+  space?: string
   line: string
   onOpen: () => void
   landed?: boolean
@@ -745,14 +895,17 @@ function TodayRow({
         {s.progress && a.state === 'working' ? (
           <ProgressPill progress={s.progress} word="Working" group={a.state} title={full} />
         ) : (
-          <span className={`cd-pill ${a.state === 'done' ? stateTone(s) : a.state}`} title={full !== word ? full : undefined}>
+          <span
+            className={`cd-pill ${a.state === 'done' ? stateTone(s) : a.state}`}
+            title={full !== word ? full : undefined}
+          >
             <i />
             {word}
           </span>
         )}
       </div>
       <p className="tr-line">
-        <span className="tr-proj">{a.project}</span>
+        <ProjectName id={a.workspaceId} ws={ws} name={a.project} space={space} />
         {line ? ` · ${line}` : ''}
         {landed ? ` · ${clock(a.at)}` : ''}
       </p>
@@ -763,21 +916,22 @@ function TodayRow({
 /** A project's Conductor as a chip: its tile, name and what its agents need. Opens Main. */
 function TodayConductorChip({
   c,
+  ws,
+  space,
   need,
   ready,
   moving,
   onOpen
 }: {
   c: TodayConductor
+  ws?: Workspace
+  space?: string
   need: number
   ready: number
   moving: number
   onOpen: () => void
 }): React.JSX.Element {
-  const ws = useStore((s) =>
-    s.tree.flatMap((g) => g.workspaces).find((w) => w.id === c.workspaceId)
-  )
-  const icon = useProjectIcon(ws?.id ?? '', ws?.path ?? '', ws?.kind ?? 'folder')
+  const icon = useRowIcon(ws)
   const bits = [
     need ? `${need} ${need === 1 ? 'needs' : 'need'} you` : '',
     ready ? `${ready} to check` : '',
@@ -792,7 +946,7 @@ function TodayConductorChip({
     >
       <ProjectTile icon={icon} kind={ws?.kind ?? ''} className="tcc-tile" />
       <span className="tcc-t">
-        <b>{c.name}</b>
+        <b>{space ? `${c.name} (${space})` : c.name}</b>
         <small>{bits.length ? bits.join(' · ') : 'Quiet'}</small>
       </span>
     </button>
