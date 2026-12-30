@@ -130,7 +130,7 @@ describe('joined-test instructions reach every project Conductor', () => {
       expect(JOIN_TOOL_TEXT).toContain(w)
     for (const w of [
       'exact commit', 'never main', 'builds once', 'conflicts out for its own test', 'even after a failure',
-      'unrun is blocked', 'alone and not on the base', 'no permission to merge, push or release'
+      'unrun is blocked', 'alone and not on the base', "end: 'reported'", 'back in their old order', "end: 'failed'", 'no permission to merge, push or release'
     ])
       expect(JOINED_RUN_STEPS).toContain(w)
   })

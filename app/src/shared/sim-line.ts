@@ -11,9 +11,8 @@ export interface InLine {
   since: number
   /** It was offered the device while busy with something else, and did not take it: the next one goes first. */
   passed?: boolean
-  /** The agents whose tests it runs too (a joined run), with the places they had: back in line if it never does. */
-  covers?: Covered[]
 }
+/** A place in the line somebody gave up because another agent tests for it. */
 export interface Covered {
   chatId: string
   since: number
@@ -53,9 +52,9 @@ export class SimLine {
   }
 
   /** Join at the end, or keep the place it has. `since`: back to a place it had before. */
-  join(udid: string, chatId: string, since: number, passed = false, covers?: Covered[]): void {
+  join(udid: string, chatId: string, since: number, passed = false): void {
     if (this.of(udid).some((e) => e.chatId === chatId)) return
-    const list = [...this.of(udid), { chatId, since, ...(passed ? { passed } : {}), ...(covers ? { covers } : {}) }]
+    const list = [...this.of(udid), { chatId, since, ...(passed ? { passed } : {}) }]
     this.set(udid, list.sort((a, b) => a.since - b.since))
   }
 
@@ -74,20 +73,18 @@ export class SimLine {
     const group = list.filter((e) => e.chatId === by || chats.includes(e.chatId))
     const best = front ?? group.find((e) => !e.passed) ?? group[0]
     if (!best) return null
-    const covers = new Map<string, Covered>()
-    for (const e of front ? [front, ...group] : group)
-      for (const c of [e, ...(e.covers ?? [])])
-        if (c.chatId !== by) covers.set(c.chatId, { chatId: c.chatId, since: c.since })
+    const left = (front ? [front, ...group] : group)
+      .filter((e) => e.chatId !== by)
+      .map(({ chatId, since }) => ({ chatId, since }))
     const rest = (l: readonly InLine[]): InLine[] => l.filter((e) => !group.includes(e))
     const at = front ? 0 : list.indexOf(best)
     const entry: InLine = {
       chatId: by,
       since: front ? Math.min(front.since, ...list.map((e) => e.since)) : best.since,
-      ...(best.passed ? { passed: true } : {}),
-      ...(covers.size ? { covers: [...covers.values()] } : {})
+      ...(best.passed ? { passed: true } : {})
     }
     this.set(udid, [...rest(list.slice(0, at)), entry, ...rest(list.slice(at))])
-    return [...covers.values()]
+    return left
   }
 
   /** Who gets the device next. */
@@ -117,7 +114,7 @@ export class SimLine {
         udid,
         list
           .filter((e) => e.chatId !== chatId)
-          .map(({ chatId: c, since, covers }) => ({ chatId: c, since, ...(covers ? { covers } : {}) }))
+          .map(({ chatId: c, since }) => ({ chatId: c, since }))
       )
   }
 
@@ -137,6 +134,11 @@ export function inLineText(waited: string, place: number): string {
 /** The answer to an open call of an agent whose tests another agent runs now. */
 export function coveredText(device: string, by: string): string {
   return `Not waiting for the ${device} simulator any more: ${by} runs your simulator checks in one joined test, and the Conductor sends you the result. Do not start a simulator for them. If you need one for something else, call this again: you join the line at the end.`
+}
+
+/** Added to what wakes an agent that was covered: why it is woken after all. */
+export function notTestedText(by: string): string {
+  return `${by} was to run your simulator checks and did not finish, so you have your place in line back. If you have its result already, just end your turn.`
 }
 
 /** What wakes the agent whose turn it is. */

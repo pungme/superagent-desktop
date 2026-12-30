@@ -18,6 +18,11 @@ export function simulatorPlanLines(holds: readonly SimHold[]): string[] {
   })
 }
 
+/** A joined run whose results are not in yet: whom it owes them to. */
+export function joinedRunLine(by: string, covers: readonly string[], state: string): string {
+  return `Joined simulator test: ${by} tests for ${covers.join(', ')} (${state}); results not reported yet.`
+}
+
 /** In every Conductor's prompt, so it is short: the steps come with the tool's answer, when they are needed. */
 export const SIMULATOR_TESTING_RULE =
   'Simulator tests: when a simulator queue line names two or more of your agents and their code is finished, test them in one joined run ' +
@@ -29,7 +34,8 @@ export const JOIN_TOOL_TEXT =
   'Test several finished features in ONE simulator run: `coordinator` runs the checks of `covers` too. Superagent takes the covered agents out of the ' +
   "simulator's line and gives the coordinator the earliest of their places; nobody who was before them is passed, and a simulator in use is never taken. " +
   'Only for your own agents whose code is finished (implementation and its other checks), in the same repository, base, app target and simulator runtime; ' +
-  'never a stopped or Later agent or one with an open question. Take the first of them in line as coordinator. The answer says what to brief it with.'
+  'never a stopped or Later agent or one with an open question. Take the first of them in line as coordinator. The answer says what to brief it with. ' +
+  "Later, with only `coordinator` and `end`: 'reported' once you have told the covered agents their results, 'failed' when it will not finish."
 
 /** What Main does next, said once the line is changed. */
 export const JOINED_RUN_STEPS =
@@ -37,4 +43,6 @@ export const JOINED_RUN_STEPS =
   'runs the checks, leaves a feature that conflicts out for its own test, and removes the branch even after a failure. It reports pass, fail or blocked per feature: ' +
   'unrun is blocked, a commit changed since is untested, and no feature is blamed until the failure reproduces with it alone and not on the base. ' +
   'Tell the covered agents who tests for them, and later their result; one that was left out calls sim_boot again for its own test. ' +
+  "Then call this tool again with end: 'reported'. If the coordinator is closed, stopped, cut off by a usage limit or gets no simulator before that, Superagent puts the " +
+  "covered agents back in their old order and wakes each at its turn; if it dies in any other way, call with end: 'failed', which does the same. " +
   'This is no permission to merge, push or release (pushing iOS main starts TestFlight).'

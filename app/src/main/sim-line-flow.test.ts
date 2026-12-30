@@ -11,6 +11,7 @@ const w = vi.hoisted(() => ({
   busy: new Set<string>(),
   gone: new Set<string>(),
   done: new Set<string>(),
+  closed: new Set<string>(),
   on: true,
   ps: [] as string[],
   owners: null as unknown as SimOwners,
@@ -46,7 +47,7 @@ vi.mock('./simulator', () => ({
 vi.mock('./sim-cleanup', async () => {
   const { simulatorsNamedByCommands } = await import('../shared/sim-commands')
   return {
-    chatFacts: (c: string) => ({ closed: false, done: w.done.has(c) }),
+    chatFacts: (c: string) => ({ closed: w.closed.has(c), done: w.done.has(c) }),
     clearSimWaiting: () => undefined,
     noteSimWaiting: () => undefined,
     idleRulesOn: () => true,
@@ -67,11 +68,15 @@ vi.mock('./sim-cleanup', async () => {
 })
 import {
   afterRelease,
+  CUT_MS,
+  endJoinedTests,
   joinTests,
   PROMISED_MS,
   pumpLine,
   releaseAtTurnEnd,
+  simHoldLines,
   simHolds,
+  simulatorUnused,
   simulatorWentOn,
   reservationOver,
   reserveSimulator,
@@ -85,12 +90,19 @@ const phone = { udid: PHONE, name: 'iPhone 17' }
 let t = 0
 let told: [string, string][] = []
 let saved: string | undefined
+let savedRuns: string | undefined
+let stoppedAt: Record<string, number> = {}
+let limited = new Set<string>()
 let reach = true
 let running = false
 const start = (): void =>
   startSimLine({
     load: () => saved,
     save: (j) => void (saved = j),
+    loadRuns: () => savedRuns,
+    saveRuns: (j) => void (savedRuns = j),
+    stoppedAt: (c) => stoppedAt[c] ?? 0,
+    limited: (c) => limited.has(c),
     tell: async (c, text) => {
       told.push([c, text])
       if (reach) w.busy.add(c)
@@ -105,12 +117,14 @@ beforeEach(() => {
   vi.useFakeTimers()
   t = 1_000_000
   vi.setSystemTime(t)
-  Object.assign(w, { busy: new Set(['holder']), gone: new Set(), done: new Set(), on: true, ps: [], log: [] })
+  Object.assign(w, { busy: new Set(['holder']), gone: new Set(), done: new Set(), closed: new Set(), on: true, ps: [], log: [] })
   w.owners = new SimOwners()
   w.released = afterRelease
   w.owners.claim('holder', PHONE)
   told = []
-  saved = undefined
+  saved = savedRuns = undefined
+  stoppedAt = {}
+  limited = new Set()
   reach = true
   running = false
   start()
@@ -473,5 +487,274 @@ describe('one agent tests for others', () => {
     expect([q.holder, q.waiting]).toEqual(['a', []])
     await vi.advanceTimersByTimeAsync(3_000)
     vi.unstubAllEnvs()
+  })
+})
+
+/** sim_boot, as mcp.ts does it: reserved, then on (or not), then the reservation is over. */
+const boots = (c: string, works = true): void => {
+  expect(reserveSimulator(c, PHONE)).toBe(true)
+  w.on = works
+  reservationOver(c, PHONE)
+}
+const tick = async (ms = 5_000): Promise<void> => {
+  later(ms)
+  await pumpLine()
+}
+/** b, c and other wait; run tests for b and c, was woken and works. */
+const runs = async (): Promise<void> => {
+  await queued('b', 'c', 'other')
+  await joinTests('run', ['b', 'c'], 'iPhone')
+  await holderEnds()
+  expect(owner()).toBe('run')
+}
+
+describe('a joined run that ends without results: who it covered is back in the old order and woken', () => {
+  it('P1: the agent is closed after sim_boot', async () => {
+    await runs()
+    later(1_000)
+    boots('run')
+    await tick()
+    w.busy.delete('run')
+    w.closed.add('run')
+    await tick()
+    await pumpLine()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['b', ['run', 'b']])
+    expect(told[1][1]).toContain('run was to run your simulator checks and did not finish')
+    expect(await waiting()).toEqual(['c', 'other'])
+    // The one after b hears the same, the one that was never covered does not.
+    await tick(20_000)
+    await turnEnds('b')
+    await pumpLine()
+    expect(told[2][0]).toBe('c')
+    expect(told[2][1]).toContain('did not finish')
+    await tick(20_000)
+    await turnEnds('c')
+    await pumpLine()
+    expect(told[3][0]).toBe('other')
+    expect(told[3][1]).not.toContain('did not finish')
+  })
+
+  it('P3: it held the device already when it joined, and is closed in the middle', async () => {
+    await queued('b', 'c')
+    expect(await joinTests('holder', ['b', 'c'], 'iPhone')).toMatchObject({ place: 0, left: ['b', 'c'] })
+    await tick(60_000)
+    expect(await waiting()).toEqual([])
+    w.busy.delete('holder')
+    w.closed.add('holder')
+    await tick()
+    await pumpLine()
+    expect(owner()).toBe('b')
+    expect(await waiting()).toEqual(['c'])
+  })
+
+  it('P5: one that was offered the device but is busy with something else leaves the line like the others', async () => {
+    await queued('b', 'other', 'run')
+    w.busy.add('b')
+    await holderEnds()
+    expect([owner(), told]).toEqual(['b', []])
+    expect(await joinTests('run', ['b'], 'iPhone')).toMatchObject({ place: 0, left: ['b'], keep: [] })
+    await tick(120_000)
+    expect(owner()).toBe('run')
+    expect(await waiting()).toEqual(['other'])
+  })
+
+  it('it is stopped; a stop it goes on from ends nothing', async () => {
+    await runs()
+    boots('run')
+    await tick()
+    stoppedAt.run = t + 1_000
+    await tick(10_000) // sent on at once: it works
+    await tick()
+    expect(await waiting()).toEqual(['other'])
+    later(1_000)
+    stoppedAt.run = t
+    w.busy.delete('run')
+    await tick(1_000)
+    await pumpLine()
+    expect([owner(), await waiting()]).toEqual(['b', ['c', 'other']])
+  })
+
+  it.each([true, false])('its boot fails; its turn ends before the next look: %s', async (ends) => {
+    await runs()
+    later(20_000)
+    boots('run', false)
+    if (ends) await turnEnds('run')
+    await tick()
+    await pumpLine()
+    expect([owner(), await waiting()]).toEqual(['b', ['c', 'other']])
+  })
+
+  it('a second try at the boot that works goes on with the run', async () => {
+    await runs()
+    later(20_000)
+    boots('run', false)
+    boots('run')
+    await tick()
+    await turnEnds('run')
+    await pumpLine()
+    expect([owner(), await waiting()]).toEqual(['other', []])
+  })
+
+  it('a usage limit cuts it off and it does not go on; one that goes on keeps the run', async () => {
+    await runs()
+    boots('run')
+    await tick(20_000)
+    limited.add('run')
+    await turnEnds('run')
+    await tick(30_000)
+    w.busy.add('run') // another account took over
+    limited.clear()
+    await tick(CUT_MS)
+    expect(await waiting()).toEqual([])
+    limited.add('run')
+    await turnEnds('run')
+    await tick(CUT_MS)
+    expect((await waiting()).concat(owner() ?? '').sort()).toEqual(['b', 'c', 'other'])
+  })
+
+  it('Superagent restarts after the device was given and before the boot: offered again, and still safe', async () => {
+    await runs()
+    w.busy.clear()
+    reach = false
+    start()
+    await tick()
+    await pumpLine()
+    // It cannot be reached any more: nobody is lost.
+    expect(told.map((x) => x[0])).toEqual(expect.arrayContaining(['run', 'b']))
+    reach = true
+    told = []
+    start()
+    await tick()
+    expect(told.every((x) => x[0] !== 'run')).toBe(true)
+  })
+
+  it('Superagent restarts in the middle of the run: it goes on, or the others are back after two minutes', async () => {
+    await runs()
+    boots('run')
+    await tick()
+    const [line, kept] = [saved, savedRuns]
+    start()
+    await tick(CUT_MS / 2)
+    await tick(CUT_MS)
+    expect(await waiting()).toEqual(['other']) // sent on by the restart: it works
+    saved = line
+    savedRuns = kept
+    w.busy.clear()
+    start()
+    await tick(CUT_MS / 2)
+    expect((await waiting()).includes('c')).toBe(false)
+    await tick(CUT_MS)
+    await pumpLine()
+    // The device was free meanwhile, so the one behind them has it; they are next, in their order.
+    expect([owner(), await waiting()]).toEqual(['other', ['b', 'c']])
+    w.busy.delete('other')
+    await tick(20_000)
+    await releaseAtTurnEnd('other')
+    await pumpLine()
+    expect([owner(), told.at(-1)?.[0]]).toEqual(['b', 'b'])
+  })
+
+  it('Superagent restarts when its turn was over and only the report is missing: nobody is woken for nothing', async () => {
+    await runs()
+    boots('run')
+    await tick(20_000)
+    await turnEnds('run')
+    await pumpLine()
+    told = []
+    start()
+    await tick(3 * CUT_MS)
+    expect(told.filter((x) => x[0] !== 'other')).toEqual([])
+  })
+})
+
+describe('a joined run goes back once at most', () => {
+  it('not after its results were reported, nor when it is done, though it is closed later', async () => {
+    for (const end of ['reported', 'done']) {
+      await runs()
+      boots('run')
+      await tick(20_000)
+      if (end === 'done') w.done.add('run')
+      else expect(endJoinedTests('run', 'reported')).toEqual(['b', 'c'])
+      await tick()
+      w.busy.delete('run')
+      w.closed.add('run')
+      await releaseAtTurnEnd('run')
+      await tick()
+      await pumpLine()
+      expect(told.map((x) => x[0])).toEqual(['run', 'other'])
+      expect(savedRuns).toBe('[]')
+      Object.assign(w, { busy: new Set(['holder']), done: new Set(), closed: new Set() })
+      w.owners = new SimOwners()
+      w.owners.claim('holder', PHONE)
+      saved = savedRuns = undefined
+      told = []
+      start()
+    }
+  })
+
+  it('one that is closed, or had its own turn meanwhile, does not go back', async () => {
+    await queued('b', 'c', 'd', 'e')
+    await joinTests('run', ['b', 'c', 'd', 'e'], 'iPhone')
+    await holderEnds()
+    boots('run')
+    await tick()
+    w.closed.add('b')
+    // c asked for itself and had it, then gave it back.
+    await waitForSimulator('c', phone)
+    await tick(20_000)
+    await turnEnds('run')
+    await pumpLine()
+    expect(owner()).toBe('c')
+    await tick(20_000)
+    await turnEnds('c')
+    w.closed.add('run')
+    await tick()
+    await pumpLine()
+    expect(owner()).toBe('d')
+    expect(await waiting()).toEqual(['e'])
+    await tick()
+    expect(told.map((x) => x[0]).filter((x) => x === 'b')).toEqual([])
+    expect(told.map((x) => x[0]).filter((x) => x === 'c')).toHaveLength(1)
+  })
+
+  it('given up by the Conductor: back in line; a second time says so and changes nothing', async () => {
+    await runs()
+    boots('run')
+    await tick(20_000)
+    await turnEnds('run')
+    expect(endJoinedTests('run', 'failed')).toEqual(['b', 'c'])
+    await pumpLine()
+    expect(endJoinedTests('run', 'failed')).toBeNull()
+    expect((await waiting()).filter((c) => c === 'c')).toEqual(['c'])
+  })
+
+  it("the project's Conductor reads who tests for whom, another project's does not", async () => {
+    await runs()
+    const mine = (c: string): { name: string; own: boolean } => ({ name: `#${c}`, own: true })
+    expect(simHoldLines(mine).join('\n')).toContain('#run tests for #b, #c (working); results not reported yet')
+    expect(simHoldLines(() => null).join('\n')).not.toContain('tests for')
+    endJoinedTests('run', 'reported')
+    expect(simHoldLines(mine).join('\n')).not.toContain('tests for')
+  })
+})
+
+describe('a script that hides the device, started right after the wake-up', () => {
+  it('keeps the device while it runs, though the turn ended at once', async () => {
+    await queued('b', 'other')
+    await holderEnds()
+    later(3_000)
+    // What simulator.ts touchSimulator does now while the device is only promised.
+    expect(simulatorUnused(PHONE)).toBe(true)
+    w.owners.claim('b', PHONE)
+    expect(simulatorUnused(PHONE)).toBe(false)
+    running = true
+    await tick(2_000)
+    later(3_000)
+    await turnEnds('b')
+    for (let i = 0; i < 12; i++) await tick()
+    expect(owner()).toBe('b')
+    running = false
+    await tick()
+    expect(owner()).toBe('other')
   })
 })

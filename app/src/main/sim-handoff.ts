@@ -9,6 +9,7 @@
  *  - the line (shared/sim-line.ts): a call that waited in vain keeps its place, a released device goes to the first
  *    in line in the same step (`afterRelease`), and that agent gets a message when it is idle (`pumpLine`).
  *  - `joinTests`: one agent runs the simulator checks of others too, so those leave the line and it has their place.
+ *    Until the results are in, `judgeRuns` watches that agent: closed, stopped, cut off, no boot = they go back in line.
  *  - `simHolds` / `freeSimulatorOf`: what the Conductor's state block lists, and its tool to free a holder.
  */
 import { EventEmitter } from 'events'
@@ -55,8 +56,9 @@ import {
   type Holder,
   type SimQueue
 } from '../shared/sim-handoff'
-import { coveredText, inLineText, SimLine, yoursNowText, type Covered, type InLine } from '../shared/sim-line'
-import { simulatorPlanLines } from '../shared/conductor-simulator'
+import { coveredText, inLineText, notTestedText, SimLine, yoursNowText, type InLine } from '../shared/sim-line'
+import { joinedRunLine, simulatorPlanLines } from '../shared/conductor-simulator'
+import { JoinedRuns, type JoinedRun } from './sim-joined'
 
 /** "#201 Wrapped 2026 build + launch", as the Conductor names an agent. */
 export function agentLabel(chatId: string): string {
@@ -101,9 +103,8 @@ interface Promised {
   told: number | null
   /** A turn of its agent ended just after it was told. */
   ended?: boolean
-  /** The place it had, and whose tests it runs too. */
+  /** The place it had. */
   since?: number
-  covers?: Covered[]
 }
 const promised = new Map<string, Promised>()
 /** Told and not used for this long: it goes to the next one. A build may come first. */
@@ -121,17 +122,92 @@ interface LineDeps {
   /** Its agent has a tool call open or background work running. Not known: yes. */
   runs?: (chatId: string) => boolean
   now: () => number
+  /** When the person or the Conductor last stopped it (0: never), a cut that goes on with a new message left out. */
+  stoppedAt?: (chatId: string) => number
+  /** Its last turn was cut off by a usage limit. */
+  limited?: (chatId: string) => boolean
 }
 let lineDeps: LineDeps = { tell: async () => ({ ok: false }), stopped: () => false, now: Date.now }
 
-/** Agents whose tests another one runs now, until they ask for a simulator again. */
-const covered = new Map<string, { udid: string; by: string }>()
-/** The agent that was to test for them did not: they have their places again. */
-function putBack(udid: string, covers: readonly Covered[] | undefined): void {
-  for (const c of covers ?? []) {
-    covered.delete(c.chatId)
-    queue.join(udid, c.chatId, c.since)
+/** Whose tests another agent runs now (sim-joined.ts). */
+let runs = new JoinedRuns()
+/** Cut off this long (a usage limit, a restart) without going on: others wait no longer. An account switch comes first. */
+export const CUT_MS = 2 * 60_000
+/** Put back in line, with who did not test for them: said when it is their turn. */
+const restored = new Map<string, string>()
+
+/** The run is over. `back`: without results, so whom it covered has the old place again and is told at its turn. */
+function endRun(r: JoinedRun, back: string | null): void {
+  if (!runs.drop(r) || back === null) return
+  queue.leave(r.udid, r.by)
+  const again = r.covers.filter((c) => simOwners.ownerOf(r.udid) !== c.chatId && !outOfLine(c.chatId))
+  for (const c of again) {
+    queue.join(r.udid, c.chatId, c.since)
+    restored.set(c.chatId, agentLabel(r.by))
   }
+  healthLog(`simulator ${r.udid.slice(0, 8)}: joined run of chat ${r.by.slice(0, 8)} ended without results (${back}), ${again.length} back in line`)
+  simHandoffBus.emit('changed')
+}
+
+/** `r` was given the device and did not use it yet. */
+const unusedBy = (r: JoinedRun): boolean => {
+  const p = promisedTo(r.udid)
+  return p?.chatId === r.by && !usedSince(r.udid, p)
+}
+
+/** Every run whose agent will not bring results any more ends here. True when one did. */
+function judgeRuns(now: number): boolean {
+  let ended = false
+  for (const r of [...runs.all()]) {
+    // Whoever has the device has its own turn.
+    for (const c of [...r.covers]) if (simOwners.ownerOf(r.udid) === c.chatId) runs.uncover(c.chatId, r.udid)
+    if (!runs.all().includes(r)) continue
+    const f = chatFacts(r.by)
+    const stop = lineDeps.stoppedAt?.(r.by) ?? 0
+    const busy = isAgentBusy(r.by)
+    let why: string | null = null
+    if (!getChat(r.by)) why = 'gone'
+    else if (f.done && r.started) {
+      endRun(r, null)
+      continue
+    } else if (f.done || f.closed) why = f.done ? 'done without the device' : 'closed'
+    else if (busy) {
+      // A stopped agent can look busy a moment longer.
+      if (now - stop > 5_000) r.busyAt = now
+      r.cut = undefined
+      runs.set(r, { resting: false })
+    } else if (stop > (r.busyAt ?? r.at)) why = 'stopped'
+    else if (r.cut !== undefined && now - r.cut >= CUT_MS) why = 'cut off'
+    else if (!r.started && !inLine(r) && !promisedTo(r.udid) && simOwners.ownerOf(r.udid) !== r.by) why = 'never got the device'
+    if (!why) continue
+    const unused = unusedBy(r)
+    endRun(r, why)
+    if (unused) releaseSimulatorClaims(r.udid)
+    ended = true
+  }
+  return ended
+}
+const inLine = (r: JoinedRun): boolean => queue.of(r.udid).some((e) => e.chatId === r.by)
+
+/** A sim tool, or a command that may drive it, since it was given. */
+function usedSince(udid: string, p: Promised): boolean {
+  const o = simOwners.entries().find(([u]) => u.toUpperCase() === udid.toUpperCase())?.[1]
+  return o?.chatId === p.chatId && o.at > p.at
+}
+/** Given to an agent and not used so far: the first use is written down at once (simulator.ts touchSimulator). */
+export function simulatorUnused(udid: string): boolean {
+  const p = promisedTo(udid)
+  return !!p && !usedSince(udid, p)
+}
+
+/** The Conductor reported the results, or gives the run up. False: this agent tests for nobody. */
+export function endJoinedTests(by: string, how: 'reported' | 'failed'): string[] | null {
+  const mine = runs.all().filter((r) => r.by === by)
+  if (!mine.length) return null
+  const who = mine.flatMap((r) => r.covers.map((c) => c.chatId))
+  for (const r of mine) endRun(r, how === 'reported' ? null : 'given up')
+  void pumpLine()
+  return who
 }
 
 const promisedTo = (udid: string): Promised | undefined => promised.get(udid.toUpperCase())
@@ -142,6 +218,7 @@ export function reserveSimulator(chatId: string | null, udid: string): boolean {
   if (simOwners.ownerOf(udid) !== chatId && queue.before(udid, chatId)) return false
   if (!simOwners.claim(chatId, udid)) return false
   const now = lineDeps.now()
+  runs.uncover(chatId, udid)
   promised.set(udid.toUpperCase(), { chatId, at: now, told: now })
   queue.taken(udid, chatId)
   return true
@@ -155,16 +232,15 @@ export function reservationOver(chatId: string | null, udid: string): void {
 /** Nobody holds `udid` any more: the first in line has it from this moment, so nobody can come in between. */
 export function afterRelease(udid: string): void {
   const key = udid.toUpperCase()
-  // Still promised: it was not used.
-  const unused = promised.get(key)?.covers
   promised.delete(key)
-  putBack(key, unused)
+  // It had the device and let it go before it began: whom it was to test for go before the next one.
+  for (const r of runs.on(key)) if (!r.started && !inLine(r)) endRun(r, 'device not used')
   const n = queue.next(key)
   if (!n || !simOwners.claim(n.chatId, key)) return
   // An open call sees it within two seconds; that is being told.
   const calls = waiters.get(n.chatId)?.udid === key
   const now = lineDeps.now()
-  promised.set(key, { chatId: n.chatId, at: now, told: calls ? now : null, since: n.since, covers: n.covers })
+  promised.set(key, { chatId: n.chatId, at: now, told: calls ? now : null, since: n.since })
   queue.taken(key, n.chatId)
   healthLog(`simulator ${key.slice(0, 8)} goes to chat ${n.chatId.slice(0, 8)}, next in line (${queue.of(key).length} more)`)
   simHandoffBus.emit('changed')
@@ -199,11 +275,21 @@ export function pumpLine(): Promise<void> {
 
 async function pumpOnce(): Promise<void> {
   const now = lineDeps.now()
+  judgeRuns(now)
   for (const [udid, p] of [...promised]) {
     const owner = simOwners.entries().find(([u]) => u.toUpperCase() === udid)?.[1]
     // Used since (a sim tool, or a command that names it), or no longer its own: the ordinary rules again.
-    if (owner?.chatId !== p.chatId || owner.at > p.at) {
+    if (owner?.chatId !== p.chatId) {
       promised.delete(udid)
+      continue
+    }
+    if (owner.at > p.at) {
+      const r = runs.of(p.chatId, udid)
+      if (r) runs.set(r, { started: true })
+      // Its turn may end at once and leave a script running that hides the device: kept while that runs.
+      const since = now - (p.told ?? p.at)
+      const script = p.ended && !isAgentBusy(p.chatId) && (lineDeps.runs?.(p.chatId) ?? true)
+      if (since >= PROMISED_MS || (since >= JUST_TOLD_MS && !script)) promised.delete(udid)
       continue
     }
     if (p.told === null && !isAgentBusy(p.chatId)) {
@@ -226,23 +312,19 @@ async function pumpOnce(): Promise<void> {
       if (!named && !isAgentBusy(p.chatId) && promised.get(udid) === p) releaseSimulatorClaims(udid)
     } else if (now - p.at >= (p.told === null ? UNTOLD_MS : PROMISED_MS)) {
       const back = p.told === null && !outOfLine(p.chatId)
-      if (back) {
-        queue.join(udid, p.chatId, p.at - UNTOLD_MS, true, p.covers)
-        p.covers = undefined
-      }
+      if (back) queue.join(udid, p.chatId, p.at - UNTOLD_MS, true)
       releaseSimulatorClaims(udid)
     }
   }
-  if (!queue.udids().length) return
+  const toLook = runs.all().some((r) => !r.started && !promisedTo(r.udid) && simOwners.ownerOf(r.udid) === r.by)
+  if (!queue.udids().length && !toLook) return
   const devices = await scanSimulators().catch(() => [])
   if (!devices.length) return
+  if (toLook) for (const r of [...runs.all()]) noteBooted(r, devices)
   for (const udid of queue.udids()) {
     const there = devices.some((d) => d.udid.toUpperCase() === udid)
     for (const e of [...queue.of(udid)])
-      if (outOfLine(e.chatId) || !there) {
-        queue.leave(udid, e.chatId)
-        if (there) putBack(udid, e.covers)
-      }
+      if (outOfLine(e.chatId) || !there) queue.leave(udid, e.chatId)
     const n = queue.next(udid)
     if (!n || promisedTo(udid)) continue
     if (simOwners.ownerOf(udid) === n.chatId) {
@@ -254,6 +336,12 @@ async function pumpOnce(): Promise<void> {
     if (h) takeOver(udid, h)
     else afterRelease(udid)
   }
+}
+
+/** Its own, not only promised, and on: the boot worked, so the run has begun. */
+function noteBooted(r: JoinedRun, devices: SimInfo[]): void {
+  if (r.started || promisedTo(r.udid) || simOwners.ownerOf(r.udid) !== r.by) return
+  if (devices.some((d) => d.udid.toUpperCase() === r.udid && d.state === 'Booted')) runs.set(r, { started: true })
 }
 
 /** The holder of `udid` that matters: the busiest of everyone on it (owner and sharers), not the asker. */
@@ -326,7 +414,7 @@ export async function waitForSimulator(
   device: { udid: string; name: string }
 ): Promise<HandoffResult> {
   // It asks again, so it needs one for itself.
-  if (askerChatId) covered.delete(askerChatId)
+  if (askerChatId) runs.uncover(askerChatId, device.udid)
   let off = false
   const udid = device.udid
   const r = await handOff(device.name, {
@@ -355,8 +443,8 @@ export async function waitForSimulator(
       simHandoffBus.emit('changed')
     },
     cancelled: () => {
-      const c = askerChatId ? covered.get(askerChatId) : undefined
-      if (c?.udid !== udid.toUpperCase()) return null
+      const c = askerChatId ? runs.covering(askerChatId, udid) : undefined
+      if (!c) return null
       off = true
       return coveredText(deviceWord(device.name), agentLabel(c.by))
     },
@@ -414,31 +502,49 @@ export async function joinTests(by: string, chats: string[], device: string): Pr
       named ||
       owner?.chatId !== p.chatId ||
       owner.at > p.at ||
-      isAgentBusy(p.chatId) ||
+      // Not told yet: it is busy with something else, not with the device.
+      (p.told !== null && isAgentBusy(p.chatId)) ||
       // Its message is on the way.
       (p.told !== null && now - p.told < 2_000)
     if (uses) keep.push(p.chatId)
     else {
-      front = { chatId: p.chatId, since: p.since ?? p.at, covers: p.covers }
-      p.covers = undefined
+      front = { chatId: p.chatId, since: p.since ?? p.at }
     }
   } else if (owner && owner.chatId !== by && inGroup(owner.chatId) && (named || isAgentBusy(owner.chatId)))
     keep.push(owner.chatId)
   const left = queue.cover(udid, by, others, front)
   if (!left && p?.chatId !== by)
     return { ok: false, why: `${keep.map(agentLabel).join(', ') || 'one of them'} has the ${word} simulator now and none of the others is in line` }
-  for (const c of left ?? []) covered.set(c.chatId, { udid, by })
+  // One that did not wait for it is covered all the same: without results it joins behind the others.
+  const out = left ?? []
+  const covers = [
+    ...out,
+    ...others
+      .filter((c) => !keep.includes(c) && !out.some((x) => x.chatId === c) && !outOfLine(c))
+      .map((chatId) => ({ chatId, since: now }))
+  ]
+  // One that was to test for others itself hands those on too.
+  for (const c of covers.map((x) => x.chatId)) {
+    const theirs = runs.of(c, udid)
+    if (!theirs || theirs.started) continue
+    covers.push(...theirs.covers.filter((x) => x.chatId !== by && !covers.some((y) => y.chatId === x.chatId)))
+    runs.drop(theirs)
+  }
+  runs.uncover(by, udid)
+  const run = covers.length ? runs.add(udid, by, covers, now) : undefined
   if (front) releaseSimulatorClaims(udid)
   else if (p?.chatId === by) {
-    p.covers = [...(p.covers ?? []), ...(left ?? [])]
     queue.taken(udid, by)
   } else if (owner?.chatId === by) {
-    if (named || isAgentBusy(by)) queue.taken(udid, by)
+    if (named || isAgentBusy(by)) {
+      queue.taken(udid, by)
+      if (run) runs.set(run, { started: true })
+    }
     else if (queue.next(udid)?.chatId === by) {
       // Its own, but idle: the next in line would take it before it starts.
       const e = queue.next(udid)
       simOwners.claim(by, udid, now)
-      promised.set(udid, { chatId: by, at: now, told: null, since: e?.since, covers: e?.covers })
+      promised.set(udid, { chatId: by, at: now, told: null, since: e?.since })
       queue.taken(udid, by)
     }
   }
@@ -448,7 +554,7 @@ export async function joinTests(by: string, chats: string[], device: string): Pr
     ok: true,
     device: word,
     place: simOwners.ownerOf(udid) === by ? 0 : queue.place(udid, by),
-    left: (left ?? []).map((c) => c.chatId),
+    left: out.map((c) => c.chatId),
     keep
   }
 }
@@ -515,6 +621,11 @@ export async function freeSimulatorOf(
  * may be watching it) but stays free for the next agent to take (waitForSimulator ignores the pane).
  */
 export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
+  if (!isAgentBusy(chatId))
+    for (const r of runs.all().filter((x) => x.by === chatId)) {
+      runs.set(r, { resting: true })
+      r.cut = lineDeps.limited?.(chatId) ? lineDeps.now() : undefined
+    }
   if (!idleRulesOn() || isAgentBusy(chatId)) return []
   const mine = simOwners
     .entries()
@@ -530,6 +641,12 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
     const usedAt = simOwners.entries().find(([u]) => u === udid)?.[1].at
     // Handed on during the looks above: another agent's now, not ours to let go or switch off.
     if (simOwners.ownerOf(udid) !== chatId) continue
+    const run = runs.of(chatId, udid)
+    if (run && !run.started && !promisedTo(udid)) {
+      noteBooted(run, devices)
+      // The boot failed and its turn is over.
+      if (!run.started) endRun(run, 'no simulator')
+    }
     if (named.has(udid.toUpperCase())) continue
     // Given to it while it worked on something else (it hears so now), or it was only just told.
     const p = promisedTo(udid)
@@ -563,17 +680,53 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
   return out
 }
 
+/** Superagent was closed during this run. */
+function goOnAfterRestart(r: JoinedRun): void {
+  const now = lineDeps.now()
+  // Its turn was cut off with Superagent. It is sent on by itself; if not, the others go back in line.
+  if (r.started) r.cut = r.resting ? undefined : now
+  // Given the device and not begun: offered again, or it waits where it was.
+  else if (!inLine(r)) {
+    if (!queue.of(r.udid).length || simOwners.ownerOf(r.udid) === r.by) {
+      if (simOwners.claim(r.by, r.udid, now)) {
+        promised.set(r.udid, { chatId: r.by, at: now, told: null })
+        return
+      }
+    }
+    queue.join(r.udid, r.by, Math.min(...r.covers.map((c) => c.since)))
+  }
+}
+
 /** How often the line is looked at while somebody is in it. */
 const LINE_MS = 5_000
 export function startSimLine(
-  d: Omit<LineDeps, 'now'> & Partial<LineDeps> & { load: () => string | undefined; save: (json: string) => void }
+  d: Omit<LineDeps, 'now'> &
+    Partial<LineDeps> & {
+      load: () => string | undefined
+      save: (json: string) => void
+      loadRuns?: () => string | undefined
+      saveRuns?: (json: string) => void
+    }
 ): void {
-  lineDeps = { now: Date.now, ...d }
+  lineDeps = {
+    now: Date.now,
+    ...d,
+    tell: async (chatId, text) => {
+      const by = restored.get(chatId)
+      const r = await d.tell(chatId, by ? `${text} ${notTestedText(by)}` : text)
+      if (r.ok) restored.delete(chatId)
+      return r
+    }
+  }
   queue = new SimLine(d.save)
   queue.load(d.load(), lineDeps.now())
   promised.clear()
+  restored.clear()
+  runs = new JoinedRuns(d.saveRuns)
+  runs.load(d.loadRuns?.())
+  for (const r of runs.all()) goOnAfterRestart(r)
   setInterval(() => {
-    if (queue.udids().length || promised.size) void pumpLine().catch(() => undefined)
+    if (queue.udids().length || promised.size || runs.all().length) void pumpLine().catch(() => undefined)
   }, LINE_MS).unref?.()
 }
 
@@ -584,6 +737,22 @@ export function startSimHandoff(agentBus: EventEmitter): void {
     // A moment for a background command it just started to show up in `ps`.
     setTimeout(() => void releaseAtTurnEnd(chatId).catch(() => []), 2_000).unref?.()
   })
+}
+
+/** "X tests for Y, Z", for the project whose agents they are. */
+function runLine(r: JoinedRun, whose: (chatId: string) => { name: string; own: boolean } | null): string[] {
+  const by = whose(r.by)
+  if (!by?.own) return []
+  const state = isAgentBusy(r.by)
+    ? 'working'
+    : inLine(r)
+      ? 'in line'
+      : r.cut !== undefined
+        ? 'cut off'
+        : r.started
+          ? 'its turn is over'
+          : 'has not begun'
+  return [joinedRunLine(by.name, r.covers.map((c) => whose(c.chatId)?.name ?? 'a closed agent'), state)]
 }
 
 let holdCache = { at: 0, queues: [] as SimQueue[] }
@@ -598,7 +767,7 @@ export function simHoldLines(whose: (chatId: string) => { name: string; own: boo
       .catch(() => undefined)
   }
   const holds = holdsFor(holdCache.queues, whose)
-  return [...holdLines(holds), ...simulatorPlanLines(holds)]
+  return [...holdLines(holds), ...simulatorPlanLines(holds), ...runs.all().flatMap((r) => runLine(r, whose))]
 }
 simHandoffBus.on('changed', () => {
   holdCache.at = 0

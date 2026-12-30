@@ -537,6 +537,8 @@ let reclaimInfo: {
   freeSim: (chatId: string) => Promise<{ freed: string[]; kept: string[] }>
   /** One agent runs the simulator checks of the others too: they leave the line, it has their place. */
   joinTests: (by: string, chats: string[], device: string) => Promise<JoinedTests>
+  /** Its results are in, or it will not bring any (the covered agents go back in line). Whom it covered, or null. */
+  endJoinedTests: (by: string, how: 'reported' | 'failed') => string[] | null
   /** What runs for these agents, and unclaimed servers under these folders (agent-reclaim.ts). */
   processes: (
     chats: Map<string, { name: string; finished: boolean; working: boolean }>,
@@ -554,6 +556,7 @@ let reclaimInfo: {
   simHoldLines: () => [],
   freeSim: async () => ({ freed: [], kept: [] }),
   joinTests: async () => ({ ok: false, why: 'simulators are not ready yet' }),
+  endJoinedTests: () => null,
   processes: async () => [],
   stop: async () => []
 }
@@ -7955,12 +7958,25 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       description: JOIN_TOOL_TEXT,
       inputSchema: {
         coordinator: z.object(sessionRef).describe('The agent that runs the joined test'),
-        covers: z.array(z.object(sessionRef)).min(1).max(20).describe('The agents whose checks it runs too'),
-        device: z.enum(['iPhone', 'iPad Pro', 'iPhone Duo']).describe('The simulator they wait for')
+        covers: z.array(z.object(sessionRef)).max(20).optional().describe('The agents whose checks it runs too'),
+        device: z.enum(['iPhone', 'iPad Pro', 'iPhone Duo']).optional().describe('The simulator they wait for'),
+        end: z.enum(['reported', 'failed']).optional().describe("Ends a joined run: 'reported' or 'failed'")
       }
     },
-    async ({ coordinator, covers, device }) => {
+    async ({ coordinator, covers = [], device, end }) => {
       const by = find(coordinator)
+      if (by && end) {
+        const who = reclaimInfo.endJoinedTests(by.chatId, end)
+        refresh()
+        if (!who) return said(`${nameOf(by)} tests for nobody now.`)
+        const names = who.map(nameOfChat).join(', ')
+        return said(
+          end === 'reported'
+            ? `The joined run of ${nameOf(by)} is over; results given to ${names}.`
+            : `The joined run of ${nameOf(by)} is over without results. Back in line, each woken at its turn: ${names} (closed and finished ones left out).`
+        )
+      }
+      if (!device) return said('Nothing changed: say which `device` they wait for.', true)
       const list = covers.map((c) => find(c))
       // Only this project's agents are found, so another project's place in the line cannot be touched.
       if (!by || list.some((s) => !s)) return notFound()
@@ -7976,7 +7992,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           `${nameOf(by)} ${r.place ? `is number ${r.place} in line for` : 'has'} the ${r.device} simulator${r.place ? '' : ' now'}.`,
           r.left.length ? `Out of the line, tested by it: ${names(r.left)}.` : '',
           r.keep.length ? `Left alone, has the simulator now: ${names(r.keep)}. Let it finish its own test.` : '',
-          apart.length ? `Not in line, it can cover them all the same: ${names(apart.map((s) => s.chatId))}.` : '',
+          apart.length ? `Were not in line, covered too: ${names(apart.map((s) => s.chatId))}.` : '',
           JOINED_RUN_STEPS
         ]
           .filter(Boolean)

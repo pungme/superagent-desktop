@@ -3,7 +3,7 @@
 2026-12-30, "if u agree we should implement this conductor behavior": finished features that wait for one simulator
 are tested in one run, fewer new simulator features start while the line is long, and the person reads who holds it.
 Files: `shared/conductor-simulator.ts` (words), `shared/sim-line.ts` (`cover`), `shared/sim-handoff.ts` (`holdsFor`),
-`main/sim-handoff.ts` (`joinTests`), `main/conductor-tools.ts` (`conductor_join_simulator_tests`, `simWhose`).
+`main/sim-handoff.ts` (`joinTests`, `judgeRuns`), `main/sim-joined.ts`, `main/conductor-tools.ts` (`conductor_join_simulator_tests`, `simWhose`).
 
 **In code**
 - The queue line is written per project. `simHolds` gives chat ids; `holdsFor` names this project's agents, and calls
@@ -13,8 +13,16 @@ Files: `shared/conductor-simulator.ts` (words), `shared/sim-line.ts` (`cover`), 
   of their places. Whoever was before that place stays before it; `find` only knows this project's agents. A device that is
   worked or tested on is never taken; one that was only just given to a covered agent, unused, goes to the coordinator.
   An open sim_boot call of a covered agent ends with who tests for it; asking again puts it at the end of the line.
-- The coordinator is closed, or its turn ends without using the device: the covered agents have their places back
-  (`InLine.covers`, kept over a restart with the line, then `Promised.covers`).
+- Whom it tests for is a list of its own (`main/sim-joined.ts`, kv `sim.joined`), apart from the line, until the Conductor
+  calls the tool with `end: 'reported'` or the coordinator is Done after using the device. `judgeRuns` (every 5 s) ends a
+  run without results when the coordinator is closed or gone, stopped, cut off by a usage limit or an app restart and not
+  going on within two minutes (`CUT_MS`), when its boot failed, or when it let the device go unused. Then the covered
+  agents have their old places back; each is woken at its turn and told why. Not one that is closed or done, nor one that
+  asked for or had the device itself meanwhile. **Not covered by code:** a coordinator whose turn ends normally without a
+  report. The Conductor sees "Joined simulator test: X tests for Y, Z (its turn is over); results not reported yet" in its
+  state block and calls `end: 'failed'`.
+- The first use of a device that was just given is written down at once (`simulatorUnused`, `touchSimulator`), and a script
+  still running after the woken turn keeps the device, for at most five minutes.
 - A woken agent whose turn ended without using the device loses it about 15 to 20 s after it was told (was 5 minutes):
   `Promised.ended`, looked at in `pumpOnce`. One a command uses, or whose turn runs, keeps it.
 
@@ -28,5 +36,6 @@ steps (`JOINED_RUN_STEPS`) come with the tool's answer, when they are needed.
 #794 (`simulator-leftover-apps.md`) owns removing leftover apps and also changes the hand-off (`afterRelease`).
 
 Tests: `shared/conductor-simulator.test.ts` (two projects in one line), `main/sim-line-flow.test.ts` (covered agents, woken
-with nothing to do), `e2e/conductor-simulator-plan-real.spec.ts` (COVE_PERF_DATA, SIM_PLAN_SHOTS; a seeded reply, not a
+with nothing to do, a coordinator that is closed, stopped, cut off, cannot boot or is restarted), `main/simulator.test.ts`
+(first use), `e2e/conductor-simulator-plan-real.spec.ts` (COVE_PERF_DATA, SIM_PLAN_SHOTS; a seeded reply, not a
 model's decision). No live joined Xcode run has been done.
