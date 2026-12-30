@@ -81,6 +81,7 @@ import { receivedChatScope } from './user-app-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
 import { startApp, startState } from './user-app-start'
+import { SHIP_CHECK_ID } from '../shared/ship-check'
 import { changesThisWeek } from './project-pulse'
 import { authWaitOf } from './auth-waits'
 import { closeAsk, disconnect, forgetMac, macState, onMacChanged, registerUserAppMac } from './user-app-mac'
@@ -183,6 +184,8 @@ export async function startUserApp(id: string, given: AppGiven): Promise<AppStar
     working: (chatId) => isGenerating(chatId) || restartPending(chatId),
     online: () => net.isOnline(),
     send: (chatId, text) => askFromDot(chatId, text),
+    begin: async (a, given) => (a.catalogId === SHIP_CHECK_ID ? (await import('./ship-check')).beginShipCheck(a.id, given) : undefined),
+    apart: async (id, item) => (await import('./ship-check')).fixShipProblem(id, item),
     get: kvGet,
     set: kvSet,
     now: Date.now
@@ -560,6 +563,8 @@ export function registerUserApps(): void {
     const all = getDb().prepare("SELECT path FROM workspaces WHERE kind != 'browser' AND id != '__desktop_chat__' ORDER BY position").all() as { path: string }[]
     return changesThisWeek(all.map((w) => w.path).filter(Boolean))
   })
+  // What waits in each project since its last release, for the projects on screen.
+  ipcMain.handle('user-apps:tiles', async (_e, paths: unknown) => (await import('./ship-check')).shipTiles(Array.isArray(paths) ? paths.map(String) : []))
   ipcMain.handle('user-apps:choose', async (e, what: unknown) => {
     const win = winOf(e)
     const o: Electron.OpenDialogOptions = {

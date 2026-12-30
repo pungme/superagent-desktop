@@ -2,6 +2,12 @@
 // CATALOG=1: only the two pictures the Apps page shows, <app>-<theme>.jpg (assets/app-pictures).
 const { chromium } = require('@playwright/test'), { readFileSync, mkdirSync } = require('node:fs'), { join } = require('node:path')
 const DATA = require('./_catalog-data.cjs'), DIR = process.env.PAGES || join(__dirname, '..', 'src', 'main', 'catalog')
+// SHIP=<entries.json of e2e/ship-check.spec.ts>: a finished check, with the problem that shows most first.
+if (process.env.SHIP) {
+  const d = Object.fromEntries(Object.entries(JSON.parse(readFileSync(process.env.SHIP, 'utf8'))).filter(([k]) => k.startsWith('d:')).map(([k, v]) => [k.slice(2), JSON.parse(v)]))
+  d.problems.sort((a, b) => (b.id === 'p-total') - (a.id === 'p-total'))
+  DATA['ship-check'] = d
+}
 const [out, only] = process.argv.slice(2), file = (n) => readFileSync(join(DIR, n), 'utf8')
 ;(async () => {
   mkdirSync(out, { recursive: true })

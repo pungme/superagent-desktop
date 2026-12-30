@@ -19,6 +19,10 @@ export interface StartDeps {
   working: (chatId: string) => boolean
   online: () => boolean
   send: (chatId: string, text: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  /** An app of ours that does something itself first: what its agent is told, and `done` once that is on its way. Undefined: as for every app. */
+  begin?: (a: { id: string; catalogId: string | null }, given: AppGiven) => Promise<{ what: string; text: string; done?: () => void } | { why: string } | undefined>
+  /** The button of an entry whose work belongs in a conversation of its own (AppStart.open.apart). */
+  apart?: (id: string, item: string) => Promise<AppStarted>
   get: (key: string) => string | undefined
   set: (key: string, value: string) => void
   now: () => number
@@ -27,7 +31,7 @@ const keyOf = (id: string): string => `appJob:${id}`
 
 /** One app's entries, read again only when they changed on disk. */
 const seen = new Map<string, { at: number; size: number; data: Record<string, string> }>()
-type Kept = { lists: (list: string) => Record<string, unknown>[]; picked: unknown; blank: boolean }
+type Kept = { lists: (list: string) => Record<string, unknown>[]; picked: unknown; next: unknown; blank: boolean }
 export function keptIn(p: AppPaths): Kept {
   let data: Record<string, string> = {}
   try {
@@ -51,6 +55,7 @@ export function keptIn(p: AppPaths): Kept {
       return Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []
     },
     picked: one('picked'),
+    next: one('next'),
     blank: !Object.keys(data).some((k) => k.startsWith('d:') && !/^d:(taken|came|aside)$/.test(k) && Array.isArray(one(k.slice(2))) && (one(k.slice(2)) as unknown[]).length)
   }
 }
@@ -74,15 +79,21 @@ export async function startApp(id: string, given: AppGiven, d: StartDeps): Promi
   if (!d.online()) return { ok: false, why: 'No internet connection. Your agent needs one.', offline: true }
   starting.add(id)
   try {
+    if (given.item && agent.start.open?.apart) return d.apart ? await d.apart(id, given.item) : { ok: false, why: 'That cannot be started from here.' }
     const { lists } = keptIn(d.paths(id))
-    const job = given.again ? givenJob(id, d.get) : prepare(a, given, d, lists)
+    const own = given.again ? undefined : await d.begin?.(a, given)
+    const job = given.again ? givenJob(id, d.get) : (own ?? prepare(a, given, d, lists))
     if (!job) return { ok: false, why: 'There is nothing to start on yet.' }
     if ('why' in job) return { ok: false, why: job.why }
-    const now: GivenJob = { ...job, at: d.now(), had: lists(agent.start.found.list).length }
+    const { what, text, item } = job as GivenJob
+    const now: GivenJob = { what, text, ...(item ? { item } : {}), at: d.now(), had: lists(agent.start.found.list).length }
     const before = d.get(keyOf(id))
     d.set(keyOf(id), JSON.stringify(now))
     const sent = await d.send(a.chatId, now.text)
-    if (sent.ok) return { ok: true }
+    if (sent.ok) {
+      if (own && 'done' in own) own.done?.()
+      return { ok: true }
+    }
     // Never said to be running when it is not; what was typed is kept by the field.
     d.set(keyOf(id), before ?? '')
     return { ok: false, why: `Your agent could not start: ${sent.error}` }
@@ -145,9 +156,9 @@ export function startState(
   p: AppPaths,
   o: { working: boolean; online: boolean; stoppedAt: number; signIn?: { accountId: string; who: string } },
   get: StartDeps['get']
-): { blank?: true; job?: AppJobState; open?: AppOpenItem[]; picked?: { text: string; where: string }; now?: string } {
+): { blank?: true; next?: string; job?: AppJobState; open?: AppOpenItem[]; picked?: { text: string; where: string }; now?: string } {
   if (!agentOf(a)) return {}
-  const { lists, picked, blank } = keptIn(p)
+  const { lists, picked, next, blank } = keptIn(p)
   const given = givenJob(a.id, get)
   const job = given && jobState(a, given, events(), lists, { ...o, stopped: o.stoppedAt >= given.at })
   // The one it is on, or that just stopped, has its own line.
@@ -157,6 +168,7 @@ export function startState(
   return {
     // What waits to be taken in shows once the page is there.
     ...(blank && !waiting(p).length ? { blank: true as const } : {}),
+    ...(agentOf(a)?.actions?.some((x) => x.label === next) ? { next: next as string } : {}),
     ...(job ? { job } : {}),
     ...(open.length ? { open } : {}),
     ...(place ? { picked: place } : {}),

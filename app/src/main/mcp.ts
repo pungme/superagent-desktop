@@ -1,6 +1,8 @@
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
+import { registerShipTools, shipBeforeTool, shipPane } from './ship-check'
+import { shipAppId } from './ship-guard'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
 import { registerNotifyTool } from './push-intent'
@@ -190,6 +192,8 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
       const no =
         given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
+      const kept = await shipBeforeTool(chatId, String(args[0]), (h[0] ?? {}) as Record<string, unknown>)
+      if (kept) return { isError: true, content: [{ type: 'text', text: kept }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
         out = (await inToolCall(chatId, String(args[0]), h, () =>
@@ -279,8 +283,9 @@ function buildServer(
    * so a tab the user opens to look something up is not taken over by the
    * agent's next navigate.
    */
+  const ownBrowser = isDesktop && !!shipAppId(CHAT_ID)
   const browserPane = (): string =>
-    isDesktop ? (activeDesktopTab() ?? PANE_ID) : agentChatTab(PANE_ID)
+    ownBrowser ? shipPane(CHAT_ID!) : isDesktop ? (activeDesktopTab() ?? PANE_ID) : agentChatTab(PANE_ID)
 
   // Saved logins (logins.ts): only for a caller that proved which conversation it is,
   // as computer use. A routine may use a login the person already allowed "Always".
@@ -901,6 +906,8 @@ function buildServer(
       }
     }
   }
+
+  registerShipTools(server, { chatId: CHAT_ID, phone: async () => (await grabScreen()).buf })
 
   const sizeFor = async (): Promise<{ w: number; h: number }> => {
     const known = screenSize.get(simTarget(CHAT_ID))

@@ -16,6 +16,7 @@ import { describeRepoSet } from '../repo-set'
 import { workspaceMcpUrl } from '../mcp'
 import { toolPreview } from '../guardrail'
 import { requestApproval, reportAgentLifecycle } from '../hooks'
+import { shipAppId, shipBeforeAgent } from '../ship-guard'
 import { computerShellVerdict } from '../computer-guard'
 import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } from '../agent-backend'
 
@@ -81,7 +82,8 @@ export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions 
     cwd: opts.cwd || os.homedir(),
     ...(opts.model ? { model: opts.model } : {}),
     sandbox,
-    approvalPolicy,
+    // Codex has no hook: Ship check's commands come by here only when it has to ask for them (onRequest below).
+    approvalPolicy: shipAppId(opts.chatId) ? 'untrusted' : approvalPolicy,
     developerInstructions:
       buildAppendedPrompt({
         chatId: opts.chatId,
@@ -143,7 +145,10 @@ export function startCodexSession(
   // goes straight to the same approval bus the Mac modal and the phone read.
   const onRequest = (req: CodexServerRequest): void => {
     const p = req.params
+    const checking = !!shipAppId(opts.chatId)
     const decide = async (toolName: string, preview: string): Promise<boolean> => {
+      // Asked only so that Ship check's limits hold: where the person has allowed everything, that is their answer.
+      if (checking && codexPermissions(opts.permissionMode).approvalPolicy === 'never') return true
       // The turn is blocked on a person now — same beat Claude's Notification
       // hook reports, so the badge and the phone say so either way.
       reportAgentLifecycle('Notification', opts.workspaceId ?? '', {
@@ -172,6 +177,10 @@ export function startCodexSession(
           req.respond({ decision: 'decline' })
           return
         }
+        if (shipBeforeAgent(opts.chatId, 'Bash', { command })) {
+          req.respond({ decision: 'decline' })
+          return
+        }
         const reason = typeof p.reason === 'string' && p.reason ? `\n${p.reason}` : ''
         void decide('Bash', toolPreview('Bash', { command }) + reason).then((ok) =>
           req.respond({ decision: ok ? 'accept' : 'decline' })
@@ -180,6 +189,11 @@ export function startCodexSession(
       }
       case 'item/fileChange/requestApproval':
       case 'applyPatchApproval': {
+        // Which files is not said: a check changes none.
+        if (checking) {
+          req.respond({ decision: 'decline' })
+          return
+        }
         const root = typeof p.grantRoot === 'string' ? p.grantRoot : ''
         const preview = root ? `Write files under ${root}` : 'Apply a file change'
         void decide('Edit', preview).then((ok) =>
@@ -197,6 +211,11 @@ export function startCodexSession(
       case 'mcpServer/elicitation/request': {
         const server = typeof p.serverName === 'string' ? p.serverName : 'a tool'
         const message = typeof p.message === 'string' ? p.message : ''
+        // Mail, chat, tickets: none of them in a check.
+        if (checking && server !== 'cove-browser') {
+          req.respond({ action: 'decline', content: null, _meta: null })
+          return
+        }
         void decide(`mcp__${server}`, message || `${server} wants to run a tool`).then((ok) =>
           req.respond({ action: ok ? 'accept' : 'decline', content: null, _meta: null })
         )

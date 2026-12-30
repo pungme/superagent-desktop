@@ -57,6 +57,8 @@ export interface AppAgent {
 export interface AppStart {
   /** Large on its first screen; without it, the app's line. */
   title?: string
+  /** The project buttons say what waits since the last release (main/ship-facts-app.ts) and carry the button's words, instead of what changed this week. */
+  tiles?: 'release'
   /** Several projects make one job: they are ticked, and the button starts it. Else one click on a project does. */
   many?: true
   /** In the empty field. */
@@ -71,8 +73,9 @@ export interface AppStart {
   /**
    * A list whose entries each wait for the agent until `done` is set: each has its button above the app
    * (`button`, else the one above), the one `picked` in the page first. `typed`: what the person types becomes one.
+   * `apart`: the button starts a conversation of its own, in the project it is about (main/ship-check.ts), not a job here.
    */
-  open?: { list: string; text: string; done: string; button?: string; say?: string; typed?: true }
+  open?: { list: string; text: string; done: string; button?: string; say?: string; typed?: true; apart?: true }
 }
 /** A job started by its button; the first of them is the main next step, and stands out. `choose`: a folder is asked for first, such as where to save. Sending mail always asks by itself (mail_send). */
 export interface AppAction {

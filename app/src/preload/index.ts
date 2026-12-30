@@ -502,6 +502,8 @@ export interface CoveApi {
     stop: (id: string) => Promise<boolean>
     /** How many changes each project had this week, by its path. */
     pulse: () => Promise<Record<string, number>>
+    /** One line for each project on what waits since its last release. */
+    tiles: (paths: string[]) => Promise<Record<string, string>>
     /** The app's page as a PDF, where the person says. */
     pdf: (id: string) => Promise<'saved' | 'cancelled' | 'failed'>
     choose: (what: 'folder' | 'files' | 'both') => Promise<string[]>
@@ -2486,6 +2488,7 @@ const cove: CoveApi = {
     start: (id, given) => ipcRenderer.invoke('user-apps:start', id, given),
     stop: (id) => ipcRenderer.invoke('user-apps:stop', id),
     pulse: () => ipcRenderer.invoke('user-apps:pulse'),
+    tiles: (paths) => ipcRenderer.invoke('user-apps:tiles', paths),
     pdf: (id) => ipcRenderer.invoke('user-apps:pdf', id),
     choose: (what) => ipcRenderer.invoke('user-apps:choose', what),
     openPicked: (id) => ipcRenderer.invoke('user-apps:open-picked', id),

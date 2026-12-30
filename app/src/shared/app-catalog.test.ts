@@ -24,7 +24,7 @@ it.each(OURS.map((c) => [c.id, c]))('%s has a job, one first step, and offers no
   for (const w of [a.start.button, ...(a.actions ?? []).map((x) => x.label)]) expect(w.length).toBeLessThan(32)
   // Its lists are the page's: what it counts, what waits and what can be opened.
   const page = readFileSync(join(__dirname, '..', 'main', 'catalog', `${c.id}.html`), 'utf8')
-  for (const l of [a.start.found.list, a.start.open?.list, a.opens?.list]) if (l) expect(page).toMatch(new RegExp(`\\b${l}: \\{`))
+  for (const l of [a.start.found.list, a.start.open?.list, a.opens?.list]) if (l) expect(page).toMatch(new RegExp(`\\b${l}: \\{|data\\.set\\('${l}'`))
   for (const w of [c.line, ...a.does]) expect(w).not.toMatch(/automatic|always on|24\/7|for you to approve|sends? (it|them) for you/i)
   if (a.own) {
     expect(parseSchedule(a.own.when)).not.toBeNull()

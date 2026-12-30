@@ -1313,6 +1313,12 @@ export function ensureBackgroundPane(window: BrowserWindow, paneId: string): voi
   ensureOffscreenPane(window, paneId, SHARED_BROWSER_PARTITION)
 }
 
+/** The size a pane nobody has shown yet is laid out at (Ship check looks at a page as wide as a laptop shows it). */
+export function setUnseenSize(id: string, size: { width: number; height: number }): void {
+  const pane = panes.get(id)
+  if (pane && !pane.visible) pane.shown = size
+}
+
 export function destroyBrowserPane(id: string): void {
   sleeping.delete(id)
   const pane = panes.get(id)

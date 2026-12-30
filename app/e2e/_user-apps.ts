@@ -33,6 +33,8 @@ async function work(plan) {
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ tool: name, said }) + '\\n')
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: said }] } })
   }
+  // As long as the test itself plays the agent's tools.
+  while (plan.until && !fs.existsSync(plan.until)) await wait(100)
   await wait(plan.last ?? 300)
   if (plan.end === 'die') process.exit(1)
   const bad = { auth: 'Not logged in · Please run /login', limit: "You've hit your weekly limit · resets 9pm (Europe/Berlin)", net: 'API Error: Connection error.' }[plan.end]
@@ -170,7 +172,11 @@ export const inApp = (app: ElectronApplication, id: string, code: string): Promi
     async ({ webContents }, { id, code }) => {
       const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(`sa-app://${id}/`))
       if (!wc) return '(not open)'
-      return wc.executeJavaScript(code, true).catch((e: Error) => `threw: ${e.message}`)
+      // Asked just as the page loads, it never answers: then the next look does.
+      return Promise.race([
+        wc.executeJavaScript(code, true).catch((e: Error) => `threw: ${e.message}`),
+        new Promise((r) => setTimeout(r, 4000, '(no answer)'))
+      ])
     },
     { id, code }
   )

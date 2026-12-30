@@ -21,6 +21,13 @@ vi.mock('../repo-set', () => ({ describeRepoSet: () => '' }))
 vi.mock('../mcp', () => ({ workspaceMcpUrl: () => '' }))
 vi.mock('../hooks', () => ({ requestApproval: vi.fn(), reportAgentLifecycle: vi.fn() }))
 vi.mock('../computer-guard', () => ({ computerShellVerdict: () => null }))
+vi.mock('../ship-guard', async () => {
+  const { shipAgentRefusal } = await vi.importActual<typeof import('../../shared/ship-check')>('../../shared/ship-check')
+  return {
+    shipAppId: (c?: string) => (c === 'ship' ? 'app' : undefined),
+    shipBeforeAgent: (c: string, t: string, i: Record<string, unknown>) => (c === 'ship' ? shipAgentRefusal(t, i, () => false) : null)
+  }
+})
 vi.mock('./exec', () => ({ codexExec: vi.fn() }))
 vi.mock('./model-cache', () => ({ rememberCodexModels: vi.fn() }))
 vi.mock('./client', () => ({
@@ -227,4 +234,32 @@ it('a long command is on the card whole, and a very long one says how much is no
   const long = `echo ${'a'.repeat(900)}; rm -rf /tmp/x`
   expect(await ask(long)).toBe(long)
   expect(await ask('b'.repeat(20_010))).toMatch(/10 more characters are not shown here/)
+})
+
+/** Ship check's limits hold for Codex too: it asks for each command, and full access answers what a check may do. */
+describe('Ship check in Codex', () => {
+  const ask = async (chatId: string, method: string, params: object, permissionMode: 'ask' | 'bypassPermissions' = 'bypassPermissions'): Promise<{ said: unknown; policy: string; asked: number }> => {
+    vi.mocked(requestApproval).mockReset().mockResolvedValue(true)
+    const host = { ready: vi.fn(), event: vi.fn(), stderr: vi.fn(), exit: vi.fn(), resumeLost: vi.fn(), limit: vi.fn() } as unknown as SessionHost
+    startCodexSession({ provider: 'codex', chatId, permissionMode } as never, { env: {} }, host)
+    await settle()
+    const client = state.clients.at(-1)
+    const respond = vi.fn()
+    client.emit('request', { method, params, respond, respondError: vi.fn() })
+    await settle()
+    return { said: respond.mock.calls[0]?.[0], policy: client.threadStart.mock.calls[0][0].approvalPolicy, asked: vi.mocked(requestApproval).mock.calls.length }
+  }
+  const run = 'item/commandExecution/requestApproval'
+  it('asks for each command, and refuses what a check never does', async () => {
+    for (const command of ['git push', 'npx vercel deploy --prod', 'rm -rf src']) expect(await ask('ship', run, { command })).toEqual({ said: { decision: 'decline' }, policy: 'untrusted', asked: 0 })
+    expect(await ask('ship', run, { command: 'npm run dev' })).toEqual({ said: { decision: 'accept' }, policy: 'untrusted', asked: 0 })
+    expect((await ask('ship', 'item/fileChange/requestApproval', {})).said).toEqual({ decision: 'decline' })
+    expect((await ask('ship', 'mcpServer/elicitation/request', { serverName: 'mail' })).said).toMatchObject({ action: 'decline' })
+    expect((await ask('ship', 'mcpServer/elicitation/request', { serverName: 'cove-browser' })).said).toMatchObject({ action: 'accept' })
+  })
+  it('still asks the person where they want to be asked, and changes nothing for other chats', async () => {
+    expect((await ask('ship', run, { command: 'npm run dev' }, 'ask')).asked).toBe(1)
+    expect((await ask('other', run, { command: 'git push' }, 'ask')).asked).toBe(1)
+    expect((await ask('other', run, { command: 'x' })).policy).toBe('never')
+  })
 })

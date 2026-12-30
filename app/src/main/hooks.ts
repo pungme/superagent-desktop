@@ -47,6 +47,7 @@ import { simulatorsBootedBy } from '../shared/agent-leftovers'
 import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
 import { dataCopyText, liveDataBeforeShell } from './live-data'
 import { userAppBeforeTool } from './user-app-guard'
+import { shipBeforeAgent } from './ship-guard'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL } from '../shared/agent-provider'
 import { backgroundCapVerdict } from '../shared/bg-tasks'
 import { paneLog, allowUserFocus } from './browser'
@@ -741,6 +742,9 @@ async function judgePreTool(
   // What the person keeps in their apps is not read off the disk (shared/user-app-guard.ts).
   const kept = userAppBeforeTool(toolName, body.tool_input, chatId, body.cwd)
   if (kept) return DENY_JSON(kept)
+  // Ship check looks and tries: no push, no release, no edit of the project (shared/ship-check.ts).
+  const checking = shipBeforeAgent(chatId, toolName, body.tool_input)
+  if (checking) return DENY_JSON(checking)
   // A test this agent is judged by is never edited by it (shared/judged-tests.ts).
   const judged = chatId ? judgedEditBefore(chatId, toolName, body.tool_input) : null
   if (judged) return DENY_JSON(judgedEditRefusal(judged))
@@ -867,6 +871,8 @@ async function decideAntigravityTool(
   if (live) return agyDecision('deny', live)
   const kept = userAppBeforeTool(call.name, call.input, chatId, undefined)
   if (kept) return agyDecision('deny', kept)
+  const checking = shipBeforeAgent(chatId, call.name, call.input)
+  if (checking) return agyDecision('deny', checking)
   const sim = await simulatorBeforeShell(call.name, call.input, chatId)
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)

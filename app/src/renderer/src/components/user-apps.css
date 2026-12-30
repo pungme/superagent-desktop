@@ -500,6 +500,12 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-projects b { font-weight: 650; }
 .uapp-projects .on b::before { content: '✓ '; color: var(--accent); }
 .uapp-projects small { min-height: 1.3em; font-size: 12.5px; color: var(--text-secondary); }
+.uapp-projects .does { grid-template-columns: 38px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 13px 12px 13px 14px; }
+.uapp-projects .does :is(b, small) { grid-column: 2; }
+.uapp-projects .does i { grid-area: 1 / 3 / span 2; padding: 6px 12px; border-radius: 9px; background: var(--hover); font-style: normal; font-weight: 650; font-size: 13px; }
+.uapp-projects .does:is(:hover, :focus-visible):not(:disabled) i { background: var(--text-primary); color: var(--bg-content); }
+.uapp-projects:has(.does) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.uapp-place { grid-area: 1 / 1 / span 2; width: 38px; height: 38px; border-radius: 10px; }
 .uapp-projects .more { place-content: center start; color: var(--text-secondary); }
 .uapp-answered { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; }
 .uapp-answered .uapp-doing { flex: 1 1 300px; flex-wrap: wrap; font-size: 15px; }

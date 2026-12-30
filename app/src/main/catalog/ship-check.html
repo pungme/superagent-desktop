@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ship check</title>
+<!-- One sentence that says if it can go out, the screens that were opened, and each problem with its picture. -->
+<style>
+/* shared.css */
+:root { color-scheme: light dark; --bg: light-dark(#f3f6f2, #111613); --ink: light-dark(#122019, #ecf4ee); --dim: light-dark(#55645b, #9fb0a5); --card: light-dark(#fff, #1b231e); --line: light-dark(#12201921, #ecf4ee24); --act: light-dark(#0f7a43, #5ad693); --on: light-dark(#fff, #07130c); --ok: light-dark(#0f7a43, #5ad693); --red: light-dark(#b9281c, #ff9084); --amber: light-dark(#8a5200, #f5b95c); --bad: var(--red) }
+body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif }
+main { max-width: 1080px; margin: 0 auto; padding: 22px 16px 80px } @media (min-width: 740px) { main { padding: 34px 40px 70px } }
+nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px } nav button { height: 32px; padding: 0 13px; border-radius: 9px; color: var(--dim); font-weight: 650; font-size: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } nav button:hover { color: var(--ink) } nav [aria-pressed=true] { background: var(--ink); color: var(--bg) }
+.who { margin: 0; color: var(--dim); font-weight: 650 }
+h1 { margin: 2px 0 0; font-size: clamp(36px, 9vw, 64px); line-height: 1.02; font-weight: 780; letter-spacing: -.04em; text-wrap: balance } h1.ready { color: var(--ok) } h1.fix { color: var(--red) }
+.sum { margin: 12px 0 0; font-size: 18px; line-height: 1.45; color: var(--dim); max-width: 36em } .not { margin: 14px 0 0; padding: 11px 15px; width: fit-content; max-width: 100%; border-radius: 11px; background: color-mix(in srgb, var(--amber) 13%, var(--card)); font-weight: 600 } .not b { color: var(--amber) } .not small { display: block; color: var(--dim); font-size: 13.5px; font-weight: 500 }
+h2 { margin: 38px 0 12px; font-size: 19px; font-weight: 740; letter-spacing: -.01em }
+/* The screens, in the order they were opened. */
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 16px 14px; margin: 26px 0 0; padding: 0; list-style: none } .shots.tall { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)) } @media (min-width: 740px) { .shots { grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)) } .shots.tall { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)) } }
+.shot { display: block; width: 100%; text-align: left } .pic { display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--line); overflow: hidden; position: relative } .tall .pic { aspect-ratio: 9 / 19; border-radius: 16px } .pic img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block } .shot:hover .pic { box-shadow: 0 0 0 2px var(--ink) } .problem .pic { box-shadow: 0 0 0 2.5px var(--red) }
+.pic span { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; color: var(--dim); font-size: 13px; line-height: 1.35; font-weight: 550 } .unopened .pic { background: none; box-shadow: none; outline: 1.5px dashed var(--line); outline-offset: -1.5px }
+.name { display: block; margin-top: 7px; font-weight: 650; font-size: 14px; line-height: 1.3 } .is { display: block; font-size: 13px; font-weight: 600; color: var(--dim) } .fine .is { color: var(--ok) } .problem .is { color: var(--red) } .unopened .is { color: var(--amber) } .trying .pic { animation: now 1.6s ease-in-out infinite alternate } @keyframes now { to { box-shadow: 0 0 0 2.5px var(--act) } }
+/* A problem: what a user sees on the left, what it means on the right. */
+.prob { display: grid; gap: 16px; margin: 0 0 14px; padding: 16px; border-radius: 18px; background: var(--card); box-shadow: 0 0 0 1px var(--line) } .prob.picked { box-shadow: 0 0 0 2.5px var(--act) } @media (min-width: 740px) { .prob { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 26px; padding: 20px } .prob.tall { grid-template-columns: 190px minmax(0, 1fr) } .prob.bare { grid-template-columns: 1fr } }
+.prob .big { width: 100%; border-radius: 11px; box-shadow: 0 0 0 1px var(--line); overflow: hidden; align-self: start } .prob .big img { width: 100%; max-height: 420px; object-fit: cover; object-position: top; display: block } .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-self: start } .pair small { display: block; margin-bottom: 5px; font-weight: 650; color: var(--dim) }
+.prob h3 { margin: 0; font-size: 22px; line-height: 1.2; font-weight: 740; letter-spacing: -.015em } .prob p { margin: 8px 0 0 } .prob ol { margin: 5px 0 0; padding-left: 21px } .prob .lab { margin-top: 13px; font-weight: 700; font-size: 13.5px } .sure { color: var(--dim); font-size: 14px } .sure b { color: var(--red) } .do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px } .do span { color: var(--dim); font-size: 14px; font-weight: 600 }
+details { margin-top: 12px } details > summary { width: fit-content; padding: 5px 0; font-weight: 650; color: var(--dim); cursor: pointer } details > summary:hover { color: var(--ink) } details .prob { margin-top: 10px } details .prob h3 { font-size: 18px }
+.news { margin: 0; padding-left: 20px; max-width: 46em } .news li { margin: 4px 0 }
+.notes { padding: 20px 24px 22px; border-radius: 18px; background: var(--card); box-shadow: 0 0 0 1px var(--line); max-width: 46em; user-select: text; -webkit-user-select: text } .notes h3 { margin: 0 0 4px; font-size: 22px; font-weight: 740 } .notes h4 { margin: 14px 0 2px; font-size: 14px; font-weight: 720 } .notes ul { margin: 0; padding-left: 20px }
+.foot { margin-top: 34px } .promise { display: grid; gap: 4px; margin: 26px 0 0; padding: 0; list-style: none; font-size: 17px } .promise li::before { content: "✓"; margin-right: 10px; color: var(--ok); font-weight: 800 }
+dialog.look { width: min(1100px, calc(100vw - 24px)); padding: 14px } dialog.look img { display: block; max-width: 100%; max-height: calc(100vh - 130px); margin: 0 auto; border-radius: 8px } dialog.look p { margin: 0 0 10px; font-weight: 700 }
+</style>
+</head>
+<body>
+<main><div id="came"></div><div id="page"></div></main>
+<script>
+// checks: { id, project, where, kind, since, count, git, changed, date, failed, ended }, screens and problems: what the check saw, skipped: what it could not try, notes: the release notes.
+const inOne = (x) => (DB.checks.some((c) => c.id === x.check) ? '' : 'there is no such check')
+const LISTS = {
+  checks: { agent: { project: 'line', where: 'line', kind: ['web', 'iphone', 'mac', 'live', 'other'], since: 'line', count: 'number', git: 'yes', changed: 'lines', date: 'day', failed: 'text', ended: 'yes' }, needs: ['project'], fresh: () => ({ date: today(), changed: [] }) },
+  screens: { agent: { check: 'line', name: 'line', state: ['trying', 'fine', 'problem', 'unopened'], why: 'line', picture: 'picture' }, needs: ['check', 'name', 'state'], ok: inOne },
+  problems: { agent: { check: 'line', screen: 'line', title: 'line', meets: 'text', steps: 'lines', weight: ['stops', 'small'], tries: 'number', seen: 'number', picture: 'picture', after: 'picture', fixing: 'line', gone: 'day or none', goneIn: 'line' }, needs: ['check', 'title', 'weight'], ok: inOne },
+  skipped: { agent: { check: 'line', what: 'line', why: 'line' }, needs: ['check', 'what'], ok: inOne },
+  notes: { agent: { check: 'line', version: 'line', new: 'lines', better: 'lines', fixed: 'lines' }, needs: ['check'], ok: inOne }
+}
+/* shared.js */
+/** A small JPEG or PNG and nothing else: never an address, never an SVG. */
+CHECK.picture = (v) => (typeof v === 'string' && v.length < 600000 && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(v) ? v : undefined)
+
+/* verdict */
+/**
+ * The verdict, from what came in and never from the agent's word. Only a problem that came back counts.
+ * "Ready" is said when the check ended, something was opened, nothing stops a user and nothing was left out.
+ */
+function verdictOf(c, screens, problems, skipped) {
+  const open = problems.filter((p) => !p.gone), sure = open.filter((p) => (p.seen || 0) >= 2)
+  const first = sure.filter((p) => p.weight === 'stops'), small = sure.filter((p) => p.weight !== 'stops'), once = open.filter((p) => !sure.includes(p))
+  const opened = screens.filter((s) => s.state === 'fine' || s.state === 'problem').length
+  const left = [...new Map([...screens.filter((s) => s.state === 'unopened' || (c.ended && s.state === 'trying')).map((s) => ({ what: s.name, why: s.why || 'Not finished' })), ...skipped].map((x) => [x.what.toLowerCase(), x])).values()]
+  const is = c.failed && !opened ? 'failed' : first.length ? 'fix' : !c.ended ? 'open' : !opened ? 'failed' : left.length || c.failed ? 'part' : 'ready'
+  return { is, first, small, once, left, opened }
+}
+/* end */
+
+const TITLE = {
+  failed: () => 'It did not open',
+  fix: (v, c) => plural(v.first.length, 'thing') + (c.ended ? ' to fix first' : ' to fix so far'),
+  open: (v) => (v.opened ? plural(v.opened, 'screen') + ' opened so far' : 'No verdict yet'),
+  part: () => 'No problem in what I opened',
+  ready: () => 'Ready'
+}
+const KINDS = { web: 'Web app', iphone: 'iPhone app', mac: 'Mac app', live: 'Live, only looked at' }
+let at = superagent.data.get('check', null), whole = false
+const seeCheck = (id) => { at = id; superagent.data.set('check', id); redraw() }
+const shut = (d) => { d.close(); d.remove() }
+function big(src, name) {
+  const d = el('dialog', 'look'), i = el('img'), b = button('btn plain', 'Close', '', () => shut(d))
+  i.src = src; i.alt = name; d.append(el('p', '', name), i, el('div', 'acts', b)); d.onclick = (e) => { if (e.target === d) shut(d) }; d.onclose = () => d.remove()
+  document.body.append(d); d.showModal()
+}
+const img = (src, alt) => { const i = el('img'); i.src = src; i.alt = alt; return i }
+function shot(s, over) {
+  const SAYS = { trying: over ? 'Not finished' : 'On it now', fine: 'Fine', problem: 'Problem', unopened: 'Not checked' }
+  const pic = el('span', 'pic', s.picture ? img(s.picture, '') : el('span', '', s.state === 'unopened' ? s.why || 'Not opened' : s.state === 'trying' ? '' : 'No picture')), words = [pic, el('span', 'name', s.name), el('span', 'is', SAYS[s.state])]
+  if (!s.picture) return el('li', s.state, el('div', 'shot', ...words))
+  const b = button('shot', '', `${s.name}: ${SAYS[s.state]}. Show it large`, () => big(s.picture, s.name)); b.append(...words); b.dataset.key = 's' + s.id
+  return el('li', s.state, b)
+}
+/** How sure it is, as it was tried. */
+const sure = (p) => { const n = p.seen || 0, t = Math.max(p.tries || 0, n); return el('p', 'sure', n < 2 ? 'Seen once, and it did not come back. Not counted.' : n === t ? el('b', '', `Every time: ${n} of ${t} tries.`) : el('b', '', `Comes and goes: ${n} of ${t} tries.`)) }
+function problem(p, tall, canFix) {
+  const pic = (src, name) => { const b = button('big', '', name + ': show it large', () => big(src, p.title)); b.append(img(src, '')); return b }
+  const left = p.after && p.picture ? el('div', 'pair', el('div', '', el('small', '', 'Before'), pic(p.picture, 'Before')), el('div', '', el('small', '', 'After'), pic(p.after, 'After'))) : p.picture ? pic(p.picture, p.title) : ''
+  const chosen = superagent.data.get('picked', '') === p.id
+  let act = ''
+  if (p.gone) act = el('div', 'do', el('span', '', 'Fixed, seen ' + low(p.gone)))
+  else if (p.fixing) act = el('div', 'do', el('span', '', `An agent is on it in ${p.fixing}, on a branch of its own. Check again once you have kept its work.`))
+  else if (canFix && AGENT) { const b = button('btn' + (chosen ? ' plain' : ''), chosen ? 'Chosen' : 'Choose to fix', '', () => { superagent.data.set('picked', chosen ? '' : p.id); redraw() }); b.dataset.key = 'p' + p.id; b.setAttribute('aria-pressed', chosen); act = el('div', 'do', b, chosen ? el('span', '', 'Press “Fix this” above.') : '') }
+  return el('article', `prob${tall ? ' tall' : ''}${left ? '' : ' bare'}${chosen && !p.fixing ? ' picked' : ''}`, left, el('div', '', el('h3', '', p.title), p.meets ? el('p', '', p.meets) : '', p.steps?.length ? el('p', 'lab', 'To repeat it') : '', p.steps?.length ? el('ol', '', ...p.steps.map((s) => el('li', '', s))) : '', sure(p), act))
+}
+const openFolds = new Set()
+function fold(key, label, ...kids) { const d = el('details', '', el('summary', '', label), ...kids); d.open = openFolds.has(key); d.ontoggle = () => (d.open ? openFolds.add(key) : openFolds.delete(key)); d.firstChild.dataset.key = 'f' + key; return d }
+const lines = (list) => el('ul', '', ...list.map((x) => el('li', '', x)))
+function without(c) {
+  const was = Object.fromEntries(Object.keys(LISTS).map((l) => [l, DB[l]]))
+  for (const l in LISTS) DB[l] = DB[l].filter((x) => (l === 'checks' ? x.id : x.check) !== c.id)
+  save(); redraw()
+  toast('Removed the check of ' + c.project, () => { for (const l in was) DB[l] = [...was[l], ...DB[l].filter((x) => !was[l].includes(x))]; save(); redraw() })
+}
+
+function draw() {
+  const box = $('page'), all = DB.checks, c = all.find((x) => x.id === at) || all.at(-1)
+  $('came').replaceChildren(full ? came(redraw) : '')
+  // What "Fix this" above the app is offered for: only what counts, and nobody is on yet.
+  const mine = (l, x) => DB[l].filter((y) => y.check === x.id)
+  const v = c && verdictOf(c, mine('screens', c), mine('problems', c), mine('skipped', c))
+  const tofix = v && c.where && !/^https?:/i.test(c.where) ? [...v.first, ...v.small].filter((p) => !p.fixing).map((p) => ({ id: p.id, text: p.title })) : []
+  // The last stands first there, so what stops people is put last.
+  tofix.reverse()
+  if (JSON.stringify(superagent.data.get('tofix', [])) !== JSON.stringify(tofix)) superagent.data.set('tofix', tofix)
+  if (!c) { box.replaceChildren(el('h1', '', 'Does it really work?'), el('p', 'sum', AGENT ? 'Pick a project above. It is opened and used like a new user would, before your users do.' : 'What a check of an app found.'), (() => { const u = el('ul', 'promise', ...['A problem counts only when it happens again', 'What could not be opened is always named', 'Never pays, sends, deletes or releases'].map((t) => el('li', '', t))); return u })()); return }
+  // Which button above stands out.
+  const next = ['ready', 'part'].includes(v.is) && !mine('notes', c).length ? 'Write the release notes' : 'Check it again'
+  if (superagent.data.get('next', '') !== next) superagent.data.set('next', next)
+  const screens = mine('screens', c), tall = c.kind === 'iphone', notes = mine('notes', c).at(-1), gone = DB.problems.filter((p) => p.gone && (p.goneIn || p.check) === c.id)
+  // The last three projects stand here; the others behind one button.
+  const past = [...all].reverse(), shown = whole ? past : past.slice(0, 4)
+  const nav = all.length > 1 ? el('nav', '', ...shown.map((x) => { const b = button('', `${x.project}, ${low(x.date)}`, '', () => seeCheck(x.id)); b.setAttribute('aria-pressed', x === c); b.dataset.key = 'c' + x.id; return b }), past.length > 4 && !whole ? button('', `${past.length - 4} more`, '', () => { whole = true; redraw() }) : '') : ''
+  const n = plural(c.count || 0, 'change'), since = c.git === false ? 'not in git' : c.since ? `${c.count ? n : 'nothing new'} since ${c.since}` : c.count ? `${n}, no release yet` : ''
+  const head = [nav, el('p', 'who', [c.project, KINDS[c.kind], since].filter(Boolean).join(' · ')), el('h1', v.is, TITLE[v.is](v, c))]
+  const SUM = {
+    failed: c.failed || 'No screen could be opened, so there is nothing to say about it yet.',
+    fix: c.ended ? `${plural(v.opened, 'screen')} opened.` : 'No verdict yet: the check has not finished.',
+    open: v.opened ? 'No verdict yet: the check has not finished.' : 'First what changed, then the screens, one by one.',
+    part: `${plural(v.opened, 'screen')} opened, all fine.` + (c.failed ? ' ' + c.failed : ''),
+    ready: `${plural(v.opened, 'screen')} opened, all fine.`
+  }
+  head.push(el('p', 'sum', SUM[v.is]))
+  if (v.left.length && (c.ended || v.is === 'failed')) head.push(el('p', 'not', el('b', '', 'Not checked: '), v.left.slice(0, 6).map((x) => x.what).join(', ') + (v.left.length > 6 ? ` and ${v.left.length - 6} more` : ''), v.left.length === 1 && v.left[0].why ? el('small', '', v.left[0].why) : ''))
+  box.replaceChildren(...head)
+  if (v.first.length) box.append(el('h2', '', c.ended ? 'Fix first' : 'Found so far'), ...v.first.map((p) => problem(p, tall, !!tofix.length)))
+  if (screens.length) box.append(v.first.length ? el('h2', '', 'Screens') : '', el('ul', 'shots' + (tall ? ' tall' : ''), ...upTo('shots' + c.id, screens, 24).map((s) => shot(s, c.ended))), showRest('shots' + c.id, screens, 24))
+  if (gone.length) box.append(el('h2', '', 'Fixed since the last check'), ...gone.map((p) => problem(p, tall, false)))
+  if (v.small.length) box.append(fold('small', plural(v.small.length, 'small thing'), ...v.small.map((p) => problem(p, tall, !!tofix.length))))
+  if (v.once.length) box.append(fold('once', `Seen once, not counted (${v.once.length})`, ...v.once.map((p) => problem(p, tall, false))))
+  if (v.left.length > 1 && c.ended) box.append(fold('left', `Not checked, and why (${v.left.length})`, el('ul', 'news', ...v.left.map((x) => el('li', '', el('b', '', x.what), x.why ? ': ' + x.why : '')))))
+  if (notes) box.append(el('h2', '', 'Release notes'), el('div', 'notes', el('h3', '', notes.version || 'Next version'), ...[['New', notes.new], ['Better', notes.better], ['Fixed', notes.fixed]].filter(([, l]) => l?.length).flatMap(([t, l]) => [el('h4', '', t), lines(l)])))
+  if (c.changed?.length) box.append(el('h2', '', c.since ? 'What changed since ' + c.since : 'What changed'), (() => { const u = lines(c.changed); u.className = 'news'; return u })())
+  const gonner = button('link', 'Remove this check', '', () => without(c)); gonner.dataset.key = 'remove'
+  box.append(el('div', 'foot', gonner))
+}
+const redraw = again(draw)
+redraw(); eachDay(redraw)
+/** A new check is shown at once. Old ones keep their words; only the last four keep their pictures, or the app would be full. */
+function onCame(rec) {
+  // The page itself shows what came; kept for Undo it would hold every picture twice.
+  superagent.data.remove('came')
+  const c = rec.added.find(([l]) => l === 'checks')
+  if (!c) return
+  at = c[1]; superagent.data.set('check', at); superagent.data.set('picked', '')
+  const keep = new Set(DB.checks.slice(-4).map((x) => x.id))
+  for (const l of ['screens', 'problems']) for (const x of DB[l]) if (!keep.has(x.check)) { delete x.picture; delete x.after }
+  save()
+}
+</script>
+</body>
+</html>

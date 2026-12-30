@@ -94,6 +94,8 @@ export interface AppAgentState {
   stopped?: number
   /** What the person started with one action, while the chat is still about it (shared/app-job.ts). */
   job?: AppJobState
+  /** The page's say on which of its buttons stands out now (AppAction.label). */
+  next?: string
   /** Nothing is in it yet: its first screen shows instead of an empty page. */
   blank?: true
   /** What waits in the app and was never looked into. */
@@ -137,7 +139,7 @@ export interface AppGiven {
   /** The last one once more. */
   again?: true
 }
-export type AppStarted = { ok: true } | { ok: false; why: string; offline?: true }
+export type AppStarted = { ok: true; chat?: { id: string; workspace: string } } | { ok: false; why: string; offline?: true }
 export interface AppOwnTime {
   /** shared/app-schedule.ts */
   when: string
