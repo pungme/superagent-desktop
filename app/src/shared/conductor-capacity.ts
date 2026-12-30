@@ -14,6 +14,7 @@
  */
 
 import { HELD_SPAWN_RULE } from './held-spawn'
+import { SIMULATOR_TESTING_RULE } from './conductor-simulator'
 import { AGENT_LIMITS, type RoomKind } from './load-policy'
 
 /** A start or send while this many agents work, under the person's ceiling (null: no limit; default 12). */
@@ -73,4 +74,5 @@ export const WORKING_RULES_PROMPT =
   'simulator or to wait for another to shut down; the state block\'s "Leaks" line names anything a finished agent still holds. ' +
   'Call conductor_list_processes after an agent finishes, when the Mac is busy (a "Mac load" line says busy), and whenever the person asks ' +
   'what is running: Superagent stops what your agents left idle by itself; servers nobody of yours started (other projects, the person, ' +
-  'old runs) go to the person as a normal message with an ask block that has a Stop per server and "Stop all idle", and stop only when they click.'
+  'old runs) go to the person as a normal message with an ask block that has a Stop per server and "Stop all idle", and stop only when they click. ' +
+  SIMULATOR_TESTING_RULE

@@ -112,7 +112,7 @@ export function holdLines(holds: SimHold[]): string[] {
   for (const h of holds) {
     if (!h.holder && !h.waiting.length) continue
     const dev = deviceWord(h.device)
-    const waits = h.waiting.length ? ` · waiting: ${h.waiting.join(', ')}` : ''
+    const waits = h.waiting.length ? ` · waiting: ${h.waiting.join(', ')}; next: ${h.waiting[0]}` : ''
     if (!h.holder || !h.kind) {
       out.push(`${dev} simulator: free${waits}`)
       continue
@@ -125,7 +125,8 @@ export function holdLines(holds: SimHold[]): string[] {
       : h.waiting.length
         ? ` — in use; ${h.waiting.join(', ')} wait${h.waiting.length === 1 ? 's' : ''} for it`
         : ''
-    out.push(`${dev} simulator: held by ${h.holder} (${holderPhrase(h.kind)})${flag}`)
+    const next = h.waiting.length > 1 ? ` · next: ${h.waiting[0]}` : ''
+    out.push(`${dev} simulator: held by ${h.holder} (${holderPhrase(h.kind)})${flag}${next}`)
   }
   return out
 }

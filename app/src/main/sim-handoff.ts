@@ -54,6 +54,7 @@ import {
   type SimHold
 } from '../shared/sim-handoff'
 import { inLineText, SimLine, yoursNowText } from '../shared/sim-line'
+import { simulatorPlanLines } from '../shared/conductor-simulator'
 
 /** "#201 Wrapped 2026 build + launch", as the Conductor names an agent. */
 export function agentLabel(chatId: string): string {
@@ -463,7 +464,7 @@ export function simHoldLines(): string[] {
     holdCache.at = Date.now()
     void simHolds()
       .then((h) => {
-        holdCache = { at: Date.now(), lines: holdLines(h) }
+        holdCache = { at: Date.now(), lines: [...holdLines(h), ...simulatorPlanLines(h)] }
       })
       .catch(() => undefined)
   }
