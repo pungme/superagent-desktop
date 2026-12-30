@@ -3,6 +3,7 @@
  * person's own apps when added (main/user-app-catalog.ts); raise `version` when a page changes and
  * copies nobody edited follow. "Builds" is a feature of a project, shown here to explain and hide it.
  */
+import { INVOICES } from './invoices'
 import type { AppColor, AppIcon } from './user-apps'
 
 export interface CatalogApp {
@@ -101,6 +102,7 @@ const WEB =
 const FOLDER = 'In a folder only read: never change, move, rename or delete anything there, and open no other folder.'
 
 export const CATALOG: CatalogApp[] = [
+  INVOICES,
   {
     id: 'meetings',
     name: 'Meetings',
