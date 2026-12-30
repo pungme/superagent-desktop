@@ -95,6 +95,9 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   its time. `resolveGate` refuses a phone for keys and logins as before. Never "Always" from the phone.
 - **What it does not prove**: that the key really sits in a Secure Enclave (no App Attest). A hostile program paired as a phone could
   sign for itself; it needs the pairing, which needs the Mac.
+- **The card is not the last thing in its chat** (2026-12-30, "I open to answer and it doesnt work"): it outlives the call, so the
+  agent goes on under it. The phone's "Open to answer" shows the card itself, not the chat's end, and asks for it by its id
+  (`approval.card`, `approvals: 2`) when its copy of the chat does not hold it. Asking for it answers nothing.
 - A command over 60,000 characters stays on the Mac (`PHONE_COMMAND_MAX`). The key BOX stays on the Mac too: typing a key on the phone
   is designed, not built.
 - **Waiting** (`main/secure-ask.ts`, `main/tool-call.ts`): Claude Code ends a silent tool call after 5 minutes, so with a phone paired

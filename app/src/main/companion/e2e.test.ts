@@ -1558,6 +1558,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       ['k1', 'approval.enroll', { key: 'AAAA' }],
       ['k2', 'approval.secure', { id: 'gate-x', approve: true, digest: 'd', sig: 's' }],
       ['k3', 'approval.again', { id: 'gate-x' }],
+      ['k7', 'approval.card', { id: 'gate-x' }],
       ['k5', 'macAsk.open', { kind: 'close', workspaceId: 'w1', chatId: 'c1' }],
       ['k6', 'macAsk.answer', { id: 'mac-x', button: 'close' }]
     ] as const) {
@@ -1572,6 +1573,8 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const gone = await app.until((f) => f.t === 'res' && f.id === 'k4')
     expect(gone).toMatchObject({ ok: false })
     expect(gone).not.toMatchObject({ error: { code: 'unavailable' } })
+    app.send({ t: 'req', id: 'k8', method: 'approval.card', params: { id: 'gate-x' } })
+    expect(await app.until((f) => f.t === 'res' && f.id === 'k8')).toMatchObject({ ok: false, error: { code: 'gone' } })
     sheet.ws.close()
     app.ws.close()
   })
