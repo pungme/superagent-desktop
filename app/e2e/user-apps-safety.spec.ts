@@ -375,18 +375,31 @@ test('the message box beside an app keeps its words on one line, clear of the ic
       await page.waitForTimeout(600)
       if (SHOTS && w === 960) await shoot(app, page, id, join(SHOTS, `6-960-${t}.png`))
       expect((await box.boundingBox())!.height).toBeLessThan(50)
-      // The words end before the first icon.
-      const over = await box.evaluate((el: HTMLTextAreaElement) => {
+      // No button lies over the words, whether it shares their line or sits under the box (a chat
+      // under 420px puts them in a row of their own, composer-narrow.css), and none cuts them off.
+      const seen = await box.evaluate((el: HTMLTextAreaElement) => {
         const cs = getComputedStyle(el)
         const c = document.createElement('canvas').getContext('2d')!
         c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
-        const left = el.getBoundingClientRect().left + parseFloat(cs.paddingLeft)
-        const icons = [...el.parentElement!.querySelectorAll('button')]
-          .map((b) => b.getBoundingClientRect())
-          .filter((r) => r.width && r.left > left)
-        return left + c.measureText(el.placeholder).width - Math.min(...icons.map((r) => r.left))
+        const b = el.getBoundingClientRect()
+        const left = b.left + parseFloat(cs.paddingLeft)
+        const top = b.top + parseFloat(cs.paddingTop)
+        const right = left + c.measureText(el.placeholder).width
+        const bottom = top + parseFloat(cs.lineHeight)
+        const buttons = [...el.closest('.easy-input-row')!.querySelectorAll('button')]
+          .map((x) => ({ name: x.getAttribute('aria-label'), r: x.getBoundingClientRect() }))
+          .filter((x) => x.r.width)
+        return {
+          buttons: buttons.length,
+          under: buttons
+            .filter((x) => x.r.left < right && x.r.right > left && x.r.top < bottom && x.r.bottom > top)
+            .map((x) => x.name),
+          cut: right > b.right - parseFloat(cs.paddingRight) + 1
+        }
       })
-      expect(over, `words under an icon at ${w}`).toBeLessThan(0)
+      expect(seen.buttons, `buttons at ${w}`).toBeGreaterThan(3)
+      expect(seen.under, `words under an icon at ${w}`).toEqual([])
+      expect(seen.cut, `words cut off at ${w}`).toBe(false)
     }
   } finally {
     await app.close()
