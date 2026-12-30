@@ -246,9 +246,12 @@ export function startWithModelRecovery(
     offlineChecks = 0
     offlineNotice = pausedNotice = ''
   }
-  /** The chat stops saying it works; the messages stay in `pending`. */
-  const pauseTurn = (message: string, noticeId?: string): void => {
-    host.event(quietEnd({ type: 'result' }))
+  /**
+   * The chat stops saying it works; the messages stay in `pending`. `gaveUp`: the retries ran out, so only a new
+   * message goes on. The watchdog (conductor-stall.ts) must know: read as a turn that ended well, it left the agent.
+   */
+  const pauseTurn = (message: string, noticeId?: string, gaveUp = true): void => {
+    host.event({ ...quietEnd({ type: 'result' }), ...(gaveUp ? { paused: true } : {}) })
     host.event({ type: 'system', subtype: 'model_recovery', ...(noticeId ? { noticeId, update: true } : {}), message })
   }
   /** Rewrites a line that is no longer true; the phone, which cannot rewrite, gets nothing. */
@@ -484,7 +487,8 @@ export function startWithModelRecovery(
     if (lingering && !lingering.lines.includes(blockedNotice)) lingering.lines.push(blockedNotice)
     pauseTurn(
       'The previous agent process has not stopped. No second one is started beside it; Superagent looks again every two minutes. Your messages are kept in this open chat and go in once it is gone.',
-      blockedNotice
+      blockedNotice,
+      false
     )
   }
   const blocked = (say = true): void => {

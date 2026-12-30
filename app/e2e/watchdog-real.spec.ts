@@ -2,14 +2,15 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { NO_KEYCHAIN } from './stand-in'
 
 /**
  * The watchdog (2026-12-17): an agent that stopped on an error is carried on by Superagent itself,
  * with a growing pause, and the card says so ("Carried on after an error, 2nd try"); one the person
  * set aside (Later), one with nudges switched off, and chats that never ran are left alone; the
  * Conductor's heartbeat lists what was carried on. 17 agents, real app, stand-in `claude` whose
- * ERR-A / ERR-B / ERR-C agents fail with an API error on their first two turns.
- * Slow by design (back-off 1 min, then 2): about 5 minutes. SHOT=<folder> saves pictures.
+ * ERR-A / ERR-B / ERR-C agents fail with an API error until the ten automatic retries are used up
+ * (about 3 minutes) and once more. Slow by design (then back-off 1 min, then 2): about 8 minutes. SHOT=<folder> saves pictures.
  */
 const FAKE = `#!${process.execPath}
 const fs = require('fs')
@@ -20,10 +21,14 @@ if (cmd === 'auth' && sub === 'status') { console.log(JSON.stringify({ loggedIn:
 if (cmd === 'mcp' || cmd === 'update') process.exit(0)
 if (args.includes('text')) { console.log('Header'); process.exit(0) }
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
-out({ type: 'system', subtype: 'init', session_id: 's-' + process.pid, model: 'claude-opus-5-5', tools: [] })
+const ri = args.indexOf('--resume')
+const sid = ri >= 0 ? args[ri + 1] : 's-' + process.pid
+out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-opus-5-5', tools: [] })
+// Which agent this conversation is, and how often it failed, over all its processes.
+const keep = process.env.FAKE_LOG + '.' + sid
+let { tag, fails } = fs.existsSync(keep) ? JSON.parse(fs.readFileSync(keep, 'utf8')) : { tag: 'other', fails: 0 }
 let buf = ''
 let n = 0
-let tag = 'other'
 process.stdin.on('data', (c) => {
   buf += c
   let nl
@@ -38,7 +43,12 @@ process.stdin.on('data', (c) => {
     fs.appendFileSync(process.env.FAKE_LOG, tag + '|' + n + '|' + text + '\\n---\\n')
     const say = (t) => out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: t }] } })
     out({ type: 'assistant', message: { id: 'u' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + n + Math.random(), name: 'Read', input: { file_path: '/tmp/x' + n } }] } })
-    if (tag !== 'other' && n <= 3) {
+    // Eleven runs fail before the automatic retries (model-recovery.ts) pause: only then does an agent
+    // stop, and only the watchdog can carry it on. Each of its tries is two runs (the message, and once
+    // more), so fifteen failures take its first two tries, and the third gets through.
+    if (tag !== 'other' && fails < 15) {
+      fs.writeFileSync(keep, JSON.stringify({ tag, fails: fails + 1 }))
+      fails++
       say('API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}')
       out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'API Error: 500 Internal server error' })
     } else if (text.startsWith('[Superagent] heartbeat')) {
@@ -102,7 +112,7 @@ const shot = async (page: Page, name: string): Promise<void> => {
 }
 
 test('the watchdog carries on a stopped agent, leaves the set-aside ones alone, and the heartbeat says so', async () => {
-  test.setTimeout(900_000)
+  test.setTimeout(1_200_000)
   const data = mkdtempSync(join(tmpdir(), 'cove-dog-data-'))
   const proj = mkdtempSync(join(tmpdir(), 'cove-dog-proj-'))
   const fake = mkdtempSync(join(tmpdir(), 'cove-dog-cli-'))
@@ -117,7 +127,7 @@ test('the watchdog carries on a stopped agent, leaves the set-aside ones alone, 
   chmodSync(join(fake, 'claude'), 0o755)
   const urlFile = join(data, 'mcp-url.txt')
   const app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
       COVE_USER_DATA: data,
@@ -179,9 +189,9 @@ test('the watchdog carries on a stopped agent, leaves the set-aside ones alone, 
     await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
 
-    // First revival (~1 min): "Carried on after an error". Second (~2 min later): "2nd try".
+    // The retries run out (~3 min). First revival (~1 min later): "Carried on after an error". Second (~2 min later): "2nd try".
     const noteOf = async (id: string): Promise<string> => (await sessions()).find((r) => r.chatId === id)?.keepNote ?? ''
-    await expect.poll(() => noteOf(A.chatId), { timeout: 240_000, intervals: [2000] }).toMatch(/^Carried on after an error/)
+    await expect.poll(() => noteOf(A.chatId), { timeout: 400_000, intervals: [2000] }).toMatch(/^Carried on after an error/)
     await expect.poll(() => noteOf(A.chatId), { timeout: 360_000, intervals: [2000] }).toBe('Carried on after an error, 2nd try')
 
     const card = page.locator(`.cr[data-chat="${A.chatId}"]`)
@@ -215,7 +225,11 @@ test('the watchdog carries on a stopped agent, leaves the set-aside ones alone, 
     expect(per('ERR-C')).toBe(0)
     expect(blocks.filter((b) => b.startsWith('other|'))).toHaveLength(0)
     // The pause grew: not a third message within a minute of the second.
-    expect(per('ERR-A')).toBeLessThanOrEqual(3)
+    // (Counted in the app's own log: a retry hands the same message to a new process once more.)
+    const resumes = readFileSync(join(data, 'agents.log'), 'utf8').split('\n').filter((l) => l.includes(`conductor-stall ${A.chatId.slice(0, 8)} resumed:`))
+    expect(resumes.length).toBeGreaterThanOrEqual(2)
+    expect(resumes.length).toBeLessThanOrEqual(3)
+    expect(Date.parse(resumes[1].split(' ')[0]) - Date.parse(resumes[0].split(' ')[0])).toBeGreaterThanOrEqual(119_000)
 
     // The heartbeat is a notice to Main and is not drawn in its chat, so its text is drawn here,
     // in the app's own window, in both themes (the part after the state block).

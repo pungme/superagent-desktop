@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createStallWatcher, type LiveFacts, type StallDeps } from './conductor-stall'
+import { createStallWatcher, endForConductor, type LiveFacts, type StallDeps } from './conductor-stall'
 
 const LIMIT = "You've hit your 5-hour limit · resets 12pm (Europe/Berlin) · out of usage credits"
 
@@ -70,6 +70,15 @@ describe('the stall watcher', () => {
     expect(sent[0].text).toMatch(/^\[Conductor\] Continue from where you stopped/)
     await vi.advanceTimersByTimeAsync(5 * 60_000)
     expect(sent).toHaveLength(1)
+  })
+
+  it('carries on an agent whose automatic retries ran out, though its last words are only the error', async () => {
+    const { w, sent } = setup()
+    w.onEvent('wk', { kind: 'assistant', text: 'API Error: 500 Internal server error' })
+    w.onEvent('wk', endForConductor({ kind: 'turn_end', ok: true, paused: true }))
+    await vi.advanceTimersByTimeAsync(65_000)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].text).toContain('your last turn ended before it finished')
   })
 
   it('a message from the person or Main in between wins: nothing is sent', async () => {

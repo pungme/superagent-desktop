@@ -124,6 +124,7 @@ export class TranscriptProjector {
           {
             kind: 'turn_end',
             ok: raw.is_error !== true,
+            ...(raw.paused === true ? { paused: true } : {}),
             subtype: typeof raw.subtype === 'string' ? raw.subtype : 'success',
             ...(typeof raw.total_cost_usd === 'number' ? { costUsd: raw.total_cost_usd } : {}),
             ...(tokens ? { tokens } : {}),

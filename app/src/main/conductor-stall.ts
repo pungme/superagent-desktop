@@ -78,6 +78,14 @@ interface Turn {
   endedOnNetwork: boolean
 }
 
+/**
+ * A turn whose automatic retries ran out ends quietly for the chat (`ok`, `paused`: model-recovery.ts), but the
+ * Conductor must see a failed turn: read as a clean one, nobody carried the agent on and its card lost the note.
+ */
+export function endForConductor<T extends { kind: string; ok?: boolean; paused?: boolean }>(data: T): T {
+  return data.kind === 'turn_end' && data.paused ? { ...data, ok: false } : data
+}
+
 export interface StallWatcher {
   onEvent: (
     chatId: string,

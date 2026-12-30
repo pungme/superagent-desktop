@@ -99,55 +99,67 @@ test('a hung web view is named, and the app can still quit', async () => {
   expect(log).toMatch(/quit: did not finish saving: .*did not answer in 15s/)
 })
 
-test('a reply still streaming at ⌘Q is on disk when the app comes back', async () => {
-  test.setTimeout(90_000)
-  let app = await launch(data, proj)
-  await ready(app)
-  const page = await app.firstWindow()
-  const id = await page.evaluate(async () => {
-    const tree = await window.cove.storeTree()
-    const ws = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
-    return window.cove.chatCreate(ws.id)
-  })
-  await app.evaluate(({ ipcMain }) => {
-    ipcMain.removeHandler('agent:start')
-    ipcMain.handle('agent:start', () => 'quit-agent')
-    ipcMain.removeHandler('agent:suggestTitle')
-    ipcMain.handle('agent:suggestTitle', () => null)
-    ipcMain.removeAllListeners('agent:send')
-    ipcMain.on('agent:send', () => {})
-  })
-  await page.click('.sidebar-item:has-text("e2e-project")')
-  const input = page.locator('textarea.easy-input:visible')
-  await input.fill('save me on quit')
-  await input.press('Enter')
-  await page.waitForTimeout(500)
-  const send = (e: unknown): Promise<void> =>
-    app.evaluate(
-      ({ BrowserWindow }, event) =>
-        BrowserWindow.getAllWindows()[0].webContents.send('agent:event:quit-agent', event),
-      e
-    )
-  await send({
-    type: 'stream_event',
-    event: { type: 'content_block_start', content_block: { type: 'text' } }
-  })
-  for (let i = 0; i < 20; i++) {
+for (const away of [false, true]) {
+  test(`a reply still streaming at ⌘Q is on disk when the app comes back${away ? ' (its chat off screen)' : ''}`, async () => {
+    test.setTimeout(90_000)
+    let app = await launch(data, proj)
+    await ready(app)
+    const page = await app.firstWindow()
+    const id = await page.evaluate(async () => {
+      const tree = await window.cove.storeTree()
+      const ws = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
+      return window.cove.chatCreate(ws.id)
+    })
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('agent:start')
+      ipcMain.handle('agent:start', () => 'quit-agent')
+      ipcMain.removeHandler('agent:suggestTitle')
+      ipcMain.handle('agent:suggestTitle', () => null)
+      ipcMain.removeAllListeners('agent:send')
+      ipcMain.on('agent:send', () => {})
+    })
+    await page.click('.sidebar-item:has-text("e2e-project")')
+    const input = page.locator('textarea.easy-input:visible')
+    await input.fill('save me on quit')
+    await input.press('Enter')
+    await page.waitForTimeout(500)
+    const send = (e: unknown): Promise<void> =>
+      app.evaluate(
+        ({ BrowserWindow }, event) =>
+          BrowserWindow.getAllWindows()[0].webContents.send('agent:event:quit-agent', event),
+        e
+      )
     await send({
       type: 'stream_event',
-      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: `tok${i} ` } }
+      event: { type: 'content_block_start', content_block: { type: 'text' } }
     })
-    await page.waitForTimeout(40)
-  }
-  // No pause: the last tokens have not been autosaved yet when quit arrives.
-  await quitTime(app)
-  app = await launch(data, proj)
-  await app.firstWindow()
-  await new Promise((r) => setTimeout(r, 1500))
-  const json = await (
+    // Another chat on screen: this one is drawn once a second only, so up to a second of it waits.
+    if (away) {
+      await page.evaluate(async () => {
+        const tree = await window.cove.storeTree()
+        const ws = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
+        await window.cove.chatUpdate(await window.cove.chatCreate(ws.id), { title: 'Other chat' })
+      })
+      await page.getByText('Other chat', { exact: true }).locator('visible=true').first().click()
+      await expect(page.locator('.easy-msg:visible', { hasText: 'save me on quit' })).toHaveCount(0)
+    }
+    for (let i = 0; i < 20; i++) {
+      await send({
+        type: 'stream_event',
+        event: { type: 'content_block_delta', delta: { type: 'text_delta', text: `tok${i} ` } }
+      })
+      await page.waitForTimeout(40)
+    }
+    // No pause: the last tokens have not been autosaved yet when quit arrives.
+    await quitTime(app)
+    app = await launch(data, proj)
     await app.firstWindow()
-  ).evaluate((chatId) => window.cove.chatLoad(chatId), id)
-  expect(json).toContain('save me on quit')
-  expect(json).toContain('tok19')
-  await app.close()
-})
+    await new Promise((r) => setTimeout(r, 1500))
+    const json = await (
+      await app.firstWindow()
+    ).evaluate((chatId) => window.cove.chatLoad(chatId), id)
+    expect(json).toContain('save me on quit')
+    expect(json).toContain('tok19')
+    await app.close()
+  })
+}

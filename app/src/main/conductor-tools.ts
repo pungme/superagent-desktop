@@ -277,7 +277,7 @@ import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { addPersonWaitApprovalProbe, answeredItself, waitsOnPerson } from './person-wait'
 import { createKeeper } from './conductor-keepgoing'
-import { createStallWatcher, type StallWatcher } from './conductor-stall'
+import { createStallWatcher, endForConductor, type StallWatcher } from './conductor-stall'
 import { giveUpMessage, revivalNote } from '../shared/conductor-stall'
 import { createPersister, type Persister, type PersistLive } from './keep-until-done'
 import { costAskNotice, saysMoreToDo, UNTIL_DONE_OFF, type UntilDoneState } from '../shared/keep-until-done'
@@ -3904,9 +3904,10 @@ export function watchConductor(
   logBus.on('event', (({
     event
   }: {
-    event: { chatId: string; data: { kind: string; text?: string; ok?: boolean } }
+    event: { chatId: string; data: { kind: string; text?: string; ok?: boolean; paused?: boolean } }
   }) => {
-    const { chatId, data } = event
+    const { chatId } = event
+    const data = endForConductor(event.data)
     watcher?.onEvent(chatId, data.kind, data)
     // A worker's agent_status call is its turn's last word (shared/agent-status.ts): at the turn's
     // end it is folded into the reply every reader below judges (state, finish report, keeper,

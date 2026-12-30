@@ -16,6 +16,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { NO_KEYCHAIN } from './stand-in'
 
 /**
  * Account switching on a usage limit, with a stand-in `claude` (COVE_E2E_CLAUDE_BIN, its
@@ -145,7 +146,7 @@ async function rig(plan: Record<string, string>): Promise<Rig> {
   writeFileSync(join(fake, 'claude'), FAKE)
   chmodSync(join(fake, 'claude'), 0o755)
   const app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
       COVE_USER_DATA: data,
@@ -266,7 +267,7 @@ for (const [variant, says] of [
   })
 }
 
-test('every account out: one line with the earliest reset, no loop; a "continue" does not ask again; the Conductor’s move carries it on', async () => {
+test('every account out: one line with the earliest reset, no loop; a typed "continue" is tried once; the Conductor’s move carries it on', async () => {
   const r = await rig({ login: 'weekly', aaaaaa: '5h' })
   try {
     const chatId = await ask(r, 'Ship the fix')
@@ -279,11 +280,14 @@ test('every account out: one line with the earliest reset, no loop; a "continue"
     // No loop.
     await r.page.waitForTimeout(4000)
     expect(r.runs()).toHaveLength(2)
-    // The person says "continue" on an account that is out: nothing goes to it.
+    // The person types "continue" with nowhere to move: tried, once (2026-12-18: credits bought
+    // since would work). Refused again, it waits as before: no loop, no second notice.
     await ask(r, 'continue', chatId)
+    await expect.poll(() => r.runs().length, { timeout: 15_000 }).toBe(3)
     await r.page.waitForTimeout(4000)
-    expect(r.runs()).toHaveLength(2)
-    expect(r.log()).toContain('limit-before-send')
+    expect(r.runs()).toHaveLength(3)
+    expect(r.runs()[2]).toMatchObject({ who: 'aaaaaa', text: 'continue' })
+    expect(r.log()).toContain('limit-try-anyway')
     expect((r.log().match(/limit-wait/g) ?? []).length).toBe(1)
     // A third account arrives; the Conductor (or the Account pill) moves the agent to the best one.
     await r.page.evaluate((t) => window.cove.accountsAddClaude('Third account', t), TOKEN_B)
@@ -293,8 +297,10 @@ test('every account out: one line with the earliest reset, no loop; a "continue"
     expect(moved.account?.name).toBe('Third account')
     await expect
       .poll(() => r.runs().map((x) => x.who), { timeout: 30_000, message: r.log().slice(-3000) })
-      .toEqual(['login', 'aaaaaa', 'bbbbbb'])
-    expect(r.runs()[2].text).toContain('continue')
+      .toEqual(['login', 'aaaaaa', 'aaaaaa', 'bbbbbb'])
+    // The same conversation goes on there, told to carry on.
+    expect(r.runs()[3].resumed).toBe(r.runs()[1].resumed)
+    expect(r.runs()[3].text).toMatch(CARRY_ON)
   } finally {
     await r.done()
   }
