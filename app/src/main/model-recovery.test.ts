@@ -434,13 +434,19 @@ describe('a process that can never start again', () => {
     expect(r.launches).toHaveLength(6)
     expect(r.exit).toHaveBeenCalledTimes(1)
   })
-  it('while someone waits for the answer it keeps trying', async () => {
+  it('while someone waits it tries ten times, then pauses with the message kept', async () => {
     const r = setup('claude')
     r.proxy.send('Work', [], [])
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 11; i++) {
       r.launches.at(-1)!.host.exit(1, 'crashed')
       await vi.advanceTimersByTimeAsync(31_000)
     }
-    expect(r.launches).toHaveLength(13)
+    expect(r.launches).toHaveLength(11)
+    expect(r.events.at(-1)?.message).toMatch(/Paused after ten automatic retries.*kept/)
+    expect(r.events.at(-2)).toMatchObject({ type: 'result', interrupted: true })
+    r.proxy.send('Go on', [], [])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.launches).toHaveLength(12)
+    expect(r.launches[11].backend.send).toHaveBeenNthCalledWith(1, 'Work', [], [])
   })
 })

@@ -5,13 +5,18 @@
  * it must not use up the stall caps, and it must be tried again once the network is back.
  */
 const NETWORK_FAILURE =
-  /can'?t reach the api server|\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ESOCKETTIMEDOUT)\b|getaddrinfo|fetch failed|check your internet/i
+  /can'?t reach the api server|\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ESOCKETTIMEDOUT)\b|getaddrinfo|fetch failed|check your internet|no response from api|stream idle: no bytes|connection dropped \(/i
+
+/** The connection was taken and then nothing came: each of these has already waited minutes (2026-12-29). */
+const SILENT_FAILURE = /no response from api|stream idle: no bytes|no data arrived for/i
+export const isSilentFailure = (text: unknown): boolean => typeof text === 'string' && text.length <= 1200 && SILENT_FAILURE.test(text)
 
 /** A short reply that is the CLI's network error line (a long report that mentions a timeout is not). */
 export function isNetworkFailure(text: string | null | undefined): boolean {
   const t = (text ?? '').trim()
-  if (!t || t.length > 400) return false
-  return NETWORK_FAILURE.test(t)
+  // The CLI's own line may carry a paragraph of advice behind it.
+  if (!t || t.length > (/^API Error:/i.test(t) ? 1200 : 400)) return false
+  return NETWORK_FAILURE.test(t) || isSilentFailure(t)
 }
 
 /** Seconds between tries while the network is down: 2, 4, 8, then every 10 minutes. */

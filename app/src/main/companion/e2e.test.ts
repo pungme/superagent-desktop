@@ -468,9 +468,6 @@ import { startPairing, decidePairing, pairingBus } from './pairing'
 
 const server = startRelay(0)
 const port = (): number => (server.address() as { port: number }).port
-// A test copy only links up to a local relay it names itself (network-policy.ts).
-vi.stubEnv('COVE_E2E_RELAY', '1')
-vi.stubEnv('COVE_RELAY_URL', `ws://127.0.0.1:${port()}`)
 
 /** A phone, as far as the Mac can tell. */
 class FakePhone {
@@ -527,6 +524,9 @@ class FakePhone {
 
 beforeAll(async () => {
   _setLanForTests([{ address: '127.0.0.1', netmask: '255.0.0.0' }])
+  // Tests may only reach a relay that is allowed by name, and on this Mac (network-policy.ts).
+  vi.stubEnv('COVE_E2E_RELAY', '1')
+  vi.stubEnv('COVE_RELAY_URL', `ws://127.0.0.1:${port()}`)
   h.kv.set('companion.relay', `ws://127.0.0.1:${port()}`)
   startCompanionLog()
   startCompanion()

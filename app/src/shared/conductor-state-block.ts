@@ -18,8 +18,13 @@ import { STALE_TITLES_HEADER } from './stale-title'
  *
  * `changesOnly` (2026-12-28; a Claude Main, whose compactions Superagent hears of): the agent list, promises,
  * watches, decisions and groups too say only what changed (state-changes.ts). Whole again after a compaction,
- * in a new run, for "status?", and every CHANGES_REFRESH_EVERY messages or CHANGES_REFRESH_MS. Stale
- * waits and titles and the Mac's lines stay whole on every message.
+ * in a new run, and every CHANGES_REFRESH_EVERY messages or CHANGES_REFRESH_MS.
+ *
+ * Measured on the real one the day after (2026-12-29): still 9 KB a message, half of it word for word in an
+ * earlier one, and full again after five busy minutes. So there too: the index names only new entries, a
+ * stale wait is told once and then named, the Mac's lines go when they change, and everything else that
+ * is the same shares one line. And "status?" gets the agent list whole, not all of it: a whole block is
+ * 30 KB and went out two or three times between two compactions.
  */
 
 export interface MemoryRow {
@@ -43,6 +48,10 @@ export interface SentState {
   units?: { agents: Units; promises: Units; watches: Units }
   /** Saved entries shown in full since the last whole block. */
   shown?: Record<string, string>
+  /** Index lines by entry, stale waits and the Mac's lines by subject, as last said. */
+  index?: Record<string, string>
+  stale?: string[]
+  load?: Record<string, string>
   /** The sections that had something, and the decisions in the list. */
   here?: string[]
   decided?: string[]
@@ -51,6 +60,8 @@ export interface SentState {
 export interface StateBlockInput {
   /** Send the lists as changes against `prev`. */
   changesOnly?: boolean
+  /** The agent list whole, the rest still as changes: the person asks where things stand. */
+  wholeAgents?: boolean
   /** The list as compared with the next message, when `manifest` has shortened lines in it. */
   manifestWhole?: string
   /** The session list (buildManifest). */
@@ -180,6 +191,9 @@ export function wholeDue(prev: SentState | null | undefined, o: { session?: stri
   )
 }
 
+/** Who a stale wait is about: "- #720 "goes silent" waits on …" → "#720". */
+const waiterOf = (l: string): string | null => l.match(/^- (#\d+|[A-Z]{2,6}-\d+)\b/)?.[1] ?? null
+
 /** What a line about the Mac is about: its words up to the first number, colon or bracket. */
 const subjectOf = (l: string): string => l.split(/[:(\d]/)[0].trim() || l
 
@@ -195,11 +209,15 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
   const message = input.message ?? ''
   const sentSig: Record<string, string> = {}
   /** The whole section, or its "unchanged" line when the previous message carried the same. */
-  const maybe = (name: string, whole: string, short: string): string => {
+  /** Sections that are the same, for one line together (`units`). */
+  const same: string[] = []
+  const maybe = (name: string, whole: string, short: string, word = short.split(':')[0]): string => {
     const s = sig(whole)
     sentSig[name] = s
     if (!fullDue && prev?.sig[name] === s) {
-      return short
+      if (!units) return short
+      same.push(word)
+      return ''
     }
     return whole
   }
@@ -282,14 +300,20 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
         )
         .join('\n')}`
     )
-  if (indexRows.length) {
-    const whole = indexRows
-      .map((r) =>
-        r.kind === 'history'
-          ? `- [history] ${r.key}: ${recordTitle(r)}`
-          : `- [${r.kind}] ${r.key}: ${oneLine(r.text, 90)}`
-      )
-      .join('\n')
+  const indexLine = (r: MemoryRow): string =>
+    r.kind === 'history' ? `- [history] ${r.key}: ${recordTitle(r)}` : `- [${r.kind}] ${r.key}: ${oneLine(r.text, 90)}`
+  /** Every index line said since the last whole block: an entry leaves the thirty when others match, and comes back. */
+  const index: Record<string, string> = units ? { ...(prev?.index ?? {}) } : {}
+  if (units) {
+    const deleted = Object.keys(index).filter((k) => !kept.has(k))
+    for (const k of deleted) delete index[k]
+    if (deleted.length) memLines.push(`Deleted from your memory: ${deleted.join('; ')}.`)
+    const fresh = indexRows.filter((r) => index[r.key] !== indexLine(r))
+    if (fresh.length) memLines.push(`Index, new or changed:\n${fresh.map(indexLine).join('\n')}`)
+  }
+  for (const r of indexRows) index[r.key] = indexLine(r)
+  if (indexRows.length && !units) {
+    const whole = indexRows.map(indexLine).join('\n')
     memLines.push(
       maybe(
         'memory',
@@ -298,7 +322,8 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
       )
     )
   }
-  if (memLines.length || memory.length)
+  if (units && memory.length && !memLines.length) same.push('Your saved memory')
+  else if (memLines.length || memory.length)
     parts.push(
       memLines.length
         ? `Your saved memory (conductor_recall reads an entry in full; the agents in the list below have their own records too):\n${memLines.join('\n')}`
@@ -338,7 +363,7 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
   }
 
   if (input.otherConductors?.length) {
-    const whole = `Other projects with a Conductor (a message about one of these goes there with conductor_hand_to_project): ${input.otherConductors.join(', ')}`
+    const whole = `Other projects with a Conductor (a message about one of these goes there with conductor_hand_to_project): ${[...input.otherConductors].sort().join(', ')}`
     parts.push(maybe('others', whole, 'Other projects with a Conductor: unchanged since your last message.'))
   }
   if (input.git) parts.push(input.git)
@@ -348,28 +373,40 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
       maybe(
         'unreleased',
         input.unreleased,
-        'Not released yet: unchanged since your last message (already raised; ask again only when the list changes).'
+        'Not released yet: unchanged since your last message (already raised; ask again only when the list changes).',
+        'Not released yet (already raised; ask again only when the list changes)'
       )
     )
   // What changes from message to message comes last, nearest the message itself.
-  parts.push(units ? agentChanges(input.manifestWhole ?? input.manifest, units.agents, message) : input.manifest)
+  parts.push(units && !input.wholeAgents ? agentChanges(input.manifestWhole ?? input.manifest, units.agents, message) : input.manifest)
   // Custom groups in the agents list (shared/agent-groups.ts): small, so always whole.
   if (input.groups?.length) {
     const whole = `Groups in the agents list (conductor_group):\n${input.groups.map((l) => `- ${l}`).join('\n')}`
     parts.push(input.changesOnly ? maybe('groups', whole, 'Groups in the agents list: unchanged since your last message.') : whole)
   }
-  parts.push(...load)
+  // Lines on one subject (two iPhone simulators) belong together: one that changed sends them all.
+  const macLines: Record<string, string> = {}
+  for (const l of load) macLines[subjectOf(l)] = macLines[subjectOf(l)] ? `${macLines[subjectOf(l)]}\n${l}` : l
+  const macSame = units ? Object.keys(macLines).filter((k) => prev?.load?.[k] === macLines[k]) : []
+  same.push(...macSame)
+  parts.push(...Object.keys(macLines).filter((k) => !macSame.includes(k)).map((k) => macLines[k]))
   const promises = units ? lineChanges(input.promises ?? '', units.promises, message, 'conductor_recall, kind "promise", has them', 'Promises no longer open') : input.promises
   if (promises) parts.push(promises)
   const watches = units ? lineChanges(input.watches ?? '', units.watches, message, 'Superagent checks them', 'Watches that are gone (fired, replaced or removed)') : input.watches
   if (watches) parts.push(watches)
-  // Always whole and last: Main must never relay one of these as a wait.
-  if (input.staleWaits?.length)
-    parts.push(
-      `STALE WAITS (what these agents wait on already happened or can no longer happen; never call them waiting on it, check where they stand and move them on):\n${input.staleWaits.join('\n')}`
-    )
+  // On every message and last: Main must never relay one of these as a wait. Said in full once, then by name.
+  const stale = input.staleWaits ?? []
+  const told = units ? stale.filter((l) => prev?.stale?.includes(l) && waiterOf(l)) : []
+  if (stale.length) {
+    const head = 'STALE WAITS (what these agents wait on already happened or can no longer happen; never call them waiting on it, check where they stand and move them on):'
+    const names = told.map(waiterOf).join(', ')
+    const fresh = stale.filter((l) => !told.includes(l))
+    parts.push(!told.length ? [head, ...stale].join('\n') : fresh.length ? [head, ...fresh, `- as said before: ${names}`].join('\n') : `${head} ${names}, as said before.`)
+  }
 
   if (input.staleTitles?.length) parts.push(`${STALE_TITLES_HEADER}\n${input.staleTitles.join('\n')}`)
+
+  if (same.length) parts.push(`Unchanged since your last message: ${same.join('; ')}.`)
 
   const sent: SentState = {
     // Said to be gone: when it comes back it is new, not "unchanged".
@@ -385,6 +422,9 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
             watches: unitsOf(input.watches ?? '', 'lines')
           },
           shown: nowShown,
+          index,
+          stale,
+          load: macLines,
           here: Object.keys(here).filter((k) => here[k]),
           decided: decided.map((r) => r.key)
         }
@@ -394,7 +434,7 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
     ? '[Conductor state, as of this message: what changed]\nWhat is not named here stands as the last whole block said. If you do not have that any more, read it: conductor_list_sessions, conductor_recall.'
     : '[Conductor state, as of this message]'
   return {
-    text: `${head}\n${parts.join('\n')}\n[End of Conductor state]\n\n`,
+    text: `${head}\n${parts.filter(Boolean).join('\n')}\n[End of Conductor state]\n\n`,
     sent
   }
 }

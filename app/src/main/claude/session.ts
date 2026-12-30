@@ -1,3 +1,4 @@
+import { claudeRetryEnv } from './retry-policy'
 import { browserFor, browserScope, browserName } from '../external-browser'
 import { DATA_COPY_HINT } from '../../shared/live-data-guard'
 import { carryTranscript } from '../transcript-carry'
@@ -6,7 +7,7 @@ import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'os'
-import { finishHookPath, getHookUrl } from '../hooks'
+import { compactHook, finishHookPath, getHookUrl } from '../hooks'
 import { finishHookSettings } from '../finish-check'
 import { getMcpUrl } from '../mcp'
 import { buildAppendedPrompt, userAppBrief } from '../prompts'
@@ -65,6 +66,8 @@ export function buildAgentArgs(
     resume?: string | null
     mcpConfig?: string
     finishHook?: string | null
+    /** A Conductor's: what its compactions keep (finish-check.ts compactHookSettings). */
+    compactHook?: Record<string, unknown>
     /** The account it runs on: a model's used-up allowance is that account's alone. */
     accountId?: string | null
   } = {}
@@ -129,9 +132,10 @@ export function buildAgentArgs(
   const memoryDir = projectMemoryDir(opts.cwd)
   // The finish check (main/finish-check.ts): a Stop hook that may send the agent back once it reports
   // the work finished. Claude Code adds these hooks to the person's own; Superagent decides per call.
+  const hooks = { ...(ctx.finishHook ? finishHookSettings(ctx.finishHook) : {}), ...ctx.compactHook }
   const settings: Record<string, unknown> = {
     ...(memoryDir ? { autoMemoryDirectory: memoryDir } : {}),
-    ...(ctx.finishHook ? { hooks: finishHookSettings(ctx.finishHook) } : {})
+    ...(Object.keys(hooks).length ? { hooks } : {})
   }
   if (Object.keys(settings).length) args.push('--settings', JSON.stringify(settings))
   // Hard stops: Cron* and ScheduleWakeup both work by asking whatever runs the
@@ -355,6 +359,7 @@ export function startClaudeSession(
         resume,
         mcpConfig: ctx.mcpConfigPath,
         finishHook: finishHookPath(),
+        compactHook: opts.compactWindow ? compactHook() : undefined,
         accountId: ctx.accountId
       })
     )
@@ -366,6 +371,8 @@ export function startClaudeSession(
         ...accountEnv,
         // The one-hour prompt cache, also on an API key, usage credits and for sub-agents (shared/cache-ttl.ts).
         ...cacheTtlEnv(accountEnv),
+        // How long it tries a dead connection by itself; its tools and permission waits are unaffected.
+        ...claudeRetryEnv(accountEnv),
         // A Conductor compacts itself long before the model's window is full (shared/tidy.ts).
         ...(opts.compactWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(opts.compactWindow) } : {}),
         COVE_HOOK_URL: getHookUrl(),

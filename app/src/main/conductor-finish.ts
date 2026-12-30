@@ -54,6 +54,8 @@ export interface FinishDeps {
   /** The agent got a new message from the person and works on it again (the result is old news). */
   workingAgain: (chatId: string, since: number) => boolean
   send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+  /** The whole finish order is in Main's conversation; `sent`: it has just gone there. */
+  orderKnown?: (mainChatId: string, sent?: boolean) => boolean
   /** Every agent that is Done / needs the person right now and has no persisted report mark. Oldest first. */
   pending?: () => FinishItem[]
   /** Persist "reported" for this finish (set only once it is really in Main's chat). */
@@ -176,7 +178,9 @@ export function createFinishReporter(deps: FinishDeps): FinishReporter {
     items.sort((a, c) => a.at - c.at)
     let ok = false
     try {
-      ok = (await deps.send(b.mainChatId, finishReportText(items))).ok !== false
+      const known = !!deps.orderKnown?.(b.mainChatId)
+      ok = (await deps.send(b.mainChatId, finishReportText(items, known))).ok !== false
+      if (ok && !known) deps.orderKnown?.(b.mainChatId, true)
     } catch {
       ok = false
     }
