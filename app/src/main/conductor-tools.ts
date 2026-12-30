@@ -1,6 +1,6 @@
 import { workMark } from './work-mark'
 import type { JoinedTests } from './sim-handoff'
-import { JOIN_TOOL_TEXT, JOINED_RUN_STEPS } from '../shared/conductor-simulator'
+import { JOIN_TOOL_TEXT, JOINED_RUN_STEPS, quietRunText } from '../shared/conductor-simulator'
 import { chatHistoryBus } from './chat-history-bus'
 import { pendingFromEvents } from './pending-person-messages'
 import { apiReachable } from './net-probe'
@@ -1485,6 +1485,13 @@ function nameOfChat(chatId: string): string {
     | { title: string | null; t: number | null }
     | undefined
   return r ? `${r.t != null ? `#${r.t} ` : ''}${r.title || 'this agent'}`.trim() : 'this agent'
+}
+/** A joined simulator test nobody reported on (sim-handoff.ts): its Main is asked. False: Main could not be reached. */
+export async function askAboutQuietRun(by: string, covers: string[]): Promise<boolean> {
+  const main = conductorOfWorker(getDb(), by)?.chatId
+  if (!main) return false
+  const { askFromDot } = await import('./companion/rpc')
+  return (await askFromDot(main, quietRunText(nameOfChat(by), covers.map(nameOfChat)), [], 'superagent')).ok
 }
 /** One settle per agent at a time; a folder that could not be settled is left alone a while. */
 const settling = new Map<string, Promise<CloseSettle>>()

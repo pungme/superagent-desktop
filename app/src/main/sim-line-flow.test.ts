@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SimOwners } from './sim-owners'
 import { UNUSED_MS } from '../shared/sim-handoff'
+import { LINE_MAX_MS } from '../shared/sim-line'
 
 const PHONE = 'AAAAAAAA-6FB3-4DB1-A42D-1D79A3CB7D8B'
 const w = vi.hoisted(() => ({
@@ -35,7 +36,11 @@ vi.mock('./simulator', () => ({
   chatHoldingSimulator: (u: string, not?: string) => [w.owners.ownerOf(u)].find((c) => c && c !== not) ?? null,
   knownDeviceNames: () => new Map(),
   noteSimulatorUsed: () => undefined,
-  touchSimulator: () => undefined,
+  // As the real one does for a device that was just given.
+  touchSimulator: (c: string) => {
+    const u = w.owners.latestOf(c)
+    if (u) w.owners.claim(c, u)
+  },
   releaseSimulatorClaims: (u: string) => {
     w.owners.forgetDevice(u)
     w.released(u)
@@ -72,6 +77,7 @@ import {
   endJoinedTests,
   joinTests,
   PROMISED_MS,
+  QUIET_MS,
   pumpLine,
   releaseAtTurnEnd,
   simHoldLines,
@@ -93,6 +99,10 @@ let saved: string | undefined
 let savedRuns: string | undefined
 let stoppedAt: Record<string, number> = {}
 let limited = new Set<string>()
+let turnAt: Record<string, number> = {}
+let background = new Set<string>()
+let asked: [string, string[]][] = []
+let mainReached = true
 let reach = true
 let running = false
 const start = (): void =>
@@ -103,6 +113,12 @@ const start = (): void =>
     saveRuns: (j) => void (savedRuns = j),
     stoppedAt: (c) => stoppedAt[c] ?? 0,
     limited: (c) => limited.has(c),
+    turnAt: (c) => turnAt[c] ?? 0,
+    background: (c) => background.has(c),
+    askAbout: async (by, covers) => {
+      asked.push([by, covers])
+      return mainReached
+    },
     tell: async (c, text) => {
       told.push([c, text])
       if (reach) w.busy.add(c)
@@ -125,6 +141,10 @@ beforeEach(() => {
   saved = savedRuns = undefined
   stoppedAt = {}
   limited = new Set()
+  turnAt = {}
+  background = new Set()
+  asked = []
+  mainReached = true
   reach = true
   running = false
   start()
@@ -458,6 +478,14 @@ describe('one agent tests for others', () => {
     expect(owner()).toBe('b')
   })
 
+  it('a broken record of who is covered is left out', () => {
+    for (const bad of ['{', 'null', '{}', '[null]', `[{"udid":"${PHONE}","by":"x","at":1,"covers":[]}]`]) {
+      savedRuns = bad
+      start()
+      expect(simHoldLines((c) => ({ name: c, own: true })).join()).not.toContain('tests for')
+    }
+  })
+
   it('a restart keeps who is covered', async () => {
     await queued('b', 'c')
     await joinTests('c', ['b'], 'iPhone')
@@ -574,14 +602,27 @@ describe('a joined run that ends without results: who it covered is back in the 
     expect([owner(), await waiting()]).toEqual(['b', ['c', 'other']])
   })
 
-  it.each([true, false])('its boot fails; its turn ends before the next look: %s', async (ends) => {
+  it('its boot fails and its turn ends', async () => {
     await runs()
     later(20_000)
     boots('run', false)
-    if (ends) await turnEnds('run')
+    await turnEnds('run')
     await tick()
     await pumpLine()
     expect([owner(), await waiting()]).toEqual(['b', ['c', 'other']])
+  })
+
+  it('its boot fails and it works on: nothing is given up before its turn ends, then they are next', async () => {
+    await runs()
+    later(20_000)
+    boots('run', false)
+    await tick()
+    await tick()
+    // Off and waited for, the device went on; the run is still its own to finish.
+    expect([owner(), await waiting()]).toEqual(['other', []])
+    await turnEnds('run')
+    await tick()
+    expect(await waiting()).toEqual(['b', 'c'])
   })
 
   it('a second try at the boot that works goes on with the run', async () => {
@@ -756,5 +797,283 @@ describe('a script that hides the device, started right after the wake-up', () =
     running = false
     await tick()
     expect(owner()).toBe('other')
+  })
+})
+
+describe('review 2, finding 1: a build or a look at the devices is no beginning', () => {
+  const build = (c: string): Promise<string | null> =>
+    simulatorBeforeShell('Bash', { command: 'xcodebuild build -scheme App -destination generic/platform=iOS' }, c)
+  const back = async (): Promise<unknown> => {
+    for (let i = 0; i < 4; i++) await tick(60_000)
+    // b had it, was woken and works; c and the one that was never covered wait.
+    return [owner(), await waiting(), told.map((x) => x[0])]
+  }
+  const inOrder = ['b', ['c', 'other'], ['run', 'b']]
+
+  it('R1b: joined, built, then the boot fails: the covered agents are back', async () => {
+    await runs()
+    later(3_000)
+    w.on = false
+    expect(await build('run')).toBeNull()
+    await tick()
+    later(60_000)
+    boots('run', false)
+    await turnEnds('run')
+    expect(await back()).toEqual(inOrder)
+  })
+
+  it('R13: the build fails and it never boots', async () => {
+    await runs()
+    later(3_000)
+    w.on = false
+    await build('run')
+    await tick()
+    later(60_000)
+    await turnEnds('run')
+    expect(await back()).toEqual(inOrder)
+  })
+
+  it('the same when its turn ends within seconds and nobody else waits', async () => {
+    await queued('b')
+    await joinTests('run', ['b'], 'iPhone')
+    await holderEnds()
+    later(3_000)
+    w.on = false
+    await build('run')
+    await tick()
+    await turnEnds('run')
+    for (let i = 0; i < 6; i++) await tick()
+    await pumpLine()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['b', ['run', 'b']])
+  })
+
+  it('the device goes on while it builds in its turn: the run stays, and so does its place', async () => {
+    await runs()
+    later(3_000)
+    w.on = false
+    await build('run')
+    for (let i = 0; i < 6; i++) await tick()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['other', ['run', 'other']])
+    await queued('late')
+    await waitForSimulator('run', phone)
+    expect(await waiting()).toEqual(['run', 'late'])
+    w.on = true
+    await turnEnds('other')
+    await pumpLine()
+    boots('run')
+    await tick()
+    expect(JSON.parse(savedRuns!)).toMatchObject([{ by: 'run', started: true, covers: [{ chatId: 'b' }, { chatId: 'c' }] }])
+  })
+
+  it('a build that goes on in the background after the turn keeps the run, and its place when it asks again', async () => {
+    await runs()
+    later(20_000)
+    w.on = false
+    await build('run')
+    await tick()
+    background.add('run')
+    await turnEnds('run')
+    await tick()
+    expect([owner(), await waiting()]).toEqual(['other', []])
+    await queued('late')
+    w.busy.add('run')
+    background.clear()
+    await waitForSimulator('run', phone)
+    expect(await waiting()).toEqual(['run', 'late'])
+    expect(told.map((x) => x[0])).toEqual(['run', 'other'])
+  })
+})
+
+describe('review 2, finding 2: a turn that ends without a report', () => {
+  /** other does its own test and is through. */
+  const quiet = async (ms: number): Promise<void> => {
+    for (let i = 0; i < ms / 60_000; i++) {
+      await tick(60_000)
+      if (owner() === 'other') await turnEnds('other')
+    }
+  }
+  it('R6: the Conductor is asked once, after a quarter of an hour, and nobody goes back by code', async () => {
+    await runs()
+    boots('run')
+    await tick(20_000)
+    await turnEnds('run')
+    await quiet(QUIET_MS - 60_000)
+    expect(asked).toEqual([])
+    await quiet(120_000)
+    expect(asked).toEqual([['run', ['b', 'c']]])
+    await quiet(10 * QUIET_MS)
+    start()
+    await quiet(2 * QUIET_MS)
+    expect(asked).toHaveLength(1)
+    expect(told.map((x) => x[0])).toEqual(['run', 'other'])
+  })
+
+  it('R11: also when the process died and no turn end was heard', async () => {
+    await runs()
+    boots('run')
+    await tick(20_000)
+    w.busy.delete('run')
+    await quiet(QUIET_MS + 120_000)
+    expect(asked).toEqual([['run', ['b', 'c']]])
+  })
+
+  it('not while its build or a test runs, nor when it works again; a Conductor that is not reached is asked later', async () => {
+    await runs()
+    boots('run')
+    await tick(20_000)
+    background.add('run')
+    w.busy.delete('run')
+    await quiet(2 * QUIET_MS)
+    background.clear()
+    w.ps = [`/usr/bin/xcodebuild test -destination platform=iOS Simulator,id=${PHONE}`]
+    w.busy.add('run')
+    await tick()
+    w.busy.delete('run')
+    w.on = true
+    await quiet(2 * QUIET_MS)
+    expect(asked).toEqual([])
+    w.ps = []
+    mainReached = false
+    await quiet(120_000)
+    expect(asked).toHaveLength(1)
+    await quiet(QUIET_MS / 2)
+    expect(asked).toHaveLength(1)
+    mainReached = true
+    await quiet(3 * QUIET_MS)
+    expect(asked).toHaveLength(2)
+  })
+
+  it('R10: a stop that takes seven seconds to end the turn is still a stop', async () => {
+    await runs()
+    turnAt.run = t
+    boots('run')
+    await tick(20_000)
+    later(1_000)
+    stoppedAt.run = t
+    await tick(7_000)
+    await turnEnds('run')
+    await tick()
+    // Its device went to the one in line as the turn ended; they are next.
+    expect([owner(), await waiting()]).toEqual(['other', ['b', 'c']])
+  })
+
+  it('R10: a newer turn after the stop goes on with the run, however short', async () => {
+    await runs()
+    turnAt.run = t
+    boots('run')
+    await tick(20_000)
+    stoppedAt.run = t + 1_000
+    turnAt.run = t + 2_000
+    later(3_000)
+    await turnEnds('run')
+    await tick()
+    expect(told.map((x) => x[0])).toEqual(['run', 'other'])
+  })
+})
+
+describe('review 2, finding 3: more agents joined to a run whose results are not in', () => {
+  const second = async (): Promise<void> => {
+    await queued('b', 'other')
+    await joinTests('run', ['b'], 'iPhone')
+    await holderEnds()
+    boots('run')
+    await tick(20_000)
+    await turnEnds('run')
+    await pumpLine()
+    expect(owner()).toBe('other')
+    await queued('c')
+    await joinTests('run', ['c'], 'iPhone')
+  }
+  it('R2: the second turn never uses the device: they are back', async () => {
+    await second()
+    await tick(20_000)
+    await turnEnds('other')
+    await tick()
+    expect(owner()).toBe('run')
+    await tick(20_000)
+    await turnEnds('run')
+    await pumpLine()
+    expect([owner(), await waiting()]).toEqual(['b', ['c']])
+  })
+
+  it('R9: marked done while it still waits for the second: they are back', async () => {
+    await second()
+    w.done.add('run')
+    await tick()
+    expect(await waiting()).toEqual(['b', 'c'])
+  })
+
+  it('it uses the device at that moment: they are in the run that goes on', async () => {
+    await runs()
+    boots('run')
+    await tick(20_000)
+    await joinTests('run', ['other'], 'iPhone')
+    expect(JSON.parse(savedRuns!)[0]).toMatchObject({ started: true, covers: [{ chatId: 'b' }, { chatId: 'c' }, { chatId: 'other' }] })
+    w.done.add('run')
+    await tick()
+    expect([savedRuns, await waiting()]).toEqual(['[]', []])
+  })
+})
+
+it('review 2, finding 4 (R3): a usage limit and a restart inside two minutes: they are back', async () => {
+  await runs()
+  boots('run')
+  await tick(20_000)
+  limited.add('run')
+  await turnEnds('run')
+  await tick(30_000)
+  start()
+  await tick(CUT_MS)
+  expect((await waiting()).concat(owner() ?? '').sort()).toEqual(['b', 'c', 'other'])
+})
+
+describe('review 2, finding 5: no place is lost', () => {
+  it('R5: cut off while it waits in line, the coordinator keeps its own place and is told what is left to do', async () => {
+    await queued('b', 'other', 'run', 'late')
+    await joinTests('run', ['b'], 'iPhone')
+    expect(await waiting()).toEqual(['run', 'other', 'late'])
+    limited.add('run')
+    await releaseAtTurnEnd('run')
+    await tick(CUT_MS)
+    expect(await waiting()).toEqual(['b', 'other', 'run', 'late'])
+    limited.clear()
+    await holderEnds()
+    for (const c of ['b', 'other']) {
+      expect(owner()).toBe(c)
+      await tick(20_000)
+      await turnEnds(c)
+      await pumpLine()
+    }
+    expect([owner(), told.at(-1)?.[0]]).toEqual(['run', 'run'])
+    expect(told.at(-1)?.[1]).toContain('run only your own checks')
+  })
+
+  it('a limit in the middle of the build has the same two minutes', async () => {
+    await runs()
+    later(20_000)
+    w.on = false
+    limited.add('run')
+    await turnEnds('run')
+    await tick(30_000)
+    expect(told.map((x) => x[0])).toEqual(['run', 'other'])
+    await tick(CUT_MS)
+    expect(await waiting()).toEqual(['b', 'c', 'run'])
+  })
+
+  it('R4: back at a place more than six hours old, a restart keeps it, for six hours from the return', async () => {
+    await runs()
+    boots('run')
+    await tick()
+    later(LINE_MAX_MS + 60_000)
+    w.busy.delete('run')
+    w.closed.add('run')
+    await tick()
+    await pumpLine()
+    expect([owner(), (await waiting())[0]]).toEqual(['b', 'c'])
+    start()
+    expect((await waiting())[0]).toBe('c')
+    later(LINE_MAX_MS)
+    start()
+    expect(await waiting()).not.toContain('c')
   })
 })

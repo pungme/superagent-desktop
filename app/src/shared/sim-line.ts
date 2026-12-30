@@ -11,6 +11,8 @@ export interface InLine {
   since: number
   /** It was offered the device while busy with something else, and did not take it: the next one goes first. */
   passed?: boolean
+  /** It came back to an old place then (its tests were not run by another after all): LINE_MAX_MS counts from here. */
+  back?: number
 }
 /** A place in the line somebody gave up because another agent tests for it. */
 export interface Covered {
@@ -32,7 +34,7 @@ export class SimLine {
       const raw = JSON.parse(json || '{}') as Record<string, InLine[]>
       for (const [udid, list] of Object.entries(raw)) {
         const ok = (Array.isArray(list) ? list : []).filter(
-          (e) => typeof e?.chatId === 'string' && typeof e.since === 'number' && now - e.since < LINE_MAX_MS
+          (e) => typeof e?.chatId === 'string' && typeof e.since === 'number' && now - (e.back ?? e.since) < LINE_MAX_MS
         )
         if (ok.length) this.lines.set(up(udid), ok)
       }
@@ -52,9 +54,9 @@ export class SimLine {
   }
 
   /** Join at the end, or keep the place it has. `since`: back to a place it had before. */
-  join(udid: string, chatId: string, since: number, passed = false): void {
+  join(udid: string, chatId: string, since: number, passed = false, back?: number): void {
     if (this.of(udid).some((e) => e.chatId === chatId)) return
-    const list = [...this.of(udid), { chatId, since, ...(passed ? { passed } : {}) }]
+    const list = [...this.of(udid), { chatId, since, ...(passed ? { passed } : {}), ...(back ? { back } : {}) }]
     this.set(udid, list.sort((a, b) => a.since - b.since))
   }
 
@@ -81,7 +83,8 @@ export class SimLine {
     const entry: InLine = {
       chatId: by,
       since: front ? Math.min(front.since, ...list.map((e) => e.since)) : best.since,
-      ...(best.passed ? { passed: true } : {})
+      ...(best.passed ? { passed: true } : {}),
+      ...(best.back ? { back: best.back } : {})
     }
     this.set(udid, [...rest(list.slice(0, at)), entry, ...rest(list.slice(at))])
     return left
@@ -114,7 +117,7 @@ export class SimLine {
         udid,
         list
           .filter((e) => e.chatId !== chatId)
-          .map(({ chatId: c, since }) => ({ chatId: c, since }))
+          .map(({ chatId: c, since, back }) => ({ chatId: c, since, ...(back ? { back } : {}) }))
       )
   }
 
@@ -140,6 +143,10 @@ export function coveredText(device: string, by: string): string {
 export function notTestedText(by: string): string {
   return `${by} was to run your simulator checks and did not finish, so you have your place in line back. If you have its result already, just end your turn.`
 }
+
+/** Added to what wakes an agent that was to test for others and was cut off: they test for themselves again. */
+export const RUN_GIVEN_UP =
+  'You were cut off, so the agents you were to test for have their own places back: run only your own checks.'
 
 /** What wakes the agent whose turn it is. */
 export function yoursNowText(device: string, udid: string): string {

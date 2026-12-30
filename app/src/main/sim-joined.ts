@@ -12,14 +12,22 @@ export interface JoinedRun {
   at: number
   /** With the places they had. */
   covers: Covered[]
-  /** `by` has used the device (it was on, or a command drove it). Before that a released device means: no run. */
+  /** The place `by` had in line for itself, and the one it has for this run (the earliest of all of them). */
+  own?: number
+  place?: number
+  /** The device was on and `by`'s: the run has begun. Until then a device let go means there was none. A build or a
+   *  look at the devices is no beginning: the boot may still fail. */
   started?: boolean
   /** The last turn of `by` ended by itself; it is not cut off, only quiet. */
   resting?: boolean
+  /** The Conductor was asked about it: once. */
+  asked?: boolean
   /** Cut off since then (a usage limit, a restart) and not going on. Not on disk. */
   cut?: number
   /** Last seen at work. Not on disk. */
   busyAt?: number
+  /** Not at work since then, as far as was seen. Not on disk. */
+  idleSince?: number
 }
 
 export class JoinedRuns {
@@ -35,6 +43,7 @@ export class JoinedRuns {
           typeof r.by === 'string' &&
           typeof r.at === 'number' &&
           Array.isArray(r.covers) &&
+          r.covers.length > 0 &&
           r.covers.every((c) => typeof c?.chatId === 'string' && typeof c.since === 'number')
       )
     } catch {
@@ -43,7 +52,7 @@ export class JoinedRuns {
   }
 
   save(): void {
-    this.store(JSON.stringify(this.runs.map(({ cut: _cut, busyAt: _busyAt, ...r }) => r)))
+    this.store(JSON.stringify(this.runs.map(({ cut: _cut, busyAt: _busyAt, idleSince: _idleSince, ...r }) => r)))
   }
 
   all(): readonly JoinedRun[] {
@@ -68,6 +77,9 @@ export class JoinedRuns {
     for (const c of covers) this.uncover(c.chatId, udid)
     let r = this.of(by, udid)
     if (!r) this.runs.push((r = { udid: udid.toUpperCase(), by, at: now, covers: [] }))
+    // What it did so far was for the others.
+    r.started = r.asked = false
+    r.idleSince = undefined
     r.covers.push(...covers.map(({ chatId, since }) => ({ chatId, since })))
     this.save()
     return r
@@ -82,8 +94,8 @@ export class JoinedRuns {
     else this.drop(r)
   }
 
-  set(r: JoinedRun, change: Pick<JoinedRun, 'started' | 'resting'>): void {
-    if (Object.entries(change).every(([k, v]) => !!r[k as 'started' | 'resting'] === v)) return
+  set(r: JoinedRun, change: Pick<JoinedRun, 'started' | 'resting' | 'asked'>): void {
+    if (Object.entries(change).every(([k, v]) => !!r[k as 'started' | 'resting' | 'asked'] === v)) return
     Object.assign(r, change)
     this.save()
   }

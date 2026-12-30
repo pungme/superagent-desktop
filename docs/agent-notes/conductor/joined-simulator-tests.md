@@ -18,9 +18,16 @@ Files: `shared/conductor-simulator.ts` (words), `shared/sim-line.ts` (`cover`), 
   run without results when the coordinator is closed or gone, stopped, cut off by a usage limit or an app restart and not
   going on within two minutes (`CUT_MS`), when its boot failed, or when it let the device go unused. Then the covered
   agents have their old places back; each is woken at its turn and told why. Not one that is closed or done, nor one that
-  asked for or had the device itself meanwhile. **Not covered by code:** a coordinator whose turn ends normally without a
-  report. The Conductor sees "Joined simulator test: X tests for Y, Z (its turn is over); results not reported yet" in its
-  state block and calls `end: 'failed'`.
+  asked for or had the device itself meanwhile.
+- A run has begun only when the device is on and the coordinator's (`noteBooted`, the one place that says so). A build, a
+  script or a device listing is no beginning: the boot may still fail. Joining more agents makes it "not begun" again,
+  unless the coordinator uses the device at that moment.
+- A device that is off goes to the next in line while the coordinator builds. The run is not judged then, but when its
+  turn is over and no background build of its own runs (`goesOn`); asking again gives it the place it had (`JoinedRun.place`).
+- A coordinator that began and then does nothing for 15 minutes without a report (`QUIET_MS`): its Conductor gets ONE
+  message with both ways to end the run (`askAboutQuietRun`). Nobody goes back by code, since the results may exist.
+- Cut off before it began, the coordinator keeps its own place (`own`). A returned agent keeps its old order, and the six
+  hours of the line count from its return (`InLine.back`).
 - The first use of a device that was just given is written down at once (`simulatorUnused`, `touchSimulator`), and a script
   still running after the woken turn keeps the device, for at most five minutes.
 - A woken agent whose turn ended without using the device loses it about 15 to 20 s after it was told (was 5 minutes):
@@ -34,6 +41,7 @@ The rule in the prompt is short on purpose: `conductor-prompt-size.test.ts` caps
 steps (`JOINED_RUN_STEPS`) come with the tool's answer, when they are needed.
 
 #794 (`simulator-leftover-apps.md`) owns removing leftover apps and also changes the hand-off (`afterRelease`).
+When the two merge, its `simWants` needs one more line that lists `runs` (its note has it); `sim-app-joined.test.ts` fails until then.
 
 Tests: `shared/conductor-simulator.test.ts` (two projects in one line), `main/sim-line-flow.test.ts` (covered agents, woken
 with nothing to do, a coordinator that is closed, stopped, cut off, cannot boot or is restarted), `main/simulator.test.ts`

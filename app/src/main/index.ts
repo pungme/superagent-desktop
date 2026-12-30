@@ -150,7 +150,9 @@ import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
   killAllAgents,
+  backgroundRuns,
   endedOnLimit,
+  phaseOf,
   runsSomething,
   agentBus,
   findSessionByChat,
@@ -190,6 +192,7 @@ import {
   setConfirmCloseProbe,
   setBulkDeleteProbe,
   setReclaimInfo,
+  askAboutQuietRun,
   hasOpenApprovalFor,
   agentWaitsOnLoad,
   setLiveAgentProbe,
@@ -1087,6 +1090,9 @@ app.whenReady().then(async () => {
       stopped: stoppedRecently,
       stoppedAt: stoppedAtOf,
       limited: endedOnLimit,
+      turnAt: (chatId) => phaseOf(chatId)?.turnAt ?? 0,
+      background: backgroundRuns,
+      askAbout: askAboutQuietRun,
       runs: runsSomething
     })
     onSimulatorReleased(afterRelease)

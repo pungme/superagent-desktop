@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { conductorPrompt } from './conductor'
-import { JOIN_TOOL_TEXT, JOINED_RUN_STEPS, simulatorPlanLines, SIMULATOR_TESTING_RULE } from './conductor-simulator'
+import { JOIN_TOOL_TEXT, JOINED_RUN_STEPS, quietRunText, simulatorPlanLines, SIMULATOR_TESTING_RULE } from './conductor-simulator'
 import { handOff, holdLines, holdsFor, type SimQueue } from './sim-handoff'
 
 const queue = (waiting: string[], extra: Partial<SimQueue> = {}): SimQueue => ({
@@ -123,6 +123,12 @@ describe('joined-test instructions reach every project Conductor', () => {
     expect(conductorPrompt('confirm')).toContain(SIMULATOR_TESTING_RULE)
     expect(SIMULATOR_TESTING_RULE).toContain('the one exception to not holding back work')
     expect(SIMULATOR_TESTING_RULE).toContain('conductor_join_simulator_tests')
+  })
+
+  it('the message about a quiet run names it and both ways to end it', () => {
+    const text = quietRunText('#810 Checkout', ['#811 Search', '#812 Profile'])
+    for (const x of ['#810 Checkout', '#811 Search, #812 Profile', 'conductor_join_simulator_tests', "end: 'reported'", "end: 'failed'"])
+      expect(text).toContain(x)
   })
 
   it('the tool says who may be joined, its answer how to run it', () => {

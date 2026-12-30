@@ -23,6 +23,16 @@ export function joinedRunLine(by: string, covers: readonly string[], state: stri
   return `Joined simulator test: ${by} tests for ${covers.join(', ')} (${state}); results not reported yet.`
 }
 
+/** The one message to the Conductor about a run whose agent stopped without a report. */
+export function quietRunText(by: string, covers: readonly string[]): string {
+  return (
+    `[Superagent] The joined simulator test of ${by} is not reported: its agent did nothing for 15 minutes. ${covers.join(', ')} wait for the result. ` +
+    'Read its last words (or ask it), then end the run with conductor_join_simulator_tests, that coordinator and one of: ' +
+    "end: 'reported' when there are results and you have told these agents; end: 'failed' when there are none, which puts them back in line at their old places. " +
+    'This is said once.'
+  )
+}
+
 /** In every Conductor's prompt, so it is short: the steps come with the tool's answer, when they are needed. */
 export const SIMULATOR_TESTING_RULE =
   'Simulator tests: when a simulator queue line names two or more of your agents and their code is finished, test them in one joined run ' +
