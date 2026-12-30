@@ -107,7 +107,10 @@ test.beforeAll(async () => {
   })
   window = await app.firstWindow()
   await window.waitForLoadState('domcontentloaded')
-  await window.evaluate(() => localStorage.setItem('cove.onboarded', '1'))
+  await window.evaluate(() => {
+    localStorage.setItem('cove.onboarded', '1')
+    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
+  })
   await window.reload()
   await window.waitForSelector('.sidebar', { timeout: 20_000 })
   await expect.poll(() => existsSync(urlFile)).toBe(true)

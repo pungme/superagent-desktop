@@ -195,22 +195,6 @@ function trackDocLoaded(id: string, wc: Electron.WebContents, emit: () => void):
   })
 }
 
-/**
- * Report navigation on a pane, whether or not anything is showing it. A hidden pane made for an
- * agent (ensureBackgroundPane) is the one the window adopts when the person opens that chat, so
- * it reports to its window too: it used to tell only the phone, and the adopted page's toolbar
- * never heard a load start or end again (a spinner stuck on, an address that never changed).
- */
-function watchPaneState(id: string, wc: Electron.WebContents): void {
-  const send = (): void => emitPaneState(id, wc, panes.get(id)?.window)
-  wc.on('did-navigate', send)
-  wc.on('did-navigate-in-page', send)
-  wc.on('page-title-updated', send)
-  wc.on('did-start-loading', send)
-  wc.on('did-stop-loading', send)
-  trackDocLoaded(id, wc, send)
-}
-
 /** The live panes and what they are showing (a page, not the empty state). */
 export function openPanes(): { paneId: string; state: BrowserPaneState }[] {
   const out: { paneId: string; state: BrowserPaneState }[] = []
@@ -1006,6 +990,8 @@ export async function withoutStealingFocus<T>(fn: () => Promise<T>, paneId?: str
  * anyway.
  */
 
+/** Sign-in windows opened by a page nobody saw; they show once its chat does. */
+const unseenPopups = new Map<BrowserWindow, string>()
 /**
  * When the agent opens a pane that was closed, the renderer mounts it and
  * restores the URL it had last time — and that restore can land AFTER the
@@ -1030,6 +1016,11 @@ function attachPaneView(pane: BrowserPane): void {
   pane.visible = true
   paneHiddenAt.delete(pane.id)
   touchPane(pane.id)
+  for (const [w, of] of unseenPopups) {
+    if (of !== pane.id) continue
+    unseenPopups.delete(w)
+    if (!w.isDestroyed()) w.showInactive()
+  }
   // The person was typing in this page when it was taken off screen.
   if (hasKeyboard(pane.window, pane.id)) restoreKeyboard(pane.window)
 }
@@ -1037,8 +1028,21 @@ function attachPaneView(pane: BrowserPane): void {
 export function createBrowserPane(window: BrowserWindow, id: string, partition: string): void {
   if (panes.has(id)) return
   paneLog('create', id, partition)
-  // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
+  makePane(window, id, partition, false)
+}
 
+/**
+ * One way to make a page, whoever it is for. A page made hidden for an agent is the one the window shows
+ * when the person opens that chat; it had no right-click menu, error page, icon, zoom keys or pop-up rule
+ * (a page's window.open made a bare window on the person's screen).
+ */
+function makePane(
+  window: BrowserWindow,
+  id: string,
+  partition: string,
+  offscreen: boolean
+): void {
+  // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
   const view = new WebContentsView({
     webPreferences: {
       partition,
@@ -1052,6 +1056,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
   })
   wirePdfSaveBack(view.webContents.session)
   view.setBackgroundColor('#ffffff')
+  if (offscreen) view.setBounds({ x: -20000, y: -20000, width: 1280, height: 800 })
   // A native view isn't clipped by the card's CSS radius, so its corners are its
   // own problem. Electron's radius is uniform — all four or none — which is why
   // the renderer picks it per viewport mode: a phone stays rounded, while the
@@ -1062,6 +1067,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
   wireContextMenu(view, window)
 
   const pane: BrowserPane = { id, view, window, visible: false, partition, radius: 0 }
+  if (offscreen) pane.offscreen = true
   panes.set(id, pane)
   touchPane(id)
 
@@ -1080,6 +1086,8 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
   // means it's the embedded browser itself — say so rather than loop.
   const onGoogleSignIn = (url: string): void => {
     if (isGoogleSignInRejected(url)) {
+      // Nobody is looking at an agent's hidden page: there is no one to sign in.
+      if (!pane.visible && pane.offscreen) return
       // Refused again with the agent already off: this pane cannot get past
       // it (the Firefox identity in sign-in-identity.ts normally does). Say
       // so and offer the user's own browser rather than loop.
@@ -1140,6 +1148,8 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
   wc.setWindowOpenHandler(({ url, disposition, features }) => {
     const how = popupDecision({ url, disposition, features })
     if (how === 'popup' && !window.isDestroyed()) {
+      // From a page nobody sees (an agent's, in the background) no window comes up over what they do.
+      const unseen = !pane.visible
       const { width, height } = popupSize(features)
       return {
         action: 'allow',
@@ -1150,7 +1160,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
           // A quiet test run (see quiet.ts) shows no windows; read here, not imported,
           // because quiet.ts touches Electron the moment it is loaded.
           // Opened by an agent's click, it appears without taking the keyboard (below).
-          show: process.env.COVE_E2E_QUIET !== '1' && personActedIn(window, id),
+          show: process.env.COVE_E2E_QUIET !== '1' && !unseen && personActedIn(window, id),
           autoHideMenuBar: true,
           title: 'Sign in',
           webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
@@ -1165,8 +1175,14 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
     applyBrowserIdentity(child.webContents)
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     popups.add(child)
-    if (!child.isVisible() && process.env.COVE_E2E_QUIET !== '1') child.showInactive()
-    child.once('closed', () => popups.delete(child))
+    if (!child.isVisible() && process.env.COVE_E2E_QUIET !== '1') {
+      if (pane.visible) child.showInactive()
+      else unseenPopups.set(child, id)
+    }
+    child.once('closed', () => {
+      popups.delete(child)
+      unseenPopups.delete(child)
+    })
   })
   wc.once('destroyed', () => {
     for (const w of popups) if (!w.isDestroyed()) w.close()
@@ -1208,7 +1224,8 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
   // these keys then). Mirrors the toolbar buttons and reports back the new level.
   wireBigEsc(id, wc)
   wc.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || !(input.meta || input.control)) return
+    if (input.type !== 'keyDown' || event.defaultPrevented) return
+    if (!(input.meta || input.control)) return
     const key = input.key
     if (key === '=' || key === '+') {
       applyZoom(id, 'in')
@@ -1279,26 +1296,7 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
  */
 export function ensureOffscreenPane(window: BrowserWindow, id: string, partition: string): void {
   if (panes.has(id)) return
-  // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
-  const view = new WebContentsView({
-    webPreferences: {
-      partition,
-      contextIsolation: true,
-      nodeIntegration: false,
-      nodeIntegrationInSubFrames: true, // as createBrowserPane
-      sandbox: true
-    }
-  })
-  wirePdfSaveBack(view.webContents.session)
-  view.setBackgroundColor('#ffffff')
-  view.setBounds({ x: -20000, y: -20000, width: 1280, height: 800 })
-  applyBrowserIdentity(view.webContents)
-  panes.set(id, { id, view, window, visible: false, partition, radius: 0, offscreen: true })
-  touchPane(id)
-  watchPaneState(id, view.webContents)
-  wireBigEsc(id, view.webContents)
-  // The window shows this page too (the mini browser, the chat opened later): same rule.
-  watchPlace(window, id, view.webContents)
+  makePane(window, id, partition, true)
 }
 
 /**
