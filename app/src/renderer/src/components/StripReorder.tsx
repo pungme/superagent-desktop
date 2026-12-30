@@ -5,17 +5,10 @@
  */
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  DndContext,
-  DragOverlay,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type Modifier
-} from '@dnd-kit/core'
+import { DndContext, DragOverlay, closestCenter, type Modifier } from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { SLIDE, still, useDragSensors } from '../lib/reorder'
 import './strip-reorder.css'
 
 export interface StripItem {
@@ -26,8 +19,6 @@ export interface StripItem {
 }
 
 const upAndDownOnly: Modifier = ({ transform }) => ({ ...transform, x: 0 })
-const SLIDE = { duration: 160, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
-const still = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
 
 function Slot({
   item,
@@ -72,7 +63,7 @@ export function StripReorder({
   onMove: (id: string, to: number) => void
 }): React.JSX.Element {
   const [held, setHeld] = useState<string | null>(null)
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  const sensors = useDragSensors()
   const ids = items.map((i) => i.id)
   const carried = items.find((i) => i.id === held)
   return (
@@ -90,11 +81,7 @@ export function StripReorder({
     >
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         {items.map((item) => (
-          <Slot
-            key={item.id}
-            item={item}
-            onStep={(id, by) => onMove(id, ids.indexOf(id) + by)}
-          />
+          <Slot key={item.id} item={item} onStep={(id, by) => onMove(id, ids.indexOf(id) + by)} />
         ))}
       </SortableContext>
       {createPortal(

@@ -11014,6 +11014,24 @@ html:not(.platform-win):not(.platform-linux)
     margin: 0 auto;
   }
 }
+/* A tab carried along the row (BrowserTabs.tsx): solid, lifted, over the others. */
+.cbt-tab.carried,
+.cbt-tab.carried:hover:not(.on) {
+  z-index: 2;
+  background: var(--bg-content);
+  color: var(--text-primary);
+  box-shadow:
+    0 0 0 0.5px var(--border-strong),
+    0 6px 16px rgba(0, 0, 0, 0.22);
+  cursor: grabbing;
+}
+.cbt-strip.dragging .cbt-tab::before {
+  display: none;
+}
+.cbt-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .cbt-new {
   flex: 0 0 auto;
   display: grid;
