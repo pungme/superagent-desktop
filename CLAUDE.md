@@ -184,6 +184,13 @@ on the first painted frame (2026-11-30: a Conductor opened 140,000 px above its 
   frame; `initialOffset` makes its first window the end. A chat the person scrolled up in keeps its
   place while it stays mounted (`keptTopRef`).
 - A spec that scrolls with `scrollTop = …` must send a wheel event first, like a person.
+- Nothing above the view may move the text under the pointer: pictures start from their kept size
+  (`lib/picture-memory.ts`), and `followRowResizes` (`lib/row-resize.ts`) corrects for a row above the view that
+  changes height, also while scrolling up (the library does not).
+- The place while scrolled up is a message and an offset into it (`keptRowRef`), never pixels: older history lands above.
+- A streamed word reads only the open end of the transcript again (`rowReader` in EasyChat, `row-reader.test.ts`
+  proves it equals reading it all). A new rule in `readRows` that looks further back belongs in that test.
+- `e2e/chat-scroll-steady.spec.ts` guards all of it; `e2e/perf/scroll-perf.spec.ts` measures it on copies of real stores.
 - Real-data check: `e2e/conductor-open-bottom-real.spec.ts` (COVE_PERF_DATA, BOTTOM_SHOTS): every
   frame after each open, switch and return sampled for its distance from the end.
 
@@ -249,6 +256,7 @@ Most notes live in `docs/agent-notes/`, one file per topic, moved there word for
 - **The dot** → `docs/agent-notes/the-dot.md` (2 KB). src/main/dot.ts is a second window: a frameless, transparent, always-on-top panel with a tile in its corner, loaded from the same page with #dot… Files: src/main/dot.ts, e2e/dot.spec.ts, e2e/dot-live.spec.ts, main/tray.ts, tray-glyph.ts, shared/dot-bar.ts.
 - **Dictate anywhere** → `docs/agent-notes/dictate-anywhere.md` (3 KB). Press ⌃⌥ D in any app, speak, press again: the words are shaped for the place (email, chat, code, terminal, notes, document, search, web form) and typed into… Files: .superagent/dictation-everywhere/DESIGN.md, shared/dictation-context.ts, main/dictate-anywhere-core.ts, main/dictate-anywhere.ts, native/focusctx.swift, e2e/dictate-anywhere-settings-real.spec.ts.
 - **Apple's models for the fast jobs** → `docs/agent-notes/apple-s-models-for-the-fast.md` (3 KB). native/fm.swift (Foundation Models over stdio, built by native/build.sh, shipped as fm) and main/apple-model.ts (main only; rules in shared/apple-model.ts). Files: native/fm.swift, native/build.sh, main/apple-model.ts, shared/apple-model.ts, shared/apple-model.test.ts, main/apple-model-helper.test.ts.
+- **The browser, like a browser** → `docs/agent-notes/browser-like-a-browser.md` (3 KB). What a site may use is asked of the person, links open tabs, find, downloads, the page menu, full screen, clearing a site; what an agent or a page must not get from each. Files: main/site-permissions.ts, main/page-downloads.ts, shared/site-permissions.ts, shared/page-downloads.ts, BrowserBars.tsx, BrowserTabs.tsx, main/browser.ts, e2e/browser-parity.spec.ts.
 - **Browser first** → `docs/agent-notes/browser-first.md` (2 KB). The page fills the desk and the chat floats over it, in the bottom-right corner (src/main/float-chat.ts, src/renderer/src/float/FloatChat.tsx,… Files: src/main/float-chat.ts, src/renderer/src/float/FloatChat.tsx, src/shared/float-chat.ts, overlay-stack.ts, browser-first.spec.ts, scripts/_compose-layers.py.
 - **Links and the agents' browser** → `docs/agent-notes/links-and-the-agents-browser.md` (3 KB). The person: "default should be superagent browser", for agents and for links they click. Files: shared/link-open.ts, renderer/src/lib/link-clicks.ts, main/links.ts, e2e/browser-switch-real.spec.ts, shared/kv-owned.ts, link-open.spec.ts.
 - **Uploading files in the browser** → `docs/agent-notes/browser-uploads.md` (4 KB). `browser_upload_file` on every kind of upload; the file window a press asks for is held, never shown. The approval card is written from the page and binds the upload. Files: main/file-chooser.ts, main/upload-approval.ts, automation.ts, page-scripts.ts, e2e/upload-file.spec.ts.

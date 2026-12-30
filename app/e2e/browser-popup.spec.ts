@@ -99,6 +99,7 @@ test.beforeAll(async () => {
   await window.evaluate(() => {
     localStorage.setItem('cove.onboarded', '1')
     localStorage.setItem('cove.connectionsOffered', '1')
+    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
   })
   await window.reload()
   await window.waitForSelector('.sidebar', { timeout: 20_000 })
