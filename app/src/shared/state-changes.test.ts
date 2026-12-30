@@ -158,6 +158,15 @@ describe('the state block says what changed', () => {
       ['one overlap', { manifest: whole.manifest!.replace(/Overlap: #101 and #103.*\n/, '') }, 'No longer so: Overlap: #101 and #103'],
       ['the long queue', { manifest: whole.manifest!.replace(/Long queue.*\n/, '') }, 'No longer so: Long queue']
     ] as [string, Partial<StateBlockInput>, string][])('%s', (_n, m, says) => expect(second(m)).toContain(says))
+    it.each([
+      ['Open watches', { watches: whole.watches!.replace('3 min', '2 min') }, '#102 idle 2 min'],
+      ['Open promises', { promises: base.promises!.replace('on: #101', 'on: #103') }, 'on: #103']
+    ] as [string, Partial<StateBlockInput>, string][])('one changed, one not: the heading "%s" stands there once', (head, m, says) => {
+      const t = second(m)
+      expect(t).toContain(says)
+      expect(t).toContain('\n- and 1 more as before')
+      expect(t.split(head)).toHaveLength(2)
+    })
     it('said once; the same section back again is new, not "unchanged"', () => {
       const t = chain({ ...whole, prev: null }, { ...whole, unreleased: undefined }, { ...whole, unreleased: undefined }, whole)
       expect(t[3]).not.toContain('None any more')

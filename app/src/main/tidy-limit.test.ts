@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import type { AgentBackend, SessionHost } from './agent-backend'
 
 const state = vi.hoisted(() => ({
+  uuids: [] as (string | undefined)[],
   procs: [] as { host: SessionHost; got: string[]; provider: string }[],
   told: [] as [string, Record<string, unknown>][],
   sid: 's' as string | null,
@@ -58,7 +59,7 @@ const starter = vi.hoisted(() => (provider: string) => (_o: unknown, _c: unknown
     get writable() {
       return alive
     },
-    send: (t: string) => (got.push(t), true),
+    send: (t: string, _i: unknown, _p: unknown, uuid?: string) => (got.push(t), state.uuids.push(uuid), true),
     interrupt: () => undefined,
     hardInterrupt: async () => true,
     kill: () => void (alive = false)
@@ -177,5 +178,29 @@ describe.each([
         expect(notices.map(([, n]) => (n.carryOn as { text: string }).text)).toEqual(['what is running?'])
       } else expect(resent.map(([t]) => t)).toEqual(['what is running?'])
     })
+  })
+})
+
+describe.each([
+  ['its answer had begun', () => state.procs[0].host.event({ type: 'assistant', message: { id: 'n', content: [{ type: 'text', text: 'Looking.' }] } }), {}],
+  ['the model was only asked', () => state.procs[0].host.event({ type: 'system', subtype: 'status', status: 'requesting' }), {}],
+  ['its result names it', () => undefined, { named: true }]
+] as [string, () => void, { named?: boolean }][])('an ended compaction without a result, then a limit in the message’s turn: %s', (_n, shows, o) => {
+  it('is acted on: the message goes on its way on the other account', async () => {
+    accounts.addClaudeToken('Second', `sk-ant-oat01-${'a'.repeat(40)}`)
+    const id = await untilTidy(null, false)
+    sendToAgent(id, 'what is running?', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(1000)
+    const { host } = state.procs[0]
+    host.event({ type: 'system', subtype: 'status', status: null })
+    shows()
+    host.event(LIMIT)
+    host.limit(accounts.limitFromEvent(LIMIT)!)
+    host.event({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit · resets 9pm" }] } })
+    host.event({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit · resets 9pm", ...(o.named ? { user_message_uuids: [state.uuids.at(-1)] } : {}) })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(resent).toHaveLength(1)
+    expect(sentAnywhere()).not.toMatch(/RELEASE/)
+    expect(state.procs.length).toBe(2)
   })
 })

@@ -64,12 +64,14 @@ const OTHER_RETRIES = 10
  */
 export const FAILED_MAX_MS = 5 * 60_000
 /**
- * Waiting is added up in short ticks. A tick that comes much later than it should means the Mac slept (or stood
- * still): that is never counted, and what the run waited before it is forgotten. Electron's 'resume' would come too
- * late: a socket error on waking can be handled before it, and here the failure itself sees the gap.
+ * Waiting is added up in short ticks. Two ticks further apart than GAP_MS mean the Mac slept or the app stood
+ * still: that time is never counted. What the run waited before it is forgotten only after SLEPT_MS: forgotten at
+ * every stall of the app, a silent outage took 49 minutes to pause. Electron's 'resume' would come too late: a
+ * socket error on waking can be handled before it, and here the failure itself sees the gap.
  */
 const TICK_MS = 5000
 const GAP_MS = 3 * TICK_MS
+const SLEPT_MS = 60_000
 /** A process that would not end is looked at again this often, and at every new message or start. */
 export const RECHECK_MS = 2 * 60_000
 
@@ -169,8 +171,8 @@ export function startWithModelRecovery(
     const now = Date.now()
     const gap = now - tickAt
     tickAt = now
-    if (gap < 0 || gap > GAP_MS) waited = 0
-    else if (!steps.size) waited += gap
+    if (gap < 0 || gap > SLEPT_MS) waited = 0
+    else if (gap <= GAP_MS && !steps.size) waited += gap
   }
   const stopTicking = (): void => {
     if (ticker) clearInterval(ticker)
@@ -198,6 +200,8 @@ export function startWithModelRecovery(
   }
   /** Ours was sent and has no result yet, also when an interrupt took it out of `pending`. */
   let ownRuns = false
+  /** What the CLI says about a compaction since ours was sent. */
+  let making: 'no' | 'runs' | 'over' = 'no'
   const give = (b: AgentBackend, p: Pending): boolean =>
     p.uuid ? b.send(p.text, p.images, p.paths, p.uuid) : b.send(p.text, p.images, p.paths)
   // While the API is unreachable: one notice, rewritten in place with the count, and no relaunch
@@ -309,6 +313,7 @@ export function startWithModelRecovery(
       const entry: Pending = { text, images, paths, uuid, own }
       // Sent between two turns only: whatever is still listed was answered.
       if (own) { pending = []; request = []; stored.clear() }
+      if (own) making = 'no'
       ownRuns ||= !!own
       if (!pending.length) request = [entry]
       pending.push(entry)
@@ -534,6 +539,23 @@ export function startWithModelRecovery(
     hasReply = false
     limitSeen = false
   }
+  /**
+   * Ours never got a result, and the turn of a message sent behind it is here already: ours is over now, or that
+   * turn's failure or limit would pass for ours, and the message would stay unanswered without a word.
+   */
+  const ownSkipped = (event: Record<string, unknown>): void => {
+    if (!ownRuns || cutting || !pending.some((p) => !p.own)) return
+    const ids = event.type === 'result' && Array.isArray(event.user_message_uuids) ? event.user_message_uuids : []
+    const answers = event.type === 'stream_event' ||
+      (event.type === 'assistant' && (event.message as { model?: string } | undefined)?.model !== '<synthetic>' && networkLine(event) === null)
+    const asks = event.type === 'system' && event.subtype === 'status' && event.status === 'requesting'
+    if (!pending.some((p) => !p.own && p.uuid && ids.includes(p.uuid)) && !(making !== 'runs' && answers) && !(making === 'over' && asks)) return
+    // What was heard since is that turn's own.
+    const was = { held, limitSeen }
+    ownOver()
+    ;({ held, limitSeen } = was)
+    host.event(quietEnd({ type: 'result', own_skipped: true }))
+  }
   /** One failed run more: whether they have waited long enough together. */
   const waitedOut = (reason: unknown): boolean => {
     if (!pending.length) return false
@@ -689,11 +711,17 @@ export function startWithModelRecovery(
           const reason = [event.result, ...(Array.isArray(event.errors) ? event.errors : [])]
             .filter((r) => typeof r === 'string')
             .join('; ')
-          // One we were asked to end goes on as any turn that was cut (below).
-          if (event.type === 'result' && ownRuns && !cutTurn) {
+          ownSkipped(event)
+          if (event.type === 'system' && event.subtype === 'status') {
+            if (event.status === 'compacting') making = 'runs'
+            else if (making === 'runs') making = 'over'
+          }
+          // Also one we ended, whatever it reports: what was sent since is still to be answered, and stays pending.
+          if (event.type === 'result' && ownRuns) {
+            const cut = cutTurn
             ownOver()
             if (!failed) backOnline()
-            host.event(event)
+            host.event(cut && failed ? quietEnd(event) : event)
             return
           }
           // The CLI's network error line: held, and dropped when the try is retried.
@@ -732,7 +760,6 @@ export function startWithModelRecovery(
             if (p?.type === 'tool_use' && p.id) steps.add(p.id)
             else if (p?.type === 'tool_result' && p.tool_use_id) steps.delete(p.tool_use_id)
           if (event.type === 'result') {
-            ownRuns = false
             const cut = cutTurn && (failed || empty) && !network
             cutTurn = false
             if (cut) {

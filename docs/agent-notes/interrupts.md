@@ -172,7 +172,9 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
   person's own turn.
 - **It is no message** (`tidyPass` writes it itself, `own` in model-recovery.ts), so nothing may be sent again for it: no relaunch, no
   "empty turn" retry, no limit or sign-in carry-on. A limit is only noted (`holdOut`); the next message then moves by itself. In the first
-  version an old answered order came back as the person's. A process that died gets one empty successor.
+  version an old answered order came back as the person's. A process that died gets one empty successor. Whatever result ours ends
+  with, a message sent behind it stays pending. If ours gets no result at all, it is over once the message's turn shows (`ownSkipped`: a real
+  answer, a new request after the compaction, or a result that names the message), so a failure or a limit there is the message's.
 - **One that made no room counts as failed, however it ended** (`tidyTries`, per chat, counted before it runs): 5, 15, 30 min apart, and
   after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 70%. Before, one that failed was sent
   again every five seconds.
@@ -221,7 +223,8 @@ Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after fi
 ten (an overloaded provider gets about 3 to 5 min), and with nobody waiting after five. **Every kind also pauses once its runs have
 waited 5 minutes on the model together** (`FAILED_MAX_MS`): counting runs alone took 36 min with a 500 after 180 s each. An open step
 is no waiting; a first failure that is not silence always gets one new process. **Sleep never counts** (#759's fourth review: a nap
-of 12 min paused the agent): waiting is added up in 5 s ticks, and a tick over 15 s late forgets what the run waited. Not
+of 12 min paused the agent): waiting is added up in 5 s ticks. Two ticks over 15 s apart (a tick about 10 s late): that time is left out, and what the
+run waited before it stays, or an app that stalls now and then took 49 min to pause; over 60 s apart it slept, and the wait starts over. Not
 `powerMonitor`'s 'resume': a socket error on waking can come before it, while here the failure itself sees the gap. Real output (a
 whole message, not the CLI's own `<synthetic>` error line, which is neither output nor a restored connection) clears the waiting
 time but not the number of tries, so a run that prints a little and dies ends after 6 or 11. The whole table (failure x open step x

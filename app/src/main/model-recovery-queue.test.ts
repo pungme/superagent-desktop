@@ -150,3 +150,52 @@ it('does not invent a user request when an idle process emitted output before di
   await vi.advanceTimersByTimeAsync(2000)
   expect(r.runs[1].send).not.toHaveBeenCalled()
 })
+
+/** Superagent's own /compact, ended for a message (#721's second review, minor points 1 and 2). */
+const status = (s: string | null) => ({ type: 'system', subtype: 'status', status: s })
+function endedFor(...messages: string[]) {
+  const r = standIn()
+  r.proxy.send('/compact', [], [], 'own', true)
+  r.runs[0].host.event(status('compacting'))
+  r.proxy.interrupt()
+  for (const m of messages) r.proxy.send(m, [], [], m)
+  return { ...r, say: (e: Record<string, unknown>) => r.runs.at(-1)!.host.event(e), given: (n: number) => r.runs[n].send.mock.calls.map(c => c[0]), results: () => r.events.filter(e => e.type === 'result') }
+}
+it.each([
+  ['a success with words', { subtype: 'success', result: 'Compaction canceled.' }],
+  ['an empty success', { subtype: 'success', result: '' }],
+  ['an error', { subtype: 'error_during_execution', is_error: true, result: 'Compaction canceled.' }],
+  ['a network error', { subtype: 'success', is_error: true, result: 'ECONNRESET' }]
+])('the ended compaction reports %s: a message whose own turn then fails is sent again, once', async (_n, end) => {
+  const r = endedFor('one', 'two')
+  r.say({ type: 'result', ...end })
+  expect([r.runs.length, r.results().length]).toEqual([1, 1])
+  r.say(error)
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(r.runs).toHaveLength(2)
+  expect(r.given(1)).toEqual(['one', 'two'])
+})
+it.each([
+  ['its answer begins', [text('Here is')], []],
+  ['the model is asked again after the compaction', [status(null), status('requesting')], []],
+  ['only its result shows it, by its id', [], ['one']]
+])('the ended compaction gets no result; %s: the turn is the message’s', async (_n, shows, ids) => {
+  const r = endedFor('one')
+  // An answer can only begin once nothing is compacted any more.
+  if (shows.length === 1) r.say(status(null))
+  for (const e of shows) r.say(e)
+  r.say({ ...error, ...(ids.length ? { user_message_uuids: ids } : {}) })
+  // Ours ended quietly, and the failure is not shown as an answer but tried again.
+  expect(r.results()).toHaveLength(1)
+  expect(r.results()[0]).toMatchObject({ interrupted: true })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(r.runs).toHaveLength(2)
+  expect(r.given(1).at(-1)).toMatch(/^(one|Continue the pending)/)
+  expect(r.given(1)).toHaveLength(1)
+})
+it('what a compaction itself says while it runs is no answer to the message behind it', () => {
+  const r = endedFor('one')
+  r.say(text('Summary of the conversation'))
+  r.say(status('requesting'))
+  expect(r.results()).toHaveLength(0)
+})
