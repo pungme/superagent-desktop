@@ -158,12 +158,13 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
  * last entries as it goes. Kept per app: a view that is closing can take seconds, and the app be open again.
  */
 interface AppPages {
-  list: { wc: WebContents; frame: string }[]
-  /** What the newest was given: an entry that is another by now is newer than an older page's. */
-  given: AppData
+  /** `newer`: the entries a newer page saved since. This one may not write over them, also once the newer one is gone. */
+  list: { wc: WebContents; frame: string; newer: Set<string> }[]
   restarted: number
+  /** The next start is ours, not one of the page's: the one still going keeps its place. */
+  ours: boolean
 }
-const noPages = (): AppPages => ({ list: [], given: {}, restarted: 0 })
+const noPages = (): AppPages => ({ list: [], restarted: 0, ours: false })
 const pagesOf = new Map<string, AppPages>()
 function pagesFor(id: string): AppPages {
   let p = pagesOf.get(id)
@@ -217,29 +218,28 @@ async function lockPage(
     const ok = fromPage(e)
     if (ok) {
       const frame = frameOf(e)
-      const before = pages.list.find((p) => p.wc === wc && p.frame !== frame)
-      pages.list = [{ wc, frame }, ...pages.list.filter((p) => p.wc !== wc || p === before)]
-      pages.given = data.get()
+      const before = pages.list.filter((p) => p.wc === wc && p.frame !== frame).slice(0, pages.ours ? 2 : 1)
+      pages.list = [{ wc, frame, newer: new Set() }, ...pages.list.filter((p) => p.wc !== wc || before.includes(p))]
+      pages.ours = false
     }
     e.returnValue = ok ? { ...data.get() } : {}
   })
   wc.ipc.on('sa-app:save', (e, changes) => {
     const at = pages.list.findIndex((p) => p.wc === wc && p.frame === frameOf(e))
     if (at < 0) return
-    const now = data.get()
-    const late = at > 0
-    const take =
-      late && Array.isArray(changes) ? changes.filter((c) => now[c?.[0]] === pages.given[c?.[0]]) : changes
-    const next = applyData(now, take)
+    const { newer } = pages.list[at]
+    const take = Array.isArray(changes) ? changes.filter((c) => !newer.has(c?.[0])) : changes
+    const next = applyData(data.get(), take)
     if (next.ok) {
-      if (late && !take.length) return
+      if (!take.length) return
       data.save(next.data)
-      if (late) pages.given = { ...pages.given, ...Object.fromEntries(take.map((c: [string]) => [c[0], next.data[c[0]]])) }
+      for (const [k] of take as [string][]) pages.list.slice(at + 1).forEach((p) => p.newer.add(k))
       // The new page already took its entries, without these: it starts once more. Not again and
       // again, for one that saves each time it goes.
       const top = pages.list[0].wc
-      if (late && Date.now() - pages.restarted > 2000 && (top === wc || appPage(id) === top)) {
+      if (at && Date.now() - pages.restarted > 2000 && (top === wc || appPage(id) === top)) {
         pages.restarted = Date.now()
+        pages.ours = true
         top.reload()
       }
     }

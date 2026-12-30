@@ -9,7 +9,10 @@ import { join, resolve } from 'node:path'
 const root = join(__dirname, '..')
 const out = join(root, 'out', 'app-close')
 
-test('closed and opened again while the first page is slow to go: the newer value stays, and what came late shows', async () => {
+test.describe.configure({ mode: 'default' })
+let result: Record<string, unknown> = {}
+
+test.beforeAll(async () => {
   test.setTimeout(90_000)
   const one = { bundle: true, platform: 'node', format: 'cjs', logLevel: 'error' } as const
   await build({
@@ -37,10 +40,26 @@ test('closed and opened again while the first page is slow to go: the newer valu
   try {
     execFileSync(createRequire(join(root, 'package.json'))('electron') as string, ['--use-mock-keychain', '--password-store=basic', join(out, 'main', 'index.js')], {
       env: { ...process.env, APP_CLOSE_DATA: data, COVE_USER_DATA: data, COVE_E2E_QUIET: '1' },
-      timeout: 40_000
+      timeout: 60_000
     })
-    expect(JSON.parse(readFileSync(join(data, 'result.json'), 'utf8'))).toEqual({ page: ['newer', 'late'], disk: { 'd:a': '"newer"', 'd:b': '"late"' } })
+    result = JSON.parse(readFileSync(join(data, 'result.json'), 'utf8'))
   } finally {
     rmSync(data, { recursive: true, force: true })
   }
+})
+
+// Closed while its page is slow to go, opened again, a newer value saved there: it stays, and what came late is there too.
+const disk = { 'd:a': '"newer"', 'd:b': '"late"' }
+for (const [id, how] of [
+  ['firstsaves1x', 'the first page then saves once'],
+  ['firstsaves2x', 'the first page saves twice, and the new one is started again in between'],
+  ['newreloaded1', 'the new page starts again before the first is done'],
+  ['openedthrice', 'closed and opened once more before the first is done']
+])
+  test(`closed and opened again, the newer value stays: ${how}`, () => {
+    expect(result[id]).toEqual({ page: ['newer', 'late'], disk })
+  })
+
+test('closed and opened again, the newer value stays: closed for good, and the first page is done last', () => {
+  expect(result.closedatlast).toEqual({ page: null, disk })
 })
