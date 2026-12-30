@@ -491,7 +491,7 @@ function inertDeps(real: RemoteDeps): RemoteDeps {
     },
     bannerHidden: () => false,
     killRunning: () => 0,
-    clipboardConcealed: () => w.clipboardSecret,
+    clipboardConcealed: async () => w.clipboardSecret,
     cursor: () => w.cursor,
     capture: async () => {
       // A drawing, not the screen: a box that moves a little each look.

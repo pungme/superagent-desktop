@@ -314,8 +314,8 @@ export function pastes(key: string, mods: readonly string[]): boolean {
 
 /**
  * Pasteboard types a password manager puts on what it copies: it is a secret, or
- * meant to vanish. Asked with `has`, which works on macOS (`availableFormats()`
- * lists only MIME names there and never shows these).
+ * meant to vanish. Since Electron 44 `has` knows a Mac's own type only under Electron's wrapper
+ * (`osType`); the bare name is a quiet "no", which let a copied password through.
  */
 export const CONCEALED_TYPES = [
   'org.nspasteboard.ConcealedType',
@@ -324,10 +324,14 @@ export const CONCEALED_TYPES = [
   'de.petermaurer.TransientPasteboardType'
 ]
 
+export const osType = (type: string): string => `electron application/osclipboard;format="${type}"`
+
 /** Whether the pasteboard is marked a secret, by names alone, never contents. Not being able to tell is a yes. */
-export function clipboardConcealed(clip: { has(format: string): boolean }): boolean {
+export async function clipboardConcealed(clip: {
+  has(format: string): Promise<boolean>
+}): Promise<boolean> {
   try {
-    return CONCEALED_TYPES.some((t) => clip.has(t))
+    return (await Promise.all(CONCEALED_TYPES.map((t) => clip.has(osType(t))))).some(Boolean)
   } catch {
     return true
   }

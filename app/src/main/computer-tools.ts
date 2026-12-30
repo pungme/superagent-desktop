@@ -1526,7 +1526,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       if (no) return failed(no)
       if (stepByStep() && !(await askStep(`Put this on the clipboard: ${shownText(text)}`)))
         return failed(STEP_REFUSED)
-      writeClipboard(text, owner)
+      await writeClipboard(text, owner)
       note(`Put ${text.length} characters on the clipboard`)
       touchConsent(owner)
       return {

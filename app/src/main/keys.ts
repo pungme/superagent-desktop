@@ -305,7 +305,7 @@ export async function answerKeyAsk(id: string, raw: KeyAnswer): Promise<KeyAnswe
       }
     }
     if (values.length) {
-      clearPasted(values)
+      await clearPasted(values)
       await toTrash(raw.trash ?? [], values)
       changed()
     }
@@ -333,9 +333,9 @@ export function cancelKeyAsk(id: string): boolean {
 }
 
 /** The key is still on the clipboard, where any program can read it: taken off, if it is still that. */
-function clearPasted(values: string[]): void {
+async function clearPasted(values: string[]): Promise<void> {
   try {
-    const t = clipboard.readText().trim()
+    const t = (await clipboard.readText()).trim()
     if (t && values.some((v) => v.trim() === t)) clipboard.clear()
   } catch {
     // no clipboard

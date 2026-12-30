@@ -137,7 +137,7 @@ export interface RemoteDeps {
   /** The app whose window is at a point; null for the desktop or menu bar. Throws when it cannot be told: that refuses, never falls back to the app in front. */
   appAt(x: number, y: number): Promise<AppRef | null>
   /** The pasteboard carries a type that marks it a secret (a password manager's copy). Names only, never contents. */
-  clipboardConcealed(): boolean
+  clipboardConcealed(): Promise<boolean>
   /** The banner is not showing on this display, from the on-screen window list. */
   bannerHidden(windows: LaidWindow[], area: ScreenArea): boolean
   /** The point is on one of Superagent's own floating windows. */
@@ -796,7 +796,7 @@ export class RemoteControl {
         )
       // A secret just copied from a password manager must not be pasted into a
       // field the picture then shows.
-      if (pastes(a.key, a.mods ?? []) && this.d.clipboardConcealed())
+      if (pastes(a.key, a.mods ?? []) && (await this.d.clipboardConcealed()))
         throw this.refusal(
           s,
           a,
@@ -924,7 +924,7 @@ export class RemoteControl {
       const press = a.type === 'click' || a.type === 'down' || a.type === 'up' || a.type === 'drag'
       // A secret the pasteboard holds can be pasted from a menu or a context menu
       // as well as with the key: neither is used while it does.
-      const secretCopied = press && this.d.clipboardConcealed()
+      const secretCopied = press && (await this.d.clipboardConcealed())
       for (const pt of step.points) {
         if (this.d.ownSurfaceAt(pt.x, pt.y))
           throw this.refusal(s, a, 'own-window', "That is on Superagent's own window.")

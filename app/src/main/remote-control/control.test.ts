@@ -133,7 +133,7 @@ function make() {
       if (w.appAtFails) throw new Error('the helper timed out')
       return w.under
     },
-    clipboardConcealed: () => w.clipboardSecret,
+    clipboardConcealed: async () => w.clipboardSecret,
     bannerHidden: () => w.bannerHiddenNow,
     ownSurfaceAt: () => w.ownSurface,
     ownFocused: () => w.ownFocused,

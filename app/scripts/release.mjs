@@ -212,6 +212,9 @@ function assertNotarized(target) {
     die(`${target} is signed but NOT notarized:\n\n${out.trim()}`)
 }
 
+/** macOS 13, by its kernel's number. Goes up when Electron drops another macOS (its Info.plist says which). */
+const MIN_DARWIN = '22.0.0'
+
 /**
  * Stapling rewrites the DMG, so any hash taken before it is wrong — and a wrong
  * sha512 in latest-mac.yml fails the updater's integrity check AFTER the user
@@ -237,6 +240,9 @@ async function rewriteLatestYml(version) {
       text = text.replace(/^sha512: .+$/m, `sha512: ${hash}`)
     }
   }
+  // The engine needs macOS 13, and the updater compares Darwin's number (22 is macOS 13). Without this a
+  // Mac on macOS 12 would replace a working app with one that cannot open.
+  text = `${text.replace(/^minimumSystemVersion: .+\n?/m, '').trimEnd()}\nminimumSystemVersion: ${MIN_DARWIN}\n`
   writeFileSync(yml, text)
   return yml
 }

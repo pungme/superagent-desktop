@@ -2316,8 +2316,8 @@ export async function readClipboard(): Promise<string> {
 }
 
 /** Put text on the clipboard, to paste with ⌘V: surer than typing a long piece key by key. */
-export function writeClipboard(text: string, owner = ''): void {
-  clipboard.writeText(text)
+export async function writeClipboard(text: string, owner = ''): Promise<void> {
+  await clipboard.writeText(text)
   lastWritten.set(owner, text)
 }
 
