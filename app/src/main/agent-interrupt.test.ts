@@ -1130,6 +1130,8 @@ describe('a quick reply beside a Conductor’s turn', () => {
       const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
       state.procs[0].host.event({ type: 'system', subtype: 'init', session_id: 's' })
       sendToAgent(id, 'hello')
+      // A first message is held for a second: answered before that, it would wait for ever.
+      await vi.advanceTimersByTimeAsync(1100)
       answerWith(tokens)
       await vi.advanceTimersByTimeAsync(100)
       return id

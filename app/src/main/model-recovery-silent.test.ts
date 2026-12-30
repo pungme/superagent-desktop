@@ -16,7 +16,7 @@ const GIVES_UP = 962_000
 const SILENT = 'API Error: No response from API (waited 3m, then 5m on the retry).'
 const awake = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
 type Ev = Record<string, unknown>
-type Run = { host: SessionHost; send: ReturnType<typeof vi.fn>; gone: boolean }
+type Run = { host: SessionHost; send: ReturnType<typeof vi.fn<AgentBackend['send']>>; gone: boolean }
 let chats = 0
 
 function setup(provider: 'claude' | 'codex' = 'claude') {
@@ -29,7 +29,7 @@ function setup(provider: 'claude' | 'codex' = 'claude') {
   let behave: (run: Run, n: number) => void = () => {}
   let proxy!: AgentBackend
   startWithModelRecovery((_o, _c, host) => {
-    const run: Run = { host, gone: false, send: vi.fn(() => { if (run.send.mock.calls.length === 1) behave(run, runs.indexOf(run)); return true }) }
+    const run: Run = { host, gone: false, send: vi.fn<AgentBackend['send']>(() => { if (run.send.mock.calls.length === 1) behave(run, runs.indexOf(run)); return true }) }
     runs.push(run)
     const end = (): void => { run.gone = true }
     host.ready({ send: run.send, writable: true, kill: end, interrupt() {}, hardInterrupt: async () => true, killAndWait: async () => { end(); return true } })
