@@ -324,6 +324,8 @@ export async function answerMacSettings(method: string, params: unknown): Promis
         return fail('bad-params', 'Write what it should do first.')
       const target = 'id' in p.data ? p.data.id : made.get(p.data.key)
       if (target) {
+        if (listRoutines().some((r) => r.id === target && r.appId))
+          return fail('unavailable', 'An app’s own schedule is changed on the Mac, above that app.')
         if (!updateRoutineAndTell(target, p.data))
           return fail('gone', 'This routine was deleted on the Mac.')
       } else if ('key' in p.data) {

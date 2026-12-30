@@ -266,7 +266,7 @@ test('17 agents: search, fold Closed, To-dos left with the list narrow, back aga
   }
 })
 
-test('To-dos has Todo and Contacts only; a saved Agents tab opens on Todo', async () => {
+test('a saved Agents tab opens on Todo, and the pane has no tabs of its own', async () => {
   test.setTimeout(90_000)
   const t = await boot(['Fix the header', 'Pricing page'], false)
   const { page } = t
@@ -276,23 +276,26 @@ test('To-dos has Todo and Contacts only; a saved Agents tab opens on Todo', asyn
     await page.evaluate((ws) => {
       localStorage.setItem('cove.e2e', '1')
       localStorage.setItem(`deskTab:${ws}`, 'sessions')
+      // A new install starts with an empty strip.
+      localStorage.setItem(
+        'cove.stripApps.v1',
+        JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] })
+      )
     }, t.ws)
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
     // Every mounted conversation keeps its desk; look at the one on screen.
-    const bar = (): ReturnType<Page['locator']> => page.locator('.board-tabs:visible')
-    const tabs = page.locator('.board-tabs:visible [role="tab"]')
     const check = async (): Promise<void> => {
-      await expect(tabs).toHaveText(['Todo', 'Contacts'])
-      await expect(page.getByTestId('tab-sessions')).toHaveCount(0)
-      await expect(bar()).toHaveCount(1)
-      await expect(bar().locator('[aria-selected="true"]')).toHaveText('Todo')
+      await expect(page.locator('[data-testid=board-title]:visible')).toHaveText('Todo')
+      await expect(page.locator('.board-head:visible [role="tab"]')).toHaveCount(0)
       await expect(page.getByTestId('conductor-routing')).toHaveCount(0)
     }
     // In the Conductor view, To-dos open on the left beside the narrow list.
     await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
-    await expect(page.getByTestId('conductor-session')).toHaveCount(2, { timeout: 15_000 })
-    await page.getByRole('button', { name: 'Todo' }).click()
+    await expect(page.locator('[data-testid=conductor-session]:visible')).toHaveCount(2, {
+      timeout: 15_000
+    })
+    await page.locator('.desk-tabs:visible [data-tab=board]').click()
     await check()
     await page.waitForTimeout(400)
     await shot(page, 'todos-tabs-light')

@@ -1,4 +1,4 @@
-import { scheduleWords } from '../shared/app-schedule'
+import { OWN_TIME_WORDS, scheduleWords } from '../shared/app-schedule'
 import { askToOpen } from './open-request'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -732,6 +732,8 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       const { listRoutines, runRoutine, setRoutineEnabled } = await import('./routines')
       const r = listRoutines().find((x) => x.id === id)
       if (!r) return said(`There is no routine with the id "${id}".`, true)
+      // Off is always allowed; on and now are the person's.
+      if (r.appId && action !== 'pause') return said(OWN_TIME_WORDS, true)
       if (action === 'run') {
         void runRoutine(r)
         return said('The routine is running now; app_routines says how it went.')

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
-import { agentOf } from '../shared/app-catalog'
-import { lastSlot, nextSlot, nominalMs, parseSchedule } from '../shared/app-schedule'
+import { agentOf, CATALOG } from '../shared/app-catalog'
+import { lastSlot, nextSlot, nominalMs, OWN_JOB_CHANGED, parseSchedule } from '../shared/app-schedule'
 import type { AppOwnTime } from '../shared/user-apps'
 import type { Routine } from './routines'
 import type { AppRow } from './user-apps-store'
@@ -12,6 +12,10 @@ import type { AppRow } from './user-apps-store'
  * the tools, the folder and the permission mode it has when the person asks, and whatever it asks for
  * waits for the person. Off until the person switches it on; only for our own apps; only while
  * Superagent is open.
+ *
+ * One source for its words: the job in shared/app-catalog.ts, which the sheet shows. The routine keeps
+ * what the person switched on, and runs only while the two are the same; else it goes off and says why.
+ * No tool, page or phone changes the words or the time (`updateRoutine`), no agent switches it on or starts it.
  */
 type Db = Database.Database
 
@@ -30,6 +34,25 @@ export function ownTime(db: Db, appId: string): AppOwnTime | undefined {
   }
 }
 
+type Which = { origin: string; catalogId: string | null }
+export const ownJob = (a: Which): string | undefined => agentOf(a)?.own?.job
+
+/** Any that would run other words than the sheet shows: off, with today's words, until the person says yes to those. */
+export function settleOwnJobs(db: Db): void {
+  try {
+    const rows = db
+      .prepare('SELECT r.id, r.prompt, a.origin, a.catalogId FROM routines r JOIN user_apps a ON a.id = r.appId')
+      .all() as (Which & { id: string; prompt: string })[]
+    for (const r of rows) {
+      const job = ownJob(r)
+      if (job && job !== r.prompt)
+        db.prepare("UPDATE routines SET enabled = 0, prompt = ?, lastRunStatus = 'skipped', lastRunSummary = ? WHERE id = ?").run(job, OWN_JOB_CHANGED, r.id)
+    }
+  } catch {
+    // no apps yet
+  }
+}
+
 /** The person's switch. `when` null: stop. False when this app has nothing it can do by itself. */
 export function setOwnTime(db: Db, a: AppRow, home: { workspaceId: string; cwd: string }, when: string | null, now = Date.now()): boolean {
   if (when === null) {
@@ -42,8 +65,8 @@ export function setOwnTime(db: Db, a: AppRow, home: { workspaceId: string; cwd: 
   const have = db.prepare('SELECT id FROM routines WHERE appId = ?').get(a.id) as { id: string } | undefined
   if (have)
     db.prepare(
-      'UPDATE routines SET enabled = 1, schedule = ?, intervalMs = ?, nextRunAt = ?, chatId = ?, lastRunStatus = NULL, lastRunSummary = NULL WHERE id = ?'
-    ).run(when, nominalMs(slot), nextSlot(slot, now), a.chatId, have.id)
+      'UPDATE routines SET enabled = 1, prompt = ?, schedule = ?, intervalMs = ?, nextRunAt = ?, chatId = ?, lastRunStatus = NULL, lastRunSummary = NULL WHERE id = ?'
+    ).run(own.job, when, nominalMs(slot), nextSlot(slot, now), a.chatId, have.id)
   else
     db.prepare(
       `INSERT INTO routines (id, workspaceId, workspacePath, prompt, intervalMs, enabled, nextRunAt, chatId, appId, schedule)
@@ -74,7 +97,7 @@ export function ownWords(name: string, job: string, forDay: number): string {
 }
 
 export interface OwnDeps {
-  app: (id: string) => { name: string; chatId: string; origin: string } | undefined
+  app: (id: string) => (Which & { chatId: string }) | undefined
   working: (chatId: string) => boolean
   waits: (chatId: string) => string | null
   send: (chatId: string, text: string) => Promise<{ ok: true } | { ok: false; error: string }>
@@ -83,7 +106,7 @@ export interface OwnDeps {
   now: () => number
   sleep: (ms: number) => Promise<void>
 }
-export type OwnRun = { status: 'ok' | 'error' | 'skipped'; summary: string; again?: number; gone?: true }
+export type OwnRun = { status: 'ok' | 'error' | 'skipped'; summary: string; again?: number; gone?: true; changed?: true }
 
 /** Set by user-apps.ts, read by routines.ts: how an app's agent is given its job. Here, so neither has to load the other. */
 type AppJob = (r: Pick<Routine, 'prompt' | 'nextRunAt'> & { appId: string; schedule: string }) => Promise<OwnRun>
@@ -99,11 +122,16 @@ export async function runOwnJob(r: Pick<Routine, 'prompt' | 'nextRunAt'> & { app
   const a = d.app(r.appId)
   const slot = parseSchedule(r.schedule)
   if (!a || a.origin !== 'ours' || !slot) return { status: 'skipped', summary: 'The app is gone.', gone: true }
+  const c = CATALOG.find((x) => x.id === a.catalogId)
+  const job = ownJob(a)
+  if (!c || !job) return { status: 'skipped', summary: 'The app is gone.', gone: true }
+  if (job !== r.prompt) return { status: 'skipped', summary: OWN_JOB_CHANGED, changed: true }
   const start = d.now()
   if (d.working(a.chatId)) return { status: 'skipped', summary: 'Its agent was busy. It tries again soon.', again: start + HOUR / 4 }
   if (d.waits(a.chatId)) return { status: 'skipped', summary: 'It waits for your answer first.', again: start + HOUR }
+  // Our name for it, not the app's own: an agent may rename its app, and these are not its words.
   // Late, it is for the day it was meant for; run by hand, for today.
-  const sent = await d.send(a.chatId, ownWords(a.name, r.prompt, r.nextRunAt <= start ? lastSlot(slot, start) : start))
+  const sent = await d.send(a.chatId, ownWords(c.name, job, r.nextRunAt <= start ? lastSlot(slot, start) : start))
   if (!sent.ok) return { status: 'error', summary: `Its agent could not start: ${sent.error}` }
   let quiet = 0
   while (d.now() - start < HOUR) {

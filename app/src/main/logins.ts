@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { LoginVault, sealedGenStore, type Cipher } from './login-vault'
+import { LoginVault, sealedGenStore, type Cipher, type GenStore } from './login-vault'
 import { fillLogin, type FillOutcome } from './login-fill'
 import { totpCode, totpSecondsLeft } from './totp'
 import {
@@ -120,9 +120,12 @@ function keychain(): KeychainModule | null {
   return keychainMod
 }
 
-function genRaw(): { get(): string | null | 'unavailable'; set(value: string): boolean } {
+function genRaw(
+  account = GEN_ACCOUNT,
+  testFile = 'logins.test-gen'
+): { get(): string | null | 'unavailable'; set(value: string): boolean } {
   if (!app.isPackaged && process.env.COVE_USER_DATA) {
-    const file = join(app.getPath('userData'), 'logins.test-gen')
+    const file = join(app.getPath('userData'), testFile)
     return {
       get: () => (existsSync(file) ? readFileSync(file, 'utf8') : null),
       set: (v) => (writeFileSync(file, v, { mode: 0o600 }), true)
@@ -131,10 +134,15 @@ function genRaw(): { get(): string | null | 'unavailable'; set(value: string): b
   return {
     get: () => {
       const k = keychain()
-      return k ? k.get(GEN_SERVICE, GEN_ACCOUNT) : 'unavailable'
+      return k ? k.get(GEN_SERVICE, account) : 'unavailable'
     },
-    set: (v) => !!keychain()?.set(GEN_SERVICE, GEN_ACCOUNT, v)
+    set: (v) => !!keychain()?.set(GEN_SERVICE, account, v)
   }
+}
+
+/** The same count for the kept keys (key-vault.ts). */
+export function keyGens(): GenStore {
+  return sealedGenStore(genRaw('keys-generation', 'keys.test-gen'), cipher, 'superagent-keys-gen')
 }
 
 let theVault: LoginVault | null = null
@@ -338,7 +346,10 @@ export function registerLoginTools(
               about: `this: ${line}`,
               thenCall: `Open ${pageAt} if it is not open any more, then call sign_in with “${meta.name}” again.`,
               signed: true,
-              onAlways: () => vault().allow(meta.id, project, pageAt),
+              onAlways: () => {
+                vault().allow(meta.id, project, pageAt)
+                return vault().allowedAt(meta.id, project, pageAt)
+              },
               still: () => vault().list().some((l) => l.id === meta.id && l.updatedAt === meta.updatedAt)
             },
             extra.signal,

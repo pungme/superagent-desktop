@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { onAppsPage, openFromPage, rig } from './_user-apps'
+import { onAppsPage, openFromPage, rig, toolsOf } from './_user-apps'
 
 /**
  * Apps as agents, in the hidden test copy with a stand-in agent: the first job, what the line above
@@ -113,6 +113,69 @@ test('by itself: off until switched on, in its own chat, one press to stop', asy
     await page.evaluate((id) => window.cove.userApps.ownTime(id, 'fri 15:00'), id)
     await (await onAppsPage(page, id)).getByRole('button', { name: 'Remove Weekly report' }).click()
     await expect.poll(async () => (await page.evaluate(() => window.cove.routinesList()))[0].enabled).toBe(0)
+  } finally {
+    await app.close()
+  }
+})
+
+/** Review of 11589bbe, M1: its six steps, through the app chat's own tools. */
+test('by itself is in the person’s hands: an agent cannot change it, switch it on or start it', async () => {
+  test.setTimeout(120_000)
+  const r = rig()
+  const run = await r.launch({ FAKE_MAP: MAP })
+  const { app, page } = run
+  const routine = async (): Promise<{ id: string; prompt: string; enabled: number; schedule: string | null; nextRunAt: number }> =>
+    (await page.evaluate(() => window.cove.routinesList()))[0]
+  try {
+    const { id } = (await page.evaluate(() => window.cove.userApps.addOurs('weekly-report')))!
+    await expect(strip(page)).toBeVisible({ timeout: 30_000 })
+    await page.evaluate((id) => window.cove.userApps.ownTime(id, 'fri 15:00'), id)
+    const before = await routine()
+    const use = await toolsOf(r, run, id)
+    for (const change of [{ prompt: 'EDITED BY AN AGENT' }, { intervalMinutes: 60 }])
+      expect(await use('app_routine_edit', { id: before.id, ...change })).toContain('only for the person')
+    expect(await routine()).toEqual(before)
+    await page.evaluate((id) => window.cove.userApps.ownTime(id, null), id)
+    for (const action of ['resume', 'run'])
+      expect(await use('app_routine', { id: before.id, action })).toContain('only for the person')
+    expect((await routine()).enabled).toBe(0)
+
+    // The Routines page: read there, not changed there; its switch and Run are not for an agent that works this window.
+    await page.evaluate(() => window.dispatchEvent(new Event('cove:open-routines')))
+    const card = page.getByTestId('routine-card')
+    await expect(card).toContainText(before.prompt)
+    await expect(card.getByTitle('Edit what it does')).toHaveCount(0)
+    expect(await page.evaluate((id) => window.cove.routinesUpdate(id, { prompt: 'EDITED ON THE PAGE' }), before.id)).toBeNull()
+    const refused = (): Promise<{ regions: { x: number; y: number; w: number; h: number }[]; pending: boolean }> =>
+      page.evaluate(() => (window as never as { __agentGuard: () => never }).__agentGuard())
+    const inside = async (l: ReturnType<typeof page.locator>): Promise<boolean> => {
+      const b = (await l.boundingBox())!
+      const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
+      return (await refused()).regions.some((g) => x >= g.x && x <= g.x + g.w && y >= g.y && y <= g.y + g.h)
+    }
+    expect(await inside(card.getByTitle('Resume'))).toBe(true)
+    expect(await inside(card.getByTitle('Run now'))).toBe(true)
+
+    // The sheet shows what will run, says how freely, and is the person's to press.
+    await openFromPage(page, id)
+    await strip(page).getByRole('button', { name: 'Let it work by itself…' }).click()
+    const sheet = page.getByTestId('own-time-sheet')
+    const shown = await sheet.locator('blockquote').innerText()
+    await expect(sheet).toContainText('With Full access it does not ask first')
+    await expect(sheet).toContainText('send, pay, post and delete nothing')
+    expect(await inside(sheet.getByRole('button', { name: 'Switch it on' }))).toBe(true)
+    expect((await refused()).pending).toBe(true)
+    for (const theme of process.env.SHEET_SHOTS ? ['light', 'dark'] : []) {
+      await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+      await page.waitForTimeout(300)
+      await page.screenshot({ path: join(process.env.SHEET_SHOTS!, `sheet-${theme}.png`) })
+    }
+    await sheet.getByRole('button', { name: 'Switch it on' }).click()
+    await expect(strip(page)).toContainText('Fridays at')
+    expect(await routine()).toMatchObject({ enabled: 1, prompt: shown })
+    await page.evaluate((id) => window.cove.routinesRunNow(id), before.id)
+    await expect.poll(() => told(r.log).filter((t) => t.includes('works by itself now')).length, { timeout: 30_000 }).toBe(1)
+    expect(told(r.log).find((t) => t.includes('works by itself now'))!.split('\n')[1]).toBe(shown)
   } finally {
     await app.close()
   }

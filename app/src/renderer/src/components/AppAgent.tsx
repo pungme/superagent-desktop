@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { agentOf } from '../../../shared/app-catalog'
-import { DAYS, parseSchedule, scheduleWords } from '../../../shared/app-schedule'
+import { DAYS, OWN_JOB_CHANGED, parseSchedule, scheduleWords } from '../../../shared/app-schedule'
 import type { UserApp } from '../../../shared/user-apps'
 import { changeApp, closeOwnTime, giveJob, setOwnTime, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
@@ -69,7 +69,7 @@ export function AppAgentStrip({ app }: { app: UserApp }): React.JSX.Element {
           </span>
         ) : (
           <button className="uapp-act uapp-own" onClick={() => useUserApps.setState({ ownTime: app.id })}>
-            Let it work by itself…
+            {own?.missed === OWN_JOB_CHANGED ? 'Its own job changed. Look again…' : 'Let it work by itself…'}
           </button>
         ))}
       {line.kind === 'needs' ? (
@@ -129,6 +129,9 @@ export function OwnTimeSheet({ id }: { id: string }): React.JSX.Element | null {
         aria-modal="true"
         aria-labelledby="uapp-own-title"
         data-testid="own-time-sheet"
+        // The person's yes: never an agent's that works this window (lib/agent-guard.ts).
+        data-agent-off=""
+        data-agent-pending=""
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation()
@@ -162,7 +165,8 @@ export function OwnTimeSheet({ id }: { id: string }): React.JSX.Element | null {
           </select>
         </div>
         <ul>
-          <li>It is told to send, pay and post nothing. What it puts in, you can take out with Undo.</li>
+          <li>It works with your current permission setting. With Full access it does not ask first.</li>
+          <li>It is told to send, pay, post and delete nothing. What it puts in, you can take out with Undo.</li>
           <li>It works while Superagent is open. If it was closed then, it starts when you open it again.</li>
           <li>Each time uses some of your agent’s allowance, also when there is little to do.</li>
         </ul>

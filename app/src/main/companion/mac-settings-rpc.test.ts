@@ -212,6 +212,12 @@ describe('routines', () => {
     await ask('mac.routineRemove', { id: r.id })
     expect(await ask('mac.routineSave', { id: r.id, prompt: 'x' })).toBe('gone')
   })
+  it('does not change what an app’s agent does by itself', async () => {
+    s.routines.push({ id: 'own', appId: 'a1', prompt: 'Write the report' })
+    expect(await ask('mac.routineSave', { id: 'own', prompt: 'Something else' })).toBe('unavailable')
+    expect(await ask('mac.routineSave', { id: 'own', intervalMinutes: 60 })).toBe('unavailable')
+    expect(s.routines).toMatchObject([{ prompt: 'Write the report' }])
+  })
   it('keeps the hour as the shortest, and needs a real project', async () => {
     const add = { key: 'q2', workspaceId: 'w1', prompt: 'x', intervalMinutes: 5 }
     expect(await ask('mac.routineSave', add)).toBe('bad-params')

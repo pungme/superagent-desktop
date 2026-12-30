@@ -1,3 +1,4 @@
+import { OWN_TIME_WORDS } from '../shared/app-schedule'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { existsSync, statSync } from 'fs'
 import { basename, isAbsolute, resolve } from 'path'
@@ -257,13 +258,12 @@ export function registerManageTools(server: McpServer, ctx: ManageToolsContext):
       const { listRoutines, updateRoutineAndTell } = await import('./routines')
       const it = listRoutines().find((r) => r.id === id)
       if (!it) return said(`There is no routine with the id "${id}".`, true)
-      if (it.schedule && intervalMinutes !== undefined)
-        return said('This is an app’s agent working by itself, on a day and hour the person sets above that app. Tell them that.', true)
+      if (it.appId) return said(OWN_TIME_WORDS, true)
       if (!updateRoutineAndTell(id, { prompt, intervalMinutes }))
         return said('The routine could not be changed (an empty prompt is refused).', true)
       const r = listRoutines().find((x) => x.id === id)
       return said(
-        `Updated: ${r?.schedule ? 'same time' : `every ${r ? Math.round(r.intervalMs / 60_000) : intervalMinutes} min`} · ${(r?.prompt ?? prompt ?? '').replace(/\s+/g, ' ').slice(0, 160)}`
+        `Updated: every ${r ? Math.round(r.intervalMs / 60_000) : intervalMinutes} min · ${(r?.prompt ?? prompt ?? '').replace(/\s+/g, ' ').slice(0, 160)}`
       )
     }
   )

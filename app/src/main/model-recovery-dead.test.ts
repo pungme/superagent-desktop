@@ -41,8 +41,9 @@ const ends = (r: R): number => r.events.filter((e) => e.type === 'result').lengt
 it.each([
   // How long one CLI run takes to give up: measured against a local server.
   ['reset', RESET, 9_500, 6, 2],
-  ['never answers', SILENT, 482_000, 1, 8.1],
-  ['stalls midway', STALL, 361_000, 1, 6.1]
+  // Silence is tried again for half an hour: an outage of 17 minutes ended by itself (2026-12-30).
+  ['never answers', SILENT, 482_000, 4, 33],
+  ['stalls midway', STALL, 361_000, 5, 31]
 ])('%s: pauses in minutes, the turn is over, the message is kept', async (_n, why, runMs, runs, minutes) => {
   const r = setup()
   const from = Date.now()

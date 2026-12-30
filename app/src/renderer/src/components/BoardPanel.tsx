@@ -10,6 +10,8 @@ import { BuildsPanel } from './BuildsPanel'
 import { buildsShown } from '../../../shared/builds'
 import { useStripApps, setAppAdded } from '../lib/strip-apps'
 import { when } from '../lib/relative-time'
+import { showLocalMenu } from '../lib/local-menu'
+import type { BoardView } from '../lib/desk-tabs'
 
 type Status = BoardCard['status']
 
@@ -33,38 +35,26 @@ const STAGES: { key: Status; label: string }[] = [
  * four you have to compare. Same table the board_* tools write, redrawn on
  * board:changed, so a card the agent moves moves here while you watch.
  */
-type Tab = 'todo' | 'contacts' | 'builds'
-const asTab = (t: string | null): Tab => (t === 'contacts' || t === 'builds' ? t : 'todo')
+const TITLE: Record<BoardView, string> = { todo: 'Todo', contacts: 'Contacts', builds: 'Builds' }
 
 export function BoardPanel({
   workspaceId,
+  view: tab,
+  others,
+  onView,
   onClose
 }: {
   workspaceId: string
+  /** Which of the three this pane shows. The strip's icons switch it (ChatDesk). */
+  view: BoardView
+  /** Only where there is no strip (a window of a split): the views the title offers instead. */
+  others?: BoardView[]
+  onView: (v: BoardView) => void
   onClose: () => void
 }): React.JSX.Element {
-  const tabKey = `deskTab:${workspaceId}`
-  // Anything else saved (the Agents tab this panel once had) falls back to Todo.
-  const [picked, setTab] = useState<Tab>(() => asTab(localStorage.getItem(tabKey)))
-  // Only a project that ships has Builds; when it no longer does, the panel is on Todo.
   const builds = useBuilds(workspaceId)
   const membership = useStripApps()
   const ships = buildsShown(builds)
-  const tab = picked === 'builds' && !ships && builds !== undefined ? 'todo' : picked
-  const pickTab = (t: Tab): void => {
-    localStorage.setItem(tabKey, t)
-    setTab(t)
-    window.dispatchEvent(new CustomEvent('cove:desk-tab', { detail: { workspaceId, tab: t } }))
-  }
-  // Asked for by name ("show me the contacts"): ChatDesk opens the panel and says which tab.
-  useEffect(() => {
-    const on = (e: Event): void => {
-      const d = (e as CustomEvent<{ workspaceId: string; tab: Tab }>).detail
-      if (d?.workspaceId === workspaceId) setTab(asTab(d.tab))
-    }
-    window.addEventListener('cove:desk-tab', on)
-    return () => window.removeEventListener('cove:desk-tab', on)
-  }, [workspaceId])
   const [cards, setCards] = useState<BoardCard[]>([])
   const [draft, setDraft] = useState('')
   /** The row being dragged, and the row it would land above. */
@@ -164,37 +154,27 @@ export function BoardPanel({
 
   const head = (
     <div className="board-head">
-      {/* Two lists per project: the work, and the people it is reaching out to. And what it ships. */}
-      <div className="board-tabs" role="tablist">
-        <button
-          role="tab"
-          aria-selected={tab === 'todo'}
-          className={`board-tab ${tab === 'todo' ? 'on' : ''}`}
-          onClick={() => pickTab('todo')}
-        >
-          Todo
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'contacts'}
-          className={`board-tab ${tab === 'contacts' ? 'on' : ''}`}
-          data-testid="tab-contacts"
-          onClick={() => pickTab('contacts')}
-        >
-          Contacts
-        </button>
-        {((ships && membership.builtins.includes('builds')) || tab === 'builds') && (
+      <h2 data-testid="board-title">
+        {others?.length ? (
           <button
-            role="tab"
-            aria-selected={tab === 'builds'}
-            className={`board-tab ${tab === 'builds' ? 'on' : ''}`}
-            data-testid="tab-builds"
-            onClick={() => pickTab('builds')}
+            className="board-title-menu"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              showLocalMenu(
+                r.left,
+                r.bottom + 4,
+                others.map((v) => ({ label: TITLE[v], run: () => onView(v) }))
+              )
+            }}
           >
-            Builds
+            {TITLE[tab]}
+            <span aria-hidden="true">⌄</span>
           </button>
+        ) : (
+          TITLE[tab]
         )}
-      </div>
+      </h2>
       {tab === 'todo' && (
         <span className="board-sub">
           {cards.length === 0
