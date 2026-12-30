@@ -9312,8 +9312,14 @@ html:not(.platform-win):not(.platform-linux)
   border-radius: 3px 3px 1px 1px;
   min-height: 3px;
 }
+/* A line of its own in every column, with or without a date: otherwise the columns that have one
+   stand their bar higher. A date wider than its column spills evenly into the empty ones beside it. */
 .dash-spark-day {
-  text-align: center;
+  display: flex;
+  justify-content: center;
+  height: 12px;
+  line-height: 12px;
+  white-space: nowrap;
   font-size: 9px;
   color: var(--text-tertiary);
 }
@@ -9323,7 +9329,8 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  min-height: 11px;
+  height: 11px;
+  line-height: 11px;
 }
 .dash-hours {
   display: flex;
@@ -21435,9 +21442,6 @@ html.platform-win .easy-lightbox.gallery {
 /* Each day's number over its bar only while there is room for it; the bar's tooltip keeps it. */
 @container settings-content (max-width: 560px) {
   .settings-stats-card .dash-spark-val {
-    visibility: hidden;
-  }
-  .settings-stats-card .dash-spark.many .dash-spark-day {
     visibility: hidden;
   }
 }
