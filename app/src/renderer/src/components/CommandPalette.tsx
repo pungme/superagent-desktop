@@ -41,6 +41,11 @@ import './agent-state.css'
 import './agent-stopped.css'
 import './agent-state-menu.css'
 import './command-palette.css'
+import { settingDef } from '../lib/settings-index'
+import { matchingLine, type SearchHas, type SearchHit } from '../lib/settings-search'
+import { paletteSettings, settingPlace, settingsSectionScore } from '../lib/palette-settings'
+import { SettingIcon } from './SettingIcon'
+import { NavIcon } from './SettingsNavIcon'
 
 /** The most results drawn for a query. */
 const MAX_RESULTS = 50
@@ -81,6 +86,22 @@ interface PaletteItem {
   askScope?: string
   /** The "Send to the Conductor" row of the ask mode. */
   send?: { conductor: PaletteConductor; text: string }
+  /** A setting or a page of Settings. It only goes there, never changes it. */
+  setting?: SearchHit
+}
+
+/** Actions that open a page of Settings themselves: that page is not listed twice. */
+const PAGE_ACTIONS: Record<string, string> = {
+  'nav.statistics': 'statistics',
+  'nav.skills': 'skills'
+}
+
+const openSetting = (hit: SearchHit): void => {
+  window.dispatchEvent(
+    new CustomEvent('cove:open-settings', {
+      detail: { section: hit.section, setting: hit.setting, find: true }
+    })
+  )
 }
 
 /**
@@ -284,6 +305,19 @@ export function CommandPalette({
         return () => window.clearTimeout(id)
       }
     })
+  }, [open])
+
+  // What this Mac has, as Settings asks it: nothing is offered until known.
+  const [has, setHas] = useState<SearchHas>({ control: false, mac: isMac, lid: false })
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    void Promise.all([window.cove.dotAvailable?.(), window.cove.hasLid?.()]).then(
+      ([control, lid]) => alive && setHas({ control: !!control, mac: isMac, lid: !!lid })
+    )
+    return () => {
+      alive = false
+    }
   }, [open])
 
   const workspaces = useMemo(() => tree.flatMap((g) => g.workspaces), [tree])
@@ -970,6 +1004,10 @@ export function CommandPalette({
       MAX_RESULTS
     )
     const prompts = promptItems(q)
+    const listedPages = new Set(rest.map((i) => PAGE_ACTIONS[i.id]).filter(Boolean))
+    const settingHits = paletteSettings(q, has).filter(
+      (h) => h.setting || !listedPages.has(h.section)
+    )
     // The main sections go in the order of their best match, so "settings" still leads
     // with Settings and "discve" with the agent; a Conductor named in the query comes first.
     const best = (s: number | undefined): number => s ?? -Infinity
@@ -992,6 +1030,21 @@ export function CommandPalette({
       {
         g: { title: 'Results', items: rest },
         s: best(rest[0] ? plainScore(rest[0], q) : undefined)
+      },
+      {
+        g: {
+          title: 'Settings',
+          items: settingHits.map(
+            (h): PaletteItem => ({
+              id: `setting.${h.key}`,
+              label: h.title,
+              subtitle: settingPlace(h),
+              setting: h,
+              run: () => openSetting(h)
+            })
+          )
+        },
+        s: settingsSectionScore(settingHits, q)
       },
       {
         // Named like the query: ranked with the rest. Found only by its text: after them.
@@ -1032,7 +1085,8 @@ export function CommandPalette({
     agentItem,
     conductorItem,
     sendItem,
-    currentWorkspace
+    currentWorkspace,
+    has
   ])
 
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups])
@@ -1204,8 +1258,15 @@ export function CommandPalette({
                     ) : (
                       <>
                         {item.app && <AppTile app={item.app} />}
+                        {item.setting && <SettingMark hit={item.setting} />}
                         {item.workspace && <PaletteIcon ws={item.workspace} />}
-                        <span className="cmdk-item-label">{item.label}</span>
+                        <span className="cmdk-item-label">
+                          {item.setting ? (
+                            <MatchText text={item.label} query={query} />
+                          ) : (
+                            item.label
+                          )}
+                        </span>
                         {item.subtitle && (
                           <span className="cmdk-item-subtitle">{item.subtitle}</span>
                         )}
@@ -1220,7 +1281,7 @@ export function CommandPalette({
             </div>
           ))}
         </div>
-        <Footer item={active} run={run} ask={askIn} />
+        <Footer item={active} query={query} run={run} ask={askIn} />
       </div>
     </div>,
     document.body
@@ -1230,10 +1291,12 @@ export function CommandPalette({
 /** What ↩ and its siblings do on the selected row, said once at the bottom (and clickable). */
 function Footer({
   item,
+  query,
   run,
   ask
 }: {
   item: PaletteItem | undefined
+  query: string
   run: (item: PaletteItem, how?: 'open' | 'beside' | 'conductor') => void
   ask: (item: PaletteItem | undefined) => boolean
 }): React.JSX.Element {
@@ -1276,11 +1339,13 @@ function Footer({
       <span className="cmdk-foot-what">
         {item?.send
           ? 'Sends it to the Conductor, as if typed in its chat'
-          : item?.hit
-            ? 'Agent'
-            : item?.conductor
-              ? 'Conductor'
-              : ''}
+          : item?.setting
+            ? matchingLine(item.setting.desc, query)
+            : item?.hit
+              ? 'Agent'
+              : item?.conductor
+                ? 'Conductor'
+                : ''}
       </span>
       {acts.map((a) => (
         <button
@@ -1296,6 +1361,19 @@ function Footer({
         </button>
       ))}
     </div>
+  )
+}
+
+/** A setting's own icon, or its page's. */
+function SettingMark({ hit }: { hit: SearchHit }): React.JSX.Element {
+  return (
+    <span className="cmdk-item-icon cmdk-setting-icon">
+      {hit.setting ? (
+        <SettingIcon name={settingDef(hit.setting).icon} />
+      ) : (
+        <NavIcon id={hit.section} />
+      )}
+    </span>
   )
 }
 
