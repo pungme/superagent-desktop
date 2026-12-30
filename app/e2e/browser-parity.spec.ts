@@ -245,7 +245,7 @@ async function shot(name: string): Promise<void> {
       const views = BrowserWindow.getAllWindows()[0].contentView.children as Electron.WebContentsView[]
       const out: { x: number; y: number; w: number; h: number; png: string }[] = []
       for (const v of views) {
-        if (!v.webContents || !v.getVisible() || !/^http/.test(v.webContents.getURL())) continue
+        if (!v.webContents || !v.getVisible()) continue
         const b = v.getBounds()
         out.push({ x: b.x, y: b.y, w: b.width, h: b.height, png: (await v.webContents.capturePage()).toPNG().toString('base64') })
       }
@@ -468,6 +468,7 @@ test('a page in full screen fills the window for the person only, and Esc leaves
   expect(small).toBeLessThan(wide)
   await press('full')
   await expect.poll(async () => (await size())[0]).toBe(wide)
+  await shot('full-screen')
   await key('Escape')
   await expect.poll(async () => (await size())[0]).toBe(small)
   await expect.poll(() => js('!!document.fullscreenElement')).toBe(false)

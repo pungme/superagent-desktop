@@ -16,6 +16,11 @@ test('Return opens the address that was typed', async () => {
       ])
         await window.cove.historyRecord(url, title)
     })
+    // The Browser is not in a new project's strip by itself.
+    await page.evaluate(() =>
+      localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
+    )
+    await page.reload()
     await page.locator('.sidebar-item:has-text("proj")').first().click()
     await page.waitForSelector('textarea.easy-input', { timeout: 20_000 })
     await page.locator('.toolbar-btn[data-tab="browser"]:visible').click()
