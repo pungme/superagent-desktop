@@ -220,6 +220,14 @@ export function answerKeyUse(
   if (!isKeyUse(p.toolName) || p.preview !== shown) return 'no'
   return resolveGate(requestId, approve, approve && always, 'desktop') ? 'ok' : 'no'
 }
+/**
+ * An answer from the dot's window (dot:answer), which shows neither the agent's quote nor the warning of a
+ * key's card and says not what it showed: a No counts, a Yes to the use of a key does not (Open instead).
+ */
+export function answerFromDot(requestId: string, approve: boolean): boolean {
+  if (approve && isKeyUse(pendingGates.get(requestId)?.toolName ?? '')) return false
+  return resolveGate(requestId, approve, false, 'desktop')
+}
 const isKeyUse = (toolName: string): boolean => /__run_with_key$/.test(toolName)
 
 /** Use of a key or a saved login: answered at the Mac, or by a phone through resolveSecureGate only. */

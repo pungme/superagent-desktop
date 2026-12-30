@@ -89,7 +89,7 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   wide list, always from the same `guardrailAsks` object (`keyUseOf`). `guardrail:resolved` clears every copy. The slim column and Today keep Open.
 - **Why `openOnly` stays**: the strip shows one line and ⌘⏎ approves there, and `conductor:answer` checks neither the window nor what was
   shown. So `conductor:answer` still refuses keys. A yes goes only through `keys:use-answer` (`answerKeyUse` in hooks.ts): the app's own window, one
-  request id, the exact text that was on screen, once. `guardrail:resolve` takes no yes for a key.
+  request id, the exact text that was on screen, once. `guardrail:resolve` takes no yes for a key. The dot's window neither (`answerFromDot`): No, or Open.
 - **A press of the mouse only** (`isPointerClick`, review #771): Return or Space on a focused Allow makes a trusted click too, but with `detail` 0;
   it answers nothing and the card says how else. ⌘⏎ at a key says so as well (`keyAtKeyCard`). Without a mouse: VoiceOver's own click
   (VO-Command-F5, then VO-Shift-Space), Mouse Keys, or the paired phone. Deny works from the keyboard.

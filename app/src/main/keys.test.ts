@@ -781,6 +781,17 @@ describe('Always allow', () => {
     expect(outside.what).toBe(`/usr/bin/python3 ${files[1]}`)
     expect(outside.code).toBe(true)
   })
+  it('the dot’s window can say no to a key, never yes', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const r = a.call('run_with_key', RUN)
+    const g = await gate()
+    expect(m.hooks.answerFromDot(g.requestId, true)).toBe(false)
+    expect(m.hooks.gateIsLogin(g.requestId)).toBe(true) // it still waits
+    done.add(g.requestId)
+    expect(m.hooks.answerFromDot(g.requestId, false)).toBe(true)
+    expect(await r).toContain('the person said no')
+  })
   it('a saved login is not answered through the key’s way in', async () => {
     const ctl = new AbortController()
     const p = m.hooks.requestLoginApproval('w1', 'c1', 'Sign in to example.com', ctl.signal)
