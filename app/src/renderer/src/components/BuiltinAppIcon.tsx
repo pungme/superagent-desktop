@@ -1,13 +1,16 @@
 import { BUILTIN_APPS, type BuiltinAppId } from '../../../shared/strip-apps'
 export function BuiltinAppIcon({
   id,
-  size = 16
+  size = 16,
+  className
 }: {
   id: BuiltinAppId
   size?: number
+  className?: string
 }): React.JSX.Element {
   return (
     <svg
+      className={className}
       width={size}
       height={size}
       viewBox="0 0 16 16"

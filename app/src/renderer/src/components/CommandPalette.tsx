@@ -567,6 +567,13 @@ export function CommandPalette({
           keywords: 'todo tasks',
           run: () => dispatch('cove:command-toggle-board')
         },
+        {
+          id: 'cmd.show-contacts',
+          label: 'Show contacts',
+          keywords: 'people crm outreach follow up',
+          run: () =>
+            window.dispatchEvent(new CustomEvent('cove:app-pane', { detail: { pane: 'contacts' } }))
+        },
         // Out of the lists, kept whole (lib/archived.ts); the toast offers Undo.
         currentArchived
           ? {

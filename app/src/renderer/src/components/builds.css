@@ -1,4 +1,4 @@
-/* Builds: the Todo panel's third tab (BuildsPanel). As quiet as Contacts: text, hairlines, and colour
+/* Builds: a view of the Todo pane (BuildsPanel). As quiet as Contacts: text, hairlines, and colour
    only for a build that runs or failed. The columns follow the panel's own width, not the window's. */
 .bx {
   flex: 1;
