@@ -16,6 +16,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { NO_KEYCHAIN } from './stand-in'
 
 /**
  * A sign-in that expired (2026-12-03): the person asked "show me how it looks like first" and got
@@ -128,7 +129,7 @@ async function rig(plan: Record<string, string>, opts: { token?: boolean } = {})
   writeFileSync(join(fake, 'claude'), FAKE)
   chmodSync(join(fake, 'claude'), 0o755)
   const app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
       COVE_USER_DATA: data,

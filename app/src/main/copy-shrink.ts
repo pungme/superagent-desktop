@@ -48,7 +48,11 @@ export async function shrinkAfter(chatId: string, w: ShrinkWiring): Promise<Shru
     w.running().some((id) => within(cwd, resolve(w.cwdOf(id) || sep))) ||
     w.chatCwds().some((c) => resolve(c) !== cwd && within(cwd, resolve(c)))
   if (!setMembers(cwd).length || busy()) return null
-  const r = await shrinkCopy(cwd, { inUse: w.inUse ?? whatRuns, stop: busy })
+  const r = await shrinkCopy(cwd, {
+    inUse: w.inUse ?? whatRuns,
+    stop: busy,
+    leaving: [chatId]
+  })
   if (r.linked.length || r.kept.length)
     w.log(
       `copy ${cwd}: linked again ${r.linked.join(', ') || 'none'}; kept ` +

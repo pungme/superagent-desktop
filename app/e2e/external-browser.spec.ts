@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { createServer, Server } from 'http'
 import type { AddressInfo } from 'net'
 import { execSync, spawn } from 'child_process'
+import { NO_KEYCHAIN, standIn } from './stand-in'
 
 /**
  * A project whose agent browses in the user's real Brave: pick it, then drive it
@@ -34,6 +35,7 @@ let chatId: string
 let site: Server
 let siteUrl: string
 let everyday: string
+let cli: ReturnType<typeof standIn>
 
 /** Call one of the agent's tools, the way Claude Code does over HTTP. */
 async function tool(name: string, args: Record<string, unknown>, chat = chatId): Promise<string> {
@@ -99,6 +101,7 @@ function everydayFixture(dir: string): void {
 
 test.beforeAll(async () => {
   userDataDir = mkdtempSync(join(tmpdir(), 'cove-e2e-ext-data-'))
+  cli = standIn()
   everyday = mkdtempSync(join(tmpdir(), 'cove-e2e-everyday-'))
   everydayFixture(everyday)
   projectDir = mkdtempSync(join(tmpdir(), 'cove-e2e-ext-proj-'))
@@ -115,9 +118,10 @@ test.beforeAll(async () => {
 
   const urlFile = join(userDataDir, 'mcp-url.txt')
   app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
+      ...cli.env,
       COVE_USER_DATA: userDataDir,
       COVE_E2E_PROJECT: projectDir,
       COVE_E2E_MCP_URL_FILE: urlFile,
@@ -157,6 +161,7 @@ test.afterAll(async () => {
   const left = braveRunning()
   for (const dir of [userDataDir, projectDir, everyday])
     rmSync(dir, { recursive: true, force: true })
+  cli?.remove()
   expect(left, 'Brave should quit with Superagent').toBe('')
 })
 
@@ -291,6 +296,7 @@ test("the agent's navigate drives Brave, and the pane streams it live", async ()
   await expect(window.locator('.pane-source:visible')).toHaveAttribute('aria-label', /Brave/)
   await expect(window.locator('.external-pane-view img')).toBeVisible({ timeout: 10_000 })
   await expect(window.locator('.external-pane-url')).toContainText('127.0.0.1')
+  // Icon only in a narrow bar; the name is in its label and tooltip.
   await expect(window.locator('.pane-source.live')).toHaveAttribute('aria-label', /Brave/)
   expect(await tool('browser_evaluate', { expression: 'document.title' })).toContain('Shop')
 })
@@ -478,6 +484,7 @@ test('Brave already open with its profile, outside Superagent: a clear message, 
     [
       `--user-data-dir=${join(userDataDir, 'browsers', 'brave')}`,
       '--no-first-run',
+      ...NO_KEYCHAIN,
       ...(process.env.COVE_E2E_QUIET === '1' ? ['--headless=new'] : [])
     ],
     {
@@ -490,7 +497,7 @@ test('Brave already open with its profile, outside Superagent: a clear message, 
     const started = Date.now()
     const out = await tool('browser_navigate', { url: siteUrl }).catch((e: Error) => e.message)
     expect(Date.now() - started).toBeLessThan(25_000)
-    expect(out).toMatch(/quit it and try again/i)
+    expect(out).toMatch(/Brave didn't answer during startup\. Automatic retries are paused/)
   } finally {
     manual.kill('SIGTERM')
     execSync(`pkill -TERM -f ${JSON.stringify(join(userDataDir, 'browsers', 'brave'))} || true`)

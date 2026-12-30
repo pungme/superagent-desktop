@@ -511,6 +511,12 @@ async function triageOne(
     return item(c, 'clear', 'Only the chat goes; your folders are not touched.')
   if (v.reason === 'shared')
     return item(c, 'clear', 'Only the chat goes; another chat still uses its folder, so it stays.')
+  if (look.facts?.useUnknown)
+    return item(
+      c,
+      'clear',
+      "Only the chat goes; its folder stays: the Mac couldn't tell whether another chat works there."
+    )
   if (v.reason !== 'dirty' && v.reason !== 'unmerged')
     return item(c, 'clear', lostWords(['its folder: could not be read, so it stays on disk']), [
       `Folder: ${c.cwd ?? 'none'}`

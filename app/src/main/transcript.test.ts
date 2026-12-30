@@ -237,6 +237,19 @@ describe('TranscriptProjector', () => {
     ])
   })
 
+  it('asks to retry after an error, but not after a refused sign-in, which is sent again by itself', () => {
+    const said = (result: string): unknown =>
+      new TranscriptProjector().project({ type: 'result', subtype: 'success', is_error: true, result }).persist[0]
+    expect(said('Failed to authenticate. API Error: 401')).toEqual({
+      kind: 'notice',
+      text: "⚠ Your sign-in didn't go through. Your message is still in this conversation."
+    })
+    expect(said('Boom')).toEqual({
+      kind: 'notice',
+      text: '⚠ Boom Your message is still in this conversation. Check the error and retry.'
+    })
+  })
+
   it('records the new tokens apart from the cache re-reads', () => {
     const end = new TranscriptProjector().project({
       type: 'result',

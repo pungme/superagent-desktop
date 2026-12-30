@@ -1,6 +1,7 @@
 import type { BuildsPage } from '../shared/builds'
 import type { ChatRef } from '../main/chat-spaces'
 export type { ChatRef }
+import type { RemoveResult } from '../shared/folder-stays'
 import type { UserApp } from '../shared/user-apps'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
@@ -559,7 +560,9 @@ export interface CoveApi {
   onChatCleared: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
   onChatDeleteRequest: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
   /** Explicit "Throw away" confirmed in the native dialog — delete without the guard. */
-  onChatThrowAway: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
+  onChatThrowAway: (
+    cb: (p: { chatId: string; workspaceId: string; told?: boolean }) => void
+  ) => () => void
   /** Ask to keep a chat's changes (native dialog, then chat:merge-worktree). */
   chatKeepRequest: (p: {
     chatId: string
@@ -739,14 +742,18 @@ export interface CoveApi {
   ) => Promise<{ name: string; current: boolean; worktree: string | null }[]>
   /** Switch the checkout to a branch. { ok } or { ok:false, error } if git refused. */
   gitCheckout: (cwd: string, branch: string) => Promise<{ ok: boolean; error?: string }>
-  worktreeRemove: (projectPath: string, wtPath: string) => Promise<boolean>
+  /** Why this copy stays when the chat goes (another one works in it), in words; undefined when it goes too. */
+  worktreeStays: (wtPath: string, chatId?: string) => Promise<string | undefined>
+  /** Remove a copy with the chat it goes with. Kept while another chat works in it: `stays` says why. */
+  worktreeRemove: (projectPath: string, wtPath: string, chatId?: string) => Promise<RemoveResult>
   /** Squash-merge a worktree back into the project's branch, then remove it. */
   worktreeMerge: (
     projectPath: string,
     wtPath: string,
-    message: string
+    message: string,
+    chatId?: string
   ) => Promise<
-    | { ok: true; committed: boolean; repos?: string[] }
+    | { ok: true; committed: boolean; repos?: string[]; stays?: string }
     | {
         ok: false
         reason:
@@ -2535,10 +2542,11 @@ const cove: CoveApi = {
     ipcRenderer.invoke('worktree:status', projectPath, wtPath),
   gitBranches: (cwd) => ipcRenderer.invoke('git:branches', cwd),
   gitCheckout: (cwd, branch) => ipcRenderer.invoke('git:checkout', cwd, branch),
-  worktreeRemove: (projectPath, wtPath) =>
-    ipcRenderer.invoke('worktree:remove', projectPath, wtPath),
-  worktreeMerge: (projectPath, wtPath, message) =>
-    ipcRenderer.invoke('worktree:merge', projectPath, wtPath, message),
+  worktreeStays: (wtPath, chatId) => ipcRenderer.invoke('worktree:stays', wtPath, chatId),
+  worktreeRemove: (projectPath, wtPath, chatId) =>
+    ipcRenderer.invoke('worktree:remove', projectPath, wtPath, chatId),
+  worktreeMerge: (projectPath, wtPath, message, chatId) =>
+    ipcRenderer.invoke('worktree:merge', projectPath, wtPath, message, chatId),
   browserFreeze: (id) => ipcRenderer.invoke('browser:freeze', id),
   browserStill: (id) => ipcRenderer.invoke('browser:still', id),
   checkPort: (port) => ipcRenderer.invoke('net:checkPort', port),

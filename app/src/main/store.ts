@@ -68,6 +68,7 @@ import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
 import { healthLog } from './health'
 import { inWorktree } from '../shared/worktree-path'
+import { folderUse } from './folder-use'
 
 /**
  * Superagent persistence: groups → workspaces → tabs.
@@ -2852,7 +2853,7 @@ function registerStoreIpcTail(): void {
     // nothing could ever bin it: it goes with the chat.
     const cwd = getChat(id)?.cwd ?? null
     deleteChat(id)
-    if (cwd && !chatIdByCwd(cwd)) {
+    if (cwd && folderUse(db, cwd).state === 'free') {
       const { removeShellFolder } = await import('./leftover-folder')
       if (removeShellFolder(cwd)) broadcastToWindows('projects:changed', {})
     }

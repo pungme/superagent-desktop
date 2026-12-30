@@ -73,6 +73,7 @@ beforeEach(() => {
       send: async (_c, text) => (heard.push(text), { ok: true }),
       latest: () => ({ text: 'Done.', at: clock }),
       now: () => clock,
+      given: () => undefined,
       sleep: async (ms) => void (clock += ms)
     })
   )

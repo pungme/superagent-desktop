@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import { agentOf, CATALOG } from '../shared/app-catalog'
 import { lastSlot, nextSlot, nominalMs, OWN_JOB_CHANGED, parseSchedule } from '../shared/app-schedule'
+import { firstSentence } from '../shared/agent-card'
 import type { AppOwnTime } from '../shared/user-apps'
 import type { Routine } from './routines'
 import type { AppRow } from './user-apps-store'
@@ -96,11 +97,102 @@ export function ownWords(name: string, job: string, forDay: number): string {
   ].join('\n')
 }
 
+/** The words every job opens with, as `ownWords` writes them. */
+const OWN_MARK = ' works by itself now, as the person set it up. This is the job for '
+/** Cut off by a quit or a crash, and nothing more was heard of it. It is not started again. */
+export const OWN_CUT = 'Superagent closed while it worked. Its chat shows how far it came.'
+
+type Told = { seq: number; text: string }
+/** The newest job Superagent gave in this chat since `since`. The chat's own log says so: it is written in the same breath as the agent is told. */
+function toldJob(db: Db, chatId: string, since: number): Told | undefined {
+  const r = db
+    .prepare(
+      `SELECT seq, json_extract(data, '$.text') AS text FROM chat_events
+        WHERE chatId = ? AND kind = 'user' AND ts >= ? AND json_extract(data, '$.source') = 'superagent'
+          AND instr(json_extract(data, '$.text'), ?) > 0 ORDER BY seq DESC LIMIT 1`
+    )
+    .get(chatId, since, OWN_MARK) as Told | undefined
+  return r?.text.startsWith('[Superagent] ') ? r : undefined
+}
+
+/** What the agent said, when it had ended that job's turn itself. Cut off in the middle, its last words are no answer. */
+function answerTo(db: Db, chatId: string, told: Told): string | undefined {
+  const end = db
+    .prepare("SELECT seq, data FROM chat_events WHERE chatId = ? AND seq > ? AND kind = 'turn_end' ORDER BY seq LIMIT 1")
+    .get(chatId, told.seq) as { seq: number; data: string } | undefined
+  const e = end && (JSON.parse(end.data) as { ok?: boolean; subtype?: string })
+  if (!end || !e?.ok || e.subtype !== 'success') return undefined
+  const said = db
+    .prepare("SELECT json_extract(data, '$.text') AS text FROM chat_events WHERE chatId = ? AND seq > ? AND seq < ? AND kind = 'assistant' ORDER BY seq DESC LIMIT 1")
+    .get(chatId, told.seq, end.seq) as { text: string | null } | undefined
+  return said?.text ? firstSentence(said.text) : undefined
+}
+
+/** A run a restart cut off: its row in the history, and its answer when that had come already. */
+export interface CutRun {
+  runId: string
+  answer?: string
+}
+
+/**
+ * On start, before anything runs: the jobs a quit or a crash cut off after their agent was told. Each
+ * has had its turn, so its time moves on at once and nothing starts it again; what it still says is
+ * waited for (`goOn`). One whose agent was never told is not among them: still due, it runs once.
+ * It moves to the first time after the run began: one that passed since is another day's job, still due.
+ */
+export function startedJobs(db: Db): (CutRun & { id: string })[] {
+  let rows: { id: string; schedule: string; nextRunAt: number; lastRunAt: number; chatId: string; runId: string }[]
+  try {
+    rows = db
+      .prepare(
+        `SELECT r.id, r.schedule, r.nextRunAt, r.lastRunAt, a.chatId,
+                (SELECT x.id FROM routine_runs x WHERE x.routineId = r.id AND x.status = 'running' ORDER BY x.startedAt DESC LIMIT 1) AS runId
+           FROM routines r JOIN user_apps a ON a.id = r.appId WHERE r.lastRunStatus = 'running'`
+      )
+      .all() as typeof rows
+  } catch {
+    return [] // no apps yet
+  }
+  const out: (CutRun & { id: string })[] = []
+  for (const r of rows) {
+    const slot = parseSchedule(r.schedule)
+    const told = slot && r.runId ? toldJob(db, r.chatId, r.lastRunAt) : undefined
+    if (!slot || !told) continue
+    if (r.nextRunAt <= r.lastRunAt) db.prepare('UPDATE routines SET nextRunAt = ? WHERE id = ?').run(nextSlot(slot, r.lastRunAt), r.id)
+    const answer = answerTo(db, r.chatId, told)
+    out.push({ id: r.id, runId: r.runId, ...(answer ? { answer } : {}) })
+  }
+  return out
+}
+
+/**
+ * The job a chat was given last, when its agent has shown no sign of it: a quit right after the start
+ * can come before the agent has read it. "Continue from where you stopped" alone would lose it.
+ * Not when the person has switched it off since, or the app is gone.
+ */
+export function unreadJob(db: Db, chatId: string): string {
+  try {
+    const on = db.prepare('SELECT 1 FROM routines r JOIN user_apps a ON a.id = r.appId WHERE a.chatId = ? AND r.enabled = 1').get(chatId)
+    if (!on) return ''
+    const last = db.prepare("SELECT MAX(seq) AS seq FROM chat_events WHERE chatId = ? AND kind = 'user'").get(chatId) as { seq: number | null }
+    const told = toldJob(db, chatId, 0)
+    if (!told || told.seq !== last.seq) return ''
+    const sign = db
+      .prepare("SELECT 1 FROM chat_events WHERE chatId = ? AND seq > ? AND kind IN ('assistant', 'thinking', 'tool', 'tool_result', 'diff', 'file') LIMIT 1")
+      .get(chatId, told.seq)
+    return sign ? '' : `\n\nYou may never have read the last message here. Unless its job is already done, do it now, once:\n${told.text}`
+  } catch {
+    return ''
+  }
+}
+
 export interface OwnDeps {
   app: (id: string) => (Which & { chatId: string }) | undefined
   working: (chatId: string) => boolean
   waits: (chatId: string) => string | null
   send: (chatId: string, text: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  /** It has a new job: what an earlier one used up of its restarts (restart-resume.ts) no longer counts. */
+  given: (chatId: string) => void
   /** The agent's newest words, with when they came. */
   latest: (chatId: string) => { text: string; at: number } | undefined
   now: () => number
@@ -109,7 +201,7 @@ export interface OwnDeps {
 export type OwnRun = { status: 'ok' | 'error' | 'skipped'; summary: string; again?: number; gone?: true; changed?: true }
 
 /** Set by user-apps.ts, read by routines.ts: how an app's agent is given its job. Here, so neither has to load the other. */
-type AppJob = (r: Pick<Routine, 'prompt' | 'nextRunAt'> & { appId: string; schedule: string }) => Promise<OwnRun>
+type AppJob = (r: Pick<Routine, 'prompt' | 'nextRunAt'> & { appId: string; schedule: string }, goOn?: CutRun) => Promise<OwnRun>
 let appJob: AppJob | undefined
 export function setAppJob(f: AppJob): void {
   appJob = f
@@ -117,34 +209,50 @@ export function setAppJob(f: AppJob): void {
 export const appJobRunner = (): AppJob | undefined => appJob
 
 const HOUR = 3_600_000
-/** One run: say it in the app's chat, wait for the answer. Skipped, it is tried again within the hour. */
-export async function runOwnJob(r: Pick<Routine, 'prompt' | 'nextRunAt'> & { appId: string; schedule: string }, d: OwnDeps): Promise<OwnRun> {
+/**
+ * One run: say it in the app's chat, wait for the answer. Skipped, it is tried again within the hour.
+ * `goOn`: it was said before Superagent closed (`startedJobs`), so only wait; it is never said twice.
+ */
+export async function runOwnJob(
+  r: Pick<Routine, 'prompt' | 'nextRunAt'> & { appId: string; schedule: string },
+  d: OwnDeps,
+  goOn?: CutRun
+): Promise<OwnRun> {
   const a = d.app(r.appId)
   const slot = parseSchedule(r.schedule)
   if (!a || a.origin !== 'ours' || !slot) return { status: 'skipped', summary: 'The app is gone.', gone: true }
   const c = CATALOG.find((x) => x.id === a.catalogId)
   const job = ownJob(a)
   if (!c || !job) return { status: 'skipped', summary: 'The app is gone.', gone: true }
-  if (job !== r.prompt) return { status: 'skipped', summary: OWN_JOB_CHANGED, changed: true }
+  if (!goOn && job !== r.prompt) return { status: 'skipped', summary: OWN_JOB_CHANGED, changed: true }
   const start = d.now()
+  // Its answer from before the quit counts only once nothing more comes.
+  if (goOn) return hear(a.chatId, start, d, goOn.answer ? { status: 'ok', summary: goOn.answer } : { status: 'error', summary: OWN_CUT })
   if (d.working(a.chatId)) return { status: 'skipped', summary: 'Its agent was busy. It tries again soon.', again: start + HOUR / 4 }
   if (d.waits(a.chatId)) return { status: 'skipped', summary: 'It waits for your answer first.', again: start + HOUR }
   // Our name for it, not the app's own: an agent may rename its app, and these are not its words.
   // Late, it is for the day it was meant for; run by hand, for today.
   const sent = await d.send(a.chatId, ownWords(c.name, job, r.nextRunAt <= start ? lastSlot(slot, start) : start))
   if (!sent.ok) return { status: 'error', summary: `Its agent could not start: ${sent.error}` }
+  // Once per job, never when it is carried on: one that keeps being cut off still comes to an end.
+  d.given(a.chatId)
+  return hear(a.chatId, start, d, { status: 'error', summary: 'Its agent stopped before it was done.' })
+}
+
+/** Wait for what the agent says from `start` on; `silent` when it says nothing. */
+async function hear(chatId: string, start: number, d: OwnDeps, silent: OwnRun): Promise<OwnRun> {
   let quiet = 0
   while (d.now() - start < HOUR) {
     await d.sleep(2000)
-    if (d.waits(a.chatId)) return { status: 'ok', summary: 'It needs you to go on.' }
-    if (d.working(a.chatId)) {
+    if (d.waits(chatId)) return { status: 'ok', summary: 'It needs you to go on.' }
+    if (d.working(chatId)) {
       quiet = 0
       continue
     }
-    const said = d.latest(a.chatId)
+    const said = d.latest(chatId)
     if (said && said.at >= start) return { status: 'ok', summary: said.text }
     // Nothing said and nothing running: a moment for an agent that is still starting, no longer.
-    if (++quiet > 45) return { status: 'error', summary: 'Its agent stopped before it was done.' }
+    if (++quiet > 45) return silent
   }
   return { status: 'ok', summary: 'Still at it after an hour.' }
 }

@@ -15,6 +15,7 @@ import { execFileSync } from 'child_process'
 import { createServer, Server, IncomingMessage } from 'http'
 import type { AddressInfo } from 'net'
 import { totpCode } from '../src/main/totp'
+import { NO_KEYCHAIN, standIn } from './stand-in'
 
 /**
  * Saved logins (Settings → Logins, main/logins.ts): an agent signs in to a local
@@ -41,6 +42,7 @@ const LEAK_PW = 'Kept-in-storage-9q'
 let app: ElectronApplication
 let window: Page
 let userDataDir: string
+let cli: ReturnType<typeof standIn>
 let projectDir: string
 let mcpUrl: string
 let wsId: string
@@ -205,9 +207,10 @@ async function launch(): Promise<void> {
   rmSync(join(userDataDir, 'mcp-url.txt'), { force: true })
   const urlFile = join(userDataDir, 'mcp-url.txt')
   app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
+      ...cli.env,
       COVE_E2E_DISK_MS: '1500',
       COVE_USER_DATA: userDataDir,
       COVE_E2E_PROJECT: projectDir,
@@ -224,6 +227,8 @@ async function launch(): Promise<void> {
     localStorage.setItem('cove.onboarded', '1')
     localStorage.setItem('cove.connectionsOffered', '1')
     localStorage.setItem('cove.e2e', '1')
+    // A new install starts with an empty icon strip; this person added the browser.
+    localStorage.setItem('cove.stripApps.v1', JSON.stringify({ builtins: ['browser'], removed: [] }))
   })
   await window.reload()
   await window.waitForSelector('.sidebar', { timeout: 20_000 })
@@ -235,6 +240,7 @@ test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
   userDataDir = mkdtempSync(join(tmpdir(), 'cove-logins-data-'))
+  cli = standIn()
   projectDir = mkdtempSync(join(tmpdir(), 'cove-logins-proj-'))
   writeFileSync(join(projectDir, 'README.md'), '# e2e\n')
   other = createServer(async (req, res) => {
@@ -386,6 +392,7 @@ test.afterAll(async () => {
   await app?.close()
   site?.close()
   other?.close()
+  cli?.remove()
   for (const d of [userDataDir, projectDir]) rmSync(d, { recursive: true, force: true })
 })
 

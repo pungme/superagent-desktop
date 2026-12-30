@@ -39,4 +39,11 @@ describe('pending human input after a failed Codex turn', () => {
       { text: 'iOS', replyTo: 'Which build?', at: 2, prevMain: { text: 'Which build?', at: 1 } }
     ])
   })
+
+  it('keeps the request when the automatic retries ran out and the turn only paused', () => {
+    const at = (data: object, ts: number): { data: string; ts: number } => ({ data: JSON.stringify(data), ts })
+    const asked = at({ kind: 'user', text: 'Send the invoice' }, 1)
+    expect(pendingFromEvents([asked, at({ kind: 'turn_end', ok: true, paused: true }, 2)]).map((m) => m.text)).toEqual(['Send the invoice'])
+    expect(pendingFromEvents([asked, at({ kind: 'turn_end', ok: true }, 2)])).toEqual([])
+  })
 })

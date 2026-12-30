@@ -850,8 +850,10 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         if (ended) ended.inTurn = false
         const hold = opts.chatId ? modelHolds.get(opts.chatId) : undefined
         if (hold && onDefault) hold.lastTurn = Date.now()
-        const said = limits.result(event)
-        if (own) {
+        // Ours that never got a result (model-recovery.ts): a limit heard by now is the next turn's, whose result is to come.
+        const skipped = own && event.own_skipped === true
+        const said = skipped ? null : limits.result(event)
+        if (own && !skipped) {
           // Known for the next message, which then moves by itself, once and with its own words.
           if (said) holdOut(id, account.id, said, runningModel)
           else if (blockedSaid) markBlocked(account.id, blockedSaid)
