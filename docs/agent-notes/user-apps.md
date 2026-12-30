@@ -215,10 +215,12 @@ Review note: `.superagent/apps-ios/PLAN.md`. iOS side: `SuperAgent/Sources/Featu
 - **The Mac's own open page** (`savePhoneChanges`, user-app-view.ts): it is asked to hand over what it has and hold (`sa-app:hold`
   in the preload), then loads again with the phone's entries. Half-typed words in a form there are lost in that load. An older
   page that still writes one of those keys gets it put in `kept-aside.json` in the app's folder, not over the phone's. One file per app under the app's own
-  5 MB limit, so a page cannot fill the disk with it; the person hears of it once and finds it under "Older entries" on the app.
+  5 MB limit, so a page cannot fill the disk with it: per entry the first version and the newest four, and a count of what did
+  not fit (`addAside`). The person finds it under "Older entries" on the app; a disk that takes nothing keeps it in memory.
   Only the browser's own `pagehide`/`visibilitychange` (`isTrusted`) hand over, never one the page makes up.
 - **Text goes to the phone whole** (`wellFormed`, apps-core.ts): half an emoji, which JavaScript cuts without a word, becomes
-  U+FFFD, names that would collide get one more. Swift cannot read it otherwise. The phone compares names and values by bytes.
+  U+FFFD, names that would collide get one more. Only in what is sent: a phone's change is written under the
+  name the entry has here (`joinChanges`), and nothing else is touched. Swift cannot read it otherwise. The phone compares names and values by bytes.
 - The phone looks at `apps.state` every 4 s while an app is open there; nothing is pushed.
 - Tests: `companion/apps-core.test.ts`, `apps-rpc.test.ts`, `e2e/user-app-on-phone.spec.ts` (the real handlers, store and page in
   a small host of their own, `_apps-host.ts`: no relay, no agents; "stays up for iOS" keeps it up for iOS `AppHostTests`).

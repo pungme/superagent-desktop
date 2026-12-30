@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import {
+import { addAside, asideText, type Aside,
   MAX_PARTS, PART_CHARS, PIECE_BYTES, Parts, dataRev, filePiece, hashOf, joinChanges, openAnswer, pageOf, pieceOf, readChanges, wellFormed,
   type PhoneChange
 } from './apps-core'
@@ -158,4 +158,31 @@ describe('half letters', () => {
     const d = { 'd:é': '1', 'd:e\u0301': '2' }
     expect(wellFormed(d)).toBe(d)
   })
+})
+
+describe('what an older page on the Mac had', () => {
+  const none = { entries: {}, skipped: 0 }
+  it('keeps the first and the newest, and counts the rest', () => {
+    let a = none as Aside
+    for (let i = 0; i < 8; i++) a = addAside(a, [['d:list', `v${i}`]])
+    expect(a).toEqual({ entries: { 'd:list': ['v0', 'v4', 'v5', 'v6', 'v7'] }, skipped: 3 })
+    expect(addAside(a, [['d:list', 'v7']])).toBe(a)
+    expect(asideText(addAside(none, [['d:a', '1'], ['l:b', '2']]))).toBe('a: 1\nb: 2')
+  })
+  it('stays within one app\'s room, without losing the first', () => {
+    const mb = (c: string): string => c.repeat(1.6 * 1024 * 1024)
+    let a = none as Aside
+    for (const c of 'abcdef') a = addAside(a, [['d:x', mb(c)]])
+    expect(a.entries['d:x'].map((v) => v[0])).toEqual(['a', 'e', 'f'])
+    expect(a.skipped).toBe(3)
+    a = addAside(a, [['d:y', mb('y')]])
+    expect(a.skipped).toBe(4)
+    expect(Buffer.byteLength(JSON.stringify(a))).toBeLessThanOrEqual(5 * 1024 * 1024)
+  })
+})
+
+it('writes a phone change under the name it has on the Mac, and nothing else', () => {
+  const half = 'd:x\ud83c', d = { [half]: 'one', 'd:v': 'cut \ud83c', 'd:a': '1' }
+  const j = joinChanges(d, [['d:x\ufffd', 'two', hashOf('one')]])
+  expect(j).toEqual({ ok: true, keys: [half], data: { [half]: 'two', 'd:v': 'cut \ud83c', 'd:a': '1' } })
 })

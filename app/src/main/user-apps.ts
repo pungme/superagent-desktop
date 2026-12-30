@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { asideText } from './companion/apps-core'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -319,11 +320,13 @@ export function userAppPrompt(chatId?: string): string {
 async function showAside(win: BrowserWindow | null, id: string): Promise<void> {
   const a = userApp(id)
   if (!a?.aside) return
-  const text = Object.entries(readAside(id)).map(([k, v]) => `${k.slice(2)}: ${v}`).join('\n')
+  const aside = readAside(id)
+  const text = asideText(aside)
+  const gone = aside.skipped ? `\n\n${aside.skipped === 1 ? 'One more version' : `${aside.skipped} more versions`} did not fit and could not be kept.` : ''
   const o = {
     type: 'question' as const,
     message: `${a.name}: older entries from this Mac`,
-    detail: `Your phone changed the same entries, and the phone's were kept. This is what the app on this Mac had:\n\n${text.length > 600 ? `${text.slice(0, 600)}…` : text}`,
+    detail: `Your phone changed the same entries, and the phone's were kept. This is what the app on this Mac had:\n\n${text.length > 600 ? `${text.slice(0, 600)}…` : text}${gone}`,
     buttons: ['Copy', 'Delete Them', 'Not Now'],
     defaultId: 0,
     cancelId: 2

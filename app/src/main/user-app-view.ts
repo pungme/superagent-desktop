@@ -8,7 +8,7 @@ import { clampToContent } from './pane-guard'
 import { disown, takeOut } from './user-app-lock'
 import { pickForPage } from './user-app-pick'
 import { AppKeeper } from './user-app-keep'
-import { dataRev, joinChanges, wellFormed, type PhoneChange } from './companion/apps-core'
+import { addAside, type Aside, dataRev, joinChanges, wellFormed, type PhoneChange } from './companion/apps-core'
 import type { WireAppSaved } from '../shared/companion-protocol'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
 import {
@@ -395,6 +395,7 @@ export function forgetApp(id: string): void {
   closeApp(id)
   keep.forget(id)
   fromPhone.delete(id)
+  asideHeld.delete(id)
   wanted.delete(id)
 }
 export const openApps = (): { id: string; shown: boolean }[] =>
@@ -429,41 +430,50 @@ const fromPhone = new Map<string, Set<string>>()
 
 /** Beside the app's entries: what an older page had for entries the phone changed. One file, no bigger than the entries. */
 const asideFile = (id: string): string => join(paths(id).dir, 'kept-aside.json')
-export const hasAside = (id: string): boolean => existsSync(asideFile(id))
-export function readAside(id: string): AppData {
+/** What the disk would not take: offered until Superagent is closed. */
+const asideHeld = new Map<string, Aside>()
+export const hasAside = (id: string): boolean => asideHeld.has(id) || existsSync(asideFile(id))
+export function readAside(id: string): Aside {
+  const held = asideHeld.get(id)
+  if (held) return held
   try {
-    const next = applyData({}, Object.entries(JSON.parse(readFileSync(asideFile(id), 'utf8')) as AppData))
-    return next.ok ? next.data : {}
+    const a = JSON.parse(readFileSync(asideFile(id), 'utf8')) as Aside
+    const ok = Object.values(a.entries).every((l) => Array.isArray(l) && l.every((v) => typeof v === 'string'))
+    if (ok && Number.isFinite(a.skipped)) return a
   } catch {
-    return {}
+    // none yet, or not readable
   }
+  return { entries: {}, skipped: 0 }
 }
 export function dropAside(id: string): void {
+  asideHeld.delete(id)
   rmSync(asideFile(id), { force: true })
   tellUnsaved()
 }
 
 /**
  * An older page may not write over what the phone saved. It was held and is about to load again, so
- * only a script of its own that runs in those milliseconds, or a page off screen, gets here: the last
- * it had for each entry is put beside the app's entries, and the app's bar offers it to the person.
+ * only a script of its own that runs in those milliseconds, or a page off screen, gets here: what it
+ * had is put beside the app's entries (addAside), and the app's bar offers it to the person.
  */
 function notOverPhone(id: string, changes: unknown): unknown {
   const keys = fromPhone.get(id)
   if (!keys || !Array.isArray(changes)) return changes
   const late = changes.filter((c) => Array.isArray(c) && keys.has(c[0]))
   if (!late.length) return changes
-  try {
-    const now = keep.data(id)
+  const now = keep.data(id)
+  const had = readAside(id)
+  const next = addAside(had, late.filter(([k, v]) => typeof v === 'string' && now[k as string] !== v) as [string, string][])
+  if (next !== had) {
     const told = hasAside(id)
-    // The same limits as for the entries themselves: over them, what is there stays as it is.
-    const next = applyData(readAside(id), late.filter(([k, v]) => v !== null && now[k as string] !== v))
-    if (next.ok && Object.keys(next.data).length) {
-      writeFileSync(asideFile(id), JSON.stringify(next.data), { mode: 0o600 })
-      if (!told) tellUnsaved()
+    try {
+      writeFileSync(asideFile(id), JSON.stringify(next), { mode: 0o600 })
+      asideHeld.delete(id)
+    } catch (e) {
+      asideHeld.set(id, next)
+      console.error('[user-apps] could not keep aside', id, e)
     }
-  } catch (e) {
-    console.error('[user-apps] could not keep aside', id, e)
+    if (!told) tellUnsaved()
   }
   return changes.filter((c) => !late.includes(c))
 }
@@ -500,7 +510,7 @@ export async function savePhoneChanges(id: string, changes: PhoneChange[]): Prom
   const goOn = (): void => {
     if (l && !l.view.webContents.isDestroyed()) l.view.webContents.send('sa-app:go-on')
   }
-  const before = wellFormed(appKeeps(id))
+  const before = appKeeps(id)
   const joined = joinChanges(before, changes)
   if (!joined.ok) {
     goOn()
@@ -525,7 +535,7 @@ export async function savePhoneChanges(id: string, changes: PhoneChange[]): Prom
       } else goOn() // Off screen it goes on as it is until it is shown: what it saves is sorted by notOverPhone.
     }
   } else goOn()
-  return keep.flush(id) ? { saved: true, data: dataRev(wellFormed(keep.data(id))), was: dataRev(before) } : { unsaved: true }
+  return keep.flush(id) ? { saved: true, data: dataRev(wellFormed(keep.data(id))), was: dataRev(wellFormed(before)) } : { unsaved: true }
 }
 
 /* ---------- its agent's look at it ---------- */

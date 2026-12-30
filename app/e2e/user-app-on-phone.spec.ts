@@ -11,7 +11,7 @@ import { HOST_ROWS, ID, THEIRS } from './_apps-host-rows'
  * "saved" means on this Mac's disk, and somebody else's app is not handed out. Real pages in the real lock; the phone is a
  * plain request, so the link itself is not in it.
  */
-const aside = (): Record<string, string> => {
+const aside = (): { entries?: Record<string, string[]>; skipped?: number } => {
   const f = join(data, 'apps', ID, 'kept-aside.json')
   return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {}
 }
@@ -80,7 +80,7 @@ test('open on the Mac but off screen: its older page cannot write over the phone
   await host.ask('/show', { id: ID, on: true })
   await expect.poll(shown).toContain('a=phone')
   // Nothing thrown away in silence: what the older page had for it is beside its entries, and only that.
-  await expect.poll(aside).toEqual({ 'd:a': '"old page"' })
+  await expect.poll(aside).toEqual({ entries: { 'd:a': ['"old page"'] }, skipped: 0 })
   await expect.poll(disk).toEqual({ 'd:a': '"phone"', 'd:b': '"old page"' })
 })
 
@@ -96,8 +96,12 @@ test('an older page cannot fill the disk with what is kept aside, or end the hol
   expect(disk()['d:a']).toBe('"phone"')
   const dir = join(data, 'apps', ID)
   expect(readdirSync(dir).filter((f) => f.startsWith('kept-aside'))).toEqual(['kept-aside.json'])
-  expect(statSync(join(dir, 'kept-aside.json')).size).toBeLessThan(1_100_000)
-  expect(aside()['d:a']).toMatch(/^"59x/)
+  expect(statSync(join(dir, 'kept-aside.json')).size).toBeLessThan(5 * 1024 * 1024 + 1)
+  // The first one and the newest stayed, and it is said how many did not.
+  const kept = aside().entries!['d:a']
+  expect(kept[0]).toMatch(/^"9x/)
+  expect(kept.at(-1)).toMatch(/^"59x/)
+  expect(kept.length + aside().skipped!).toBe(6)
 })
 
 test('half an emoji kept on the Mac opens on the phone, and saves back', async () => {
@@ -110,7 +114,14 @@ test('half an emoji kept on the Mac opens on the phone, and saves back', async (
   expect(JSON.parse(o.data.text)).toMatchObject({ 'l:cut \ufffd': 'party \ufffd' })
   expect((await rpc('apps.state', { id: ID })).result.data).toBe(o.data.rev)
   expect(await save([['l:cut \ufffd', 'whole', 'party \ufffd']])).toMatchObject({ result: { saved: true } })
-  expect(disk()).toEqual({ 'd:a': '"1"', 'd:b': '"1"', 'l:cut \ufffd': 'whole' })
+  // Under its own name here, so the app on this Mac still finds it.
+  expect(disk()).toEqual({ 'd:a': '"1"', 'd:b': '"1"', ['l:' + 'cut 🎉'.slice(0, 5)]: 'whole' })
+  await expect.poll(() => onMac("localStorage.getItem('cut 🎉'.slice(0, 5))")).toBe('whole')
+  // And a save of something else leaves it alone.
+  await onMac("localStorage.setItem('other 🎉'.slice(0, 7), 'x 🎉'.slice(0, 3))")
+  await expect.poll(() => Object.keys(disk()).length).toBe(4)
+  expect(await save([['d:a', '"phone"', '"1"']])).toMatchObject({ result: { saved: true } })
+  expect(disk()['l:' + 'other 🎉'.slice(0, 7)]).toBe('x 🎉'.slice(0, 3))
 })
 
 test('the disk takes nothing: "unsaved", and saved by the same request once it does', async () => {

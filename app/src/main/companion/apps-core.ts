@@ -36,24 +36,31 @@ export function dataRev(d: AppData): string {
  * reader of the phone's takes such text, so the whole of the app's entries would not open there. Two
  * names that become the same stay two.
  */
-const whole = new WeakMap<AppData, AppData>()
-export function wellFormed(d: AppData): AppData {
-  const have = whole.get(d)
+interface View {
+  data: AppData
+  /** The name on the phone -> its name here, where the two differ. */
+  names: Map<string, string>
+}
+const views = new WeakMap<AppData, View>()
+function viewOf(d: AppData): View {
+  const have = views.get(d)
   if (have) return have
-  let out = d
+  const view: View = { data: d, names: new Map() }
   if (Object.entries(d).some(([k, v]) => !k.isWellFormed() || !v.isWellFormed())) {
-    out = Object.fromEntries(Object.entries(d).filter(([k]) => k.isWellFormed()).map(([k, v]) => [k, v.toWellFormed()]))
+    view.data = Object.fromEntries(Object.entries(d).filter(([k]) => k.isWellFormed()).map(([k, v]) => [k, v.toWellFormed()]))
     for (const [k, v] of Object.entries(d)) {
       if (k.isWellFormed()) continue
       let name = k.toWellFormed()
-      while (Object.hasOwn(out, name)) name += '\ufffd'
-      out[name] = v.toWellFormed()
+      while (Object.hasOwn(view.data, name)) name += '\ufffd'
+      view.data[name] = v.toWellFormed()
+      view.names.set(name, k)
     }
   }
-  whole.set(d, out)
-  whole.set(out, out)
-  return out
+  views.set(d, view)
+  return view
 }
+/** Only for the phone's eyes: the app here goes on asking for its own names. */
+export const wellFormed = (d: AppData): AppData => viewOf(d).data
 
 const address = (id: string, path: string): string =>
   `${APP_SCHEME}://${id}/${path.split('/').map(encodeURIComponent).join('/')}`
@@ -159,21 +166,57 @@ export type Joined =
 
 /**
  * A phone's changes on top of what is here now: all of them or none. The same save again (its answer
- * was lost on the way) finds its own values and is simply saved.
+ * was lost on the way) finds its own values and is simply saved. The phone speaks of the entries as
+ * it was shown them (wellFormed); only the ones it changed are written, under the names they have here.
  */
 export function joinChanges(data: AppData, changes: PhoneChange[]): Joined {
   const conflict: string[] = []
   const todo: [string, string | null][] = []
+  const shown = viewOf(data)
   for (const [key, value, from] of changes) {
-    const now = Object.hasOwn(data, key) ? data[key] : null
+    const now = Object.hasOwn(shown.data, key) ? shown.data[key] : null
     if (now === value) continue
     if ((now === null ? null : hashOf(now)) !== from) conflict.push(key)
-    else todo.push([key, value])
+    else todo.push([shown.names.get(key) ?? key, value])
   }
   if (conflict.length) return { ok: false, conflict }
   if (!todo.length) return { ok: true, data, keys: [] }
   const next = applyData(data, todo)
   return next.ok ? { ok: true, data: next.data, keys: todo.map(([k]) => k) } : { ok: false, full: true }
+}
+
+/**
+ * What an older page on the Mac had for entries the phone changed too: for each its first version and
+ * its newest few, all in the room one app has. `skipped`: how many versions did not stay.
+ */
+export interface Aside {
+  entries: Record<string, string[]>
+  skipped: number
+}
+const VERSIONS = 5
+export function addAside(aside: Aside, late: [string, string][]): Aside {
+  let now = aside
+  for (const [key, value] of late) {
+    const have = Object.hasOwn(now.entries, key) ? now.entries[key] : []
+    if (have.includes(value)) continue
+    // The first is what the phone took the place of; of the rest the newest say most.
+    const without = (l: string[]): string[] => [l[0], ...l.slice(2)]
+    const put = (l: string[]): Aside => ({
+      entries: { ...now.entries, [key]: l },
+      skipped: now.skipped + have.length + 1 - l.length
+    })
+    const fits = (a: Aside): boolean => Buffer.byteLength(JSON.stringify(a)) <= DATA_LIMITS.dataBytes
+    let list = [...have, value]
+    if (list.length > VERSIONS) list = without(list)
+    while (list.length > 2 && !fits(put(list))) list = without(list)
+    now = fits(put(list)) ? put(list) : { ...now, skipped: now.skipped + 1 }
+  }
+  return now
+}
+export function asideText(a: Aside): string {
+  const lines = Object.entries(a.entries).flatMap(([k, list]) =>
+    list.map((v, i) => `${k.slice(2)}${list.length > 1 ? ` (${i + 1} of ${list.length})` : ''}: ${v}`))
+  return lines.join('\n')
 }
 
 /** Saves on their way in, one per phone: a new one takes the place of one that never ended. */
