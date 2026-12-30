@@ -1093,7 +1093,10 @@ async function pageForPerson(id: BrowserId, paneId?: string): Promise<string | u
 export async function openForPerson(id: BrowserId, paneId?: string): Promise<void> {
   const waiting = waitingForPerson.get(id)
   if (waiting) return waiting()
-  allowBrowserReopen(id)
+  // A start held up by a dialog stays paused (ensureRunning): only choosing the browser again retries it.
+  const failure = startupFailures.get(id)
+  if (failure) throw failure
+  closedByUser.delete(id)
   const url = await pageForPerson(id, paneId)
   if (!url) return signInYourself(id)
   if (isGoogleSignIn(url)) return signInYourself(id, signInRetryUrl(url))
