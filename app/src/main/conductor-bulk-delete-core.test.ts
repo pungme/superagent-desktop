@@ -23,6 +23,7 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] }
 }))
 vi.mock('./store', () => ({
+  getDb: () => db,
   chatIdByCwd: () => null,
   getChat: () => undefined,
   setChatCwd: () => undefined,
@@ -34,7 +35,8 @@ import { removeCopy } from './chat-copy'
 import { applyBulk, looseUnsaved, planBulk, type Deps } from './conductor-cleanup-core'
 import { takeSharedSnapshot } from './shared-folder'
 import { recall } from './conductor-store'
-import type { BulkFilter } from '../shared/conductor-bulk-delete'
+import { triageAgents } from './conductor-triage-core'
+import { foldersThatStay, type BulkFilter } from '../shared/conductor-bulk-delete'
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
@@ -54,9 +56,9 @@ const deps = (extra: Partial<Deps> = {}): Deps => ({
   isRunning: (id) => running.has(id),
   cwdsInUse: async () => busyCwds,
   sizeOf: async () => 0,
-  removeCopy: async (p, w) => {
+  removeCopy: async (p, w, o) => {
     removed.push(w)
-    return removeCopy(p, w)
+    return removeCopy(p, w, o)
   },
   deleteChat: (id) => {
     deleted.push(id)
@@ -561,5 +563,77 @@ describe('loose things at the top of a copy of several repos', () => {
     expect(looseUnsaved(set)).toEqual([])
     writeFileSync(join(set, 'notes.md'), 'mine')
     expect(looseUnsaved(set)).toEqual(['notes.md'])
+  })
+})
+
+// 2026-12-28: a folder is never removed while any other chat works in it (folder-use.ts).
+describe('deleting an agent whose folder another chat works in', () => {
+  const insert = (cwd: string): void =>
+    void db
+      .prepare("INSERT INTO chats (id, workspaceId, title, updatedAt, cwd) VALUES ('plain', 'w1', 'Plain', 1, ?)")
+      .run(cwd)
+  const dirty = (name: string): string => {
+    const wt = worktree(name)
+    writeFileSync(join(wt, 'unsaved.txt'), 'only here')
+    return wt
+  }
+  const safe = (wt: string): void =>
+    expect(readFileSync(join(wt, 'unsaved.txt'), 'utf8')).toBe('only here')
+
+  it('says so instead of warning about its files, and only the agent goes', async () => {
+    const wt = dirty('shared-open')
+    const id = agent(wt, { closedDaysAgo: null })
+    insert(join(wt, 'sub'))
+    const [item] = (await plan({ kind: 'chats', ids: [id] })).items
+    expect(item).toMatchObject({
+      reason: 'shared',
+      hasFolder: false,
+      flag: 'its folder is shared with another chat (only the chat goes)'
+    })
+    const r = await applyBulk(db, 'w1', [id], new Set([id]), deps())
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    safe(wt)
+  })
+
+  it('a chat that starts between the question and the yes: the agent goes, unticked too, the folder stays', async () => {
+    const wt = dirty('shared-since')
+    const id = agent(wt)
+    expect((await plan({ kind: 'chats', ids: [id] })).items[0].outcome).toBe('go')
+    insert(wt)
+    const r = await applyBulk(db, 'w1', [id], new Set(), deps())
+    expect(r.kept).toEqual([])
+    expect(deleted).toEqual([id])
+    safe(wt)
+  })
+
+  it('of two in one folder, one kept because it runs: the folder stays', async () => {
+    const wt = dirty('shared-pair')
+    const [a, b] = [agent(wt), agent(wt)]
+    running.add(b)
+    const r = await applyBulk(db, 'w1', [a, b], new Set([a, b]), deps())
+    expect(r.removed.map((x) => x.chatId)).toEqual([a])
+    safe(wt)
+  })
+
+  it('when the Mac cannot tell: the folder is not said to go, and does not', async () => {
+    const wt = dirty('shared-unsure')
+    const id = agent(wt)
+    const loop = join(proj, 'loop')
+    symlinkSync(loop, loop)
+    insert(loop)
+    const { items } = await plan({ kind: 'chats', ids: [id] })
+    expect(items[0]).toMatchObject({
+      reason: 'unknown',
+      hasFolder: false,
+      flag: 'its folder could not be checked (only the chat goes)'
+    })
+    expect(foldersThatStay(items)).toBe(', except one the Mac could not check')
+    const [said] = await triageAgents(db, 'w1', [id], deps(), { write: true })
+    expect(said.words).toBe(
+      "Only the chat goes; its folder stays: the Mac couldn't tell whether another chat works there."
+    )
+    const r = await applyBulk(db, 'w1', [id], new Set([id]), deps())
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    safe(wt)
   })
 })

@@ -13,6 +13,8 @@
  * Pure: no Electron, so the decision and the words are unit-tested as they are.
  */
 
+import { isSystemNotice } from '../shared/system-notice'
+
 /** How long a permission-style gate on the browser waits (hooks.ts). */
 export const ASK_TIMEOUT_MS = 120_000
 
@@ -110,16 +112,20 @@ function fromConductor(chatId: string, text: string): boolean {
   return sent.some((x) => now - x.at < CONDUCTOR_SEND_MS && !!x.text && t.includes(x.text))
 }
 
-/** The user sent a message in this chat (agentBus 'user'). A notice or a Conductor send is not them. */
+/**
+ * The user sent a message in this chat (agentBus 'user'). A notice or a Conductor send is not them.
+ * Says whether it was them.
+ */
 export function noteUserMessage(
   chatId: string | undefined,
   text: string | undefined,
   source?: string
-): void {
-  if (!chatId) return
+): boolean {
+  if (!chatId) return false
   const t = String(text ?? '')
-  if (source || fromConductor(chatId, t)) return
+  if (isSystemNotice({ text: t, source }) || !!source || fromConductor(chatId, t)) return false
   lastUserText.set(chatId, t)
+  return true
 }
 
 export function lastUserMessage(chatId: string | null | undefined): string | undefined {

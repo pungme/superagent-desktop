@@ -111,7 +111,7 @@ Measured (`.superagent/slow-answers-2/`, `wait.py` on a data_copy, `ask.cjs` + `
 - **The step**: a Conductor's shell step is asked to move to the background after 8 s (`MAIN_MOVE_MS`, `early-move` in agents.log),
   once per step; a refusal changes nothing. The cut stays at 30 s. One look does one thing (`stepRule`): with both due, the cut was
   swallowed by the move under way and never came again. "Answer now", ⌘↩ and the 30 s rule wait for a move under way, then go on.
-- **A compaction** (about 370k tokens, over a minute) holds everything. It cannot be hurried from here; the chat says so.
+- **A compaction** (from about 250k tokens, `ROOM_MAX`; 370k until 2026-12-29, over a minute) holds everything. It cannot be hurried from here; the chat says so.
 - The state block is not worth shrinking for speed: an idle question with no tool calls had words after 4 s (median, real chats).
 Tests: `shared/progress-update.test.ts`, `shared/interjection.test.ts`, `shared/queued-interrupt.test.ts`, `main/owed-answer.test.ts`,
 `main/transcript.test.ts`, `main/agent-interrupt.test.ts`,
@@ -165,16 +165,23 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
   belongs in `here` (`buildStateBlock`). Stale waits and titles always whole. **Claude only**: nobody
   hears of a compaction in Codex or Antigravity, so their blocks stay as they were.
 - A compaction forgets the block when it STARTS (`compactingBegan`): the first message sent meanwhile carries the whole one, once.
-- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 70% of the room (280k) a Conductor is sent `/compact` between two turns once the person
-  was quiet for 3 min and nobody else wrote for one; from 85%, 45 s and no such minute. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
+- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 60% of the room (150k of `ROOM_MAX`, 250k; less in a smaller window) a Conductor is sent `/compact` between two turns once the person
+  was quiet for 3 min and nobody else wrote for one; from 80%, 45 s and no such minute. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
   the conversation stays as it was and the message begins the next turn. If it is not over within 3 s, the quick reply answers and the chat says
   that it waits, also when the CLI has not said `compacting` yet (`making`). The interrupt is never sent twice: a late one would cut the
   person's own turn.
 - **It is no message** (`tidyPass` writes it itself, `own` in model-recovery.ts), so nothing may be sent again for it: no relaunch, no
   "empty turn" retry, no limit or sign-in carry-on. A limit is only noted (`holdOut`); the next message then moves by itself. In the first
-  version an old answered order came back as the person's. A process that died gets one empty successor.
+  version an old answered order came back as the person's. A process that died gets one empty successor. Whatever result ours ends
+  with, a message sent behind it stays pending. If ours gets no result at all, it is over once the message's turn shows (`ownSkipped`: a real
+  answer or a new request once the compaction said `null`, or a result that names the message), so a failure or a limit there is the message's.
+  Nothing said while it runs counts, nor what names another message. A Stop stays final: messages stopped behind ours are
+  remembered (`stoppedBehind`), and their failed results end quietly. A result that also names a message that waits is that one's: it is retried.
+  Known remainders: if the CLI had read both before that turn failed, the retry says "Continue the pending user request", which may take
+  up the stopped one too; and if results carry no ids (all recorded ones to a message with an id do) and the CLI never began the stopped
+  one, the first failure of the new message that is no network error ends quietly, without a retry.
 - **One that made no room counts as failed, however it ended** (`tidyTries`, per chat, counted before it runs): 5, 15, 30 min apart, and
-  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 70%. Before, one that failed was sent
+  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 60%. Before, one that failed was sent
   again every five seconds.
   agents.log: `tidy`, `tidy-ended`, `tidy-over`, `tidy-limit`. That a real CLI ends `/compact` on `interrupt` is read from its own text ("Compaction canceled."),
   not tried: no real session was allowed in this work.
@@ -234,8 +241,9 @@ true and a message goes to `keep`, not `send`; all of it goes in, in order, once
 Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after five automatic retries; any other failure pauses after
 ten (an overloaded provider gets about 3 to 5 min), and with nobody waiting after five. **Every kind but silence also pauses once its runs have
 waited 5 minutes on the model together** (`FAILED_MAX_MS`): counting runs alone took 36 min with a 500 after 180 s each. An open step
-is no waiting; a first failure always gets one new process. **Sleep never counts** (#759's fourth review: a nap
-of 12 min paused the agent): waiting is added up in 5 s ticks, and a tick over 15 s late forgets what the run waited. Not
+is no waiting; a first failure that is not silence always gets one new process. **Sleep never counts** (#759's fourth review: a nap
+of 12 min paused the agent): waiting is added up in 5 s ticks. Two ticks over 15 s apart (a tick about 10 s late): that time is left out, and what the
+run waited before it stays, or an app that stalls now and then took 49 min to pause; over 60 s apart it slept, and the wait starts over. Not
 `powerMonitor`'s 'resume': a socket error on waking can come before it, while here the failure itself sees the gap. Real output (a
 whole message, not the CLI's own `<synthetic>` error line, which is neither output nor a restored connection) clears the waiting
 time but not the number of tries, so a run that prints a little and dies ends after 6 or 11. The whole table (failure x open step x
@@ -250,6 +258,14 @@ of the chat) and the newest one carries on with "Connection restored"; Superagen
 data/paths, order and IDs stay pending (`kept`); a new message brings one more attempt with all of it. Superagent's own /compact
 never goes in front of kept messages. A session that is stopped with kept messages (another account or model, asleep, its view
 closed) leaves them to the chat's next run (`takeKept`, `forNextRun`). Stop/takeback keep their rules.
+
+**A paused ending is a failed turn for the Conductor.** `pauseTurn` ends the chat's turn quietly (`ok: true`) but marks it `paused`;
+`endForConductor` turns that into `ok: false` for the watchdog, the card and the finish report, and `pendingFromEvents` keeps the
+person's request. Without it an agent whose retries ran out was read as finished and never carried on. **A refused sign-in is not
+retried here**: `recover` hands it to `startAuthRecovery` (agent.ts), which renews, moves the chat or shows the Sign in card.
+Only a refused result, or a process that gave up at its start: one that was at work and dies is retried, its last line may be an MCP
+server's 401. **Stop also counts after the turn has ended** (review #768): the watchdog compares the time of the last plain Stop with
+the turn's end at every look, and `failedAgentStopped` writes "stopped" on the card, so a restart keeps it.
 
 `turn-phase.ts` prioritizes connection feedback over memory hints. The pressure measurement and
 memory wording are main's 915ed1e6 version; this branch's duplicate pressure helper was removed.

@@ -75,6 +75,7 @@ import { appAgentState } from './user-app-agent'
 import { closeAsk, disconnect, forgetMac, macState, onMacChanged, registerUserAppMac } from './user-app-mac'
 import { dropOwnTime, ownTime, runOwnJob, setAppJob, setOwnTime } from './user-app-own'
 import { waitsOnPerson } from './person-wait'
+import { personWrote, restartPending } from './restart-resume'
 import { firstSentence, readTail } from '../shared/agent-card'
 
 /**
@@ -456,7 +457,7 @@ export function registerUserApps(): void {
   ipcMain.handle('user-apps:own-time', (_e, id: string, when: unknown) =>
     setAppOwnTime(String(id), when === null ? null : String(when))
   )
-  setAppJob(async (r) => {
+  setAppJob(async (r, goOn) => {
     const { askFromDot } = await import('./companion/rpc')
     return runOwnJob(r, {
       app: (id) => {
@@ -464,16 +465,18 @@ export function registerUserApps(): void {
         // Its chat may have been archived or deleted meanwhile: the app's own way back to one.
         return a && { origin: a.origin, catalogId: a.catalogId, chatId: chatOf(a) }
       },
-      working: isGenerating,
+      // A chat about to be sent on after a restart works too, before its turn shows.
+      working: (chatId) => isGenerating(chatId) || restartPending(chatId),
       waits: waitsOnPerson,
       send: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
+      given: personWrote,
       latest: (chatId) => {
         const l = readTail(tailChatTexts(chatId, 12)).latest
         return l && { text: firstSentence(l.text), at: l.at }
       },
       now: Date.now,
       sleep: (ms) => new Promise((go) => setTimeout(go, ms))
-    })
+    }, goOn)
   })
   logBus.on('event', ({ event }: { event: { chatId: string } }) => heard(event.chatId))
 

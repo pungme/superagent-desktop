@@ -47,7 +47,8 @@ import {
   movedSinceSeen,
   chatIsUnread,
   isChatHomeWorkspace,
-  WorkspaceStatus
+  WorkspaceStatus,
+  removeBranchFolder
 } from '../state'
 import type { Workspace, Routine, Chat } from '../../../preload'
 import { chatPending, isFolderRoot } from '../lib/folder-root'
@@ -1385,17 +1386,14 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                     return
                   openBranch(ws.id, set.path)
                 }}
-                onRemove={() => {
-                  if (
-                    !window.confirm(
-                      `Remove "${what}" and its copy of ${repoNames}?\n\nThis cannot be undone.`
-                    )
+                onRemove={() =>
+                  void removeBranchFolder(
+                    ws.path,
+                    set.path,
+                    what,
+                    `Remove "${what}" and its copy of ${repoNames}?\n\nThis cannot be undone.`
                   )
-                    return
-                  void window.cove.worktreeRemove(ws.path, set.path).then(() => {
-                    window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
-                  })
-                }}
+                }
                 onMenu={() =>
                   window.cove.worktreeMenu({
                     projectPath: ws.path,
@@ -1501,8 +1499,13 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                         return
                       void Promise.all(
                         mayClean.map((w) => window.cove.worktreeRemove(ws.path, w.path))
-                      ).then(() => {
+                      ).then((done) => {
                         window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
+                        const kept = mayClean.filter((_, i) => done[i].stays)
+                        if (kept.length)
+                          window.alert(
+                            `Not removed, because another chat works there (or the Mac couldn't tell): ${kept.map((w) => branchLabel(w)).join(', ')}.`
+                          )
                       })
                     }}
                   >
@@ -1554,15 +1557,12 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                     ? () => void removeChatFn(ws.id, chat.id)
                     : () => {
                         const what = wt.branch ?? 'this worktree'
-                        if (
-                          !window.confirm(
-                            `Remove "${what}" and its checkout?\n\nThis cannot be undone.`
-                          )
+                        void removeBranchFolder(
+                          ws.path,
+                          wt.path,
+                          what,
+                          `Remove "${what}" and its checkout?\n\nThis cannot be undone.`
                         )
-                          return
-                        void window.cove.worktreeRemove(ws.path, wt.path).then(() => {
-                          window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
-                        })
                       },
                   onMenu: () => {
                     if (wt.main) return

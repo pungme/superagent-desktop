@@ -21,6 +21,7 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] }
 }))
 vi.mock('./store', () => ({
+  getDb: () => db,
   chatIdByCwd: () => null,
   getChat: () => undefined,
   setChatCwd: () => undefined,
@@ -762,5 +763,92 @@ describe('the sandbox (the cleanup’s own e2e): nothing outside it is looked at
     expect(looked).toBe(0)
     expect(removed).toEqual([])
     expect(existsSync(wt)).toBe(true)
+  })
+})
+
+// 2026-12-28: a folder is never removed while any other chat works in it (folder-use.ts).
+describe('a folder another chat works in', () => {
+  const insert = (cwd: string): void =>
+    void db
+      .prepare("INSERT INTO chats (id, workspaceId, title, updatedAt, cwd) VALUES (?, 'w1', 'Plain', 1, ?)")
+      .run(`plain${++n}`, cwd)
+  const dirty = (name: string): string => {
+    const wt = worktree(name)
+    mkdirSync(join(wt, 'sub'))
+    writeFileSync(join(wt, 'sub', 'unsaved.txt'), 'only here')
+    return wt
+  }
+  const safe = (wt: string): void =>
+    expect(readFileSync(join(wt, 'sub', 'unsaved.txt'), 'utf8')).toBe('only here')
+
+  it('two closed agents due together: the first leaves it, the last one takes it, saved', async () => {
+    const wt = dirty('both-due')
+    const [a, b] = [agent(wt), agent(wt)]
+    const onlyA = await run(30, [a])
+    expect(onlyA.removed.map((x) => x.chatId)).toEqual([a])
+    safe(wt)
+    expect((await run()).removed.map((x) => x.chatId)).toEqual([b])
+    expect(existsSync(wt)).toBe(false)
+    expect(git(proj, 'branch', '--format=%(refname:short)')).toContain('rescue/')
+  })
+
+  it('one due beside a running one, or a plain chat in a folder inside it: it stays', async () => {
+    const wt = dirty('beside-running')
+    const a = agent(wt)
+    running.add(agent(wt))
+    expect((await run()).removed.map((x) => x.chatId)).toEqual([a])
+    safe(wt)
+    const wt2 = dirty('sub-chat')
+    const c = agent(wt2)
+    insert(join(wt2, 'sub'))
+    expect((await run()).removed.map((x) => x.chatId)).toContain(c)
+    safe(wt2)
+  })
+
+  it('a chat that comes while its size is read, or while git removes it, keeps it', async () => {
+    const wt = dirty('late-size')
+    const a = agent(wt)
+    const late = { ...deps(), sizeOf: async () => (insert(wt), 1) }
+    expect((await applyCleanup(db, 30, late, [a])).removed).toEqual([])
+    // Its work was committed to a rescue branch by then; the files are where they were.
+    safe(wt)
+    // Next run: only the record.
+    expect((await run(30, [a])).removed.map((x) => x.chatId)).toEqual([a])
+    safe(wt)
+    const wt2 = dirty('late-git')
+    const b = agent(wt2)
+    const d = deps()
+    const atLast: Deps = {
+      ...d,
+      removeCopy: async (p, w, o) => {
+        insert(w)
+        return d.removeCopy(p, w, o)
+      }
+    }
+    await applyCleanup(db, 30, atLast, [b])
+    safe(wt2)
+  })
+
+  it('the fast layer: a finished agent keeps it, a closed one lets go of it, nothing is said cleaned', async () => {
+    const wt = worktree('fast-shared')
+    const done = agent(wt, { closedDaysAgo: null, idleDaysAgo: 3 })
+    insert(wt)
+    const r = await applyFolderCleanup(db, null, deps(), [done])
+    expect(r.cleaned).toEqual([])
+    expect(r.kept).toMatchObject([{ chatId: done, reason: 'shared' }])
+    const shut = agent(wt)
+    const r2 = await applyFolderCleanup(db, null, deps(), [shut])
+    expect(r2.cleaned).toEqual([])
+    expect(db.prepare('SELECT cwd FROM chats WHERE id = ?').get(shut)).toEqual({ cwd: null })
+    expect(existsSync(wt)).toBe(true)
+  })
+
+  it('Discard: the agent goes, the folder stays', async () => {
+    const wt = dirty('discard-shared')
+    const a = agent(wt)
+    insert(wt)
+    expect(await discardAgent(db, a, deps())).toEqual({ ok: true })
+    expect(deleted).toContain(a)
+    safe(wt)
   })
 })

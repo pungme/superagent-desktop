@@ -100,6 +100,8 @@ import {
   closeExternalTab,
   externalBrowserForPane,
   externalTabs,
+  finishSignIn,
+  offerWithoutAgent,
   openExternalTab,
   switchExternalTab,
   switchBrowser,
@@ -1282,14 +1284,21 @@ function buildServer(
       description:
         'Ask the user to do something in the browser that only a person can: a captcha, a Cloudflare or "are you human" check, a login, a two-factor code, a "confirm it\'s you" page. Call this as soon as one blocks you, instead of retrying or working around it. Say plainly what\'s needed and where (e.g. "Solve the Cloudflare check on shop.com, then press Done"). It waits until they press Done or Skip, then tells you which; on Done, take a screenshot and carry on.',
       inputSchema: {
-        what: z.string().describe('What the user needs to do, in one or two plain sentences')
+        what: z.string().describe('What the user needs to do, in one or two plain sentences'),
+        without_agent: z
+          .boolean()
+          .optional()
+          .describe(
+            "In the user's own browser: true for a sign-in or security check that fails while you are connected. Their Open button then reopens the page without you, and you get the browser back on Done."
+          )
       }
     },
-    async ({ what }) => {
+    async ({ what, without_agent }) => {
       const pane = browserPane()
       const external = externalBrowserForPane(pane)
       // Their real browser is not brought forward: that took the keyboard from whatever they were
       // typing in. The card in the chat has "Open window".
+      const takeBack = external && without_agent ? offerWithoutAgent(external, pane) : null
       const done = await requestApprovalOutcome(
         workspaceIdFromPane(PANE_ID),
         CHAT_ID ?? PANE_ID,
@@ -1297,6 +1306,9 @@ function buildServer(
         what,
         'handoff'
       )
+      takeBack?.()
+      // Through with it: a window opened without the agent closes and hands the browser back.
+      if (external && done === 'yes') finishSignIn(external)
       return {
         content: [
           {

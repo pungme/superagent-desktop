@@ -113,7 +113,7 @@ import { playingInput } from '../keyboard-owner'
 import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
-import { copyKind, cutChatBranch, removeCopy } from '../chat-copy'
+import { copyKind, copyUse, cutChatBranch, removeAndSay } from '../chat-copy'
 import { deleteSettled, isBeingDeleted, stopAndWait } from '../chat-stop'
 import { deleteChatFromPhone } from './chat-delete'
 import { clearLazyCopy, lazyState, snapshotSharedFolder } from '../lazy-copy'
@@ -683,6 +683,7 @@ export async function handleRpc(
               const s = findSessionByChat(id)
               if (s) stopAgent(s.id, why, { quiet: true })
             }),
+          shared: (id, cwd) => copyUse(cwd, [id]).state !== 'free',
           remove: deleteChatFully
         })
         if ('refused' in r) return fail('unavailable', r.refused)
@@ -1032,7 +1033,9 @@ export async function handleRpc(
         if (!p.success) return fail('bad-params', p.error.message)
         const { conductorMergeFor } = await import('../conductor-tools')
         const r = await conductorMergeFor(p.data.workspaceId, p.data.chatId)
-        return r.ok ? { ok: true, result: {} } : fail('unavailable', r.error ?? 'could not merge')
+        return r.ok
+          ? { ok: true, result: r.stays ? { stays: r.stays } : {} }
+          : fail('unavailable', r.error ?? 'could not merge')
       }
       case 'today.get': {
         const p = todayGet.safeParse(params)
@@ -2357,19 +2360,24 @@ export function registerResendWithoutWindow(): void {
  * Delete a conversation the way the window does: its agent stopped, and its
  * copy of the project taken with it. Deleting only the row left the worktree
  * and its branch on disk, so the Mac kept showing a row for a conversation
- * that was gone.
+ * that was gone. The copy stays while another chat works in it; `stays` says so.
  */
-export async function deleteChatFully(chatId: string, why: string): Promise<boolean> {
+export async function deleteChatFully(
+  chatId: string,
+  why: string
+): Promise<{ deleted: boolean; stays?: string }> {
   const dying = getChat(chatId)
-  if (!dying) return false
+  if (!dying) return { deleted: false }
   const s = findSessionByChat(chatId)
   if (s) stopAgent(s.id, why, { final: true })
-  if (dying.cwd && inWorktree(dying.cwd))
-    await removeCopy(worktreeProject(dying.cwd), dying.cwd)
+  const copy =
+    dying.cwd && inWorktree(dying.cwd)
+      ? await removeAndSay(worktreeProject(dying.cwd), dying.cwd, [chatId])
+      : undefined
   deleteChat(chatId)
   broadcastToWindows('projects:changed', {})
   pushChats()
-  return true
+  return { deleted: true, ...(copy?.stays ? { stays: copy.stays } : {}) }
 }
 
 export async function askFromDot(
@@ -2409,10 +2417,9 @@ export async function sendFromCard(
 function stoppedIdle(chatId: string): boolean {
   const heard = { on: false }
   agentBus.emit('stopped-idle', { chatId, heard })
-  if (heard.on) {
-    stoppedAt.set(chatId, Date.now())
-    plainStopAt.set(chatId, Date.now())
-  }
+  // Always: the watchdog may be about to send on an agent whose process ended with its failed turn.
+  plainStopAt.set(chatId, Date.now())
+  if (heard.on) stoppedAt.set(chatId, Date.now())
   return heard.on
 }
 

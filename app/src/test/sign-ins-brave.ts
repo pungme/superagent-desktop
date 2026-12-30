@@ -2,6 +2,7 @@ import { afterAll, vi } from 'vitest'
 import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { BRAVE, quietBrave } from './quiet-brave'
 
 /**
  * What the sign-ins*.test.ts files share: a Brave of their own (headless, its own data folder per file).
@@ -11,6 +12,7 @@ import { join } from 'path'
 process.env.COVE_E2E_QUIET ??= '1'
 
 const dataDir = mkdtempSync(join(tmpdir(), 'sa-sign-ins-'))
+process.env.COVE_E2E_BROWSER_DIR ??= quietBrave(join(dataDir, 'apps'))
 vi.mock('electron', () => ({
   app: { getPath: () => dataDir },
   ipcMain: { handle: vi.fn(), on: vi.fn() },
@@ -24,5 +26,5 @@ vi.mock('../main/store', () => ({
 
 afterAll(() => rmSync(dataDir, { recursive: true, force: true }))
 
-export const haveBrave = existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
+export const haveBrave = existsSync(BRAVE)
 export type Cookie = { name: string; value: string; domain: string }

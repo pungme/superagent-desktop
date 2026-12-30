@@ -135,7 +135,8 @@ export function lineChanges(whole: string, prev: Units, message: string, again: 
     if (fresh.length) out.push(g.head, ...show)
     else if (show.length) out.push(`${title}, about what this message names:`, ...show)
     const where = /^(Answered|Questions settled)/.test(g.head) ? 'never call these open' : again
-    if (rest) out.push(`${title}: ${rest} ${show.length ? 'more ' : ''}as before${stale ? `, ${stale} of them STALE` : ''} (${where}).`)
+    // Under the heading that stands above the shown ones already.
+    if (rest) out.push(`${show.length ? `- and ${rest} more` : `${title}: ${rest}`} as before${stale ? `, ${stale} of them STALE` : ''} (${where}).`)
   }
   // An answered question stays answered when it leaves the list.
   const gone = Object.keys(prev).filter((k) => !here.has(k) && isItem(prev[k]) && (prev[k].includes(' (waiting on:') || k.startsWith('- ⏱')))

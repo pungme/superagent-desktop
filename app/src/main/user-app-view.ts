@@ -168,11 +168,30 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
   spellcheck: false
 })
 
+/**
+ * The pages of one app that may still save, the newest start first: the one on screen and the one before it, which hands over its
+ * last entries as it goes. Kept per app: a view that is closing can take seconds, and the app be open again.
+ */
+interface AppPages {
+  /** `newer`: the entries a newer page saved since. This one may not write over them, also once the newer one is gone. */
+  list: { wc: WebContents; frame: string; newer: Set<string> }[]
+  restarted: number
+  /** The next start is ours, not one of the page's: the one still going keeps its place. */
+  ours: boolean
+}
+const noPages = (): AppPages => ({ list: [], restarted: 0, ours: false })
+const pagesOf = new Map<string, AppPages>()
+function pagesFor(id: string): AppPages {
+  let p = pagesOf.get(id)
+  if (!p) pagesOf.set(id, (p = noPages()))
+  return p
+}
+
 /** The guards on the page itself, and its one channel to main. Nothing of the app loads before this. */
 async function lockPage(
   id: string,
   wc: WebContents,
-  data: { get: () => AppData; save: (d: AppData) => void },
+  data: { get: () => AppData; save: (d: AppData) => void; pages: AppPages },
   mac: (name: unknown, inputs: unknown) => Promise<MacAnswer>
 ): Promise<void> {
   const own = `${APP_SCHEME}://${id}/`
@@ -206,13 +225,40 @@ async function lockPage(
   wc.on('will-prevent-unload', (e) => e.preventDefault())
   const fromPage = (e: Electron.IpcMainEvent): boolean =>
     !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
+  // The page on screen and the one before it, which hands over its last entries as it goes: by then
+  // another may be in its place. Only a frame that was the app's page itself is ever one of them.
+  const { pages } = data
+  wc.once('destroyed', () => (pages.list = pages.list.filter((p) => p.wc !== wc)))
+  const frameOf = (e: Electron.IpcMainEvent): string => `${e.processId}:${e.frameId}`
   wc.ipc.on('sa-app:load', (e) => {
-    e.returnValue = fromPage(e) ? { ...data.get() } : {}
+    const ok = fromPage(e)
+    if (ok) {
+      const frame = frameOf(e)
+      const before = pages.list.filter((p) => p.wc === wc && p.frame !== frame).slice(0, pages.ours ? 2 : 1)
+      pages.list = [{ wc, frame, newer: new Set() }, ...pages.list.filter((p) => p.wc !== wc || before.includes(p))]
+      pages.ours = false
+    }
+    e.returnValue = ok ? { ...data.get() } : {}
   })
   wc.ipc.on('sa-app:save', (e, changes) => {
-    if (!fromPage(e)) return
-    const next = applyData(data.get(), changes)
-    if (next.ok) data.save(next.data)
+    const at = pages.list.findIndex((p) => p.wc === wc && p.frame === frameOf(e))
+    if (at < 0) return
+    const { newer } = pages.list[at]
+    const take = Array.isArray(changes) ? changes.filter((c) => !newer.has(c?.[0])) : changes
+    const next = applyData(data.get(), take)
+    if (next.ok) {
+      if (!take.length) return
+      data.save(next.data)
+      for (const [k] of take as [string][]) pages.list.slice(at + 1).forEach((p) => p.newer.add(k))
+      // The new page already took its entries, without these: it starts once more. Not again and
+      // again, for one that saves each time it goes.
+      const top = pages.list[0].wc
+      if (at && Date.now() - pages.restarted > 2000 && (top === wc || appPage(id) === top)) {
+        pages.restarted = Date.now()
+        pages.ours = true
+        top.reload()
+      }
+    }
     // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
     else console.error('[user-apps] refused a save', id, next.why)
   })
@@ -323,7 +369,7 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     const wc = view.webContents
     const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, pressedAt: 0, watcher: null }
     try {
-      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) }, (name, inputs) =>
+      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d), pages: pagesFor(id) }, (name, inputs) =>
         callHelper(
           {
             id,
@@ -439,6 +485,8 @@ export function closeAppsOf(window: BrowserWindow): void {
 /** The folder is going away: nothing of it may be written or served after this. */
 export function forgetApp(id: string): void {
   closeApp(id)
+  pagesFor(id).list = []
+  pagesOf.delete(id)
   keep.forget(id)
   wanted.delete(id)
 }
@@ -502,7 +550,7 @@ export function checkApp(
     try {
       disown(wc)
       // Looked at by its agent: a helper gives its example, and nothing of the person's.
-      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) }, async (name, inputs) => exampleOf(id, name, inputs))
+      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d), pages: noPages() }, async (name, inputs) => exampleOf(id, name, inputs))
       let result: string | undefined
       await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html${o.query ?? ''}`), 8000, 'opening')
       if (o.run) {

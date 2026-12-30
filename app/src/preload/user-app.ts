@@ -12,6 +12,8 @@ import type { MacAnswer } from '../shared/user-app-mac'
 function bridge(): void {
   const store = new PageStore((ipcRenderer.sendSync('sa-app:load') ?? {}) as Record<string, string>)
   let timer: ReturnType<typeof setTimeout> | null = null
+  /** The page is going: what it still saves has no later. */
+  let leaving = false
 
   function flush(): void {
     if (timer) clearTimeout(timer)
@@ -20,11 +22,17 @@ function bridge(): void {
     if (changes.length) ipcRenderer.send('sa-app:save', changes)
   }
   const soon = (changed: boolean): void => {
-    if (changed) timer ??= setTimeout(flush, 200)
+    if (!changed) return
+    if (leaving) flush()
+    else timer ??= setTimeout(flush, 200)
   }
   const put = (key: string, text: string): void => soon(store.put(key, text))
   const drop = (key: string): void => soon(store.drop(key))
-  window.addEventListener('pagehide', flush)
+  window.addEventListener('pagehide', (e) => {
+    leaving ||= e.isTrusted
+    flush()
+  })
+  window.addEventListener('pageshow', () => (leaving = false))
   document.addEventListener('visibilitychange', () => document.hidden && flush())
 
   // The app's own keys and what it puts in localStorage share one store, told apart by a prefix.
