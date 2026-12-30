@@ -35,7 +35,8 @@ import { removeCopy } from './chat-copy'
 import { applyBulk, looseUnsaved, planBulk, type Deps } from './conductor-cleanup-core'
 import { takeSharedSnapshot } from './shared-folder'
 import { recall } from './conductor-store'
-import type { BulkFilter } from '../shared/conductor-bulk-delete'
+import { triageAgents } from './conductor-triage-core'
+import { foldersThatStay, type BulkFilter } from '../shared/conductor-bulk-delete'
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
@@ -611,6 +612,28 @@ describe('deleting an agent whose folder another chat works in', () => {
     running.add(b)
     const r = await applyBulk(db, 'w1', [a, b], new Set([a, b]), deps())
     expect(r.removed.map((x) => x.chatId)).toEqual([a])
+    safe(wt)
+  })
+
+  it('when the Mac cannot tell: the folder is not said to go, and does not', async () => {
+    const wt = dirty('shared-unsure')
+    const id = agent(wt)
+    const loop = join(proj, 'loop')
+    symlinkSync(loop, loop)
+    insert(loop)
+    const { items } = await plan({ kind: 'chats', ids: [id] })
+    expect(items[0]).toMatchObject({
+      reason: 'unknown',
+      hasFolder: false,
+      flag: 'its folder could not be checked (only the chat goes)'
+    })
+    expect(foldersThatStay(items)).toBe(', except one the Mac could not check')
+    const [said] = await triageAgents(db, 'w1', [id], deps(), { write: true })
+    expect(said.words).toBe(
+      "Only the chat goes; its folder stays: the Mac couldn't tell whether another chat works there."
+    )
+    const r = await applyBulk(db, 'w1', [id], new Set([id]), deps())
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
     safe(wt)
   })
 })

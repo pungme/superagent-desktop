@@ -116,6 +116,17 @@ export interface BulkItem {
   files?: string[]
 }
 
+/** For the line over a list of agents: which of their folders do not go. */
+export function foldersThatStay(items: readonly BulkItem[]): string {
+  const what = [
+    ...(items.some((i) => i.reason === 'shared') ? ['a folder another chat works in'] : []),
+    ...(items.some((i) => i.reason === 'unknown' && !i.hasFolder)
+      ? ['one the Mac could not check']
+      : [])
+  ]
+  return what.length ? `, except ${what.join(' and ')}` : ''
+}
+
 export interface BulkPlan {
   items: BulkItem[]
   /** Numbers asked for that no agent of the project has. */

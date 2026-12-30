@@ -8,6 +8,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -49,7 +50,15 @@ test('deleting one of two chats in a folder keeps the folder and the other one‚Ä
     writeFileSync(file, 'only here\n')
     return { at, file }
   }
-  const [byRow, byMenu, byBranch, byAgent] = ['row', 'menu', 'branch', 'agent'].map(copy)
+  const [byRow, byMenu, byBranch, byAgent, byUnsure] = [
+    'row',
+    'menu',
+    'branch',
+    'agent',
+    'unsure'
+  ].map(copy)
+  const loop = join(root, 'loop')
+  symlinkSync(loop, loop)
   const safe = (c: { file: string }): void =>
     expect(readFileSync(c.file, 'utf8')).toBe('only here\n')
 
@@ -84,15 +93,16 @@ test('deleting one of two chats in a folder keeps the folder and the other one‚Ä
           staying: await chat('Write the changelog', at.byRow),
           menu: await chat('Tidy the footer', at.byMenu),
           archived: await chat('Old notes', at.byBranch),
-          agent: await chat('Check the invoices', at.byAgent)
+          agent: await chat('Check the invoices', at.byAgent),
+          unsure: await chat('Sort the photos', at.byUnsure)
         }
         await chat('Update the prices', `${at.byMenu}/`)
         await chat('Invoice wording', at.byAgent)
         await window.cove.chatArchive([ids.archived], true)
-        await window.cove.conductorEnable(ws, [ids.agent])
+        await window.cove.conductorEnable(ws, [ids.agent, ids.unsure])
         return ids
       },
-      { byRow: byRow.at, byMenu: byMenu.at, byBranch: byBranch.at, byAgent: byAgent.at }
+      { byRow: byRow.at, byMenu: byMenu.at, byBranch: byBranch.at, byAgent: byAgent.at, byUnsure: byUnsure.at }
     )
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
@@ -163,6 +173,16 @@ test('deleting one of two chats in a folder keeps the folder and the other one‚Ä
     expect((await said())[1]).toMatch(/^"branch" was not removed\.[^]*‚ÄúOld notes‚Äù works there too\.$/)
     safe(byBranch)
 
+    const shots = async (name: string): Promise<void> => {
+      if (!OUT) return
+      mkdirSync(OUT, { recursive: true })
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme)
+        await page.waitForTimeout(400)
+        await page.screenshot({ path: join(OUT, `${name}-${theme}.png`) })
+      }
+    }
+
     // An agent of a Conductor: its delete dialog.
     await page.evaluate(
       async ([ws, id]) => {
@@ -175,14 +195,7 @@ test('deleting one of two chats in a folder keeps the folder and the other one‚Ä
     await expect(page.getByTestId('bulk-checking')).toBeHidden({ timeout: 20_000 })
     await expect(card).toContainText(/another chat still uses its folder, so it stays/)
     await expect(card).toContainText('Its chat goes. No folder is removed.')
-    if (OUT) {
-      mkdirSync(OUT, { recursive: true })
-      for (const theme of ['light', 'dark'] as const) {
-        await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme)
-        await page.waitForTimeout(400)
-        await page.screenshot({ path: join(OUT, `delete-dialog-${theme}.png`) })
-      }
-    }
+    await shots('delete-dialog')
     await page.getByTestId('bulk-delete').click()
     await expect.poll(() => has(m.agent), { timeout: 20_000 }).toBe(false)
     safe(byAgent)
@@ -194,6 +207,23 @@ test('deleting one of two chats in a folder keeps the folder and the other one‚Ä
     await send('chat:delete', { chatId: m.staying, workspaceId: m.ws })
     await expect.poll(() => has(m.staying)).toBe(false)
     expect(existsSync(byRow.at)).toBe(false)
+
+    // A chat whose folder cannot be read: nobody knows who works where, so the folder stays, and the dialog says so.
+    await page.evaluate(
+      async ([ws, id, at]) => {
+        await window.cove.chatCreate(ws, at)
+        await window.cove.conductorDeleteOne(ws, id)
+      },
+      [m.ws, m.unsure, loop]
+    )
+    await expect(card).toContainText('Its chat goes. No folder is removed.', { timeout: 20_000 })
+    await expect(card).toContainText(
+      "Only the chat goes; its folder stays: the Mac couldn't tell whether another chat works there."
+    )
+    await shots('delete-dialog-cannot-tell')
+    await page.getByTestId('bulk-delete').click()
+    await expect.poll(() => has(m.unsure), { timeout: 20_000 }).toBe(false)
+    safe(byUnsure)
   } finally {
     await app.close().catch(() => undefined)
     rmSync(root, { recursive: true, force: true })

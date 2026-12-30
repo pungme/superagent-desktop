@@ -473,9 +473,10 @@ describe('a copy of a folder of repos', () => {
     store.deleteChat(b)
   })
 
-  it('deleted while its worktrees become links again: nothing of it comes back', async () => {
-    const { many, set } = await oneCut('both-at-once')
-    const a = chat(set, 'Going')
+  it.each(['', '/'])('deleted while its worktrees become links again: nothing of it comes back (%j)', async (end) => {
+    const { many, set } = await oneCut(`both-at-once${end && '-slash'}`)
+    // The path as the chat has it: the clean-up waits its turn however it is written.
+    const a = chat(set + end, 'Going')
     let gone: Promise<unknown> | undefined
     await shrink(a, () => void (gone = phone('throw')(a)))
     expect(await gone).toMatchObject({ result: { deleted: true } })

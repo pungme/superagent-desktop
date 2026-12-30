@@ -47,6 +47,7 @@ import { removeMetaOf, removeShellFolder } from './leftover-folder'
 import { noteLazyCut } from './lazy-copy'
 import { chatIdByCwd, getChat, getDb, setChatCwd, takePendingBranch } from './store'
 import { folderUse } from './folder-use'
+import { realFolder } from './companion/chat-folders'
 import { broadcastToWindows } from './util'
 import { inWorktree, worktreeProject } from '../shared/worktree-path'
 import {
@@ -215,7 +216,9 @@ export function cutRepo(setPath: string, name: string): Promise<CutResult> {
   return inTurn(setPath, () => cutRepoNow(setPath, name))
 }
 
-function inTurn<T>(setPath: string, work: () => Promise<T>): Promise<T> {
+function inTurn<T>(spelled: string, work: () => Promise<T>): Promise<T> {
+  // One line per folder, however its path is written.
+  const setPath = realFolder(spelled)
   const next = (cutting.get(setPath) ?? Promise.resolve()).then(work)
   const settled = next.catch(() => undefined)
   cutting.set(setPath, settled)

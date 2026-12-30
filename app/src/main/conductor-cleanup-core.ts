@@ -459,7 +459,10 @@ export async function readFacts(
   if (agentRunning) base.running = true
   else if (sharedWithOther) base.running = false
   // Could not tell whether another chat is there: like a process that could not be looked up.
-  else base.running = use.state === 'unknown' ? null : inUse(resolved ?? path, ctx.cwds)
+  else if (use.state === 'unknown') {
+    base.useUnknown = true
+    base.running = null
+  } else base.running = inUse(resolved ?? path, ctx.cwds)
   if (isRepoSet(path)) {
     const members = setMembers(path)
     const unsaved = await Promise.all(members.map((m) => unsavedFiles(m.path)))
@@ -978,7 +981,9 @@ export async function planBulk(
   const ctx = await bulkContext(db, picked, deps)
   const items: BulkItem[] = []
   for (const c of picked) {
-    const { verdict, files } = await lookBulk(db, c, ctx, deps)
+    const { verdict, files, facts } = await lookBulk(db, c, ctx, deps)
+    // Not known who or what is in it: applyBulk leaves it, ticked or not.
+    const unsure = !verdict.safe && verdict.reason === 'unknown' && facts?.running === null
     items.push({
       chatId: c.chatId,
       workspaceId: c.workspaceId,
@@ -987,9 +992,12 @@ export async function planBulk(
       closedAt: c.closedAt,
       outcome: outcomeOf(verdict),
       reason: verdict.safe ? undefined : verdict.reason,
-      flag: verdict.safe ? undefined : flagWords(verdict.reason, undefined, files),
+      flag: verdict.safe
+        ? undefined
+        : `${flagWords(verdict.reason, undefined, files)}${unsure ? ' (only the chat goes)' : ''}`,
       hasFolder:
         hasFolder(c) &&
+        !unsure &&
         !sharesProjectFolder(c, ctx.projects) &&
         (verdict.safe ? verdict.remove : !CHAT_ONLY.has(verdict.reason)),
       ...(files?.length ? { files } : {})

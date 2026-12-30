@@ -401,6 +401,8 @@ export interface WorktreeFacts {
   merged: boolean | null
   /** Another chat that stays uses the same folder. */
   sharedWithOther: boolean
+  /** The Mac could not tell whether another chat uses it; `running` is null then. */
+  useUnknown?: boolean
 }
 
 export type RefuseReason =

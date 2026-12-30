@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import { realpathSync } from 'fs'
-import { dirname } from 'path'
+import { basename, dirname, parse } from 'path'
 import { inWorktree } from '../shared/worktree-path'
 import type { FolderUse } from '../shared/folder-stays'
 import { within } from './companion/chat-folders'
@@ -39,6 +39,21 @@ function logUnsure(who: string, path: string, e: unknown): void {
   logged.add(key)
   const why = (e as NodeJS.ErrnoException)?.code ?? String(e)
   console.log(`[folder-use] folders are kept, cannot read ${path} (${who}): ${why}`)
+}
+
+/**
+ * A path on a drive that is gone (Windows) may be another name of this folder: a drive letter mapped to a
+ * share that is still there. When it names a folder like this copy's, that is not "nobody works here".
+ */
+function mayBeSame(at: string, target: string): boolean {
+  const name = /[\\/]\.worktrees[\\/]([^\\/]+)/i.exec(target)?.[1] ?? basename(target)
+  if (!at.toLowerCase().split(/[\\/]/).includes(name.toLowerCase())) return false
+  try {
+    realpathSync.native(parse(at).root)
+    return false
+  } catch {
+    return true
+  }
 }
 
 interface Row {
@@ -89,6 +104,10 @@ export function folderUse(
           state: 'used',
           title: r.incognito === 1 ? 'An incognito chat' : r.title || 'New chat'
         }
+      if (mayBeSame(at, target)) {
+        logUnsure(`chat ${r.id}`, at, 'its drive is gone, and it may be the same folder')
+        unsure = true
+      }
     }
     return unsure ? { state: 'unknown' } : { state: 'free' }
   } catch (e) {

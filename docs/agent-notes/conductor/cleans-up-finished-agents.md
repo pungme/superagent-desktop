@@ -45,7 +45,8 @@ worked in it, unsaved files included; the clean-up only looked for the same spel
   conductor-bulk-delete-core and close-paths-picked, `e2e/shared-copy-delete.spec.ts` (SHARED_SHOTS).
 
 After the review (2026-12-29): a path whose drive or share is gone (Windows) is compared as written, it no longer keeps
-every folder; an answer of `unknown` logs the chat and path once (`[folder-use]`). A chat that arrives while a copy of
+every folder, unless it names a folder like this copy's (a drive letter mapped to a share: `mayBeSame`, `unknown`). A delete
+dialog says the folder stays when the Mac cannot tell (`useUnknown`); an answer of `unknown` logs the chat and path once (`[folder-use]`). A chat that arrives while a copy of
 several repos is going finds every repo: the ones already gone are links to the project's own again, and
 `partlyGoneWords` says which. Conductor merges and closes say `ALL_ADDED` when another chat's edits came along;
 `chat.delete` and `conductor.merge` answer the phone with `stays` (the iPhone does not show it yet).

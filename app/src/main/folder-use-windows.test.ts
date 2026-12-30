@@ -48,6 +48,23 @@ describe('folderUse on Windows', () => {
     expect(use('C:\\P\\.worktrees\\x\\deleted\\sub')).toMatchObject({ state: 'used' })
   })
 
+  // A drive letter mapped to a share: the letter is gone, the share is not.
+  it.each(['Z:\\p\\.worktrees\\x', 'Z:\\.WORKTREES\\X\\app', '\\\\old\\share\\x'])(
+    'a chat on %s, which is gone and may be this very folder: it cannot tell',
+    (gone) => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+      expect(use(gone)).toEqual({ state: 'unknown' })
+      expect(use(gone, COPY)).toMatchObject({ state: 'used' })
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('may be the same folder'))
+      log.mockRestore()
+    }
+  )
+
+  it('the same name on a drive that is there is another folder', () => {
+    h.there.push('E:\\')
+    expect(use('E:\\q\\.worktrees\\x')).toEqual({ state: 'free' })
+  })
+
   it('a folder that is there but unreadable keeps it, and the log names chat and path once', () => {
     h.refused = ['E:\\locked']
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)

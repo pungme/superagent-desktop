@@ -9,6 +9,7 @@ import {
 } from '../../../shared/conductor-triage'
 import {
   bulkTitle,
+  foldersThatStay,
   projectEditsLine,
   type BulkAsk,
   type BulkItem,
@@ -298,7 +299,7 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
             ? one.hasFolder
               ? 'Its chat and its folder go. Anything worth keeping is saved first.'
               : 'Its chat goes. No folder is removed.'
-            : `Their chats and leftover folders go${items.some((i) => i.reason === 'shared') ? ', except a folder another chat works in' : ''}. Anything worth keeping is saved first.`}
+            : `Their chats and leftover folders go${foldersThatStay(items)}. Anything worth keeping is saved first.`}
           {one && refuseRows.length > 0 && ` ${one.flag ?? 'It cannot be deleted now.'}`}
         </p>
         <div className="bd-scroll bd-sorted">
