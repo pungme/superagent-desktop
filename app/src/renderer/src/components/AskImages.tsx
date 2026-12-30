@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AskImage } from '../../../shared/agent-images'
-import { askImageUrl, askTilePlan } from '../lib/ask-images'
+import { askImageGone, askImageUrl, askTilePlan, askWasGone, noteAskGone } from '../lib/ask-images'
+import { noteSettling } from '../lib/picture-memory'
 import './ask-images.css'
 
 function Tile({
@@ -39,7 +40,10 @@ function Tile({
     void askImageUrl(im.src, 720, base).then((u) => {
       if (!alive) return
       if (u) setUrl(u)
-      else onGone(im.src)
+      else {
+        noteSettling(ref.current)
+        onGone(im.src)
+      }
     })
     return () => {
       alive = false
@@ -86,17 +90,47 @@ export function AskImages({
   /** The picture clicked (its src as the agent wrote it). */
   onOpen: (src: string) => void
 }): React.JSX.Element | null {
-  const [gone, setGone] = useState<Set<string>>(new Set())
-  const onGone = useCallback(
-    (src: string): void => setGone((g) => (g.has(src) ? g : new Set(g).add(src))),
-    []
+  // What was gone the last time this question was drawn is left out from the first frame.
+  const [gone, setGone] = useState<Set<string>>(
+    () => new Set(images.filter((im) => askWasGone(im.src, base)).map((im) => im.src))
   )
+  const onGone = useCallback(
+    (src: string): void => {
+      noteAskGone(src, base, true)
+      setGone((g) => (g.has(src) ? g : new Set(g).add(src)))
+    },
+    [base]
+  )
+  // All looked for at once as soon as the question is on the page, which is well before it is in view: found
+  // missing one by one as they came near, each took its room from under the text being read. One that was
+  // gone and is back shows again.
+  const root = useRef<HTMLDivElement>(null)
+  const srcs = images.map((im) => im.src).join('\n')
+  useEffect(() => {
+    let alive = true
+    const all = srcs.split('\n').filter(Boolean)
+    const known = new Set(all.filter((src) => askWasGone(src, base)))
+    void Promise.all(all.map((src) => askImageGone(src, base))).then((isGone) => {
+      // `known`: gone when this was drawn, and maybe back.
+      const lost = all.filter((_, i) => isGone[i])
+      const back = all.filter((src, i) => !isGone[i] && known.has(src))
+      for (const src of lost) noteAskGone(src, base, true)
+      for (const src of back) noteAskGone(src, base, false)
+      if (!alive || (!back.length && lost.every((src) => known.has(src)))) return
+      noteSettling(root.current)
+      setGone((g) => new Set([...g, ...lost].filter((src) => !back.includes(src))))
+    })
+    return () => {
+      alive = false
+    }
+  }, [srcs, base])
   const alive = images.filter((im) => !gone.has(im.src))
   if (!alive.length) return null
   const { shown, more } = askTilePlan(alive.length)
   const captions = alive.some((im) => im.alt)
   return (
     <div
+      ref={root}
       className={`ask-imgs${captions ? ' captions' : ''}`}
       data-testid="ask-images"
       data-count={alive.length}

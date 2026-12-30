@@ -1,4 +1,7 @@
 import type { BuildsPage } from '../shared/builds'
+import type { PermissionAnswer, PermissionCard } from '../main/site-permissions'
+import type { DownloadAct } from '../main/page-downloads'
+import type { DownloadRow } from '../shared/page-downloads'
 import type { ChatRef } from '../main/chat-spaces'
 export type { ChatRef }
 import type { RemoveResult } from '../shared/folder-stays'
@@ -482,6 +485,23 @@ export interface CoveApi {
   onLinkOpenPane: (cb: (url: string) => void) => () => void
   /** Main asks every mounted pane to re-push its bounds (e.g. after the user returns). */
   onBrowserResync: (cb: () => void) => () => void
+  /** Find in page. `next`: step from the last match, `back`: upwards; empty text clears. */
+  browserFind: (id: string, text: string, back?: boolean, next?: boolean) => void
+  /** Close the find bar: the match stays selected and the page has the keyboard again. */
+  browserFindStop: (id: string) => void
+  onBrowserFound: (id: string, cb: (r: { at: number; of: number }) => void) => () => void
+  /** A find key pressed while the page had the keyboard. */
+  onBrowserKey: (id: string, cb: (key: 'find' | 'find-next' | 'find-prev') => void) => () => void
+  /** What a website asks of the person (main/site-permissions.ts); the answer is theirs alone. */
+  browserPermissionNow: (id: string) => Promise<PermissionCard | null>
+  browserPermissionAnswer: (cardId: string, answer: PermissionAnswer) => Promise<boolean>
+  onBrowserPermission: (id: string, cb: (card: PermissionCard | null) => void) => () => void
+  /** Downloads of this page (main/page-downloads.ts). */
+  browserDownloadsNow: (id: string) => Promise<DownloadRow[]>
+  browserDownloadAct: (downloadId: string, act: DownloadAct) => Promise<boolean>
+  onBrowserDownloads: (id: string, cb: (rows: DownloadRow[]) => void) => () => void
+  /** The native menu behind the address bar's lock. */
+  browserSiteMenu: (id: string, at: { x: number; y: number }) => void
   /** The person's own apps (main/user-apps.ts). */
   userApps: {
     list: () => Promise<UserApp[]>
@@ -1288,9 +1308,14 @@ export interface CoveApi {
   onBrowserTabsCommand: (
     cb: (c: {
       basePaneId: string
-      op: 'open' | 'switch' | 'close'
+      op: 'open' | 'switch' | 'close' | 'reopen' | 'next' | 'prev'
       url?: string
+      /** With 'open': the new tab's id, when main chose it. */
       tabId?: string
+      /** With 'open': the page in front stays in front. */
+      background?: boolean
+      /** With 'open': beside this tab, not at the end. */
+      after?: string
     }) => void
   ) => () => void
   /** A typed `/loop …`, run by main (main/loops.ts); returns the line to show. */
@@ -1962,6 +1987,11 @@ export interface CoveApi {
     path: string,
     opts?: { base?: string; width?: number }
   ) => Promise<{ mediaType: string; data: string } | { missing: true } | null>
+  /** Whether a picture is still there and how large it is, without decoding it. Null: cannot tell. */
+  fileLook: (
+    path: string,
+    base?: string
+  ) => Promise<{ size: { w: number; h: number } } | { missing: true } | null>
   /** What a chat card for a PDF shows: page count, size, first page. */
   filePdfInfo: (
     path: string,
@@ -2470,6 +2500,23 @@ const cove: CoveApi = {
   linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),
   onLinkOpenPane: (cb) => subscribe('link:open-pane', (u) => cb(String(u))),
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
+  browserFind: (id, text, back, next) => ipcRenderer.send('browser:find', id, text, !!back, !!next),
+  browserFindStop: (id) => ipcRenderer.send('browser:find-stop', id),
+  onBrowserFound: (id, cb) =>
+    subscribe(`browser:found:${id}`, (r) => cb(r as { at: number; of: number })),
+  onBrowserKey: (id, cb) =>
+    subscribe(`browser:key:${id}`, (k) => cb(k as Parameters<typeof cb>[0])),
+  browserPermissionNow: (id) => ipcRenderer.invoke('browser:permission-now', id),
+  browserPermissionAnswer: (cardId, answer) =>
+    ipcRenderer.invoke('browser:permission-answer', cardId, answer),
+  onBrowserPermission: (id, cb) =>
+    subscribe(`browser:permission:${id}`, (c) => cb(c as PermissionCard | null)),
+  browserDownloadsNow: (id) => ipcRenderer.invoke('browser:downloads-now', id),
+  browserDownloadAct: (downloadId, act) =>
+    ipcRenderer.invoke('browser:download-act', downloadId, act),
+  onBrowserDownloads: (id, cb) =>
+    subscribe(`browser:downloads:${id}`, (r) => cb(r as DownloadRow[])),
+  browserSiteMenu: (id, at) => void ipcRenderer.invoke('browser:site-menu', id, at),
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
     addOurs: (id, show) => ipcRenderer.invoke('user-apps:add-ours', id, show),
@@ -3205,6 +3252,7 @@ const cove: CoveApi = {
   filesOpenExternal: (path) => ipcRenderer.invoke('files:openExternal', path),
   fileRead: (path) => ipcRenderer.invoke('files:read', path),
   fileThumbnail: (path, opts) => ipcRenderer.invoke('files:thumbnail', path, opts),
+  fileLook: (path, base) => ipcRenderer.invoke('files:thumbnail', path, { base, look: true }),
   imageSave: (req) => ipcRenderer.invoke('image:save', req),
   imageReveal: (path) => ipcRenderer.send('image:reveal', path),
   fileReadPdf: (path, base) => ipcRenderer.invoke('files:readPdf', path, base),
