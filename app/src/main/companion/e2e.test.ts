@@ -1573,6 +1573,8 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const gone = await app.until((f) => f.t === 'res' && f.id === 'k4')
     expect(gone).toMatchObject({ ok: false })
     expect(gone).not.toMatchObject({ error: { code: 'unavailable' } })
+    app.send({ t: 'req', id: 'k8', method: 'approval.card', params: { id: 'gate-x' } })
+    expect(await app.until((f) => f.t === 'res' && f.id === 'k8')).toMatchObject({ ok: false, error: { code: 'gone' } })
     sheet.ws.close()
     app.ws.close()
   })
