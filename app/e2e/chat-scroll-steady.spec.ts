@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { deflateSync, crc32 } from 'zlib'
 import { ev } from './perf/_replay'
-import { judgeScroll, startScrollSampling, stopScrollSampling, wheelScroll } from './_scroll'
+import { judgeScroll, measuredArgs, windowsOnScreen, startScrollSampling, stopScrollSampling, wheelScroll } from './_scroll'
 
 /**
  * A chat scrolls by what the wheel asked for (2026-12-30, "why does the scrolling so bad?????"):
@@ -15,6 +15,7 @@ import { judgeScroll, startScrollSampling, stopScrollSampling, wheelScroll } fro
  * - older history landing while the person is scrolled up leaves the text where it is;
  * - a gentle scroll up leaves the end while the agent writes (each word pulled it back);
  * - words arriving in a long chat do not hold the window (every one re-read the whole chat).
+ * Drawn offscreen, no window (offscreen.cjs). The measure has its own test: src/shared/scroll-judge.test.ts.
  * Made-up data, no agent. PERF_APP_MAIN runs another build. The real-data twin: perf/scroll-perf.spec.ts.
  */
 const MAIN = process.env.PERF_APP_MAIN || join(__dirname, '..', 'out', 'main', 'index.js')
@@ -80,8 +81,8 @@ async function withChat(turns: number, run: (app: ElectronApplication, page: Pag
   pictures.forEach((p, i) => writeFileSync(p, png(600, 420 + i * 60, [90 + i * 40, 120, 180])))
   const launch = (): Promise<ElectronApplication> =>
     electron.launch({
-      args: [MAIN, '--use-mock-keychain', '--password-store=basic'],
-      env: { ...process.env, HOME: home, COVE_USER_DATA: data, COVE_E2E_PROJECT: proj, COVE_E2E_TRUE_SIGHT: '1', COVE_E2E_CLAUDE_BIN: '/usr/bin/false', NODE_ENV: 'production' }
+      args: measuredArgs(MAIN),
+      env: { ...process.env, HOME: home, COVE_USER_DATA: data, COVE_E2E_PROJECT: proj, COVE_E2E_CLAUDE_BIN: '/usr/bin/false', NODE_ENV: 'production' }
     })
   let app = await launch()
   try {
@@ -99,19 +100,15 @@ async function withChat(turns: number, run: (app: ElectronApplication, page: Pag
     app = await launch()
     page = await app.firstWindow()
     await page.waitForSelector('.sidebar', { timeout: 30_000 })
-    await app.evaluate(({ BrowserWindow, BaseWindow, ipcMain }) => {
+    await app.evaluate(({ BrowserWindow, ipcMain }) => {
       ipcMain.removeHandler('agent:start')
       ipcMain.handle('agent:start', () => 'steady-agent')
       ipcMain.removeAllListeners('agent:send')
       ipcMain.on('agent:send', () => undefined)
       const w = BrowserWindow.getAllWindows()[0]
       w.setSize(1280, 800)
-      w.webContents.setBackgroundThrottling(false)
-      // Drawn for real, seen by nobody (main/quiet.ts).
-      w.setOpacity(0)
-      w.setIgnoreMouseEvents(true)
-      BaseWindow.prototype.showInactive.call(w)
     })
+    expect(await windowsOnScreen(app)).toBe(0)
     await run(app, page, async () => {
       await page.click('.sidebar-item:has-text("proj")')
       const sel = `.easy-chat[data-chat-view="${id}"] .easy-scroll`
@@ -129,6 +126,27 @@ test('the text moves by what the wheel asked for, over a reply with pictures, up
   await withChat(40, async (_app, page, open) => {
     const sel = await open()
     await page.waitForTimeout(1500)
+    // The measure sees what it is for, on this very page: rows gone for a moment, and a leap of 300 px.
+    await startScrollSampling(page, sel)
+    await page.evaluate(async (q) => {
+      const list = document.querySelector<HTMLElement>(`${q} .easy-virt`)!
+      const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+      const rows = [...list.querySelectorAll<HTMLElement>('.easy-vrow')]
+      await wait(100)
+      rows.forEach((r) => (r.style.display = 'none'))
+      await wait(60)
+      rows.forEach((r) => (r.style.display = ''))
+      await wait(100)
+      list.style.translate = '0 300px'
+      await wait(60)
+      list.style.translate = ''
+      await wait(100)
+    }, sel)
+    const planted = judgeScroll(await stopScrollSampling(page))
+    console.log('STEADY planted', JSON.stringify(planted))
+    expect(planted.maxBlank).toBeGreaterThan(400)
+    expect(planted.jumps.map((j) => j.wrong)).toContain(300)
+    await page.waitForTimeout(500)
     // Past the pictures and back, twice: they leap when they come BACK.
     for (const dy of [-6000, 6000, -6000, 6000]) {
       await startScrollSampling(page, sel)
@@ -137,6 +155,8 @@ test('the text moves by what the wheel asked for, over a reply with pictures, up
       console.log('STEADY', dy, JSON.stringify(v))
       expect(v.jumps).toEqual([])
       expect(v.blank).toBe(0)
+      expect(v.apart).toBe(0)
+      expect(v.lost).toBe(0)
       expect(v.frames).toBeGreaterThan(30)
     }
     // It ends where it began, at the newest message.
