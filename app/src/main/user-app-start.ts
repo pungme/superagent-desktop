@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute } from 'node:path'
-import { agentOf } from '../shared/app-catalog'
+import { agentOf, runsItself } from '../shared/app-catalog'
 import { jobState, openItems, pickedPlace, type GivenJob, type JobEvent } from '../shared/app-job'
 import type { AppGiven, AppJobState, AppOpenItem, AppStarted } from '../shared/user-apps'
 import { handIn, waiting } from './user-app-hand'
@@ -70,6 +70,7 @@ export async function startApp(id: string, given: AppGiven, d: StartDeps): Promi
   const a = d.app(id)
   const agent = a && agentOf(a)
   if (!a || !agent) return { ok: false, why: 'That app is gone.' }
+  if (runsItself(a)) return { ok: false, why: 'It starts from its own button.' }
   // Return pressed twice is one job.
   if (starting.has(id) || d.working(a.chatId)) return { ok: false, why: 'It is still on the last one. Stop it first, or wait.' }
   if (!d.online()) return { ok: false, why: 'No internet connection. Your agent needs one.', offline: true }
@@ -158,7 +159,7 @@ export function startState(
   o: { working: boolean; online: boolean; stoppedAt: number; signIn?: { accountId: string; who: string } },
   get: StartDeps['get']
 ): { blank?: true; job?: AppJobState; open?: AppOpenItem[]; picked?: { text: string; where: string }; now?: string } {
-  if (!agentOf(a)) return {}
+  if (!agentOf(a) || runsItself(a)) return {}
   const { lists, picked, blank } = keptIn(p)
   const given = givenJob(a.id, get)
   const job = given && jobState(a, given, events(), lists, { ...o, stopped: o.stoppedAt >= given.at })

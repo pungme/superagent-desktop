@@ -314,7 +314,7 @@ export function AppsPage(): React.JSX.Element {
               Remove
             </button>
           )}
-          {mine && (
+          {mine && !c?.self && (
             <button className="appsp-bt" onClick={() => askSend(mine.id)}>
               Send to someone…
             </button>
@@ -384,7 +384,11 @@ export function AppsPage(): React.JSX.Element {
                   ))}
                 </div>
                 <p>{c.agent.reads}</p>
-                <p>Its agent works with your current permission setting, like any chat.</p>
+                <p>
+                  {c.self
+                    ? 'What reads for it has no tools at all. Every send asks you first, whatever your permission setting.'
+                    : 'Its agent works with your current permission setting, like any chat.'}
+                </p>
               </>
             ) : (
               <p>{APP_TOUCHES}</p>
@@ -399,7 +403,7 @@ export function AppsPage(): React.JSX.Element {
               {mine?.origin === 'received' &&
                 ' Superagent has not checked it. Its agent can touch only this app’s own files.'}
             </p>
-            <p>To change the app itself, say so in the chat beside it. That agent can read what you keep in it.</p>
+            {!c?.self && <p>To change the app itself, say so in the chat beside it. That agent can read what you keep in it.</p>}
           </section>
         </div>
       </>

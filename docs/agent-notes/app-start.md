@@ -24,7 +24,7 @@ They are found by their name; nothing else has to list them. The smallest one is
 
 The store also shows three facts beside Get, made from the entry: **Needs** (`uses`), **Never** (`never`), **Kept** (on this Mac).
 
-Flags: `featured: true` puts it first on the store page; `left: true` takes it off the page (who has it keeps it, it
+Flags: `featured: true` puts it first on the store page; `self: true`: Superagent runs it itself and its chat never gets a job (Inbox, `inbox.md`: its reader may have no tools); `left: true` takes it off the page (who has it keeps it, it
 still starts and gets fixes); `retired: true` is the old kind that never changes again.
 
 ## What it declares (`agent` in the entry)

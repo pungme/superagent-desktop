@@ -768,7 +768,7 @@ interface EasyChatProps {
   /** The same in a very narrow column, where the box holds a word. */
   hintShort?: string
   /** An app whose agent does part of its work: the chat is there to ask, too. */
-  asks?: boolean | string
+  asks?: boolean | string | { says: string }
   /** Main says this chat's agent is at work, on a turn this view did not start (an app being built). */
   working?: boolean
   /** Told when a card in this chat waits for the person, and when it no longer does. */
@@ -8887,7 +8887,9 @@ export const EasyChat = memo(function EasyChat({
           {shownItems.length === 0 && (ready || suspended) && (
             <div className="easy-empty">
               <p>
-                {asks
+                {typeof asks === 'object'
+                  ? asks.says
+                  : asks
                   ? typeof asks === 'string'
                     ? `${agentName} does the work here: ${asks[0].toLowerCase()}${asks.slice(1)}. Tell it what to start with.`
                     : `Ask ${agentName} to do the work here, in the app’s words or your own.`

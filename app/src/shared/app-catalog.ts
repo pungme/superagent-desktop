@@ -22,6 +22,8 @@ export interface CatalogApp {
   left?: true
   /** No longer offered. Who has one keeps it as it is, and never gets another page for it. */
   retired?: true
+  /** Superagent runs it itself, with its own start, progress and result (Inbox): no job ever goes to its chat's agent. */
+  self?: true
   /** Only for the tests of what every app shares; added in a quiet test copy, never offered. */
   example?: true
 }
@@ -307,9 +309,13 @@ export const CATALOG: CatalogApp[] = [
 /** What the Apps page and the agents' tool offer. */
 export const OFFERED = CATALOG.filter((c) => !c.retired && !c.left && !c.example).sort((a, b) => Number(!!b.featured) - Number(!!a.featured))
 
+/** Run by Superagent and never by its chat's agent. */
+export const runsItself = (a: { origin: string; catalogId: string | null }): boolean =>
+  a.origin === 'ours' && CATALOG.some((c) => c.id === a.catalogId && !!c.self)
+
 /** Its chat is for asking, not only for changing the page. */
 export const doneByAgent = (a: { origin: string; catalogId: string | null }): boolean =>
-  a.origin === 'ours' && !!CATALOG.find((c) => c.id === a.catalogId)?.fill
+  a.origin === 'ours' && CATALOG.some((c) => c.id === a.catalogId && (!!c.fill || !!c.agent))
 
 export const agentOf = (a: { origin: string; catalogId: string | null }): AppAgent | undefined =>
   a.origin === 'ours' ? CATALOG.find((c) => c.id === a.catalogId)?.agent : undefined

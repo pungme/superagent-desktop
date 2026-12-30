@@ -4,6 +4,7 @@ export type { ChatRef }
 import type { RemoveResult } from '../shared/folder-stays'
 import type { AppGiven, AppStarted, UserApp } from '../shared/user-apps'
 import type { MacAsk, MacConnected, MacView } from '../shared/user-app-mac'
+import { INBOX_CALLS, INBOX_EVENT, type InboxApi } from '../shared/inbox'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
@@ -482,6 +483,8 @@ export interface CoveApi {
   onLinkOpenPane: (cb: (url: string) => void) => () => void
   /** Main asks every mounted pane to re-push its bounds (e.g. after the user returns). */
   onBrowserResync: (cb: () => void) => () => void
+  /** Inbox, the app Superagent draws itself (main/inbox/). */
+  inbox: InboxApi
   /** The person's own apps (main/user-apps.ts). */
   userApps: {
     list: () => Promise<UserApp[]>
@@ -2472,6 +2475,12 @@ const cove: CoveApi = {
   linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),
   onLinkOpenPane: (cb) => subscribe('link:open-pane', (u) => cb(String(u))),
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
+  inbox: {
+    ...(Object.fromEntries(
+      Object.entries(INBOX_CALLS).map(([k, channel]) => [k, (...a: unknown[]) => ipcRenderer.invoke(`inbox:${channel}`, ...a)])
+    ) as unknown as Omit<InboxApi, 'on'>),
+    on: (cb) => subscribe(INBOX_EVENT, (id) => cb(String(id)))
+  },
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
     addOurs: (id, show) => ipcRenderer.invoke('user-apps:add-ours', id, show),
