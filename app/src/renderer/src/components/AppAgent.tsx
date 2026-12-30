@@ -143,7 +143,7 @@ export function OwnTimeSheet({ id }: { id: string }): React.JSX.Element | null {
     }
   }, [enter, exit])
   if (!app || !own) return null
-  const days = own.days === 'week' ? [1, 2, 3, 4, 5, 6, 0].map((d) => [DAYS[d], `Every ${DAY_NAMES[d]}`]) : [['weekdays', 'Every workday'], ['daily', 'Every day']]
+  const days = own.days === 'month' ? [1, 5, 10, 15, 20, 25, 28].map((n) => [`day-${n}`, `Each month on the ${n}${n === 1 ? 'st' : 'th'}`]) : own.days === 'week' ? [1, 2, 3, 4, 5, 6, 0].map((d) => [DAYS[d], `Every ${DAY_NAMES[d]}`]) : [['weekdays', 'Every workday'], ['daily', 'Every day']]
   return (
     <div className="sc-scrim" onMouseDown={(e) => e.target === e.currentTarget && closeOwnTime()}>
       <div

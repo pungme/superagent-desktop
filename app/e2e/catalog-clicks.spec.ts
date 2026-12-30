@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig, shoot, toolsOf } from './_user-apps'
+import { inApp, openPage, rig, shoot, toolsOf } from './_user-apps'
 
 /**
  * Our work apps used by hand: every press and key goes in as an input event at the place on screen,
@@ -45,10 +45,7 @@ async function use(catalogId: string, work: (h: Hands) => Promise<void>): Promis
   const thrown: string[] = []
   try {
     const id = (await page.evaluate((c) => window.cove.userApps.addOurs(c), catalogId))!.id
-    await expect(async () => {
-      if ((await inApp(app, id, '1')) === '(not open)') await page.evaluate((id) => window.cove.userApps.open(id), id)
-      await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 5000 }).toBe('complete')
-    }).toPass({ timeout: 40_000 })
+    await openPage(app, page, id)
     const tool = await toolsOf(r, run, id)
     // What macOS does with the keyboard, for this hidden window only (see pane-key-guard.spec.ts).
     await app.evaluate(async ({ BrowserWindow, webContents }, own) => {

@@ -47,7 +47,7 @@ export interface AppAgent {
   /** What it reads outside the app to do that, said on its page: true of `fill` and `own.job`. */
   reads: string
   /** It can do this by itself, once the person switches it on (main/user-app-own.ts). `when`: shared/app-schedule.ts. */
-  own?: { offer: string; job: string; when: string; days: 'week' | 'day' }
+  own?: { offer: string; job: string; when: string; days: 'week' | 'day' | 'month' }
 }
 
 /**
@@ -57,6 +57,8 @@ export interface AppAgent {
 export interface AppStart {
   /** Large on its first screen; without it, the app's line. */
   title?: string
+  /** The project buttons carry the app's own line (AppSteps.lines, such as what waits since the last release), their icon and the button's words, instead of what changed this week. */
+  tiles?: 'release'
   /** Several projects make one job: they are ticked, and the button starts it. Else one click on a project does. */
   many?: true
   /** In the empty field. */
@@ -66,13 +68,16 @@ export interface AppStart {
   say: string
   /** What it can be given beside words: a project of the person's, any folder, files, the web pages they keep as projects. */
   choose?: ('project' | 'folder' | 'files' | 'pages')[]
-  /** What it finds, counted while it works. */
-  found: { list: string; one: string; many: string }
+  /** Started for one month and into one folder, with nothing to type: a month to turn, a folder to change, the button. What it begins with: AppSteps.offer. */
+  month?: true
+  /** What it finds, counted while it works. `having`: only entries with this field count. */
+  found: { list: string; one: string; many: string; having?: string }
   /**
    * A list whose entries each wait for the agent until `done` is set: each has its button above the app
    * (`button`, else the one above), the one `picked` in the page first. `typed`: what the person types becomes one.
+   * `apart`: the button starts a conversation of its own, in the project it is about (AppSteps.apart), not a job here.
    */
-  open?: { list: string; text: string; done: string; button?: string; say?: string; typed?: true }
+  open?: { list: string; text: string; done: string; button?: string; say?: string; typed?: true; apart?: true }
 }
 /** A job started by its button; the first of them is the main next step, and stands out. `choose`: a folder is asked for first, such as where to save. Sending mail always asks by itself (mail_send). */
 export interface AppAction {
@@ -151,7 +156,7 @@ export const CATALOG: CatalogApp[] = [
       ],
       follow: 'Say what to change, or ask where a number comes from',
       opens: { list: 'lines', text: 'text', where: 'where' },
-      own: { offer: 'Have it ready every Monday', when: 'mon 08:00', days: 'week', job: 'Write the report for the week that just ended, from the same places as the newest report here. Only read those places, and change nothing there. If that week has a report already, leave it as it is.' }
+      own: { offer: 'Have it ready every Monday', when: 'mon 08:00', days: 'week', job: 'Write the report for the week that just ended, from the places named here for the newest report. Only read those places, and change nothing there. If that week has a report already, leave it as it is.' }
     },
     fill: `Lists: "reports" {id (the Monday of the week it covers, like 2026-01-26, required), line (required: the week in one sentence of up to 18 words, the thing that mattered most, for someone who was not there)}. "sources" {id (yours to choose, like "shop"), report (the report's id, required), name (required), where (required: its folder or web address), note (what it gave, up to 8 words, like "23 changes, 2 releases"; or why it could not be read), read (true once read, false if it could not be)}. "lines" {id, report (the report's id, required), kind: "number" | "done" | "stuck" | "next" (required), text (required: one line a customer would understand; for a number what it counts, up to 6 words), value (for a number, required there: like "1.4%" or "23"), before (for a number: the same for the week before, only if you looked), source (the source's id, required), where (required: the exact place this comes from: a web address, such as the commit's or release's page, or a file or folder on this Mac), how (for a number: how it was counted, one short line, so that somebody can count again)}. Which week: on a Monday the week that ended yesterday, on other days the one it is now, unless the person says otherwise. Work in this order, handing in after each step: first the report with a first plain line, and all sources, so that the page stands at once; then source by source: its lines and its note with read true; last the numbers, and the week's sentence written anew from all of it. In a git project read git, reading only (git -C <folder> log, show, diff, tag), at the project's folder or the repositories right in it; elsewhere the files changed that week. ${FOLDER} The web pages the person names: open them with the browser tools, where the person may be signed in already. ${WEB} Up to 3 numbers, only ones you counted or read yourself, none when nothing is worth one; up to 6 done, 4 stuck, 4 next. Say what it means for people, never which file or how many commits as a success. Next only from what is written down somewhere, such as an open branch, a list or the person's own words: never invent plans. A source you could not read stays in the list with read false and why, and the report never sounds complete without it. Your last message is the week's sentence, and what you could not read.`
   },
@@ -290,6 +295,54 @@ export const CATALOG: CatalogApp[] = [
       actions: [{ label: 'Count again', say: 'Count it again' }, { label: 'Save as PDF…', say: 'Save the result as a PDF in this folder:', choose: 'folder' }],
       follow: 'Ask about these, or say what to change',
       opens: { list: 'things', text: 'name', where: 'where' }
+    },
+    fill: `List: "things" {id, name (required), where (its file or web address), fixed (true once it is fixed)}. ${FOLDER}`
+  },
+
+  // The same page, for the parts only some apps use: started for a month, and project lines with a job of their own.
+  {
+    id: 'example-month',
+    name: 'Example month',
+    line: 'Counts what is in a month',
+    icon: 'calendar',
+    color: 'graphite',
+    version: 1,
+    example: true,
+    agent: {
+      does: ['Takes a month', 'Puts each thing here', 'Says how many there are'],
+      uses: ['files'],
+      never: 'It only looks.',
+      reads: 'The folder you choose.',
+      start: { title: 'Which month?', hint: 'Anything to add?', button: 'Count the month', say: 'Count this month:', month: true, found: { list: 'things', one: 'counted thing', many: 'counted things', having: 'where' } },
+      follow: 'Ask about these, or say what to change',
+      own: { offer: 'Have the month counted', when: 'day-1 08:00', days: 'month', job: 'Count the month that just ended, in the folder named here. Change nothing there.' }
+    },
+    fill: `List: "things" {id, name (required), where (its file or web address), fixed (true once it is fixed)}. ${FOLDER}`
+  },
+  {
+    id: 'example-lines',
+    name: 'Example lines',
+    line: 'Looks at a project',
+    icon: 'star',
+    color: 'graphite',
+    version: 1,
+    example: true,
+    agent: {
+      does: ['Takes a project', 'Puts each thing here', 'Says how many there are'],
+      uses: ['projects'],
+      never: 'It only looks.',
+      reads: 'The project you choose.',
+      start: {
+        title: 'Which project?',
+        hint: 'Or an address',
+        button: 'Look at it',
+        say: 'Look at this:',
+        choose: ['project'],
+        tiles: 'release',
+        found: { list: 'things', one: 'thing', many: 'things' },
+        open: { list: 'things', text: 'name', done: 'fixed', button: 'Fix this', apart: true }
+      },
+      actions: [{ label: 'Look again', say: 'Look again' }, { label: 'Write it up', say: 'Write it up' }]
     },
     fill: `List: "things" {id, name (required), where (its file or web address), fixed (true once it is fixed)}. ${FOLDER}`
   },

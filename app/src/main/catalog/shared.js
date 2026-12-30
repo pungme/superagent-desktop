@@ -113,7 +113,7 @@ function edit(list, title, x, fields, also = {}) {
     const now = Object.fromEntries(Object.keys(was).map((l) => [l, DB[l]]))
     save(...Object.keys(was)); redraw()
     // What came in since stays.
-    toast('Removed: ' + (x.name || x.title), () => { for (const l in was) DB[l] = [...was[l], ...DB[l].filter((y) => !now[l].includes(y) && !was[l].includes(y))]; save(...Object.keys(was)); redraw() })
+    toast('Removed: ' + (x.name || x.title || x.text), () => { for (const l in was) DB[l] = [...was[l], ...DB[l].filter((y) => !now[l].includes(y) && !was[l].includes(y))]; save(...Object.keys(was)); redraw() })
   })
 }
 /** What the agent reads for this app, as buttons. */

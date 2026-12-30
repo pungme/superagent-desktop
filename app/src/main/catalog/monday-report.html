@@ -76,7 +76,10 @@ function draw() {
     b.type = 'button'; b.dataset.key = 'n' + x.id; b.setAttribute('aria-pressed', picked() === x.id); b.onclick = () => pick(x.id); return el('div', '', b)
   })))
   const on = lines.find((x) => x.id === picked())
-  if (on?.how) parts.push(el('p', 'how', 'How it was counted: ' + on.how))
+  if (on?.kind === 'number') {
+    const b = button('link', 'Change', 'Change: ' + on.text, () => edit('lines', 'Number', on, [['value', 'Number', 'line', true], ['text', 'What it counts', 'line', true], ['before', 'The week before', 'line']]))
+    b.dataset.key = 'c' + on.id; parts.push(el('p', 'how', on.how ? 'How it was counted: ' + on.how + ' ' : '', b))
+  }
   for (const k in KINDS) {
     const list = lines.filter((x) => x.kind === k)
     if (!list.length) continue

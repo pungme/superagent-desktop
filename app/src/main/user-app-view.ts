@@ -67,9 +67,23 @@ let tellUnsaved: () => void = () => undefined
 export function onAppUnsaved(cb: () => void): void {
   tellUnsaved = cb
 }
+let tellSaved: (id: string) => void = () => undefined
+/** Called when an open app's entries are on disk: what it holds may have changed. */
+export function onAppSaved(cb: (id: string) => void): void {
+  tellSaved = cb
+}
 const keep = new AppKeeper({
   read: (id) => readData(paths(id)),
-  write: (id, data) => writeData(paths(id), data),
+  write: (id, data) => {
+    writeData(paths(id), data)
+    setImmediate(() => {
+      try {
+        tellSaved(id)
+      } catch (e) {
+        console.error('[user-apps] could not tell what was saved', id, e)
+      }
+    })
+  },
   told: () => tellUnsaved()
 })
 export const appUnsaved = (id: string): boolean => keep.unsaved(id)

@@ -18,6 +18,7 @@ describe('why a job stopped', () => {
     ['limit as its last words', [e('assistant', { text: "You've hit your weekly limit" }), e('turn_end', { ok: true })], {}, 'limit'],
     ['offline', [], { online: false }, 'offline'],
     ['network', [e('notice', { text: 'Connection recovery paused after five tries without an answer. Your pending messages are kept.' })], {}, 'offline'],
+    ['limit, with what a restarted chat adds to it', [e('notice', { text: "⚠ You've hit your weekly limit · resets 9pm (Europe/Berlin) Your message is still in this conversation. Check the error and retry." })], {}, 'limit'],
     ['paused', [e('notice', { text: 'Provider disconnected. Paused after ten tries. Your pending messages are kept in this open chat.' })], {}, 'failed'],
     ['unknown', [], {}, 'failed']
   ])('%s', (_n, ev, o, why) => {
@@ -27,6 +28,14 @@ describe('why a job stopped', () => {
   })
 })
 
+it('says when the allowance comes back in a whole sentence', () => {
+  const said = (text: string): string | undefined => troubleOf([e('notice', { text })], at)?.text
+  const still = ' Your message is still in this conversation. Check the error and retry.'
+  expect(said("⚠ You've hit your weekly limit · resets 9pm (Europe/Berlin)" + still)).toBe('Your agent has used up its allowance. It resets 9pm (Europe/Berlin).')
+  expect(said("⚠ You've hit your weekly limit · resets Nov 30 at 9:30pm (America/Argentina/Buenos_Aires)" + still)).toBe('Your agent has used up its allowance. It resets Nov 30 at 9:30pm (America/Argentina/Buenos_Aires).')
+  expect(said("You've hit your 5-hour limit · resets 12pm (Europe/Berlin) · out of usage credits")).toBe('Your agent has used up its allowance. It resets 12pm (Europe/Berlin).')
+  expect(said("⚠ You've hit your limit" + still)).toBe('Your agent has used up its allowance.')
+})
 describe('what it is on', () => {
   it('ticks off its steps, once each, without its own hand-ins', () => {
     expect(
