@@ -1140,7 +1140,7 @@ export function BrowserPane({
   useEffect(() => {
     pendingNavRef.current = null
     if (!focusedRef.current) setAddressInput(barUrl)
-  }, [barUrl])
+  }, [barUrl, state.asks])
 
   // Record real navigations for omnibar autocomplete.
   useEffect(() => {

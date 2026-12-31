@@ -149,8 +149,10 @@ export interface BrowserState {
   asks?: boolean
   /** The site it asks for, while there is no page of it yet. */
   asksAt?: string
-  /** Where a closed page really is, for the address bar only: never saved. */
+  /** Where a closed page really is, or the site that asks for a sign-in, for the address bar only: never saved. */
   bar?: string
+  /** The same for the tab, when `url` is another site: shown, never saved or told to agents. */
+  tabName?: string
 }
 
 export interface Workspace {

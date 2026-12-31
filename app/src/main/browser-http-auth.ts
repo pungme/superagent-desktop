@@ -105,6 +105,8 @@ export function shutsAgentsOut(wc: WebContents): boolean {
   const entry = byContents.get(wc.id)?.entry
   return !!entry && (entry.closedBy() !== null || entry.waiting() > 0)
 }
+/** The person is asked for a sign-in for it now. */
+export const asksPerson = (wc: WebContents): boolean => (byContents.get(wc.id)?.entry.waiting() ?? 0) > 0
 /** Where such a page is going, before there is a page of it to name; '' for one that shuts nobody out. */
 export function shutAddress(wc: WebContents): string {
   return shutsAgentsOut(wc) ? byContents.get(wc.id)!.entry.goingTo() : ''

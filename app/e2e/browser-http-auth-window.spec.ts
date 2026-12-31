@@ -76,7 +76,8 @@ const files = (): string =>
     .map((f) => readFileSync(join(data, f), 'latin1'))
     .join('')
 
-async function shot(name: string): Promise<void> {
+/** `behind`: the page on screen, pictured before: it cannot be while another loads over it. */
+async function shot(name: string, behind?: string): Promise<void> {
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
   for (const theme of ['light', 'dark'] as const) {
@@ -98,8 +99,11 @@ async function shot(name: string): Promise<void> {
       if (!p || b.x < 0 || b.y < 0 || b.x + 2 > size.w) continue
       // Our new-tab page cannot be pictured while another loads over it: left out, it is empty.
       if (url.startsWith('data:') && p !== promptPage()) continue
-      const image = await p.screenshot({ omitBackground: true, timeout: 8000 })
-      views.push({ x: b.x, y: b.y, w: b.width, h: b.height, png: image.toString('base64') })
+      const png =
+        behind && p !== promptPage()
+          ? behind
+          : (await p.screenshot({ omitBackground: true, timeout: 8000 })).toString('base64')
+      views.push({ x: b.x, y: b.y, w: b.width, h: b.height, png })
     }
     const json = join(SHOTS, `${name}-${theme}.json`)
     writeFileSync(json, JSON.stringify([{ x: 0, y: 0, ...size, png }, ...views]))
@@ -144,6 +148,7 @@ test.beforeEach(async () => {
       r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="report.bin"' })
       return void r.end('made-up')
     }
+    if (path === '/sent-on') return void r.writeHead(302, { Location: `http://sub.localhost:${new URL(base).port}/links?other` }).end()
     if ((frontLocked && path === '/') || path === '/hop' || path === '/links' || path === '/in-host') {
       if (q.headers.authorization !== HEADER) {
         r.writeHead(401, { 'WWW-Authenticate': 'Basic realm="r"' })
@@ -532,6 +537,104 @@ test('an added tab that asks for a sign-in shows the address typed, and keeps on
   await window.waitForTimeout(500)
   await expect(bar).toHaveValue(`${base}/`)
   await expect(tab('127.0.0.1')).toHaveCount(1)
+})
+
+/** A link in the signed-in page on screen, opened by the person. */
+async function follow(way: 'new tab' | 'same tab', to: string): Promise<void> {
+  await app.evaluate(
+    ({ webContents }, { at, to, way }) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL() === at)!
+      if (way === 'same tab')
+        return void wc.executeJavaScript(`{ const a = document.createElement('a'); a.href = ${JSON.stringify(to)}; document.body.append(a); a.click() } 1`, true)
+      wc.emit('context-menu', {}, { x: 9, y: 9, linkURL: to, srcURL: '', mediaType: 'none', selectionText: '', misspelledWord: '', dictionarySuggestions: [], isEditable: false, editFlags: {} })
+      const menu = (globalThis as unknown as { menu: Electron.Menu }).menu
+      ;(menu.items.find((i) => i.label === 'Open Link in New Tab') as unknown as { click(): void }).click()
+    },
+    { at: `${base}/links`, to, way }
+  )
+}
+for (const way of ['new tab', 'same tab'] as const)
+  for (const link of ['/links?other', '/sent-on'])
+    test(`J1: a link from a signed-in page to another site that asks, ${way}, ${link}: ${link === '/sent-on' ? 'cancelled' : 'refused, then cancelled'}`, async () => {
+      test.setTimeout(60_000)
+      const bar = window.locator('.browser-address:visible')
+      const on = window.locator('.cbt-tab.on:visible')
+      const agents = async (): Promise<string> => (await tool('browser_tabs')) + (await tool('browser_read_page')) + (await history())
+      /** The address saved of the tab on screen. */
+      const saved = (): Promise<string> =>
+        window.evaluate(() => {
+          const [, v] = Object.entries({ ...localStorage }).find(([k]) => k.startsWith('browserTabs:'))!
+          return (JSON.parse(v) as { initialUrl: string }[]).at(-1)!.initialUrl
+        })
+      const other = `sub.localhost:${new URL(base).port}`
+      await type(`${base}/links`)
+      await signIn()
+      await expect.poll(shown).toBe(`${base}/links`)
+      await expect(bar).toHaveValue(`${base}/`)
+      // Sent on: the link itself names a third site.
+      const first = (): Page | undefined => app.windows().find((w) => !w.isClosed() && w.url() === `${base}/links`)
+      if (SHOTS) await expect.poll(() => !!first()).toBe(true)
+      const behind = SHOTS ? (await first()!.screenshot()).toString('base64') : undefined
+      await follow(way, link === '/sent-on' ? `${elsewhere}/sent-on` : `http://${other}/links?other`)
+      if (way === 'new tab') {
+        await expect(window.locator('.cbt-tab:visible')).toHaveCount(2)
+        await window.locator('.cbt-tab:visible').nth(1).click()
+      }
+      // Soft: on an older version only these fail, so what is saved and told to agents is compared as well.
+      const sameSite = async (kept: string): Promise<void> => {
+        await expect.poll(() => !!promptPage()).toBe(true)
+        // The window's own words, and the bar beside them.
+        await expect(promptPage()!.locator('body')).toContainText(`http://${other}`)
+        await expect.soft(bar).toHaveValue(`http://${other}/`, { timeout: 2000 })
+        await expect.soft(on).toHaveText('sub.localhost', { timeout: 2000 })
+        expect.soft(await on.getAttribute('title')).not.toContain('127.0.0.1')
+        expect(await agents()).not.toContain('sub.localhost')
+        expect(await saved()).toBe(kept)
+      }
+      // Nobody else is told where it goes: the site signed in to is all that is kept.
+      await sameSite(`${base}/`)
+      if (link === '/links?other') await shot(`asks-${way.replace(' ', '-')}`, behind)
+      // A wrong password: asked again, and still the same site.
+      if (link === '/links?other') {
+        const p = promptPage()!
+        await p.getByLabel('Username', { exact: true }).fill(USER)
+        await p.getByLabel('Password', { exact: true }).fill('made-up-wrong')
+        const before = hits.length
+        await p.getByRole('button', { name: 'Sign in', exact: true }).click()
+        await expect.poll(() => hits.length).toBeGreaterThan(before)
+        await window.waitForTimeout(500)
+        // A new tab has no page yet, so it goes by the site a password was sent to now, as before.
+        await sameSite(way === 'new tab' ? `http://${other}/` : `${base}/`)
+      }
+      // Given up: the site's own answer is the page now, and the bar says so.
+      await promptPage()!.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect.poll(() => !!promptPage()).toBe(false)
+      await expect.poll(shown).toContain(`http://${other}/links`)
+      await window.waitForTimeout(300)
+      await expect(bar).toHaveValue(`http://${other}/`)
+      await expect.soft(on).toHaveText('sub.localhost', { timeout: 2000 })
+      expect(await agents()).not.toContain('sub.localhost')
+      expect(await saved()).toBe(link === '/links?other' ? `http://${other}/` : `${base}/`)
+      if (way === 'same tab') return
+      // The page signed in to is as it was.
+      await window.locator('.cbt-tab:visible').first().click()
+      await expect(bar).toHaveValue(`${base}/`)
+      await expect(on).toHaveText('127.0.0.1')
+    })
+test('J1: a load that asks and is stopped: the bar matches the page still on screen', async () => {
+  const bar = window.locator('.browser-address:visible')
+  await type(`${base}/links`)
+  await signIn()
+  await expect.poll(shown).toBe(`${base}/links`)
+  const other = `sub.localhost:${new URL(base).port}`
+  await follow('same tab', `http://${other}/links?other`)
+  await expect.poll(() => !!promptPage()).toBe(true)
+  await expect(bar).toHaveValue(`http://${other}/`)
+  await app.evaluate(({ webContents }, at) => webContents.getAllWebContents().find((w) => w.getURL() === at)!.stop(), `${base}/links`)
+  await expect.poll(() => !!promptPage()).toBe(false)
+  expect(await shown()).toBe(`${base}/links`)
+  await expect(bar).toHaveValue(`${base}/`)
+  await expect(window.locator('.cbt-tab.on:visible')).toHaveText('127.0.0.1')
 })
 
 test('words held back in the address bar leave a signed-in page and its notice alone', async () => {

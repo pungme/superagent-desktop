@@ -10,6 +10,7 @@ import {
 } from './http-auth-guard'
 import {
   dropPage,
+  asksPerson,
   shutAddress,
   shutsAgentsOut,
   leavesClosedPage,
@@ -221,14 +222,19 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   lastState.set(id, state)
   browserBus.emit('state', { paneId: id, state })
   if (window && !window.isDestroyed()) {
-    const going = empty || at ? '' : shutAddress(wc)
-    const site = originOf(publicAddress(id, going, by))
-    const here = originOf(at) ?? site
-    // Only for the address bar, so the person sees where they really are; nothing keeps it.
-    const bar = by !== null ? here && `${here}/` : bareAddress(scrubHttpSecrets(going, id))
+    const going = empty ? '' : shutAddress(wc)
+    const site = at ? null : originOf(publicAddress(id, going, by))
+    const asking = !empty && asksPerson(wc)
+    // `bar` and `tabName` are for the person's eyes only, so they say where the page really is; nothing keeps them, and
+    // no agent is told. While a sign-in is asked for that is the site that asks, not the page still on screen: its
+    // address would vouch for the other one just when the password is typed (J1).
+    const here = asking ? originOf(going) : (originOf(at) ?? originOf(going))
+    const bar = !at && by === null ? bareAddress(scrubHttpSecrets(going, id)) : (asking || by !== null) && here ? `${here}/` : ''
+    const tabName = (asking || by !== null) && here && here !== (originOf(url) ?? site) ? hostOf(here) : ''
     window.webContents.send(`browser:state:${id}`, {
       ...state,
       ...(bar ? { bar } : {}),
+      ...(tabName ? { tabName } : {}),
       ...(site ? { asksAt: `${site}/` } : {}),
       asks: shutsAgentsOut(wc),
       favicon: empty ? undefined : faviconByPane.get(id)

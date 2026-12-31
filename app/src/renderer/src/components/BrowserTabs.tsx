@@ -35,6 +35,8 @@ const pageLook = new Map<string, { title?: string; favicon?: string }>()
 
 /** Pages that shut agents out now, or did when they were closed with the pane: the site, while it has no page yet. */
 const pageAsks = new Map<string, string>()
+/** Tabs whose page is, or asks for, another site than their address says: the name the person sees, and only they. */
+const shownNames = new Map<string, string>()
 const asking = (tabs: Tab[]): ReadonlySet<string> => new Set(tabs.filter((t) => t.asks).map((t) => t.id))
 
 /** Tabs closed in this run, per chat, newest last (⇧⌘T, or a tab's menu). */
@@ -135,9 +137,12 @@ export function BrowserTabs({
             }
           : {}
         const asked = pageAsks.get(id)
+        const named = shownNames.get(id)
+        if (s.tabName) shownNames.set(id, s.tabName)
+        else shownNames.delete(id)
         if (s.asks) pageAsks.set(id, s.asksAt ?? '')
         else pageAsks.delete(id)
-        if (prev?.title === next.title && prev?.favicon === next.favicon && asked === pageAsks.get(id)) return
+        if (prev?.title === next.title && prev?.favicon === next.favicon && asked === pageAsks.get(id) && named === shownNames.get(id)) return
         pageLook.set(id, next)
         bumpLook((n) => n + 1)
       })
@@ -325,14 +330,17 @@ export function BrowserTabs({
               const url = urlOf(t)
               // One that is not loaded has its site's name, not what the page before said.
               const look = url && !waiting.has(t.id) ? pageLook.get(t.id) : undefined
+              const name = waiting.has(t.id) ? undefined : shownNames.get(t.id)
+              const label = name ?? tabLabel(url, look?.title)
               const on = t.id === activeId
               return (
                 <TabButton
                   key={t.id}
                   id={t.id}
                   url={url}
-                  label={tabLabel(url, look?.title)}
-                  favicon={look?.favicon}
+                  label={label}
+                  tip={name || !url ? label : `${label}\n${url}`}
+                  favicon={name ? undefined : look?.favicon}
                   on={on}
                   // Safari's hairline between two quiet tabs; never beside the raised one.
                   sep={i > 0 && !on && tabs[i - 1].id !== activeId}
@@ -418,6 +426,7 @@ function TabButton({
   id,
   url,
   label,
+  tip,
   favicon,
   on,
   sep,
@@ -433,6 +442,8 @@ function TabButton({
   id: string
   url: string
   label: string
+  /** What the pointer over it says. */
+  tip: string
   favicon?: string
   on: boolean
   sep: boolean
@@ -494,7 +505,7 @@ function TabButton({
           onSelect(true)
         }
       }}
-      title={url ? `${label}\n${url}` : 'New tab'}
+      title={tip}
     >
       {favicon ? (
         <img className="cbt-tab-icon" src={favicon} alt="" draggable={false} />
