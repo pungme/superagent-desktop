@@ -8,9 +8,9 @@ import { execFileSync } from 'child_process'
  * The agents search stays reachable at every width (the person, 2026-12-15: "why is the search gone
  * when its narrow like this?", the wepush Conductor's 35 agents in the narrow list with no box).
  * Real data on a CLONE (COVE_PERF_DATA, cloned with cp -c): the compact column at 240–420px and the
- * narrow full list (a small window), light and dark: a magnifier opens the box in place, focused;
- * typing narrows the cards; Esc folds it back with every card; ⌘F opens it too. The wide list keeps
- * its box. Opt-in. NSEARCH_SHOTS=<dir>, NSEARCH_PROJECT (default wepush), NSEARCH_TAG,
+ * narrow full list (a small window), light and dark: the magnifier opens the quick search, as ⌘K does
+ * (the person, 2026-12-31); ⌘F opens the list's own box in place, focused; typing narrows the cards;
+ * Esc folds it back with every card. The wide list keeps its box. Opt-in. NSEARCH_SHOTS=<dir>, NSEARCH_PROJECT (default wepush), NSEARCH_TAG,
  * COVE_APP_OUT (an old build inside app/ for "before" pictures: checks are skipped).
  */
 const DATA = process.env.COVE_PERF_DATA
@@ -40,7 +40,7 @@ async function theme(page: Page, t: string): Promise<void> {
   await page.waitForTimeout(250)
 }
 
-/** Open the search in `root`, type a word, Esc it away; checks the cards narrow and come back. */
+/** The icon in `root` opens the quick search; ⌘F the list's own box: type a word, Esc it away; checks the cards narrow and come back. */
 async function trySearch(page: Page, root: Locator, word: string, label: string): Promise<void> {
   const cards = root.locator('.cr-card, .cr-compact')
   const all = await cards.count()
@@ -49,8 +49,18 @@ async function trySearch(page: Page, root: Locator, word: string, label: string)
   const ib = (await icon.boundingBox())!
   const rb = (await root.boundingBox())!
   expect(ib.x + ib.width, `icon inside the list at ${label}`).toBeLessThanOrEqual(rb.x + rb.width + 0.5)
-  await icon.click()
   const box = root.getByTestId('agents-search')
+  // The icon opens the quick search, as ⌘K does, and leaves the list as it was.
+  await expect(icon).toHaveAttribute('title', 'Search (⌘K)')
+  await icon.click()
+  const quick = page.locator('.cmdk-input')
+  await expect(quick, `quick search at ${label}`).toBeFocused()
+  await expect(box).toHaveCount(0)
+  await quick.press('Escape')
+  await expect(quick).toHaveCount(0)
+  await expect(cards).toHaveCount(all)
+  // ⌘F (Edit → Find…, a menu accelerator) opens the list's own box in place.
+  await findMenu()
   await expect(box).toBeVisible()
   await expect(box).toBeFocused()
   await box.pressSequentially(word)
@@ -64,11 +74,6 @@ async function trySearch(page: Page, root: Locator, word: string, label: string)
   await expect(box).toHaveCount(0)
   await expect(icon).toBeVisible()
   await expect(cards).toHaveCount(all)
-  // ⌘F (Edit → Find…, a menu accelerator) opens it as well.
-  await findMenu()
-  await expect(box).toBeFocused()
-  await box.press('Escape')
-  await expect(box).toHaveCount(0)
 }
 
 test('agents search: reachable at every width of the narrow list', async () => {
@@ -191,7 +196,8 @@ test('agents search: reachable at every width of the narrow list', async () => {
       if (BEFORE) continue
       await trySearch(page, compact, word, `col${w}`)
       // The open box, as the person sees it, light and dark.
-      await compact.getByTestId('agents-search-open').click()
+      await findMenu()
+      await expect(compact.getByTestId('agents-search')).toBeFocused()
       for (const t of ['light', 'dark']) {
         await theme(page, t)
         await compact.screenshot({ path: join(OUT!, `${TAG}-col${w}-open-${t}.png`) })
