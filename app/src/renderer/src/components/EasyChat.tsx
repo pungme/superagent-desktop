@@ -4809,8 +4809,10 @@ export const EasyChat = memo(function EasyChat({
 
   // The cleanup pass is told the names it should spell right (projects,
   // chats, agents with their #numbers), the text before the caret and the last
-  // lines of this chat. Read when it runs, never on render.
+  // lines of this chat. Read when it runs, never on render. It goes to Claude, so an
+  // incognito chat has none: its words go in as heard.
   const dictation = useDictation({
+    asHeard: () => incognito,
     context: () => {
       const st = useStore.getState()
       const value = inputRef.current?.value ?? ''
@@ -4826,7 +4828,8 @@ export const EasyChat = memo(function EasyChat({
           chats: st.chats[workspaceId] ?? []
         }),
         before: value.slice(0, caret),
-        context: recent
+        context: recent,
+        chatId
       }
     }
   })

@@ -1881,6 +1881,7 @@ export interface CoveApi {
     words?: string[]
     before?: string
     context?: string
+    chatId?: string
   }) => Promise<{ text: string; cleaned: boolean; ms: number; why?: string }>
   dictationSystemSounds: () => Promise<boolean>
   onDictationPartial: (cb: (p: { id: number; text: string }) => void) => () => void
