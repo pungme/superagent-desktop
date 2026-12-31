@@ -87,6 +87,7 @@ import { shownFile, startApp, startState } from './user-app-start'
 import { registerExampleSteps } from './user-app-examples'
 import { stepsOf } from './user-app-steps'
 import { changesThisWeek } from './project-pulse'
+import { INVOICES_ID } from '../shared/invoices'
 import { forgetInvoices } from './invoices-job'
 import { authWaitOf } from './auth-waits'
 import { closeAsk, disconnect, forgetMac, macState, onMacChanged, registerUserAppMac } from './user-app-mac'
@@ -406,7 +407,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   forgetMac(id)
   dropOwnTime(getDb(), id)
   kvDel(`appJob:${id}`)
-  forgetInvoices(id)
+  if (a.catalogId === INVOICES_ID) forgetInvoices(id)
   ;(await import('./meetings')).meetingsLeft(id)
   broadcastToWindows('routines:changed')
   if (getChat(a.chatId)) {
