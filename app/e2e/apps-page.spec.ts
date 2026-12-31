@@ -31,7 +31,7 @@ test('brought back by a restart before the list is there, the person’s own app
     expect(await store.innerText()).not.toContain('None yet')
     await expect(store.locator('.appsp-mine')).toHaveCount(0, { timeout: 1 })
     await expect(store.locator('.appsp-mine')).toHaveCount(2, { timeout: 15_000 })
-    expect((await order(page)).slice(0, 2)).toEqual(['Your apps', 'Get apps'])
+    expect((await order(page)).slice(0, 2)).toEqual(['Your agents', 'Agent store'])
   } finally {
     await app.close()
   }
@@ -44,10 +44,10 @@ test('a search that finds none of theirs has no empty heading', async () => {
     const store = page.getByTestId('apps-page')
     await store.getByRole('textbox').fill('monday')
     await expect(store.locator('[data-app="monday-report"]')).toBeVisible()
-    expect(await order(page)).toEqual(['Get apps'])
+    expect(await order(page)).toEqual(['Agent store'])
     await store.getByRole('textbox').fill('bills')
     await expect(store.locator('.appsp-mine')).toHaveCount(1)
-    expect((await order(page))[0]).toBe('Your apps')
+    expect((await order(page))[0]).toBe('Your agents')
   } finally {
     await app.close()
   }
@@ -68,11 +68,11 @@ test('the menu gives focus back, never takes it from what a pick opened; a sched
     await more.click()
     await menu.getByRole('menuitem', { name: 'Rename…' }).click()
     await expect(store.locator('.appsp-mine input')).toBeFocused()
-    await store.getByRole('textbox', { name: /^Search apps/ }).click()
+    await store.getByRole('textbox', { name: /^Search agents/ }).click()
 
     await page.evaluate((id) => window.cove.userApps.ownTime(id, 'mon 08:00'), bills)
     await more.click()
-    await menu.getByRole('menuitem', { name: 'Remove from Your apps' }).click()
+    await menu.getByRole('menuitem', { name: 'Remove from Your agents' }).click()
     await expect(store.locator('.appsp-mine')).toHaveCount(1)
     // Its tile is gone: on to the one beside it, not nowhere.
     await expect(store.locator('.appsp-mine .appsp-tile')).toBeFocused()
@@ -99,7 +99,7 @@ test('a list that could not be read says so, not that there is none; theirs come
     await page.evaluate(() => localStorage.setItem('cove.overlay', 'apps'))
     await page.reload()
     const store = page.getByTestId('apps-page')
-    await expect(store.getByRole('alert')).toContainText('Your apps could not be loaded', { timeout: 30_000 })
+    await expect(store.getByRole('alert')).toContainText('Your agents could not be loaded', { timeout: 30_000 })
     await expect(store.getByRole('button', { name: 'Try again' })).toBeVisible()
     expect(await store.innerText()).not.toContain('None yet')
     expect(await order(page)).toEqual([])
@@ -107,7 +107,7 @@ test('a list that could not be read says so, not that there is none; theirs come
     await app.evaluate(({ BrowserWindow }, list) => BrowserWindow.getAllWindows()[0].webContents.send('user-apps:changed', list), list)
     await expect(store.locator('.appsp-mine')).toHaveCount(1)
     await expect(store.getByRole('alert')).toHaveCount(0)
-    expect((await order(page)).slice(0, 2)).toEqual(['Your apps', 'Get apps'])
+    expect((await order(page)).slice(0, 2)).toEqual(['Your agents', 'Agent store'])
   } finally {
     await app.close()
   }

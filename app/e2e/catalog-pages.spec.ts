@@ -428,7 +428,7 @@ test('minor: a full app says so, keeps the hand-in for later, and the person can
   const a = await open('weekly-report', { jots }, { limit: 11_500 })
   await a.hand({ jots: Array.from({ length: 30 }, (_, i) => ({ text: `new ${i} ` + 'y'.repeat(200) })) })
   expect(await a.list('jots')).toHaveLength(40)
-  expect(await a.text()).toMatch(/this app is full.*Remove something, then press Try again/)
+  expect(await a.text()).toMatch(/this page is full.*Remove something, then press Try again/)
   await a.run('{ DB.jots.pop(); save() }')
   expect(await a.list('jots')).toHaveLength(39)
   await a.run('{ DB.jots.length = 5; save(); void arrive() }')

@@ -190,7 +190,7 @@ export function reservedName(name: string): boolean {
   const all = words.join('')
   return ANYWHERE.some((n) => all.includes(n)) || WHOLE.some((n) => words.includes(n) || all === n.replace(/ /g, '') || words.includes(`${n}s`))
 }
-export const RESERVED_NAME = 'An app cannot be called like Superagent, Apple, Claude or their systems. Choose another name.'
+export const RESERVED_NAME = 'An agent cannot be called like Superagent, Apple, Claude or their systems. Choose another name.'
 
 export const toAppIcon = (v: unknown): AppIcon =>
   APP_ICONS.includes(v as AppIcon) ? (v as AppIcon) : 'app'
@@ -204,13 +204,13 @@ export function nameFromWords(text: string): string {
       .replace(/^\s*(please\s+)?((can|could) you\s+)?(make|build|create|give)\s+(me\s+)?/i, '')
       .replace(/^\s*(an?|the|my)\s+/i, '')
       .replace(/^(little|small|simple|tiny)\s+/i, '')
-      .replace(/^(app|tool)\s+(that|which|to|for)\s+/i, '')
+      .replace(/^(app|tool|agent)\s+(that|which|to|for)\s+/i, '')
       .split(/[.,:;!?\n]/)[0]
   )
     .split(' ')
     .slice(0, 3)
     .join(' ')
-  return words ? words[0].toUpperCase() + words.slice(1) : 'New app'
+  return words ? words[0].toUpperCase() + words.slice(1) : 'New agent'
 }
 
 /** What the window hears when anything about the apps changed. */

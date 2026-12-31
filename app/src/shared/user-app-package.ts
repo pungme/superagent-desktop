@@ -74,25 +74,25 @@ export function readPackage(
   text: string
 ): { ok: true; app: AppPackage } | { ok: false; why: string } {
   const no = (why: string): { ok: false; why: string } => ({ ok: false, why })
-  if (text.length > APP_FILE_MAX) return no('This file is too big to be an app.')
+  if (text.length > APP_FILE_MAX) return no('This file is too big to be an agent.')
   let raw: Record<string, unknown>
   try {
     raw = JSON.parse(text) as Record<string, unknown>
   } catch {
-    return no('This is not a Superagent app.')
+    return no('This is not an agent made with Superagent.')
   }
   if (!raw || raw.superagentApp !== 1) {
     return no(
       typeof raw?.superagentApp === 'number'
-        ? 'This app was made with a newer Superagent. Update Superagent to open it.'
-        : 'This is not a Superagent app.'
+        ? 'This agent was made with a newer Superagent. Update Superagent to open it.'
+        : 'This is not an agent made with Superagent.'
     )
   }
   for (const [what, v] of [['name', raw.name], ['description', raw.line]])
-    if (v != null && typeof v !== 'string') return no(`This app’s file is damaged: its ${what} is not text.`)
+    if (v != null && typeof v !== 'string') return no(`This agent’s file is damaged: its ${what} is not text.`)
   const entries = Object.entries((raw.files ?? {}) as Record<string, unknown>)
   if (!entries.length || entries.length > APP_LIMITS.sourceFiles)
-    return no('This app has no pages, or too many files.')
+    return no('This agent has no pages, or too many files.')
   const files: Record<string, Uint8Array> = {}
   const seen = new Set<string>()
   let bytes = 0
@@ -105,7 +105,7 @@ export function readPackage(
     const b = Buffer.from(data, 'base64')
     bytes += b.length
     if (b.length > APP_LIMITS.fileBytes || bytes > APP_LIMITS.sourceBytes)
-      return no('This app is too big: it can be 5 MB in all.')
+      return no('This agent is too big: it can be 5 MB in all.')
     files[path] = b
   }
   // A file may not also be a folder of another.
@@ -113,11 +113,11 @@ export function readPackage(
     for (let i = k.indexOf('/'); i > 0; i = k.indexOf('/', i + 1)) {
       if (seen.has(k.slice(0, i))) return no('Its files are not put together properly.')
     }
-  if (!files['index.html']) return no('This app has no page to show.')
+  if (!files['index.html']) return no('This agent has no page to show.')
   return {
     ok: true,
     app: {
-      name: reservedName(cleanAppName(raw.name)) ? 'App' : cleanAppName(raw.name) || 'App',
+      name: reservedName(cleanAppName(raw.name)) ? 'Agent' : cleanAppName(raw.name) || 'Agent',
       line: cleanLine(raw.line),
       icon: toAppIcon(raw.icon),
       color: toAppColor(raw.color),

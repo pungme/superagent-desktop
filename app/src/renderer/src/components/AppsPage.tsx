@@ -47,7 +47,7 @@ const keptWords = (a: UserApp): string =>
   `What you had is kept.${a.own ? ' Working by itself stays off until you switch it on.' : ''}`
 
 /**
- * Apps, as a shop: ours, each with Get, and Open once the person has it; its own page with a big picture;
+ * Agents, as a store: ours, each with Get, and Open once the person has it; its own page with a big picture;
  * and the person's own, on top once they had some. The box searches both, or becomes a wish. What we offer, its order and what
  * stands first come from the catalog alone (shared/app-catalog.ts).
  */
@@ -336,13 +336,13 @@ export function AppsPage(): React.JSX.Element {
             {builtinButton(builtin.id, builtin.name)}
           </div>
           <p className="appsp-note">
-            From Superagent. Opens beside your chat in a project. Removing it from Your apps and the
-            bar keeps all its content. Commands and agents can still open it when needed.
+            From Superagent. Opens beside your chat in a project. Taking it off this page and the bar
+            keeps all its content. Commands and agents can still open it when needed.
           </p>
         </>
       )
     const tile = c ?? mine
-    if (!tile) return <p className="appsp-note">That app is gone.</p>
+    if (!tile) return <p className="appsp-note">That agent is gone.</p>
     const name = mine?.name ?? c!.name
     const away = !!mine && membership.removed.includes(mine.id)
     return (
@@ -355,7 +355,7 @@ export function AppsPage(): React.JSX.Element {
             {mine && away && <p>{keptWords(mine)}</p>}
           </div>
           {mine && !away && (
-            <button className="appsp-bt quiet" aria-label={`Remove ${name}`} title="Takes it out of your apps. What is in it is kept." onClick={() => setAppAdded(mine.id, false)}>
+            <button className="appsp-bt quiet" aria-label={`Remove ${name}`} title="Takes it out of your agents. What is in it is kept." onClick={() => setAppAdded(mine.id, false)}>
               Remove
             </button>
           )}
@@ -442,9 +442,9 @@ export function AppsPage(): React.JSX.Element {
                 ? 'Made by Superagent. New versions come with Superagent’s own updates.'
                 : mine && `${madeBy(mine)}.`}
               {mine?.origin === 'received' &&
-                ' Superagent has not checked it. Its agent can touch only this app’s own files.'}
+                ' Superagent has not checked it. It can touch only its own files.'}
             </p>
-            <p>To change the app itself, say so in the chat beside it. That agent can read what you keep in it.</p>
+            <p>To change the agent itself, say so in the chat beside its page. It can read what you keep there.</p>
           </section>
         </div>
       </>
@@ -453,15 +453,15 @@ export function AppsPage(): React.JSX.Element {
 
   const [top, ...rest] = q.trim() ? [undefined, ...ours] : ours
   const shop = ours.length > 0 && (
-    <section aria-label="Get apps">
+    <section aria-label="Agent store">
       {top && lead(top)}
       <div className="appsp-shop">{rest.map((c) => c && shopRow(c))}</div>
     </section>
   )
 
   const yours = (!q.trim() || mineFound.length > 0) && (
-    <section aria-label="Your apps">
-      <h2>Your apps</h2>
+    <section aria-label="Your agents">
+      <h2>Your agents</h2>
       {!active.length && (
         <p className="appsp-note">
           None yet. Get one, or create your own by saying what it should do.
@@ -487,10 +487,10 @@ export function AppsPage(): React.JSX.Element {
       <div className="appsp-bar">
         {view.item ? (
           <button className="appsp-back" onClick={() => setAppsView({ item: null })}>
-            ‹ Apps
+            ‹ Agents
           </button>
         ) : (
-          <b>Apps</b>
+          <b>Agents</b>
         )}
         <span className="appsp-space" />
         <button className="appsp-bt" onClick={() => void openAppFile()}>
@@ -509,8 +509,8 @@ export function AppsPage(): React.JSX.Element {
             item(view.item)
           ) : (
             <>
-              <h1 className="appsp-hero">Apps that do the work</h1>
-              <p className="appsp-sub">Get one, give it the thing, and its agent starts at once.</p>
+              <h1 className="appsp-hero">Agents that do the work</h1>
+              <p className="appsp-sub">This is the agent store. Get one, give it the job, and it starts at once.</p>
               <Search q={q} setQ={setQ} enter={enter} />
               {unread && <NotLoaded />}
               {/* Until it is known what they have, nothing: it would be pushed down. */}
@@ -587,8 +587,8 @@ function NotLoaded(): React.JSX.Element {
   }
   return (
     <div className="appsp-none" role="alert">
-      <b>Your apps could not be loaded</b>
-      <p className="appsp-note">The list of your apps could not be read just now.</p>
+      <b>Your agents could not be loaded</b>
+      <p className="appsp-note">Their list could not be read just now.</p>
       <button className="appsp-bt go" aria-disabled={trying} onClick={() => void again()}>
         {trying ? 'Trying…' : 'Try again'}
       </button>
@@ -611,7 +611,7 @@ function Search({
     <input
       ref={box}
       className="appsp-search"
-      aria-label="Search apps, or say what you need"
+      aria-label="Search agents, or say what you need"
       placeholder="What do you need done?"
       value={q}
       onChange={(e) => setQ(e.target.value)}

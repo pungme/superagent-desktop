@@ -299,7 +299,7 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
           }
           const appsRow = page.getByTestId('sidebar-apps')
           if (needs === 12) await expect(appsRow).toContainText('Not saved')
-          else await expect(appsRow).toHaveText('Apps')
+          else await expect(appsRow).toHaveText('Agents')
           await page.getByTestId('workspace-switcher').click()
           await expect(page.locator('.ws-switch-pick')).toHaveCount(
             needs === 0 ? 1 : spaces.spaces.length

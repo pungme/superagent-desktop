@@ -91,7 +91,7 @@ test('its agent hands work in: nothing is lost, and nothing on screen is reloade
     // In use: something half written, in a window that is not in front.
     await inApp(run.app, id, "{ window.same = true; document.querySelector('.add input').value = 'half a thought'; void 0 }")
     const one = await use('apps_hand_in', { say: 'One', put: { people: [{ name: 'Ana Ruiz' }, { company: 'No name' }] } })
-    expect(one).toContain('It is in the person')
+    expect(one).toContain('It is on the agent’s page')
     expect(one).toContain('name missing')
     // Two at once, and a file its agent made beside the page.
     await Promise.all(['Emre Aksoy', 'Rosa Conti'].map((name) => use('apps_hand_in', { say: name, put: { people: [{ name }] } })))
@@ -105,7 +105,7 @@ test('its agent hands work in: nothing is lost, and nothing on screen is reloade
     await inApp(run.app, id, `{ picked = '${ana}'; redraw(); const e = document.querySelector('.draft'); e.focus(); e.value = 'Rough'; DB.people.find((p) => p.id === '${ana}').draft = 'Rough'; save(); if (typeof typedIn !== 'undefined') { typedIn = 'draft'; typedAt = Date.now() } else typed = true; void 0 }`)
     await expect.poll(() => kept(r, id, 'people').find((p) => p.id === ana)?.draft).toBe('Rough')
     if (SHOTS) await shoot(run.app, run.page, id, join(SHOTS, 'real-1-typed.png'))
-    expect(await use('apps_hand_in', { say: 'Friendlier', put: { people: [{ id: ana, draft: 'Hello Ana' }] } })).toContain('It is in the person’s app.')
+    expect(await use('apps_hand_in', { say: 'Friendlier', put: { people: [{ id: ana, draft: 'Hello Ana' }] } })).toContain('It is on the agent’s page.')
     expect(await inApp(run.app, id, "document.querySelector('.draft').value")).toBe('Hello Ana')
     await inApp(run.app, id, 'undoCame()')
     expect(await inApp(run.app, id, "document.querySelector('.draft').value")).toBe('Rough')
@@ -117,7 +117,7 @@ test('its agent hands work in: nothing is lost, and nothing on screen is reloade
     run = await r.launch()
     const again = await toolsOf(r, run, id)
     expect(await inApp(run.app, id, '1')).toBe('(not open)')
-    expect(await again('apps_hand_in', { say: 'Late', put: { people: [{ name: 'Mei Tanaka' }] } })).toContain('the app is not open')
+    expect(await again('apps_hand_in', { say: 'Late', put: { people: [{ name: 'Mei Tanaka' }] } })).toContain('its page is not open')
     const look = await again('apps_check', { run: "return superagent.data.get('people', []).map((p) => p.name)" })
     expect(look).toContain('still waiting')
     expect(look).toContain('Rosa Conti')

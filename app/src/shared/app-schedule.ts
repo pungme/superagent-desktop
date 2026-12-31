@@ -4,7 +4,7 @@
  */
 /** Said to an agent, or to the phone: this is not a routine like the others. */
 export const OWN_TIME_WORDS =
-  'This is an app’s agent working by itself. What it does and when is only for the person to switch on or change, in the line above that app. Tell them that.'
+  'This is one of the person’s own agents (the Agents page) working by itself. What it does and when is only for the person to switch on or change, in the line above its page. Tell them that.'
 /** Why it went off: a newer Superagent words the job differently than the person agreed to. */
 export const OWN_JOB_CHANGED = 'Its job is worded differently now. Look at it and switch it on again.'
 

@@ -260,7 +260,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       writeFileSync(file, JSON.stringify([{ when: 'Look into this question', steps: [[2500, 'WebSearch', { query: 'shipping costs small shops Europe' }]], last: 5000, end: 'limit' }]))
       await waits.getByRole('button', { name: 'Look into it' }).click()
       await expect(page.getByTestId('app-working')).toContainText(old.question, { timeout: 20_000 })
-      await expect.poll(() => told(r).at(-1) ?? '', { timeout: 20_000 }).toContain(`${old.question}\n\n(It is in the app already, with the id old1.)`)
+      await expect.poll(() => told(r).at(-1) ?? '', { timeout: 20_000 }).toContain(`${old.question}\n\n(It is on your page already, with the id old1.)`)
       await expect(panel(page)).toHaveAttribute('data-state', 'trouble', { timeout: 30_000 })
       await shot('4-failed')
 

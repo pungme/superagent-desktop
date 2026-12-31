@@ -50,7 +50,7 @@ for (const theme of ['light', 'dark'] as const)
       await both('1-new')
       await store.locator('[data-app="monday-report"] .appsp-open').click()
       await both('2-about')
-      await store.getByRole('button', { name: '‹ Apps' }).click()
+      await store.getByRole('button', { name: '‹ Agents' }).click()
       await store.getByRole('button', { name: 'Get Monday report' }).click()
       await expect(store.getByRole('button', { name: 'Open Monday report' }).first()).toBeVisible()
       await both('3-got-one')
@@ -64,14 +64,14 @@ for (const theme of ['light', 'dark'] as const)
       await page.evaluate(() => window.cove.userApps.make('A list of what is in stock page:one'))
       await expect.poll(() => page.evaluate(async () => (await window.cove.userApps.list()).some((a) => a.working)), { timeout: 30_000 }).toBe(false)
       await show()
-      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
+      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your agents')
       await both('4-in-use')
       // One that works by itself is as high as the others.
       expect(await store.locator('.appsp-mine').evaluateAll((all) => new Set(all.map((e) => Math.round(e.getBoundingClientRect().height))).size)).toBe(1)
       // Opened anew at each width: a window that changes its size closes it.
       await both('5-menu', async () => {
         await store.getByRole('button', { name: 'More for Monday report' }).click()
-        await expect(page.getByText('Remove from Your apps')).toBeVisible()
+        await expect(page.getByText('Remove from Your agents')).toBeVisible()
       })
       // Brought back with the page open, the list a moment later: theirs still come first.
       const list = await page.evaluate(() => window.cove.userApps.list())
@@ -83,7 +83,7 @@ for (const theme of ['light', 'dark'] as const)
       await page.waitForSelector('.sidebar')
       await dress()
       await expect(store.locator('.appsp-mine')).toHaveCount(list.length, { timeout: 15_000 })
-      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
+      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your agents')
       await both('6-after-restart')
     } finally {
       await app.close()
@@ -122,7 +122,7 @@ for (const theme of ['light', 'dark'] as const)
         await page.evaluate(([id, c]) => window.cove.userApps.start(id, { words: `Do ${c}` }), [id, c])
         await expect.poll(() => page.evaluate(async (id) => (await window.cove.userApps.list()).find((a) => a.id === id)?.agent?.last?.text, id), { timeout: 30_000 }).toContain(say.slice(0, 20))
       }
-      // The way it is kept once "Remove from Your apps" was chosen, with its own time switched off.
+      // The way it is kept once "Remove from Your agents" was chosen, with its own time switched off.
       await page.evaluate(async ([id, theme]) => {
         await window.cove.userApps.ownTime(id, 'mon 08:00')
         await window.cove.userApps.ownTime(id, null)
@@ -140,7 +140,7 @@ for (const theme of ['light', 'dark'] as const)
         ipcMain.handle('user-apps:list', () => Promise.reject(new Error('not now')))
       })
       await back()
-      await expect(store.getByRole('alert')).toContainText('Your apps could not be loaded')
+      await expect(store.getByRole('alert')).toContainText('Your agents could not be loaded')
       await both('8-not-loaded')
     } finally {
       await app.close()

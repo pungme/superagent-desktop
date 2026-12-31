@@ -70,7 +70,7 @@ export const closeReceived = (): void => {
 /** A file by path, or one the person picks. */
 export async function openAppFile(path?: string): Promise<void> {
   const got = await (path ? window.cove.userApps.fileRead(path) : window.cove.userApps.fileChoose()).catch(
-    (): Opened => ({ why: 'The file could not be opened as an app.' })
+    (): Opened => ({ why: 'The file could not be opened as an agent.' })
   )
   if (got) set({ received: got })
 }
@@ -143,8 +143,8 @@ export function appMenu(app: UserApp, x: number, y: number, rename: () => void, 
     { label: 'Rename…', run: rename },
     { label: 'Send to someone…', run: () => askSend(app.id) },
     { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) },
-    { label: 'About this app', run: () => showAbout(app.id) },
-    ...(remove ? [{ label: 'Remove from Your apps', run: remove }] : []),
+    { label: 'About this agent', run: () => showAbout(app.id) },
+    ...(remove ? [{ label: 'Remove from Your agents', run: remove }] : []),
     { label: 'Move to Trash…', run: () => void deleteApp(app) }
   ])
 }
@@ -156,7 +156,7 @@ export function startUserApps(): () => void {
   const waiting = (): void =>
     void api
       .fileWaiting()
-      .catch((): Opened => ({ why: 'The file could not be opened as an app.' }))
+      .catch((): Opened => ({ why: 'The file could not be opened as an agent.' }))
       .then((got) => got && set({ received: got }))
   waiting()
   const offs = [

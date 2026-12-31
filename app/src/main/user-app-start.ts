@@ -75,7 +75,7 @@ const starting = new Set<string>()
 export async function startApp(id: string, given: AppGiven, d: StartDeps): Promise<AppStarted> {
   const a = d.app(id)
   const agent = a && agentOf(a)
-  if (!a || !agent) return { ok: false, why: 'That app is gone.' }
+  if (!a || !agent) return { ok: false, why: 'That agent is gone.' }
   // Return pressed twice is one job.
   if (starting.has(id) || d.working(a.chatId)) return { ok: false, why: 'It is still on the last one. Stop it first, or wait.' }
   if (!d.online()) return { ok: false, why: 'No internet connection. Your agent needs one.', offline: true }
@@ -130,7 +130,7 @@ function prepare(
   const { say, open, choose } = agent.start
   if (g.item) {
     const x = open && openItems(a, lists).find((i) => i.id === g.item)
-    return x && { what: x.text, text: `${open?.say ?? say}\n\n${x.text}\n\n(It is in the app already, with the id ${x.id}.)`, item: x.id }
+    return x && { what: x.text, text: `${open?.say ?? say}\n\n${x.text}\n\n(It is on your page already, with the id ${x.id}.)`, item: x.id }
   }
   if (agent.start.month && !g.follow && g.action === undefined) {
     const [folder] = g.paths ?? []
@@ -144,7 +144,7 @@ function prepare(
   const given = [...paths, ...pages].join('\n')
   const action = g.action === undefined ? undefined : agent.actions?.find((x) => x.label === g.action)
   if (g.action !== undefined && !action) return undefined
-  if (paths.length && !(action ? action.choose : choose) ) return { why: 'This app takes no files.' }
+  if (paths.length && !(action ? action.choose : choose) ) return { why: 'This agent takes no files.' }
   const lost = paths.find((p) => !isAbsolute(p) || !existsSync(p))
   if (lost) return { why: `${basename(lost)} is not there any more.` }
   if (action) {
@@ -162,7 +162,7 @@ function prepare(
     item = `q-${randomBytes(4).toString('hex')}`
     const kept = handIn(d.paths(a.id), { say: 'Yours', mine: true, put: { [open.list]: [{ id: item, [open.text]: words }] } })
     if (!kept.ok) return kept
-    note = `\n\n(It is in the app already, with the id ${item}.)`
+    note = `\n\n(It is on your page already, with the id ${item}.)`
   }
   return { what, text: [say, words, given].filter(Boolean).join('\n\n') + note, ...(item ? { item } : {}) }
 }

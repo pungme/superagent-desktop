@@ -587,7 +587,7 @@ export const ChatDesk = memo(function ChatDesk({
         >
           Change
         </button>
-        <button aria-label="Close app" onClick={() => setStripAppId(null)}>
+        <button aria-label="Close agent" onClick={() => setStripAppId(null)}>
           ✕
         </button>
       </div>
@@ -957,7 +957,7 @@ export const ChatDesk = memo(function ChatDesk({
         },
         ...move,
         {
-          label: stripApps.builtins.includes(id) ? 'Remove from Your apps' : 'Keep in the bar',
+          label: stripApps.builtins.includes(id) ? 'Remove from the bar' : 'Keep in the bar',
           run: () => setAppAdded(id, !stripApps.builtins.includes(id), true)
         }
       ])
@@ -1661,7 +1661,7 @@ export const ChatDesk = memo(function ChatDesk({
             onPointerDown={(e) => chatId && onGripPointerDown(e, { ws: ws.id, chat: chatId })}
           >
             <span className="tile-chat">{activeChat?.title || 'New chat'}</span>
-            <span className="tile-project">{uapp ? 'App' : ws.name}</span>
+            <span className="tile-project">{uapp ? 'Your agent' : ws.name}</span>
           </span>
           {/* Holding ⌘: which key goes here. */}
           <span className="tile-hint" aria-hidden="true">
@@ -2039,7 +2039,7 @@ export const ChatDesk = memo(function ChatDesk({
                           e.preventDefault()
                           showLocalMenu(e.clientX, e.clientY, [
                             ...moveItems(e),
-                            { label: 'Remove from Your apps', run: () => setAppAdded(a.id, false) }
+                            { label: 'Remove from Your agents', run: () => setAppAdded(a.id, false) }
                           ])
                         }}
                       >
@@ -2080,8 +2080,8 @@ export const ChatDesk = memo(function ChatDesk({
               viewButton(boardPicked)}
             <button
               className="toolbar-btn toolbar-icon"
-              aria-label="Add apps"
-              title="Add apps"
+              aria-label="Add agents and tools"
+              title="Add agents and tools"
               onClick={showApps}
             >
               +
@@ -2354,7 +2354,7 @@ export const ChatDesk = memo(function ChatDesk({
                   slotKey={inSplit ? 'tile' : 'desk'}
                   floating={floating}
                   conductorMain={isMain}
-                  hint={uapp ? (doneByAgent(uapp) ? 'Ask your agent…' : 'Change this app…') : undefined}
+                  hint={uapp ? (doneByAgent(uapp) ? 'Ask your agent…' : 'Change this agent…') : undefined}
                   hintShort={uapp && doneByAgent(uapp) ? 'Ask…' : 'Edit…'}
                   asks={uapp && doneByAgent(uapp) ? (agentOf(uapp)?.does[0] ?? true) : undefined}
                   working={uapp?.working}

@@ -186,7 +186,7 @@ function confinedArgs(
     '--append-system-prompt',
     opts.confined === 'app'
       ? userAppBrief(opts.chatId)
-      : 'This conversation holds words from an app somebody else wrote. You have no tools here.',
+      : 'This conversation holds words from an agent’s page somebody else wrote. You have no tools here.',
     '--tools',
     opts.confined === 'app' ? 'Read,Edit,Write,Glob,Grep' : ''
   ]

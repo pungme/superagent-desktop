@@ -195,6 +195,8 @@ interface Def {
   desc: string
   /** Other words a person may look for it with. */
   words: string
+  /** The name it had before: found as well as the title is. */
+  aka?: string
   icon: SettingIconName
   /** Not there on every Mac: 'control' only while Superagent Control is offered (beta), 'mac' only on
    *  a Mac, 'lid' only on a Mac with a lid. Left out of the search where it does not exist. */
@@ -710,8 +712,9 @@ export const SETTINGS = def({
   'connections.apps': {
     section: 'connections',
     group: '',
-    title: 'Your apps',
-    desc: 'Which of your own apps may read a folder or ask to run commands, and how to stop it.',
+    title: 'Your agents',
+    desc: 'Which of your own agents may read a folder or ask to run commands, and how to stop it.',
+    aka: 'your apps',
     words: 'app folder command helper disconnect access permission allowed mac',
     icon: 'grid'
   },

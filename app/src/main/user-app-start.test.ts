@@ -76,7 +76,7 @@ describe('starting an app’s agent', () => {
     const s = startState({ ...row, catalogId: 'research' }, () => [], paths, { working: false, online: true, stoppedAt: 0 }, () => undefined)
     expect(s.open).toEqual([{ id: 'old1', text: 'Old one?', how: 'new' }])
     await startApp(row.id, { item: 'old1' }, r)
-    expect(sent.at(-1)).toContain('Old one?\n\n(It is in the app already, with the id old1.)')
+    expect(sent.at(-1)).toContain('Old one?\n\n(It is on your page already, with the id old1.)')
   })
   it('counts what came in since the start, and says what the agent says it is on', async () => {
     keep({ things: [{ id: 'a' }] })

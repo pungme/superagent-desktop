@@ -500,7 +500,7 @@ function Trouble({ trouble, what, found, again, busy }: { trouble: AppTrouble; w
   return (
     <p className="uapp-trouble" role="alert" data-why={why}>
       <span>
-        <b>{what}</b> {nobody ? 'No agent is signed in.' : trouble.text}
+        <b>{what}</b> {nobody ? 'It runs on Claude, Codex or Gemini, and none of them is signed in.' : trouble.text}
         {found && <small> What it found so far is kept: {found}.</small>}
       </span>
       {why === 'signin' && (
