@@ -410,7 +410,8 @@ function makeTwin(pane: BrowserPane, bounds: Electron.Rectangle, zoom: number): 
   view.setBackgroundColor('#ffffff')
   view.setBorderRadius?.(10)
   wireContextMenu(view, pane.window)
-  watchHttpAuth(view.webContents, pane.id, pane.window, 'twin')
+  // Closed when the page it copies is: not because of a copy or a pop-up of the page before, still closing.
+  watchHttpAuth(view.webContents, pane.id, pane.window, 'twin', undefined, undefined, pageClosedBy(pane.view.webContents))
   const wc = pane.view.webContents
   const sync = (): void => {
     const url = wc.getURL()
@@ -433,9 +434,13 @@ function placeTwin(pane: BrowserPane, bounds: Electron.Rectangle, zoom: number):
 function destroyTwin(window: BrowserWindow): void {
   if (!twin) return
   twin.offNav()
-  if (!window.isDestroyed()) window.contentView.removeChildView(twin.view)
-  twin.view.webContents.close()
+  // Its views and closing words can come back to us here.
+  const { view } = twin
   twin = null
+  if (!window.isDestroyed()) window.contentView.removeChildView(view)
+  // Now, not when it is gone: a copy that takes its place would find a closed page.
+  dropPage(view.webContents)
+  view.webContents.close()
 }
 
 /** Set by index.ts: no agent has used this pane or the screen for a while (login-hand.ts). */
@@ -2585,9 +2590,14 @@ export function registerBrowserIpc(): void {
   ipcMain.on('browser:destroy', (_e, id: string) => destroyBrowserPane(id))
   // A closed tab's page is only hidden, and sleeps later. One that shuts agents out would go on doing so
   // with nobody able to see why, signed in all the while.
-  ipcMain.on('browser:tab-closed', (_e, id: string) => {
+  const dropClosed = (id: string): void => {
     const wc = livePage(panes.get(id))
     if (wc ? shutsAgentsOut(wc) : (sleeping.get(id)?.closed ?? null) !== null) destroyBrowserPane(id)
+  }
+  ipcMain.on('browser:tab-closed', (_e, id: string) => dropClosed(id))
+  // The pane's own ✕, over all of this chat's tabs: the same.
+  ipcMain.on('browser:pane-closed', (_e, base: string) => {
+    for (const id of new Set([...panes.keys(), ...sleeping.keys()])) if (tabBase(id) === base) dropClosed(id)
   })
   ipcMain.on('browser:destroy-workspace', (_e, workspaceId: string) =>
     destroyWorkspacePanes(workspaceId)

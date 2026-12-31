@@ -556,6 +556,8 @@ export interface CoveApi {
   browserDestroy: (id: string) => void
   /** A tab was closed in the strip: its page goes too when it keeps agents out (browser-http-auth.ts). */
   browserTabClosed: (id: string) => void
+  /** The pane was closed with its ✕: the same for every tab of the chat (`base`). */
+  browserPaneClosed: (base: string) => void
   /** Free ALL of a workspace's panes (the bare id + every per-chat pane). */
   browserDestroyWorkspace: (workspaceId: string) => void
   browserZoom: (id: string, action: 'in' | 'out' | 'reset') => Promise<number>
@@ -2632,6 +2634,7 @@ const cove: CoveApi = {
   onBrowserZoom: (id, cb) => subscribe(`browser:zoom:${id}`, (f) => cb(f as number)),
   browserDestroy: (id) => ipcRenderer.send('browser:destroy', id),
   browserTabClosed: (id) => ipcRenderer.send('browser:tab-closed', id),
+  browserPaneClosed: (base) => ipcRenderer.send('browser:pane-closed', base),
   browserDestroyWorkspace: (workspaceId) =>
     ipcRenderer.send('browser:destroy-workspace', workspaceId),
   onBrowserState: (id, cb) => subscribe(`browser:state:${id}`, (s) => cb(s as BrowserState)),

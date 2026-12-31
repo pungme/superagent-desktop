@@ -196,7 +196,7 @@ test.afterEach(async () => {
   await app?.close()
   site?.close()
   fake?.remove()
-  for (const d of [data, project]) if (d) rmSync(d, { recursive: true, force: true })
+  for (const d of [data, project]) if (d) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 })
 
 test('R1: a closed address is in neither the history, the new-tab page nor a file, and Back cannot reach it', async () => {
@@ -315,6 +315,74 @@ test('R3: the person is told before signing in and while the page is open', asyn
   await go(`${elsewhere}/landing?clean`)
   await expect(notice).toHaveCount(0)
 })
+
+/** Pages and phone-sized copies whose address has this in it. */
+const pagesAt = (part: string): Promise<number> =>
+  app.evaluate(({ webContents }, x) => webContents.getAllWebContents().filter((w) => w.getURL().includes(x)).length, part)
+/** "Both", as the person left it: the copy is on screen from the start and stays there. */
+async function both(): Promise<void> {
+  await go(`${elsewhere}/landing?first`)
+  await window.evaluate((id) => localStorage.setItem(`viewport:${id}`, 'both'), `${ws}::${chat}`)
+  // Out and in again: the pane reads its view when it is opened.
+  await window.click('.toolbar-btn[data-tab="browser"]:visible')
+  await expect(window.locator('.browser-address:visible')).toHaveCount(0)
+  await window.click('.toolbar-btn[data-tab="browser"]:visible')
+  await expect.poll(() => pagesAt('landing?first')).toBe(2)
+}
+
+for (const popup of [false, true])
+  test(`V1: leaving a signed-in page frees the agent with the phone-sized copy on screen${popup ? ', and a window of the page open' : ''}`, async () => {
+    await both()
+    for (const round of [1, 2]) {
+      await type(`${base}/links?${round}`)
+      await signIn()
+      await expect.poll(() => pagesAt(`/links?${round}`)).toBe(2)
+      expect(await tool('browser_read_page')).toContain(SHUT)
+      if (round === 1) await shot('both-signed-in')
+      if (popup) {
+        await app.evaluate(
+          ({ webContents }, x) =>
+            void webContents.getAllWebContents().find((w) => w.getURL().includes(x))!
+              .executeJavaScript(`window.open('/links?window', 'w', 'width=300,height=300'); 1`, true),
+          `/links?${round}`
+        )
+        await expect.poll(() => pagesAt('/links?window')).toBe(1)
+      }
+      await type(`${elsewhere}/landing?after${round}`)
+      await expect.poll(() => pagesAt(`landing?after${round}`)).toBe(2)
+      await expect(window.locator('.browser-bar[role="status"]:visible')).toHaveCount(0)
+      await expect.poll(() => tool('browser_read_page')).toContain(`/landing?after${round}`)
+      expect(await pagesAt('/links')).toBe(0)
+    }
+    await shot('both-left')
+  })
+
+for (const stage of ['signed in', 'still asking'])
+  test(`V2: the pane's own ✕ closes a page that shuts agents out (${stage})`, async () => {
+    // Nothing is thrown away when nobody is shut out.
+    await go(`${elsewhere}/landing?kept`)
+    const cross = window.locator('.browser-close-btn:visible')
+    const open = (): Promise<void> => window.click('.toolbar-btn[data-tab="browser"]:visible')
+    await cross.click()
+    await expect(cross).toHaveCount(0)
+    expect(await pagesAt('landing?kept')).toBe(1)
+    await open()
+    await type(base + '/links')
+    if (stage === 'signed in') {
+      await signIn()
+      await expect.poll(shown).toBe(base + '/links')
+    } else await expect.poll(() => !!promptPage()).toBe(true)
+    expect(await tool('browser_read_page')).toContain(stage === 'signed in' ? SHUT : 'waiting for a browser sign-in')
+    await cross.click()
+    await expect.poll(() => pagesAt('/links')).toBe(0)
+    await expect.poll(() => !!promptPage()).toBe(false)
+    expect(await tool('browser_read_page')).not.toContain(SHUT)
+    // The agent goes on, and the person gets the pane back.
+    expect(await tool('browser_navigate', { url: `${elsewhere}/landing?agent` })).not.toContain(SHUT)
+    await expect.poll(shown).toBe(`${elsewhere}/landing?agent`)
+    expect(await tool('browser_read_page')).toContain('/landing?agent')
+    expect(await history()).not.toContain('/links')
+  })
 
 /** Every way a page can read an address beside its own. */
 const NEIGHBOURS = `JSON.stringify({

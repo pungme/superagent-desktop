@@ -302,6 +302,33 @@ it('T4: a download that shut the whole tab opens its other pages again, but not 
   copy.close()
   user.close()
 })
+it('V1: a new copy is closed when the page it copies is, not by what is left of the page before', async () => {
+  const copy = (of: FakeContents): FakeContents => {
+    const c = new FakeContents(of.session)
+    watchHttpAuth(as(c), pane, window, 'twin', undefined, undefined, pageClosedBy(as(of)))
+    return c
+  }
+  login()
+  await signIn()
+  const first = copy(wc)
+  expect(pageClosedBy(as(first))).toBe(SITE)
+  const popup = new FakeContents(wc.session)
+  watchHttpAuth(as(popup), pane, window, 'popup')
+  dropPage(as(first))
+  start('http://else.test/', true)
+  // The window of the old page is still closing, and agents stay out until it went.
+  const second = copy(wc)
+  expect(pageClosedBy(as(second))).toBe(null)
+  expect(authHeld(pane)).toBe(true)
+  popup.close()
+  expect(authHeld(pane)).toBe(false)
+  // The copy follows its page there, and is shut as before.
+  start(`${SITE}/x`)
+  second.emit('did-start-navigation', {}, `${SITE}/x`, false, true)
+  expect(pageClosedBy(as(second))).toBe(SITE)
+  first.close()
+  second.close()
+})
 it('a tab a closed page opened, and one that slept closed, start closed', () => {
   const tab = new FakeContents()
   watchHttpAuth(as(tab), 'ws::other-tab', window, 'pane', undefined, undefined, SITE)

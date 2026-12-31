@@ -17,11 +17,11 @@ export type HoldKind = 'asking' | 'closed'
 export const HTTP_AUTH_WAIT =
   'This site is waiting for a browser sign-in. The person must open this tab’s full browser pane and enter the username and password in its prompt. Browser tools cannot read, fill or submit it.'
 export const HTTP_AUTH_CLOSED =
-  'A page in this chat was signed in to with the browser’s own username and password window. While it is open you get nothing from the browser (no text, picture, script result, console or network list), so the password cannot reach you. The person sees and uses the page as usual. To go on elsewhere, browser_navigate to another site, or browser_close_tab if it is in another tab. That site stays closed to this chat until Superagent restarts, so do not go back to it. If you need something from the page, ask the person to tell you.'
+  'A page in this chat was signed in to with the browser’s own username and password window. While it is open you get nothing from the browser (no text, picture, script result, console or network list), so the password cannot reach you. The person sees and uses the page as usual. To go on elsewhere, browser_navigate to another site, or browser_close_tab if it is in another tab: either throws the person’s page away, with what they typed in it and its Back, so ask them first unless they told you to leave. That site stays closed to this chat until Superagent restarts, so do not go back to it. If you need something from the page, ask the person to tell you.'
 /** `where`: each such page, as the person would find it ("a.test in the chat “Fix login” (shop)"). */
 export function computerMessage(where: string[]): string {
   const at = where.length ? ` The page: ${where.join('; ')}.` : ''
-  return `Computer use is paused in every chat: a browser page in Superagent is waiting for, or was signed in to with, the browser’s own username and password window, and it could be on the screen.${at} It works again when that page is closed or left. Tell the person which page it is if you need the screen.`
+  return `Computer use is paused in every chat: a browser page in Superagent is waiting for, or was signed in to with, the browser’s own username and password window, and it could be on the screen.${at} It works again when the person closes that page (its tab, or the browser pane with ✕) or goes to another site there; a hidden page still counts. Tell the person which page it is if you need the screen.`
 }
 
 // --- Holds --------------------------------------------------------------------

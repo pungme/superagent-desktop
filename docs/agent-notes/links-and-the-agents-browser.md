@@ -108,8 +108,18 @@ faked: the person signs in in a Brave without the agent.
   and a new phone-sized copy, in the pane's place and throws the old one away. The address is loaded once. The cost: Back
   is empty after leaving, and leaving for a download shows the new-tab page. Any other load (a link, Back, a page's own
   script, Search Google) stays closed. **A new way to load an address in a pane goes through `pageFor`.**
+- **What takes a page's place must not find the old one still listed as closed** (V1). A new phone-sized copy took over
+  "closed" from the copy before it, whose end the browser reports later, and so nobody was ever let in again. Now
+  `destroyTwin` drops the copy's entry itself (`dropPage`), and a copy is closed only when the page it copies is.
+- **An agent's `browser_navigate` throws the person's signed-in page away**, with its Back and anything typed in a form and
+  not sent (V3). Known and left so: in a new tab beside it the agent would still be refused everything, because one
+  signed-in page shuts the whole chat out, and letting it in there would loosen that rule. The refusal tells the agent
+  what it would throw away, and to ask first. That is an instruction, not a lock.
 - A tab a closed page opened, and a closed page that slept, start closed (`makePane`'s `closed`). Closing a tab only hid
-  its page: one that shuts agents out is now destroyed (`browser:tab-closed`), or they stayed out with nothing to see.
+  its page: one that shuts agents out is now destroyed (`browser:tab-closed`), or they stayed out with nothing to see. The pane's
+  own ✕ does the same for all of the chat's tabs (`browser:pane-closed`, V2); opened again, the pane asks the site anew.
+  Hiding the browser with its button in the strip, or going to another chat, keeps the page and the pause: the
+  computer-use refusal names the page and says a hidden one counts.
 - Addresses are compared by `addressKey` (`shared/bare-address.ts`) everywhere: without a name and password, `|` as `%7C`.
 - **A load that ends without a page** (S3: a download, an empty answer, stopped) puts things back as they were, unless the
   page itself used the sign-in meanwhile, its pop-ups and phone-sized copy too (`undo`). An error page is a page and stays closed.

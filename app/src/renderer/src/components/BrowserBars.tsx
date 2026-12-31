@@ -41,7 +41,7 @@ function ClosedBar({ site }: { site: boolean }): React.JSX.Element {
           {site
             ? 'You opened it with a browser sign-in. Opened in another chat, its pages may still show agents what the site saved.'
             : 'You came here from a site you opened with a browser sign-in, or this page loads something from one.'}{' '}
-          While this page is open, this chat’s agent can’t use its browser and computer use is paused in every chat.
+          Until you close or leave this page, this chat’s agent can’t use its browser and computer use is paused in every chat.
         </span>
       </div>
     </div>

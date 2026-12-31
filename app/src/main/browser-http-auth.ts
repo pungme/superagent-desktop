@@ -212,7 +212,7 @@ export function watchHttpAuth(
   initialUrl?: string,
   /** This page was shut to agents, or opened to them again. */
   changed: () => void = () => {},
-  /** It starts closed, by a sign-in to this site: a tab a closed page opened, or one that slept. */
+  /** It starts closed, by a sign-in to this site: a tab a closed page opened, one that slept, a copy of a closed page. */
   closed: string | null = null
 ): void {
   const popup = kind === 'popup'
@@ -238,9 +238,9 @@ export function watchHttpAuth(
     stopped = false
   /**
    * Agents are shut out of the page itself, for as long as it lives (leavesClosedPage): only a load that never
-   * became a page is undone. A window or a phone-sized copy of a closed page starts closed.
+   * became a page is undone. A window of a closed page starts closed.
    */
-  let by = closed ?? (kind === 'pane' ? null : ([...entries].map((e) => e.closedBy()).find((x) => x !== null) ?? null))
+  let by = closed ?? (kind !== 'popup' ? null : ([...entries].map((e) => e.closedBy()).find((x) => x !== null) ?? null))
   let shutAt = by === null ? 0 : Date.now()
   /** The page itself asked for something a sign-in answers. */
   let used = false

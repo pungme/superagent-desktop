@@ -1501,7 +1501,10 @@ export function BrowserPane({
             // The close for the middle pane, on the pane itself — where a close
             // belongs. Set apart from the nav buttons so it reads as the way out.
             className="browser-nav-btn browser-close-btn"
-            onClick={() => toggleBrowser(workspaceId, true)}
+            onClick={() => {
+              window.cove.browserPaneClosed(paneId)
+              toggleBrowser(workspaceId, true)
+            }}
             title="Close this preview pane"
           >
             ✕
