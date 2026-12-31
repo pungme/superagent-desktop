@@ -9020,6 +9020,8 @@ html:not(.platform-win):not(.platform-linux)
 .browser-toolbar.tighter .pane-source {
   display: none;
 }
+/* A document is not looked at in a screen of some size: in a tight pane its address has that room. */
+.browser-toolbar.tight.document .browser-viewport,
 .browser-toolbar.tighter .browser-viewport,
 .browser-toolbar.tighter .browser-zoom {
   display: none;

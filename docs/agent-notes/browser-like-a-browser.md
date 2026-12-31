@@ -14,6 +14,10 @@ frames of other sites and pop-ups get a no. Answers are in the sealed settings (
 window can answer, not in the first 500 ms, and the bar is `data-agent-off`. Electron has no "would ask" state, so a site
 that only looks sees "denied" until the person allows it. The lock in the address bar changes an answer and clears a site.
 
+**An opened PDF or picture** fills the pane whatever the screen size: that is `docMode`, part of `viewport` in `BrowserPane.tsx`, so the
+toolbar leaves the card and stands above it. Never let only the page know (a ref did): from August to 2026-12-31 it lay over the address,
+Back and ✕. A picked screen size holds for that document. Pages are in no window screenshot: use `layers()` in the e2e below.
+
 **Bars** (`BrowserBars.tsx`) are in the flow between toolbar and page: nothing can be drawn over a native view.
 
 **Links and tabs.** The person's click on a new-tab link opens a tab beside theirs (`BrowserTabs.tsx`); an agent's click still loads in its page

@@ -434,3 +434,107 @@ test("the first file opened in a new chat shows, also right after the agent's pa
   await window.evaluate(([i, u]) => window.cove.browserNavigate(i, u), [id, siteUrl + 'asked'])
   await expect.poll(onScreen).toEqual([siteUrl + 'asked'])
 })
+
+// --- The toolbar above an opened document ---
+
+/** A one-page PDF with a word and a box on it. */
+function pdf(text: string): Buffer {
+  const draw = `0.06 0.46 0.43 rg 40 420 320 120 re f 1 1 1 rg BT /F1 28 Tf 60 470 Td (${text}) Tj ET`
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 580] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+  ]
+  let out = '%PDF-1.4\n'
+  const at = objects.map((o, i) => {
+    const start = out.length
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`
+    return start
+  })
+  const xref = out.length
+  out += `xref\n0 6\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`
+  return Buffer.from(out + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
+}
+/** Which of the toolbar's parts a person can see and press: in the window, on top, not under the page. */
+async function reachable(url: string): Promise<Record<string, boolean>> {
+  const page = await app.evaluate(({ BrowserWindow }, u) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow())!
+    return win.contentView.children.find((v) => (v as Electron.WebContentsView).webContents?.getURL() === u)?.getBounds() ?? null
+  }, url)
+  return window.evaluate((page) => {
+    const bar = [...document.querySelectorAll<HTMLElement>('.browser-toolbar')].find((b) => b.checkVisibility() && b.offsetWidth > 0)
+    const ok = (el: Element | null | undefined): boolean => {
+      const r = el?.getBoundingClientRect()
+      if (!el || !r || !r.width || !page) return false
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      const under = r.right > page.x && r.x < page.x + page.width && r.bottom > page.y && r.y < page.y + page.height
+      return !under && r.x >= 0 && r.right <= innerWidth && !!top && el.contains(top)
+    }
+    return {
+      address: ok(bar?.querySelector('input.browser-address, .browser-address input')),
+      back: ok(bar?.querySelector('[title="Back"]')),
+      close: ok(bar?.querySelector('.browser-close-btn'))
+    }
+  }, page)
+}
+const ALL = { address: true, back: true, close: true }
+
+test('a PDF or a picture leaves the address bar, Back and ✕ free, at every width; a site has its frame back after it', async () => {
+  test.setTimeout(100_000)
+  const size = (width: number): Promise<void> =>
+    app.evaluate(({ BrowserWindow }, w) => {
+      const win = BrowserWindow.getAllWindows().find((x) => !x.getParentWindow())!
+      win.isFocused = () => true
+      win.setContentSize(w, 800)
+    }, width)
+  await size(1280)
+  chatId = await window.evaluate((w) => window.cove.chatCreate(w), wsId)
+  await show(chatId)
+  const files = { pdf: join(projectDir, 'report.pdf'), png: join(projectDir, 'photo.png'), svg: picture('drawing.svg').path }
+  writeFileSync(files.pdf, pdf('Quarterly report'))
+  writeFileSync(files.png, Buffer.from(await window.screenshot({ clip: { x: 0, y: 0, width: 300, height: 200 } })))
+  // The first file this chat shows is a PDF, right after the agent's page.
+  await tool('browser_navigate', { url: siteUrl + 'before' })
+  for (const [kind, path] of Object.entries(files)) {
+    const url = `file://${encodeURI(path)}`
+    await tool('open_file', { path })
+    await expect.soft.poll(onScreen, { message: `${kind} on screen` }).toEqual([url])
+    // The agent's own "Stop" stands in the address for a few seconds after its page; that is not the page's doing.
+    await expect(window.locator('[data-testid="browsing-indicator"]:visible')).toHaveCount(0, { timeout: 8000 })
+    for (const width of [1280, 860, 1900]) {
+      await size(width)
+      await window.waitForTimeout(600)
+      expect.soft(await reachable(url), `${kind} in a window of ${width}`).toEqual(ALL)
+      const address = window.locator('.browser-toolbar:visible').locator('input.browser-address, .browser-address input')
+      expect.soft((await address.boundingBox())!.width, `room for the address, ${width}`).toBeGreaterThan(75)
+      if (!process.env.LIMIT_SHOTS || kind === 'svg') continue
+      for (const theme of ['light', 'dark'] as const) {
+        await tool('app_set_setting', { setting: 'theme', value: theme })
+        await window.waitForTimeout(500)
+        await layers(`toolbar-${process.env.SHOT_TAG ?? 'after'}-${kind}-${width}-${theme}`)
+      }
+    }
+    await size(1280)
+  }
+  // Back works, and the picture before it still leaves the toolbar free.
+  await window.locator('.browser-toolbar:visible [title="Back"]').evaluate((b: HTMLElement) => b.click())
+  const png = `file://${encodeURI(files.png)}`
+  await expect.poll(onScreen).toEqual([png])
+  await expect.poll(() => reachable(png)).toEqual(ALL)
+  // The chat left and come back to: the same.
+  const other = await window.evaluate((w) => window.cove.chatCreate(w), wsId)
+  await show(other)
+  await expect.poll(onScreen).toEqual([])
+  await show(chatId)
+  await expect.poll(onScreen).toEqual([png])
+  await expect.poll(() => reachable(png)).toEqual(ALL)
+  // A site is shown in the frame of its screen size again, its bar above it.
+  await expect(window.locator('.browser-toolbar.on-card:visible')).toHaveCount(0)
+  await tool('browser_navigate', { url: siteUrl + 'site' })
+  await expect(window.locator('.browser-toolbar.on-card:visible')).toHaveCount(1)
+  await expect.poll(() => reachable(siteUrl + 'site'), { timeout: 9000 }).toEqual(ALL)
+  await window.locator('.browser-toolbar:visible .browser-close-btn').evaluate((b: HTMLElement) => b.click())
+  await expect.poll(onScreen).toEqual([])
+})

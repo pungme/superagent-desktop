@@ -151,6 +151,10 @@ const CARD_OMNIBAR_GAP = 10
 // against a floating phone.
 const PANE_RADIUS = 10
 
+/** A local PDF or picture: for reading, not a site to be looked at in a screen of some size. */
+const isDocument = (url: string): boolean =>
+  url.startsWith('file://') && /\.(pdf|png|jpe?g|gif|webp|svg|ico|bmp|avif)$/i.test(url.split(/[?#]/)[0])
+
 /** Per pane, the previewSeq already navigated for — survives remounts. */
 const handledPreviewSeq = new Map<string, number>()
 /** Something was opened under this id that no pane has loaded yet. */
@@ -281,7 +285,18 @@ export function BrowserPane({
   // picks a mode there; the saved mode is untouched and comes back when it closes.
   const [pickedWhileForced, setPickedWhileForced] = useState(false)
   if (!forceFill && pickedWhileForced) setPickedWhileForced(false)
-  const viewport = forceFill && !pickedWhileForced ? 'none' : savedViewport
+  // A document fills the pane whatever the saved viewport (the miniature desktop is the wrong frame for it),
+  // until the person picks one for it. Part of `viewport`, so the toolbar and the page go by the same thing:
+  // when only the page knew, it lay over the address bar, Back and ✕.
+  const [docMode, setDocMode] = useState(() => isDocument(previewUrlRef.current ?? initialUrl ?? ''))
+  const pageUrlRef = useRef('')
+  const pickedForRef = useRef<string | null>(null)
+  const notePage = useCallback((url: string): void => {
+    pageUrlRef.current = url
+    if (pickedForRef.current !== url) pickedForRef.current = null
+    setDocMode(isDocument(url) && pickedForRef.current === null)
+  }, [])
+  const viewport = docMode || (forceFill && !pickedWhileForced) ? 'none' : savedViewport
   // syncBounds reads the mode through this ref so it can stay stable (deps: paneId
   // only) — otherwise recreating it on every mode change would re-run the pane's
   // setup effect and re-navigate to the initial URL.
@@ -289,17 +304,15 @@ export function BrowserPane({
   // A mini (split view): the page fitted from desktop width, no chrome.
   const miniRef = useRef(mini)
   miniRef.current = mini
-  // A local document (PDF/image opened from the file tree) is for READING — the
-  // miniature simulated desktop is the wrong frame for it, so it fills the pane
-  // regardless of the saved viewport. Picking a viewport manually overrides.
-  const docModeRef = useRef(false)
   // True while a device mode's fit-to-pane zoom is applied to the page. The
   // responsive ("Fit") mode never scales the page — its viewport is the pane's real
   // width — so on entering it (including a document forcing it) that sim zoom is
   // dropped back to 100%. A manual ⌘± zoom is the user's own and is kept.
   const simZoomedRef = useRef(false)
   const pickViewport = (v: 'none' | 'desktop' | 'mobile' | 'both'): void => {
-    docModeRef.current = false // explicit choice wins over the document default
+    // An explicit choice wins over the document default, for as long as that document is open.
+    pickedForRef.current = pageUrlRef.current
+    setDocMode(false)
     localStorage.setItem(`viewport:${paneId}`, v)
     viewportRef.current = v
     setViewport(v)
@@ -663,7 +676,7 @@ export function BrowserPane({
       window.cove.browserSetBounds(paneId, b)
     }
     // WebContentsView bounds are window-relative CSS pixels.
-    const mode = miniRef.current || docModeRef.current ? 'none' : viewportRef.current
+    const mode = miniRef.current ? 'none' : viewportRef.current
     if (mode !== 'both') {
       setTwinFrame(null)
       window.cove.browserTwinBounds?.(paneId, null, 1)
@@ -978,10 +991,7 @@ export function BrowserPane({
       // Remember where this pane is, so a code project's preview can come back
       // after an app restart (browser projects use workspace.browserUrl instead).
       if (/^(https?|file):/.test(s.url)) localStorage.setItem(`paneUrl:${paneId}`, s.url)
-      const isDoc =
-        s.url.startsWith('file://') &&
-        /\.(pdf|png|jpe?g|gif|webp|svg|ico|bmp|avif)$/i.test(s.url.split('?')[0])
-      if (isDoc !== docModeRef.current) docModeRef.current = isDoc
+      notePage(s.url)
       // A fresh load means the page recovered — drop any stale crash overlay.
       if (s.loading) setCrashed(false)
       // Re-assert the simulated size/zoom once a navigation settles (a page load
@@ -1004,6 +1014,7 @@ export function BrowserPane({
       // the next navigation.
       if (currentUrl) {
         setState((prev) => (prev.url ? prev : { ...prev, url: currentUrl }))
+        notePage(currentUrl)
         // …unless an explicit open request arrived while this pane was down.
         // Without this, clicking a PDF with the pane closed remounted it, the
         // old page was "left exactly as it was", and the click did nothing —
@@ -1044,7 +1055,7 @@ export function BrowserPane({
       offCrash()
       offZoom()
     }
-  }, [paneId, partition, initialUrl, closable, syncBounds, syncBoundsSettled])
+  }, [paneId, partition, initialUrl, closable, syncBounds, syncBoundsSettled, notePage])
 
   // Main detaches panes while the user is in another app (so a loading page
   // can't pull the window forward). When they come back it asks for a re-sync;
@@ -1306,7 +1317,7 @@ export function BrowserPane({
     <div className={`browser-pane${mini ? ' mini' : ''}`}>
       <div
         ref={toolbarRef}
-        className={`browser-toolbar ${onCard ? 'on-card' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 220 ? ' tiny' : ''}`}
+        className={`browser-toolbar ${onCard ? 'on-card' : ''}${docMode ? ' document' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 220 ? ' tiny' : ''}`}
         style={toolbarStyle}
         data-testid="browser-toolbar"
       >
