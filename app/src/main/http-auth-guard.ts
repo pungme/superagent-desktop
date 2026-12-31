@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 import { basePaneOf } from './login-hold'
 import { echoForms } from './login-echo'
+import { addressKey } from '../shared/bare-address'
 
 /**
  * What stands between an agent and a page the person signed in to with a browser username/password
@@ -105,16 +106,8 @@ export function originOf(url: string): string | null {
     return null
   }
 }
-/** One spelling of an address: links, tabs and the page itself write it differently. */
-const spelled = (url: string): string => {
-  try {
-    return new URL(url).href
-  } catch {
-    return url
-  }
-}
 // Only a digest: an address the signed-in page made can have the password in it.
-const digest = (url: string): string => createHash('sha256').update(spelled(url)).digest('base64')
+const digest = (url: string): string => createHash('sha256').update(addressKey(url)).digest('base64')
 const put = (map: Map<string, Set<string>>, base: string, value: string): void => {
   const set = map.get(base) ?? new Set<string>()
   if (set.size <= MAX_ADDRESSES) set.add(value)
@@ -167,6 +160,8 @@ export function isClosedAddress(id: string, url: string): boolean {
  * scrub: the password is forgotten when the page is left. `by`: the page is closed, by a sign-in to that site.
  */
 export function publicAddress(id: string, url: string, by: string | null = null): string {
+  // Nothing is open yet: told a site, the window takes the page for loaded.
+  if (!url) return ''
   const site = closedBy(id, url) ?? by
   return site === null ? url : site && `${site}/`
 }

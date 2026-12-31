@@ -25,6 +25,16 @@ export function bareAddress(url: string): string {
   }
 }
 
+/**
+ * One spelling of an address, to compare it with another: links, tabs, typing and the browser itself write it
+ * differently (`|` or `%7C`, with or without a name and password). Not an address to open.
+ */
+export function addressKey(url: string): string {
+  const bare = bareAddress(url)
+  const href = URL.canParse(bare) ? new URL(bare).href : bare
+  return href.replace(/%([\da-f]{2})/gi, (_all, hex) => String.fromCharCode(parseInt(hex, 16)))
+}
+
 /** The same for every web address inside a text (a title, an error, a log line); `ssh://git@host` stays. */
 export function bareText(text: string): string {
   return text.includes('@') ? text.replace(/(https?:\/\/)[^\s/?#\\"'<>]*@/gi, '$1') : text

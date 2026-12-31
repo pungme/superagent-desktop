@@ -4,6 +4,9 @@ import { join } from 'path'
 
 /** Every launch of a test copy passes these, so it never asks for the login keychain. */
 export const NO_KEYCHAIN = ['--use-mock-keychain', '--password-store=basic']
+/** Pages in the app under test find this Mac and nothing else: a made-up login never leaves it. */
+export const OFFLINE =
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE *.localhost'
 
 /**
  * An empty home and a stand-in `claude` that is signed in and answers every message with "ok", for a

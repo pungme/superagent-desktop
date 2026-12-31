@@ -230,6 +230,7 @@ export function BrowserTabs({
     // toolbar already does; the tab strip's own ✕ only ever removes an EXTRA
     // tab, never the last one.
     if (tabs.length <= 1) return
+    window.cove.browserTabClosed(id)
     const gone = tabs.findIndex((t) => t.id === id)
     const url = gone >= 0 ? urlOf(tabs[gone]) : ''
     if (url)

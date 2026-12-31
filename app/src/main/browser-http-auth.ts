@@ -20,7 +20,6 @@ import { watchPlace } from './keyboard-owner'
 import { paneForOffer } from './browser'
 import { dropRecordedSince } from './automation'
 import { takeTypedLogin } from './typed-login'
-import { bareAddress } from '../shared/bare-address'
 
 type Answer = (username?: string, password?: string) => void
 interface Question {
@@ -55,8 +54,12 @@ interface Entry {
   isAt(origin: string): boolean
   /** The browser forgot its sign-ins: the next question is not a wrong password. */
   stale(): void
-  /** Superagent itself (address bar, an agent's browser_navigate) is about to load this address. */
-  expect(url: string): void
+  /** A load of the pane ended without a page: what closed since `at`, and used no sign-in itself, opens again. */
+  undo(at: number): void
+  /** This address may be shown to agents, and this page may not. */
+  leaves(url: string): boolean
+  /** The page is thrown away: all that is kept for it goes now, not when the browser says it went. */
+  gone(): void
 }
 const panes = new Map<string, Set<Entry>>()
 const byContents = new Map<number, { entry: Entry; paneId: string }>()
@@ -73,11 +76,20 @@ export function personRetriesHttpAuth(id: string): void {
   budgets.get(id)?.personRetry()
 }
 /**
- * Called right before Superagent loads an address itself. Only such a load can take a page out of the
- * closed state: where the signed-in page sends the browser is that page's doing, and stays closed.
+ * A closed page is never opened to agents again, wherever it goes: its history, window.name and whatever else
+ * it carries along can have the password. So when Superagent itself is asked for an address agents may see
+ * (the address bar, browser_navigate), browser.ts opens it in a new page and throws this one away.
  */
-export function leavingFor(wc: WebContents, url: string): void {
-  byContents.get(wc.id)?.entry.expect(url)
+export function leavesClosedPage(wc: WebContents, url: string): boolean {
+  return byContents.get(wc.id)?.entry.leaves(url) ?? false
+}
+/** Called right before such a page is closed. A site it was told not to ask again for still waits. */
+export function dropPage(wc: WebContents): void {
+  const at = byContents.get(wc.id)
+  if (!at) return
+  const budget = budgets.get(at.paneId)
+  at.entry.gone()
+  if (budget) budgets.set(at.paneId, budget)
 }
 /**
  * Agents are shut out of this very page now (a whole chat's hold is http-auth-guard.ts), by a sign-in to
@@ -85,6 +97,11 @@ export function leavingFor(wc: WebContents, url: string): void {
  */
 export function pageClosedBy(wc: WebContents): string | null {
   return byContents.get(wc.id)?.entry.closedBy() ?? null
+}
+/** Because of this very page: signed in to, come from there, or waiting for the person to. */
+export function shutsAgentsOut(wc: WebContents): boolean {
+  const entry = byContents.get(wc.id)?.entry
+  return !!entry && (entry.closedBy() !== null || entry.waiting() > 0)
 }
 function closePane(paneId: string, address: boolean, by: string): void {
   for (const e of panes.get(paneId) ?? []) e.close(address, by)
@@ -194,7 +211,9 @@ export function watchHttpAuth(
   kind: 'pane' | 'popup' | 'twin' = 'pane',
   initialUrl?: string,
   /** This page was shut to agents, or opened to them again. */
-  changed: () => void = () => {}
+  changed: () => void = () => {},
+  /** It starts closed, by a sign-in to this site: a tab a closed page opened, or one that slept. */
+  closed: string | null = null
 ): void {
   const popup = kind === 'popup'
   if (!registered) {
@@ -217,17 +236,19 @@ export function watchHttpAuth(
   let poll: ReturnType<typeof setInterval> | null = null
   let since = 0,
     stopped = false
-  /** Agents are shut out of the page itself. A window opened by a closed page starts closed. */
-  let by = popup ? ([...entries].map((e) => e.closedBy()).find((x) => x !== null) ?? null) : null
   /**
-   * The load under way: did Superagent start it, and has nothing signed in been part of it. `before`: how the
-   * page was, for a load that never becomes a page; null once the page itself used a sign-in meanwhile.
+   * Agents are shut out of the page itself, for as long as it lives (leavesClosedPage): only a load that never
+   * became a page is undone. A window or a phone-sized copy of a closed page starts closed.
    */
-  let nav: { clean: boolean; before: { by: string | null; top: string } | null } | null = null
-  let forgetting: ReturnType<typeof setInterval> | null = null
-  /** This page was handed the closed addresses: it is loaded again before anyone may read it. */
-  let told = false
-  let expected: string | null = null
+  let by = closed ?? (kind === 'pane' ? null : ([...entries].map((e) => e.closedBy()).find((x) => x !== null) ?? null))
+  let shutAt = by === null ? 0 : Date.now()
+  /** The page itself asked for something a sign-in answers. */
+  let used = false
+  /**
+   * The load under way. `before`: how the page was, for a load that never becomes a page; null once the page
+   * itself used a sign-in meanwhile.
+   */
+  let nav: { at: number; before: { by: string | null; top: string } | null } | null = null
   const token = {},
     queue: Question[] = [],
     attempts = new Map<string, number>(),
@@ -235,6 +256,14 @@ export function watchHttpAuth(
     signed = new Map<string, boolean>()
   let signedAny = false
   let said = by
+  /** Whatever says so (a request, a redirect, a load, another page): it closes, and where it is does too. */
+  const shut = (site: string, ...at: string[]): void => {
+    if (by === null) {
+      by = site
+      shutAt = Date.now()
+    }
+    for (const url of at) if (/^https?:/i.test(url)) closeAddress(paneId, url, by)
+  }
   const sync = (): void => {
     if (said !== by) {
       said = by
@@ -312,7 +341,6 @@ export function watchHttpAuth(
     signedAny = true
     // Everything is shut before the password leaves, so no answer to it can be seen first.
     if (!q.info.proxy) closeSite(paneId, q.info.origin)
-    if (nav) nav.clean = false
     const site = q.info.proxy ? '' : q.info.origin
     for (const e of entries) e.close(false, site)
     goLive(ses, q.info.proxy ? PROXY : q.info.origin)
@@ -382,14 +410,12 @@ export function watchHttpAuth(
     waiting: () => queue.length,
     close: (address, site) => {
       if (stopped) return
-      if (address && !wc.isDestroyed()) closeAddress(paneId, wc.getURL(), site)
-      by ??= site
+      shut(site, ...(address && !wc.isDestroyed() ? [wc.getURL()] : []))
       sync()
     },
     taint: (page) => {
-      if (!nav) return
-      nav.clean = false
-      if (page) nav.before = null
+      used = true
+      if (nav && page) nav.before = null
     },
     closedBy: () => by,
     isAt: (origin) => {
@@ -404,8 +430,23 @@ export function watchHttpAuth(
     stale: () => {
       for (const key of signed.keys()) signed.set(key, true)
     },
-    expect: (url) => {
-      expected = hrefOf(bareAddress(url))
+    undo: (at) => {
+      if (stopped || wc.isDestroyed() || by === null || shutAt < at || used || nav || usesLive()) return
+      by = null
+      sync()
+    },
+    leaves: (url) => by !== null && shutBy(url) === null,
+    gone: () => {
+      if (stopped) return
+      stopped = true
+      by = null
+      clear()
+      entries.delete(entry)
+      byContents.delete(wcId)
+      retire()
+      if (entries.size || panes.get(paneId) !== entries) return
+      panes.delete(paneId)
+      budgets.delete(paneId)
     }
   }
   entries.add(entry)
@@ -415,7 +456,9 @@ export function watchHttpAuth(
   wc.on('did-redirect-navigation', (_event, url, _inPlace, main) => {
     if (!main) return
     top = url
-    if (nav && shutBy(url) !== null) nav.clean = false
+    const site = shutBy(url)
+    if (site !== null || by !== null) shut(site ?? by!, url)
+    sync()
   })
   wc.on('login', (event, request, auth, callback) => {
     event.preventDefault()
@@ -451,108 +494,62 @@ export function watchHttpAuth(
   /** What closes this address, from an earlier sign-in or one that is alive; null: nothing. */
   const shutBy = (url: string): string | null =>
     closedBy(paneId, url) ?? (isLive(ses, url) ? liveSite(ses, url) : null)
-  const stopForgetting = (): void => {
-    if (forgetting) clearInterval(forgetting)
-    forgetting = null
-  }
-  /**
-   * Take the closed pages out of the tab's history: a page of the same site reads their addresses there
-   * (navigation.entries(), navigation.activation). False: one would not go, or nobody can say.
-   */
-  const forgetPlaces = (): boolean => {
-    try {
-      const past = wc.navigationHistory
-      const here = past.getActiveIndex()
-      const all = past.getAllEntries()
-      const first = all.findIndex((e, i) => i !== here && shutBy(e.url) !== null)
-      if (first < 0) return true
-      const origin = originOf(all[here]?.url ?? '')
-      // Everything after the first one was reached from it, whatever its address.
-      for (let i = all.length - 1; i >= first; i--) {
-        if (i === here) continue
-        told ||= originOf(all[i].url) === origin
-        if (!past.removeEntryAtIndex(i)) return false
-      }
-      return true
-    } catch {
-      return false
-    }
-  }
-  /** A page Superagent went to: agents may see it, once nothing in it says where the tab was. */
-  const reopen = (url: string): void => {
-    if (!forgetPlaces()) {
-      told = true
-      forgetting ??= setInterval(() => {
-        if (stopped || wc.isDestroyed()) return stopForgetting()
-        reopen(url)
-      }, 200)
-      return
-    }
-    stopForgetting()
-    if (told) {
-      told = false
-      // Not from inside the browser's own word that the page is there.
-      return void setImmediate(() => {
-        if (stopped || nav || wc.isDestroyed()) return
-        entry.expect(url)
-        wc.reload()
-      })
-    }
-    by = null
-    showAddress(paneId, url)
-    retire()
-    sync()
+  /** Where the page is, or something in it, is what a sign-in that is alive answers. */
+  const usesLive = (): boolean => {
+    const live = lives.get(ses)
+    return (
+      shutBy(top) !== null ||
+      shutBy(wc.getURL()) !== null ||
+      (!!live && [...live.origins.keys()].some((o) => o === PROXY || entry.isAt(o)))
+    )
   }
   wc.on('did-start-navigation', (_event, url, inPlace, main) => {
     if (!main || inPlace) return
     clear()
-    stopForgetting()
     attempts.clear()
-    const ours = expected !== null && expected === hrefOf(url)
-    expected = null
-    const shut = shutBy(url)
-    nav = { clean: ours && shut === null, before: nav ? nav.before : { by, top } }
+    nav = { at: Date.now(), before: nav ? nav.before : { by, top } }
     top = url
     // Before it arrives, and if it never does: the browser already names the address, and so would an error page.
-    if (shut !== null) by ??= shut
+    const site = shutBy(url)
+    if (site !== null || by !== null) shut(site ?? by!, url)
     sync()
   })
+  const arrived = (url: string): void => {
+    if (by !== null) shut(by, url)
+    else showAddress(paneId, url)
+  }
   wc.on('did-navigate', (_event, url) => {
-    const clean = !!nav?.clean
     nav = null
     top = url
-    const shut = shutBy(url)
-    if (shut !== null) by = shut
-    else if (by !== null && clean) return reopen(url)
-    if (by !== null) closeAddress(paneId, url, by)
-    else showAddress(paneId, url)
+    const site = shutBy(url)
+    if (site !== null) shut(site)
+    arrived(url)
     sync()
   })
   wc.on('did-navigate-in-page', (_event, url, main) => {
-    if (!main || forgetting) return
-    if (by !== null) closeAddress(paneId, url, by)
-    else showAddress(paneId, url)
+    if (main) arrived(url)
   })
   // An error page took the place of the page: that is where the tab is now. -3 is a load given up for another.
-  wc.on('did-fail-load', (_event, code, _text, _url, main) => {
-    if (main && code !== -3 && nav) nav.before = null
+  wc.on('did-fail-load', (_event, code, _text, url, main) => {
+    if (!main || code === -3) return
+    if (by !== null) shut(by, url)
+    if (nav) nav.before = null
   })
   // Over without a page: a download, an empty answer, or stopped. The page before it is still there.
   const ended = (load: NonNullable<typeof nav>): void => {
     if (nav !== load || stopped || wc.isDestroyed() || wc.isLoadingMainFrame()) return
-    const { before } = load
+    const { before, at } = load
     nav = null
     if (!before) return
     clear()
     top = before.top
-    const live = lives.get(ses)
-    const uses =
-      shutBy(top) !== null ||
-      shutBy(wc.getURL()) !== null ||
-      !!live && [...live.origins.keys()].some((o) => o === PROXY || entry.isAt(o))
-    if (uses) return
+    if (usesLive()) return
     by = before.by
-    if (by === null) retire()
+    if (by === null) {
+      retire()
+      // Its windows and the phone-sized copy were shut with it.
+      for (const e of entries) if (e !== entry) e.undo(at)
+    }
     sync()
   }
   // Not at once: a page can say it stopped just after the next load began.
@@ -562,24 +559,5 @@ export function watchHttpAuth(
   })
   wc.on('devtools-opened', clear)
   wc.on('render-process-gone', clear)
-  wc.once('destroyed', () => {
-    stopped = true
-    by = null
-    stopForgetting()
-    clear()
-    entries.delete(entry)
-    byContents.delete(wcId)
-    retire()
-    if (entries.size || panes.get(paneId) !== entries) return
-    panes.delete(paneId)
-    budgets.delete(paneId)
-  })
-}
-
-const hrefOf = (url: string): string => {
-  try {
-    return new URL(url).href
-  } catch {
-    return url
-  }
+  wc.once('destroyed', entry.gone)
 }

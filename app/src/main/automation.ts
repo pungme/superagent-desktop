@@ -1,5 +1,5 @@
 import { authAsking, authAware, authHeld, authMessage, publicAddress } from './http-auth-guard'
-import { leavingFor, pageClosedBy } from './browser-http-auth'
+import { pageClosedBy } from './browser-http-auth'
 import { loadAddress } from './typed-login'
 import { bareAddress, bareText, loggedAddress, withoutOwnLogin } from '../shared/bare-address'
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
@@ -53,6 +53,8 @@ import {
   ensureCompositing,
   releaseCompositing,
   getPaneWebContents,
+  pageFor,
+  paneForOffer,
   paneLog,
   withoutStealingFocus,
   markAgentLoad,
@@ -719,6 +721,9 @@ function ensureDebugger(paneId: string, opts: Quiet = {}): WebContents {
     contents.debugger.attach('1.3')
     attached.add(paneId)
     contents.once('destroyed', () => {
+      // Another page may have the pane by now (browser.ts pageFor).
+      const now = paneForOffer(paneId)?.view.webContents
+      if (now && now !== contents) return
       attached.delete(paneId)
       consoleBuffers.delete(paneId)
       netBuffers.delete(paneId)
@@ -814,14 +819,15 @@ async function navigateInner(paneId: string, url: string, given: Quiet = {}): Pr
       await new Promise((r) => setTimeout(r, 350))
     }
   }
-  const contents = wc(paneId, opts)
   const target = normalizeUrl(url)
+  // A new page when this one is closed to agents and the address is not.
+  let contents = wc(paneId, opts)
+  contents = pageFor(paneId, target) ?? contents
   // The agent drives the user's own browser on their own machine — real sites
   // included (that's the whole point of browser automation / routines).
   paneLog('load-start', paneId, loggedAddress(target, 60))
   markAgentLoad(paneId)
   try {
-    leavingFor(contents, target)
     await authAware(paneId, loadAddress(contents, target))
     paneLog('load-done', paneId)
   } catch (err) {
@@ -830,9 +836,8 @@ async function navigateInner(paneId: string, url: string, given: Quiet = {}): Pr
       // still matters, so try once more after the dust settles.
       paneLog('agent-navigate-aborted-retry', paneId, loggedAddress(target, 120))
       await new Promise((r) => setTimeout(r, 600))
-      const again = wc(paneId, opts)
-      leavingFor(again, target)
-      await authAware(paneId, loadAddress(again, target))
+      contents = wc(paneId, opts)
+      await authAware(paneId, loadAddress(contents, target))
     } else {
       // A rejected loadURL leaves the pane blank — the empty-pane report.
       // Record it here too (did-fail-load in browser.ts has the event view).

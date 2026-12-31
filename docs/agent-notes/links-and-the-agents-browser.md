@@ -100,12 +100,19 @@ faked: the person signs in in a Brave without the agent.
   start of a load to a closed address. `openInTab` closes the address for every caller; main keeps the real one for one
   load (`opensOn`). After a restart such a tab opens the signed-in site's front page. Copy Link, Copy Page URL and Open in
   Browser still use the real address.
-- **The tab forgets closed pages** (S1). Before a page is opened to agents, the closed entries and all after the first one
-  leave the tab's history (`forgetPlaces`), so Back cannot reach them; it stays closed and tries again if one will not go.
-  A page of the same site was already handed those addresses (`navigation.entries()`, `navigation.activation.from`), so
-  it is loaded once more before it is opened. The person sees one extra load, only in that case.
+- **A closed page is never opened again; leaving it takes a new page** (2026-12-31, T1 to T6). Three rounds each found one
+  more thing a closed page carries along (its history, `navigation.activation`, a failed address, `window.name`), so nothing
+  is cleaned any more. `by` in `browser-http-auth.ts` only goes from open to closed, whatever reports it (request, redirect,
+  failed load, another page of the pane); only a load that never became a page is undone. When Superagent itself is asked
+  for an address agents may see (address bar, new-tab page, `browser_navigate`), `pageFor` (`browser.ts`) puts a new page,
+  and a new phone-sized copy, in the pane's place and throws the old one away. The address is loaded once. The cost: Back
+  is empty after leaving, and leaving for a download shows the new-tab page. Any other load (a link, Back, a page's own
+  script, Search Google) stays closed. **A new way to load an address in a pane goes through `pageFor`.**
+- A tab a closed page opened, and a closed page that slept, start closed (`makePane`'s `closed`). Closing a tab only hid
+  its page: one that shuts agents out is now destroyed (`browser:tab-closed`), or they stayed out with nothing to see.
+- Addresses are compared by `addressKey` (`shared/bare-address.ts`) everywhere: without a name and password, `|` as `%7C`.
 - **A load that ends without a page** (S3: a download, an empty answer, stopped) puts things back as they were, unless the
-  page itself used the sign-in meanwhile. An error page is a page and stays closed.
+  page itself used the sign-in meanwhile, its pop-ups and phone-sized copy too (`undo`). An error page is a page and stays closed.
 - **A name and password typed in the address** (`typed-login.ts`) answer first and open no window; refused, the window
   comes up. Such a page is **not** closed to agents, as before the window existed.
 - **What the person is told** (R3): a line in the prompt, a bar on the closed page (`ClosedBar`: the site itself, or a page that came from it), and the computer-use refusal
@@ -126,8 +133,8 @@ faked: the person signs in in a Brave without the agent.
   quiet for 60 s. The page's own reloads, and an agent's navigation, do not reset it; the address bar and Reload do.
   Every request turned away or dropped gets its answer (the site's 401).
 - **Panes made in the background** (F4) ask once the person opens them: `makePane` wires every pane.
-- **Not covered.** What a page stores for its own site (cookies, localStorage, `window.name`, service workers) stays
-  readable to a later page of that site. The server knows the password: a hostile one can show it later on another site, or to another chat
+- **Not covered.** What a page stores for its own site (cookies, localStorage, service workers) stays
+  readable to a later page of that site, in another chat (the notice says so). The server knows the password: a hostile one can show it later on another site, or to another chat
   after the sign-in ended. A script an agent left in a page of the same site before the sign-in could store what the
   server echoes. Files are not browser tools: an agent's shell can read Chromium's profile (cookies, site storage) and,
   if macOS allows it, take its own picture of the screen. A downloaded file's name and contents are
@@ -144,7 +151,9 @@ faked: the person signs in in a Brave without the agent.
   No real browser, profile or Keychain was opened for this work.
 - Verification: `shared/http-auth.test.ts`, `main/http-auth-guard.test.ts`, `main/browser-http-auth.test.ts` (the wiring
   with a stand-in Electron), `e2e/browser-http-auth.spec.ts` (tests F1 to F4 by name) and
-  `e2e/browser-http-auth-window.spec.ts` (R1 to R3 in the real window; R1 and R2 fail on `d036bb86`). (A stand-in agent, fresh data, quiet
+  `e2e/browser-http-auth-window.spec.ts` (R1 to R3 in the real window; R1 and R2 fail on `d036bb86`), and
+  `e2e/browser-closed-table.spec.ts`: 7 ways to reach a closed page x 4 ways to leave x all an agent can read (all fail on
+  `d914b4dc`; add a row for a new way). Every spec blocks outside addresses (`OFFLINE`). (A stand-in agent, fresh data, quiet
   windows, mock Keychain, invented logins on loopback only). Pictures: AUTH_SHOTS=<dir>,
   kept in `.superagent/browser-auth-popup/`.
   Unproven: Digest and NTLM handshakes, HTTPS sites, a real proxy, service-worker requests, the effect of

@@ -17,7 +17,7 @@ import {
 } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { standIn, NO_KEYCHAIN } from './stand-in'
+import { standIn, NO_KEYCHAIN, OFFLINE } from './stand-in'
 
 // Only invented credentials on loopback. Playwright represents the person, never an MCP tool.
 const USER = 'local-user',
@@ -199,7 +199,7 @@ test.beforeAll(async () => {
   proxyUrl = await listen(proxy)
   const urlFile = join(data, 'mcp-url.txt')
   app = await electron.launch({
-    args: [join(__dirname, '../out/main/index.js'), ...NO_KEYCHAIN],
+    args: [join(__dirname, '../out/main/index.js'), OFFLINE, ...NO_KEYCHAIN],
     env: {
       ...process.env,
       ...fake.env,

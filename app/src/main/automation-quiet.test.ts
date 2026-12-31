@@ -24,6 +24,8 @@ const calls: string[] = []
 vi.mock('electron', () => ({ ipcMain: { on: vi.fn(), handle: vi.fn() } }))
 vi.mock('./browser', () => ({
   getPaneWebContents: () => pane,
+  pageFor: () => pane,
+  paneForOffer: () => null,
   ensureCompositing: (id: string) => calls.push('park:' + id),
   releaseCompositing: (id: string) => calls.push('release:' + id),
   paneLog: vi.fn(),

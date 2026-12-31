@@ -5,7 +5,7 @@ import { createServer, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { NO_KEYCHAIN, standIn } from './stand-in'
+import { NO_KEYCHAIN, OFFLINE, standIn } from './stand-in'
 
 /**
  * Where the address of a page behind a browser sign-in goes in the real window: the address history, the
@@ -148,7 +148,7 @@ test.beforeEach(async () => {
   writeFileSync(join(project, 'README.md'), '# Local authentication test\n')
   const urlFile = join(data, 'mcp-url.txt')
   app = await electron.launch({
-    args: [join(__dirname, '../out/main/index.js'), ...NO_KEYCHAIN],
+    args: [join(__dirname, '../out/main/index.js'), OFFLINE, ...NO_KEYCHAIN],
     env: {
       ...process.env,
       ...fake.env,
@@ -307,6 +307,7 @@ test('R3: the person is told before signing in and while the page is open', asyn
   const notice = window.locator('.browser-bar[role="status"]:visible')
   await expect(notice).toContainText('Agents can’t see this site')
   await expect(notice).toContainText('until Superagent restarts')
+  await expect(notice).toContainText('may still show agents what the site saved')
   await shot('closed-wide')
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(940, 760))
   await window.waitForTimeout(600)
@@ -334,10 +335,8 @@ test('S1: a page opened after the closed one cannot read its address', async () 
   const said = await tool('browser_evaluate', { expression: NEIGHBOURS })
   expect(said).toContain('landing?clean')
   expect(said).not.toContain(PASS)
-  // Back goes to the page from before the sign-in: the closed one is gone from the tab.
-  await window.locator('button[aria-label="Back"]:visible, button[title^="Back"]:visible').first().click()
-  await expect.poll(shown).toBe(`${elsewhere}/landing?before`)
-  expect(await tool('browser_evaluate', { expression: NEIGHBOURS })).not.toContain(PASS)
+  // It is a new page: nothing of the closed one, or from before it, is behind it.
+  await expect(window.locator('button[aria-label="Back"]:visible, button[title^="Back"]:visible').first()).toBeDisabled()
 })
 
 test('S3: a download from the site, or a load that is stopped, leaves the page as it was', async () => {

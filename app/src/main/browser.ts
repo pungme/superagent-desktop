@@ -9,7 +9,9 @@ import {
   scrubHttpSecrets
 } from './http-auth-guard'
 import {
-  leavingFor,
+  dropPage,
+  shutsAgentsOut,
+  leavesClosedPage,
   pageClosedBy,
   personRetriesHttpAuth,
   refreshHttpAuth,
@@ -73,7 +75,7 @@ import {
 import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
 import { loadAddress } from './typed-login'
 import { rememberLogin } from './seen-logins'
-import { bareAddress, bareLog, bareSearch, bareText, loggedAddress } from '../shared/bare-address'
+import { addressKey, bareAddress, bareLog, bareSearch, bareText, loggedAddress } from '../shared/bare-address'
 import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
@@ -179,6 +181,9 @@ export interface BrowserPaneState {
   closed?: 'site' | 'page'
 }
 
+/** The tab's name for a page agents are shut out of: its own title can have the password in it. */
+const CLOSED_TITLE = 'Closed page'
+
 /**
  * Publish what a pane is showing: to anything outside the window (the phone),
  * and — for a pane the window owns — to its omnibar. Every pane reports,
@@ -200,11 +205,11 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
     url,
     title: empty
       ? 'New tab'
-      : errUrl
+      : errUrl && by === null
         ? `Couldn't load ${hostOf(url) || 'the page'}`
         : by === null
           ? bareText(wc.getTitle())
-          : hostOf(url),
+          : CLOSED_TITLE,
     canGoBack: !empty && wc.navigationHistory.canGoBack(),
     canGoForward: !empty && wc.navigationHistory.canGoForward(),
     // isLoading() also stays true while one subresource (a long-poll, a stalled
@@ -261,7 +266,8 @@ function trackDocLoaded(id: string, wc: Electron.WebContents, emit: () => void):
   })
   wc.once('destroyed', () => {
     if (timer) clearTimeout(timer)
-    docLoaded.delete(id)
+    // Another page may have the pane by now (freshPage).
+    if (!livePage(panes.get(id)) || livePage(panes.get(id)) === wc) docLoaded.delete(id)
   })
 }
 
@@ -374,6 +380,8 @@ interface Sleeper {
   history?: { entries: Electron.NavigationEntry[]; index: number }
   empty: boolean
   offscreen: boolean
+  /** Agents were shut out of it, by a sign-in to this site: they still are when it wakes. */
+  closed: string | null
 }
 const sleeping = new Map<string, Sleeper>()
 /** Pages closed on purpose: their renderer's exit is not a crash to report. */
@@ -388,6 +396,39 @@ function touchPane(id: string): void {
 // on screen at a time), same partition as its primary so logins carry over,
 // URL-synced one way — the desktop side drives.
 let twin: { view: WebContentsView; forPane: string; offNav: () => void } | null = null
+
+/** The phone-sized copy of a pane's page, beside it. A pane that gets a new page gets a new copy. */
+function makeTwin(pane: BrowserPane, bounds: Electron.Rectangle, zoom: number): void {
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: pane.partition,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+  view.setBackgroundColor('#ffffff')
+  view.setBorderRadius?.(10)
+  wireContextMenu(view, pane.window)
+  watchHttpAuth(view.webContents, pane.id, pane.window, 'twin')
+  const wc = pane.view.webContents
+  const sync = (): void => {
+    const url = wc.getURL()
+    if (url && twin && twin.view.webContents.getURL() !== url)
+      twin.view.webContents.loadURL(url).catch(() => {})
+  }
+  wc.on('did-navigate', sync)
+  twin = { view, forPane: pane.id, offNav: () => wc.removeListener('did-navigate', sync) }
+  sync()
+  placeTwin(pane, bounds, zoom)
+}
+function placeTwin(pane: BrowserPane, bounds: Electron.Rectangle, zoom: number): void {
+  if (!twin) return
+  pane.window.contentView.addChildView(twin.view)
+  raiseOverlays(pane.window)
+  twin.view.setBounds(bounds)
+  twin.view.webContents.setZoomFactor(Math.max(0.2, zoom))
+}
 
 function destroyTwin(window: BrowserWindow): void {
   if (!twin) return
@@ -724,8 +765,8 @@ function tabsCommand(window: BrowserWindow, id: string, op: string): void {
     window.webContents.send('browser:tabs-command', { basePaneId: tabBase(id), op, tabId: id })
 }
 
-/** The address a tab from a closed page really opens on, kept out of the window. Used once. */
-const opensOn = new Map<string, string>()
+/** A tab from a closed page: the address it really opens on, kept out of the window, and what closed it. */
+const opensOn = new Map<string, { url: string; by: string }>()
 
 /** Ask the strip for a tab beside this one. False: this pane has no tabs. */
 function openInTab(id: string, url: string, background: boolean): boolean {
@@ -739,7 +780,7 @@ function openInTab(id: string, url: string, background: boolean): boolean {
   const by = pageClosedBy(pane.view.webContents)
   if (by !== null) {
     closeAddress(id, url, by)
-    opensOn.set(tabId, url)
+    opensOn.set(tabId, { url, by })
     // Something to open, also when there is no site to name: the tab then goes to `opensOn`.
     url = publicAddress(id, url) || 'about:blank'
   }
@@ -1311,10 +1352,15 @@ function attachPaneView(pane: BrowserPane): void {
   if (hasKeyboard(pane.window, pane.id)) restoreKeyboard(pane.window)
 }
 
-export function createBrowserPane(window: BrowserWindow, id: string, partition: string): void {
+export function createBrowserPane(
+  window: BrowserWindow,
+  id: string,
+  partition: string,
+  closed: string | null = null
+): void {
   if (panes.has(id)) return
   paneLog('create', id, partition)
-  makePane(window, id, partition, false)
+  makePane(window, id, partition, false, closed ?? opensOn.get(id)?.by ?? null)
 }
 
 /**
@@ -1326,7 +1372,9 @@ function makePane(
   window: BrowserWindow,
   id: string,
   partition: string,
-  offscreen: boolean
+  offscreen: boolean,
+  /** Starts shut to agents (browser-http-auth.ts). */
+  closed: string | null = null
 ): void {
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
   const view = new WebContentsView({
@@ -1361,9 +1409,10 @@ function makePane(
 
   const wc = view.webContents
   applyBrowserIdentity(wc)
-  watchHttpAuth(wc, id, window, 'pane', undefined, () => sendState())
+  watchHttpAuth(wc, id, window, 'pane', undefined, () => sendState(), closed)
   const sendState = (): void => {
-    if (window.isDestroyed()) return
+    // A page that was thrown away (freshPage) says nothing more for this pane.
+    if (window.isDestroyed() || panes.get(id)?.view !== view) return
     emitPaneState(id, wc, window)
   }
   watchPlace(window, id, wc)
@@ -1712,9 +1761,14 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
  * scheduled automation runs invisibly. Shares the visible pane's session
  * partition, so a login the user did by hand carries over.
  */
-export function ensureOffscreenPane(window: BrowserWindow, id: string, partition: string): void {
+export function ensureOffscreenPane(
+  window: BrowserWindow,
+  id: string,
+  partition: string,
+  closed: string | null = null
+): void {
   if (panes.has(id)) return
-  makePane(window, id, partition, true)
+  makePane(window, id, partition, true, closed)
 }
 
 /**
@@ -1786,7 +1840,8 @@ function sleepPane(id: string): void {
     url: wc.getURL(),
     history,
     empty: emptyPanes.has(id),
-    offscreen: !!pane.offscreen
+    offscreen: !!pane.offscreen,
+    closed: pageClosedBy(wc)
   }
   paneLog('pane-sleep', id, loggedAddress(s.url, 100))
   destroyBrowserPane(id)
@@ -1799,8 +1854,8 @@ function wakePane(id: string): BrowserPane | undefined {
   if (!s) return undefined
   sleeping.delete(id)
   if (s.window.isDestroyed()) return undefined
-  if (s.offscreen) ensureOffscreenPane(s.window, id, s.partition)
-  else createBrowserPane(s.window, id, s.partition)
+  if (s.offscreen) ensureOffscreenPane(s.window, id, s.partition, s.closed)
+  else createBrowserPane(s.window, id, s.partition, s.closed)
   const pane = panes.get(id)
   const wc = livePage(pane)
   paneLog('pane-wake', id, loggedAddress(s.url, 100))
@@ -2039,6 +2094,59 @@ function reviveDeadPane(pane: BrowserPane, url?: string): BrowserPane | null {
   return fresh
 }
 
+/**
+ * The page to load an address in, for a load Superagent itself starts. Usually the one the pane has. A page
+ * agents are shut out of is not opened to them again (browser-http-auth.ts): one with nothing of it, its
+ * history, window.name or phone-sized copy, takes its place, where it was on screen.
+ */
+export function pageFor(id: string, url: string): Electron.WebContents | undefined {
+  const old = getPaneWebContents(id)
+  const pane = panes.get(id)
+  if (!old || !pane || pane.window.isDestroyed() || !leavesClosedPage(old, url)) return old
+  paneLog('fresh-page', id)
+  leaveFull(id)
+  const { window, view, visible } = pane
+  const bounds = view.getBounds()
+  const zoom = old.getZoomFactor()
+  const copy = twin?.forPane === id ? { bounds: twin.view.getBounds(), zoom: twin.view.webContents.getZoomFactor() } : null
+  if (copy) destroyTwin(window)
+  dropPage(old)
+  // Now, not when the page is gone: the next one's tools attach for this pane too.
+  if (old.debugger.isAttached()) old.debugger.detach()
+  if (visible || compositingHidden.has(id)) window.contentView.removeChildView(view)
+  const parked = compositingHidden.delete(id)
+  faviconByPane.delete(id)
+  errorUrlByPane.delete(id)
+  makePane(window, id, pane.partition, !!pane.offscreen)
+  const next = panes.get(id)!
+  next.radius = pane.radius
+  next.shown = pane.shown
+  next.view.setBounds(bounds)
+  if (visible) attachPaneView(next)
+  else if (parked) ensureCompositing(id)
+  next.view.setBorderRadius?.(next.radius)
+  const wc = next.view.webContents
+  wc.setZoomFactor(zoom)
+  closingOnPurpose.add(old)
+  old.close()
+  if (copy) makeTwin(next, copy.bounds, copy.zoom)
+  // The address was a download: there is no page to go back to, so the pane shows the new-tab page.
+  const nothing = (): void => {
+    setTimeout(() => {
+      if (wc.isDestroyed() || wc.getURL() || wc.isLoadingMainFrame() || panes.get(id) !== next) return
+      showEmptyPage(id, wc)
+    }, 400)
+  }
+  wc.on('did-stop-loading', nothing)
+  wc.once('did-navigate', () => wc.removeListener('did-stop-loading', nothing))
+  return wc
+}
+
+function showEmptyPage(id: string, wc: Electron.WebContents): void {
+  emptyPanes.add(id)
+  wc.loadURL(emptyStateUrl(getRecentHistory(6))).catch(() => {})
+}
+
 /** How long an overlay waits for the page's photograph before the view goes anyway. */
 const FREEZE_DETACH_MS = 80
 
@@ -2091,11 +2199,8 @@ export function registerBrowserIpc(): void {
   ipcMain.on('browser:show-empty', (_e, id: string) => {
     const wc = getPaneWebContents(id)
     paneLog('show-empty', id, wc ? `over=${loggedAddress(wc.getURL(), 80)}` : 'NO-PANE')
-    if (!wc) return
-    emptyPanes.add(id)
-    const blank = emptyStateUrl(getRecentHistory(6))
-    leavingFor(wc, blank)
-    wc.loadURL(blank)
+    const page = wc && pageFor(id, 'about:blank')
+    if (page) showEmptyPage(id, page)
   })
   ipcMain.on('browser:set-bounds', (_e, id: string, bounds: BrowserBounds) => {
     const pane = panes.get(id) ?? wakePane(id)
@@ -2321,35 +2426,9 @@ export function registerBrowserIpc(): void {
         return
       }
       if (twin && twin.forPane !== id) destroyTwin(pane.window)
-      if (!twin) {
-        const view = new WebContentsView({
-          webPreferences: {
-            partition: pane.partition,
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true
-          }
-        })
-        view.setBackgroundColor('#ffffff')
-        view.setBorderRadius?.(10)
-        wireContextMenu(view, pane.window)
-        watchHttpAuth(view.webContents, id, pane.window, 'twin')
-        const wc = pane.view.webContents
-        const sync = (): void => {
-          const url = wc.getURL()
-          if (url && twin && twin.view.webContents.getURL() !== url) {
-            leavingFor(twin.view.webContents, url)
-            twin.view.webContents.loadURL(url).catch(() => {})
-          }
-        }
-        wc.on('did-navigate', sync)
-        twin = { view, forPane: id, offNav: () => wc.removeListener('did-navigate', sync) }
-        sync()
-      }
-      pane.window.contentView.addChildView(twin.view)
-      raiseOverlays(pane.window)
-      twin.view.setBounds(toWindowPixels(pane.window, bounds))
-      twin.view.webContents.setZoomFactor(Math.max(0.2, zoom))
+      const at = toWindowPixels(pane.window, bounds)
+      if (!twin) makeTwin(pane, at, zoom)
+      else placeTwin(pane, at, zoom)
     }
   )
 
@@ -2397,11 +2476,12 @@ export function registerBrowserIpc(): void {
   })
   ipcMain.on('browser:navigate', (_e, id: string, rawUrl: string) => {
     const wc = getPaneWebContents(id)
-    const url = opensOn.get(id) ?? normalizeUrl(rawUrl)
+    const from = opensOn.get(id)
+    const url = from?.url ?? normalizeUrl(rawUrl)
     opensOn.delete(id)
     // The mount's URL restore, arriving after the agent already loaded a page
     // here — dropping it keeps the agent's page on screen.
-    if (agentLoadedRecently(id) && wc && bareAddress(url) !== bareAddress(wc.getURL())) {
+    if (agentLoadedRecently(id) && wc && addressKey(url) !== addressKey(wc.getURL())) {
       paneLog('navigate-skipped-stale-restore', id, loggedAddress(url, 100))
       return
     }
@@ -2416,8 +2496,8 @@ export function registerBrowserIpc(): void {
     if (!wc) return
     if (!ok) return
     personRetriesHttpAuth(id)
-    leavingFor(wc, url)
-    loadAddress(wc, url).catch(() => {})
+    // The address a closed page chose is its own doing: never a way out of it.
+    loadAddress(from ? wc : (pageFor(id, url) ?? wc), url).catch(() => {})
   })
   ipcMain.on('browser:back', (_e, id: string) => {
     getPaneWebContents(id)?.navigationHistory.goBack()
@@ -2503,6 +2583,12 @@ export function registerBrowserIpc(): void {
     if (url) shell.openExternal(url)
   })
   ipcMain.on('browser:destroy', (_e, id: string) => destroyBrowserPane(id))
+  // A closed tab's page is only hidden, and sleeps later. One that shuts agents out would go on doing so
+  // with nobody able to see why, signed in all the while.
+  ipcMain.on('browser:tab-closed', (_e, id: string) => {
+    const wc = livePage(panes.get(id))
+    if (wc ? shutsAgentsOut(wc) : (sleeping.get(id)?.closed ?? null) !== null) destroyBrowserPane(id)
+  })
   ipcMain.on('browser:destroy-workspace', (_e, workspaceId: string) =>
     destroyWorkspacePanes(workspaceId)
   )

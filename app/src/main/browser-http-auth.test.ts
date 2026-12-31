@@ -26,15 +26,6 @@ class FakeContents extends EventEmitter {
   isDestroyed = (): boolean => this.gone
   isDevToolsOpened = (): boolean => false
   isLoadingMainFrame = (): boolean => false
-  /** What the tab remembers; `stuck`: an entry will not go. */
-  past: string[] = []
-  stuck = false
-  navigationHistory = {
-    getAllEntries: () => this.past.map((url) => ({ url, title: '' })),
-    getActiveIndex: () => this.past.lastIndexOf(this.url),
-    removeEntryAtIndex: (i: number) => !this.stuck && this.past.splice(i, 1).length === 1
-  }
-  reload = vi.fn()
   setWindowOpenHandler(): void {}
   send(_c: string, s: { nonce: string }): void {
     h.sent.push(s)
@@ -63,8 +54,8 @@ vi.mock('./automation', () => ({ dropRecordedSince: () => {} }))
 vi.mock('./browser', () => ({
   paneForOffer: () => ({ visible: true, view: { getBounds: () => ({}) } })
 }))
-const { watchHttpAuth, leavingFor, pageClosedBy, personRetriesHttpAuth } = await import('./browser-http-auth')
-const { authAsking, authHeld, heldPages, httpSecretCount } = await import('./http-auth-guard')
+const { dropPage, leavesClosedPage, watchHttpAuth, pageClosedBy, personRetriesHttpAuth } = await import('./browser-http-auth')
+const { authAsking, authHeld, closeAddress, heldPages, httpSecretCount, isClosedAddress } = await import('./http-auth-guard')
 const { loadAddress } = await import('./typed-login')
 const { PROMPT_LIMITS } = await import('../shared/http-auth')
 
@@ -83,13 +74,19 @@ let n = 0
 let pane = ''
 let wc: FakeContents
 const as = (c: FakeContents): Electron.WebContents => c as unknown as Electron.WebContents
+/** `ours`: asked of Superagent itself, which takes a new page where browser.ts does (pageFor). */
 const start = (url: string, ours = false): void => {
-  if (ours) leavingFor(as(wc), url)
+  if (ours && leavesClosedPage(as(wc), url)) {
+    const old = wc
+    wc = new FakeContents(old.session)
+    dropPage(as(old))
+    watchHttpAuth(as(wc), pane, window)
+    old.close()
+  }
   wc.emit('did-start-navigation', {}, url, false, true)
 }
 const arrive = (url: string): void => {
   wc.url = url
-  if (wc.past.at(-1) !== url) wc.past.push(url)
   wc.emit('did-navigate', {}, url)
 }
 const login = (realm = 'r', site = SITE): ReturnType<typeof vi.fn> => {
@@ -142,11 +139,6 @@ it('stays closed while the signed-in page is open, and forgets on leaving', asyn
   arrive(`${SITE}/public`)
   expect(authHeld(pane)).toBe(true)
   start('http://else.test/', true)
-  arrive('http://else.test/')
-  // The same site as the address above, so it is loaded once more (S1).
-  await vi.advanceTimersByTimeAsync(1)
-  expect(wc.reload).toHaveBeenCalledTimes(1)
-  start('http://else.test/')
   arrive('http://else.test/')
   expect(authHeld(pane)).toBe(false)
   expect(httpSecretCount()).toBe(0)
@@ -250,7 +242,6 @@ it('says why when leaving another page ended this sign-in', async () => {
 })
 it('a name and password typed in the address answer first, once; refused, the person is asked', async () => {
   const to = `http://local-user:local-typed@127.0.0.1:9/x`
-  leavingFor(as(wc), to)
   void loadAddress(as(wc), to)
   start(`${SITE}/x`)
   const typed = login()
@@ -259,28 +250,65 @@ it('a name and password typed in the address answer first, once; refused, the pe
   expect(login()).not.toHaveBeenCalled()
   expect(authAsking(pane)).toBe(true)
 })
-it('S1: stays closed until the closed addresses are out of the tab, and the page is loaded again without them', async () => {
+it('T1, T3: a closed page stays closed for as long as it lives, wherever it goes; a new one takes its place', async () => {
   login()
   await signIn()
   arrive(`${SITE}/x`)
-  start('http://else.test/?p=local-test-password')
-  arrive('http://else.test/?p=local-test-password')
-  wc.stuck = true
-  start('http://else.test/clean', true)
-  arrive('http://else.test/clean')
-  await vi.advanceTimersByTimeAsync(3000)
+  const old = wc
+  // Sent on to an address that fails: the page never arrived, the address counts as closed all the same.
+  start(`${SITE}/hop`)
+  wc.emit('did-redirect-navigation', {}, 'http://else.test/dead?p=1', false, true)
+  wc.emit('did-fail-load', {}, -102, '', 'http://else.test/dead?p=1', true)
+  start('data:text/html,error')
+  arrive('data:text/html,error')
   expect(authHeld(pane)).toBe(true)
-  expect(wc.reload).not.toHaveBeenCalled()
-  wc.stuck = false
-  await vi.advanceTimersByTimeAsync(400)
-  expect(wc.past).toEqual(['http://else.test/clean'])
-  expect(wc.reload).toHaveBeenCalledTimes(1)
-  // Its first load still has them (navigation.activation).
-  expect(authHeld(pane)).toBe(true)
+  expect(isClosedAddress(pane, 'http://else.test/dead?p=1')).toBe(true)
+  // Going on by itself is no way out, also to an address anyone may see.
   start('http://else.test/clean')
   arrive('http://else.test/clean')
+  expect(authHeld(pane)).toBe(true)
+  start('http://else.test/open', true)
+  arrive('http://else.test/open')
+  expect(wc).not.toBe(old)
   expect(authHeld(pane)).toBe(false)
-  expect(wc.reload).toHaveBeenCalledTimes(1)
+  // Its own word that it went comes late, and takes nothing of the new page along.
+  old.emit('destroyed')
+  start('http://else.test/dead?p=1', true)
+  expect(authHeld(pane)).toBe(true)
+})
+it('T2, T5: one address, however it is written, is closed or open once', () => {
+  closeAddress(pane, 'http://x@else.test/a|b^c?p=1', SITE)
+  for (const same of ['http://else.test/a%7Cb%5Ec?p=1', 'http://y:z@else.test/a|b^c?p=1'])
+    expect(isClosedAddress(pane, same), same).toBe(true)
+  expect(isClosedAddress(pane, 'http://else.test/a|b^c?p=2')).toBe(false)
+})
+it('T4: a download that shut the whole tab opens its other pages again, but not one that used the sign-in', async () => {
+  const copy = new FakeContents(wc.session)
+  const user = new FakeContents(wc.session)
+  arrive('http://else.test/')
+  watchHttpAuth(as(copy), pane, window, 'twin')
+  watchHttpAuth(as(user), pane, window, 'popup')
+  start(`${SITE}/file`, true)
+  login()
+  await signIn()
+  expect(pageClosedBy(as(copy))).toBe(SITE)
+  const before = wc.session.webRequest.onBeforeRequest.mock.calls[0][0]
+  before({ url: `${SITE}/img`, webContentsId: user.id, resourceType: 'mainFrame' }, vi.fn())
+  wc.emit('did-stop-loading')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(pageClosedBy(as(wc))).toBe(null)
+  expect(pageClosedBy(as(copy))).toBe(null)
+  expect(pageClosedBy(as(user))).toBe(SITE)
+  copy.close()
+  user.close()
+})
+it('a tab a closed page opened, and one that slept closed, start closed', () => {
+  const tab = new FakeContents()
+  watchHttpAuth(as(tab), 'ws::other-tab', window, 'pane', undefined, undefined, SITE)
+  tab.emit('did-start-navigation', {}, 'http://else.test/', false, true)
+  tab.emit('did-navigate', {}, 'http://else.test/')
+  expect(pageClosedBy(as(tab))).toBe(SITE)
+  tab.close()
 })
 it('S3: a load that ends without a page leaves things as they were, unless the page used the sign-in itself', async () => {
   arrive(`${SITE}/x`)
