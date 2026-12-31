@@ -94,6 +94,15 @@ async function chatOnScreen(incognito: boolean): Promise<string> {
   return id
 }
 
+/** Its agent opens a page and it stays: a pane that is just being made loads its own "New tab" page, which can win over the first ask. */
+async function opened(ws: string, chat: string, path: string, memory: boolean): Promise<void> {
+  await expect(async () => {
+    expect(await tool(ws, chat, 'browser_navigate', { url: `${base}/${path}` })).toContain(path)
+    await page.waitForTimeout(700)
+    expect(await open()).toContainEqual({ path: `/${path}`, memory })
+  }).toPass({ timeout: 30_000 })
+}
+
 /** The Computer's browser with one tab, as its window makes it: ordinary, and signed in. */
 async function computerTab(): Promise<void> {
   await page.evaluate(
@@ -130,8 +139,14 @@ for (const computer of [true, false])
     expect(await history()).not.toMatch(/quendalith|plovenary/)
     // Deleted: an agent still ending gets no pane, and never the ordinary one.
     await page.evaluate((c) => window.cove.chatDelete(c), chat)
-    await tool(HOME_WS, chat, 'browser_navigate', { url: `${base}/marrowick` })
-    expect((await open()).filter((p) => p.path === '/marrowick' && !p.memory)).toEqual([])
+    const before = await open()
+    for (const [name, args] of [['browser_navigate', { url: `${base}/marrowick` }], ['browser_open_tab', { url: `${base}/marrowick` }], ['browser_read_page', {}], ['browser_screenshot', {}], ['browser_tabs', {}]] as const)
+      expect(await tool(HOME_WS, chat, name, args), name).toContain('This chat was deleted')
+    expect(before.filter((p) => p.memory)).toEqual([])
+    expect(await open()).toEqual(before)
+    // Another incognito chat still browses.
+    const next = await chatOnScreen(true)
+    await opened(HOME_WS, next, 'thornbeck', true)
   })
 
 test('an ordinary chat in Chats still drives the Computer’s browser', async () => {
@@ -159,13 +174,12 @@ test('moved into a browser project, its page never becomes the project’s addre
   }
   const secret = await chatOnScreen(true)
   await move(secret)
-  expect(await tool(ws, secret, 'browser_navigate', { url: `${base}/quendalith` })).toContain('quendalith')
-  expect(await open()).toContainEqual({ path: '/quendalith', memory: true })
+  await opened(ws, secret, 'quendalith', true)
   await page.waitForTimeout(2500)
   expect.soft(await address()).toBeNull()
   // An ordinary chat's page still does: that is how the project opens where it was.
   const plain = await chatOnScreen(false)
   await move(plain)
-  await tool(ws, plain, 'browser_navigate', { url: `${base}/plainpage` })
+  await opened(ws, plain, 'plainpage', false)
   await expect.poll(address).toBe(`${base}/plainpage`)
 })

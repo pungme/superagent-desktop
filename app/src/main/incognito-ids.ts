@@ -78,6 +78,13 @@ export function incognitoIds(): string[] {
   return [...ids]
 }
 
+/** Does a pane id (or a chat id) name an incognito chat that was deleted? Its agent may still be ending. */
+export function namesEndedIncognito(text: string | null | undefined): boolean {
+  if (!text) return false
+  for (const id of ended) if (text.includes(id)) return true
+  return false
+}
+
 /** Told once when an incognito chat is deleted: whoever holds something of it lets go. */
 export function onIncognitoEnd(fn: (chatId: string) => void): void {
   onEnd.push(fn)

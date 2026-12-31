@@ -46,7 +46,7 @@ import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
 import { getRecentHistory, kvGet, kvSet } from './store'
-import { incognitoProfile, namesIncognito, onIncognitoEnd, profileFor } from './incognito-ids'
+import { incognitoProfile, namesEndedIncognito, namesIncognito, onIncognitoEnd, profileFor } from './incognito-ids'
 import { parseZooms, withZoom, zoomIn, zoomSite, type Zooms } from '../shared/page-zoom'
 import { isPdfPage, pdfZoom, pdfZoomReady } from './pdf-zoom'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
@@ -1266,6 +1266,8 @@ function makePane(
   partition: string,
   offscreen: boolean
 ): void {
+  // Asked for just before its chat was deleted: nothing would ever close it.
+  if (namesEndedIncognito(id)) return
   // Decided here, where every page is made (shown, hidden, woken, revived), never by the window's word.
   partition = profileFor(id, partition)
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.

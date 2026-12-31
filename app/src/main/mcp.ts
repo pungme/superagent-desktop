@@ -1,4 +1,4 @@
-import { nameForOthers, namesIncognito } from './incognito-ids'
+import { nameForOthers, namesEndedIncognito, namesIncognito } from './incognito-ids'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
@@ -181,6 +181,8 @@ const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
   browser_open_tab: (a) => a.url,
   browser_upload_file: (a) => a.paths
 }
+/** A deleted incognito chat's agent, still ending, would open a page that nothing closes. */
+const DRIVES_A_PAGE = /^(browser_|sign_in$)/
 function scrubOutputs(server: McpServer, chatId: string | null): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
@@ -189,6 +191,8 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      if (namesEndedIncognito(chatId) && DRIVES_A_PAGE.test(String(args[0])))
+        return { isError: true, content: [{ type: 'text', text: 'This chat was deleted: its browser is closed.' }] }
       const no =
         given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }

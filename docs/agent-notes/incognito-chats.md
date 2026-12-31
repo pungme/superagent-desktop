@@ -26,11 +26,14 @@ and nothing of an ordinary chat may go with it. Measured list: `.superagent/inco
 - Chats is the Computer's workspace, whose agents drive the Computer's tabs (`dtab-…`, no chat in the id, the ordinary sign-ins). An
   incognito chat there does not: `drivesComputer` (mcp.ts) gives it its own pane and none of the Computer's tools, and `prompts.ts`
   tells it so. Ask `drivesComputer`, never the workspace id alone.
+- After the delete `mcp.ts` refuses its agent's browser tools and `makePane` makes it no page (`namesEndedIncognito`): nothing would close one.
 - BrowserPane saves a browser project's address (`browserUrl`) from its pane: not from an incognito one.
 - A data copy is always rewritten (VACUUM on the copy), for scraps that older versions left.
 - It never uses the person's browser (`browserFor`, `switchBrowser`), whatever was picked or set. Say its name to others
   only through `nameForOthers`; notifications ask `isIncognitoSession`, which still knows a session after the delete.
-- Downloads waiting for a yes end with the chat (`onIncognitoEnd` in page-downloads.ts) and are swept at app start.
+- Its downloads end with the chat, waiting for a yes or running, also those from a tab closed before (`madeIn` in page-downloads.ts);
+  a finished one is the person's file and stays. Held ones are swept at app start. Find words, zoom and tab memory end with it too.
+- `agentLog` and `paneLog` write only that something happened for an incognito chat: details quote messages and addresses.
 - Change the notice (EasyChat `incognito-notice`) whenever what stays changes.
-- Tests: `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
+- Tests: `main/agent-log.test.ts`, `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
   file; COVE_APP_OUT for an old build), `e2e/incognito-browser.spec.ts` (sign-ins), `e2e/incognito-agent-browser.spec.ts` (what its agent drives, by its real tools), `e2e/incognito-real.spec.ts` (COVE_PERF_DATA, INCOGNITO_SHOTS).
