@@ -136,6 +136,11 @@ describe('starting an app’s agent', () => {
     keep({ things: [{ id: 'a', where: file }, { id: 'b', where: join(dir, 'gone.pdf') }, { id: 'c', where: 'https://x.example' }, { id: 'd', where: 'one.pdf' }] })
     expect(shownFile(row, 'Open the folder', paths)).toBe(file)
     expect(shownFile(row, 'Count again', paths)).toBeUndefined()
+    // The same file by a path that could name a server is not even looked for.
+    for (const where of [`/${file}`, '\\\\server\\share\\one.pdf', '/\\server/share/one.pdf']) {
+      keep({ things: [{ id: 'a', where }] })
+      expect(shownFile(row, 'Open the folder', paths), where).toBeUndefined()
+    }
     keep({ things: [{ id: 'b', where: join(dir, 'gone.pdf') }] })
     expect(shownFile(row, 'Open the folder', paths)).toBeUndefined()
   })

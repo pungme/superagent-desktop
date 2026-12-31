@@ -41,6 +41,10 @@ const USES: Record<AppUse, [string, string]> = {
   microphone: ['The microphone', 'M8 1.5a2 2 0 0 1 2 2v4a2 2 0 0 1-4 0v-4a2 2 0 0 1 2-2ZM3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5']
 }
 
+/** Of an app that was removed. Taking it away switched its own work off, and only the person switches that on. */
+const keptWords = (a: UserApp): string =>
+  `What you had is kept.${a.own ? ' Working by itself stays off until you switch it on.' : ''}`
+
 /**
  * Apps, as a shop: ours, each with Get, and Open once the person has it; its own page with a big picture;
  * and the person's own, on top once they had some. The box searches both, or becomes a wish. What we offer, its order and what
@@ -60,8 +64,11 @@ export function AppsPage(): React.JSX.Element {
   const membership = useStripApps()
   const ordered = orderedApps(membership, apps)
   const active = ordered.flatMap((a) => (a.kind === 'own' ? [a.app] : []))
-  // Who has some finds them first. Settled when the page opens: Get must not move the list under the pointer.
-  const [mineFirst] = useState(active.length > 0)
+  // Who has some finds them first. Settled once, when the list is known (after a restart the page is there before it):
+  // Get must not move the list under the pointer.
+  const loaded = useUserApps((s) => s.loaded)
+  const [mineFirst, setMineFirst] = useState<boolean | null>(loaded ? active.length > 0 : null)
+  if (loaded && mineFirst === null) setMineFirst(active.length > 0)
   // The new tile may begin a row above the shop: the page scrolls along, so the button stays where it was pressed.
   const pressed = useRef<{ button: HTMLElement; top: number; until: number } | null>(null)
   useLayoutEffect(() => {
@@ -71,6 +78,13 @@ export function AppsPage(): React.JSX.Element {
     const box = p.button.closest('.appsp-scroll')
     if (box) box.scrollTop += p.button.getBoundingClientRect().top - p.top
   })
+  // Whatever the person does next (wheel, a key, the scrollbar) is theirs: the page no longer holds on.
+  useEffect(() => {
+    const go = (): void => void (pressed.current = null)
+    const ways = ['wheel', 'keydown', 'pointerdown'] as const
+    for (const w of ways) window.addEventListener(w, go, true)
+    return () => ways.forEach((w) => window.removeEventListener(w, go, true))
+  }, [])
   const addedTools = ordered.flatMap((a) => (a.kind === 'builtin' ? [a.app] : []))
   useEscapeClose(() => (view.item ? setAppsView({ item: null }) : setOverlay(null)), !modal)
 
@@ -135,6 +149,11 @@ export function AppsPage(): React.JSX.Element {
         It could not be added. Free some space if the disk is full, then try again.
       </p>
     )
+  /** One they removed: what Get brings back, and what not. */
+  const removedLine = (c: CatalogApp): React.ReactNode => {
+    const mine = added(c)
+    return mine && membership.removed.includes(mine.id) && <small>{keptWords(mine)}</small>
+  }
   const shopRow = (c: CatalogApp): React.JSX.Element => (
     <div key={c.id} className="appsp-item-row" data-app={c.id}>
       <button className="appsp-open" title={`About ${c.name}`} onClick={() => setAppsView({ item: c.id })}>
@@ -142,6 +161,7 @@ export function AppsPage(): React.JSX.Element {
         <span>
           <b>{c.name}</b>
           <small>{c.line}</small>
+          {removedLine(c)}
         </span>
       </button>
       {getButton(c)}
@@ -160,6 +180,7 @@ export function AppsPage(): React.JSX.Element {
           <span>
             <b>{c.name}</b>
             <small>{c.line}</small>
+            {removedLine(c)}
           </span>
         </button>
         {getButton(c)}
@@ -199,7 +220,13 @@ export function AppsPage(): React.JSX.Element {
     )
   }
   // Removing keeps what is in the app; the shop, or Ready to add, brings it back as it was.
-  const menu = (a: UserApp, x: number, y: number): void => appMenu(a, x, y, () => setRenaming(a.id), () => setAppAdded(a.id, false))
+  const menu = (a: UserApp, x: number, y: number): void => appMenu(a, x, y, () => setRenaming(a.id), () => {
+    // Its tile goes, and with it the place the keyboard was: on to the one beside it.
+    const tile = document.querySelector(`.appsp-mine[data-app-id="${a.id}"]`)
+    const next = (tile?.nextElementSibling ?? tile?.previousElementSibling)?.querySelector<HTMLElement>('.appsp-tile')
+    setAppAdded(a.id, false)
+    requestAnimationFrame(() => (next ?? document.querySelector<HTMLElement>('.appsp-search'))?.focus())
+  })
   const own = (a: UserApp): React.JSX.Element => (
     <div
       key={a.id}
@@ -323,7 +350,7 @@ export function AppsPage(): React.JSX.Element {
           <div>
             <h1>{name}</h1>
             <p>{c?.line ?? (mine ? madeBy(mine) : '')}</p>
-            {mine && away && <p>What you had in it is still there.</p>}
+            {mine && away && <p>{keptWords(mine)}</p>}
           </div>
           {mine && !away && (
             <button className="appsp-bt quiet" aria-label={`Remove ${name}`} title="Takes it out of your apps. What is in it is kept." onClick={() => setAppAdded(mine.id, false)}>
@@ -430,7 +457,7 @@ export function AppsPage(): React.JSX.Element {
     </section>
   )
 
-  const yours = (
+  const yours = (!q.trim() || mineFound.length > 0) && (
     <section aria-label="Your apps">
       <h2>Your apps</h2>
       {!active.length && (
@@ -474,7 +501,7 @@ export function AppsPage(): React.JSX.Element {
           ✕
         </button>
       </div>
-      <div className="appsp-scroll" onWheel={() => (pressed.current = null)}>
+      <div className="appsp-scroll">
         <div className="appsp-col">
           {view.item ? (
             item(view.item)
@@ -484,8 +511,8 @@ export function AppsPage(): React.JSX.Element {
               <p className="appsp-sub">Get one, give it the thing, and its agent starts at once.</p>
               <Search q={q} setQ={setQ} enter={enter} />
               {mineFirst && yours}
-              {shop}
-              {!mineFirst && yours}
+              {mineFirst !== null && shop}
+              {mineFirst === false && yours}
               {addedTools.some((b) => found(b.name, b.line)) && (
                 <section aria-label="Tools from Superagent">
                   <h2>Tools from Superagent</h2>
@@ -504,7 +531,7 @@ export function AppsPage(): React.JSX.Element {
                         a.id,
                         a,
                         a.name,
-                        'Your saved content is kept',
+                        keptWords(a),
                         <button
                           className="appsp-bt"
                           aria-label={`Add ${a.name}`}

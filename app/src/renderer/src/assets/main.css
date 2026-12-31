@@ -18415,6 +18415,10 @@ button.easy-run-agent {
 .ctx-row:hover:not(:disabled) {
   background: var(--bg-hover, rgba(127, 127, 127, 0.18));
 }
+/* The row with the keyboard is the highlighted one. */
+.ctx-row:focus {
+  outline: none;
+}
 .ctx-row:disabled {
   opacity: 0.4;
 }

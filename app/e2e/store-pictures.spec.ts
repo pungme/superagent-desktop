@@ -34,6 +34,8 @@ for (const theme of ['light', 'dark'] as const)
         await shoot(app, page, null, join(SHOTS!, `${name}-${size}-${theme}.png`))
       }
     }
+    const dress = async (): Promise<void> =>
+      void (await page.addStyleTag({ content: `.sidebar,body{background:${theme === 'dark' ? '#242426' : '#ededee'}!important}` }))
     const show = async (): Promise<void> => {
       await page.getByTestId('sidebar-apps').click()
       await expect(store).toBeVisible()
@@ -43,7 +45,7 @@ for (const theme of ['light', 'dark'] as const)
       await page.evaluate((t) => localStorage.setItem('cove.theme', t), theme)
       await page.reload()
       await page.waitForSelector('.sidebar')
-      await page.addStyleTag({ content: `.sidebar,body{background:${theme === 'dark' ? '#242426' : '#ededee'}!important}` })
+      await dress()
       await show()
       await both('1-new')
       await store.locator('[data-app="monday-report"] .appsp-open').click()
@@ -71,6 +73,18 @@ for (const theme of ['light', 'dark'] as const)
         await store.getByRole('button', { name: 'More for Monday report' }).click()
         await expect(page.getByText('Remove from Your apps')).toBeVisible()
       })
+      // Brought back with the page open, the list a moment later: theirs still come first.
+      const list = await page.evaluate(() => window.cove.userApps.list())
+      await app.evaluate(({ ipcMain }, list) => {
+        ipcMain.removeHandler('user-apps:list')
+        ipcMain.handle('user-apps:list', () => new Promise((r) => setTimeout(r, 2000, list)))
+      }, list)
+      await page.reload()
+      await page.waitForSelector('.sidebar')
+      await dress()
+      await expect(store.locator('.appsp-mine')).toHaveCount(list.length, { timeout: 15_000 })
+      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
+      await both('6-after-restart')
     } finally {
       await app.close()
     }

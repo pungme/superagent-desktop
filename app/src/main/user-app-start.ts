@@ -175,7 +175,8 @@ export function shownFile(a: { origin: string; catalogId: string | null }, label
     .lists(show.list)
     .map((x) => String(x[show.where] ?? '').trim().replace(/^~(?=\/)/, homedir()))
     .reverse()
-    .find((f) => isAbsolute(f) && existsSync(f))
+    // Never a server's (\\server\share): only looking whether it is there would call it.
+    .find((f) => isAbsolute(f) && !/^[\\/]{2}/.test(f) && existsSync(f))
 }
 
 /** What the agent says it is on (apps_hand_in's `doing`): better words than its last tool call. */

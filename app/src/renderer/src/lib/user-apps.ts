@@ -8,6 +8,8 @@ import { useStore } from '../state'
 /** The person's own apps, as this window knows them (main/user-apps.ts keeps them). */
 interface Apps {
   apps: UserApp[]
+  /** `apps` has been asked for once: before that, none means not known yet. */
+  loaded: boolean
   /** "What should your agent do?" is open. */
   asking: boolean
   /** Words the person already typed for it (the Apps page). */
@@ -32,13 +34,13 @@ interface Apps {
   note: { id: string; text: string } | null
 }
 const soloKey = (id: string): string => `appSolo:${id}`
-export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', changing: null, ownTime: null, view: { item: null }, send: null, received: null, solo: {}, gone: {}, shows: {}, note: null }))
+export const useUserApps = create<Apps>(() => ({ apps: [], loaded: false, asking: false, draft: '', changing: null, ownTime: null, view: { item: null }, send: null, received: null, solo: {}, gone: {}, shows: {}, note: null }))
 const set = useUserApps.setState
 
 function take(apps: UserApp[]): void {
   const solo: Record<string, boolean> = {}
   for (const a of apps) solo[a.id] = localStorage.getItem(soloKey(a.id)) === '1'
-  set({ apps, solo })
+  set({ apps, solo, loaded: true })
 }
 
 export const appOfChat = (apps: UserApp[], chatId?: string | null): UserApp | undefined =>
@@ -148,7 +150,7 @@ export function appMenu(app: UserApp, x: number, y: number, rename: () => void, 
 /** Once, when the window starts. Returns the way to stop. */
 export function startUserApps(): () => void {
   const api = window.cove.userApps
-  void api.list().then(take)
+  void api.list().then(take, () => set({ loaded: true }))
   const waiting = (): void =>
     void api
       .fileWaiting()
