@@ -32,12 +32,12 @@ describe('an app as a file', () => {
   ])('says in words that its %s is not text, instead of failing', (what, extra) => {
     expect(readPackage(raw({ 'index.html': b64('a') }, extra))).toEqual({
       ok: false,
-      why: `This app’s file is damaged: its ${what} is not text.`
+      why: `This agent’s file is damaged: its ${what} is not text.`
     })
   })
   it('takes a file with no name, or an icon and colour it does not know', () => {
     const r = readPackage(raw({ 'index.html': b64('a') }, { name: null, icon: { toString: 1 }, color: { toString: 1 } }))
-    expect(r.ok && [r.app.name, r.app.icon, r.app.color]).toEqual(['App', 'app', 'graphite'])
+    expect(r.ok && [r.app.name, r.app.icon, r.app.color]).toEqual(['Agent', 'app', 'graphite'])
   })
   it('refuses paths that leave the folder, settings and orders for an agent', () => {
     for (const p of [

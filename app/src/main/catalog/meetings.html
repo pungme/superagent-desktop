@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Meetings</title>
-<!-- Notes on paper and three highlighters: decision, to-do, question. The agent marks them, or you do. -->
+<!-- What came out of a meeting, and beside it the notes with three highlighters: decision, to-do, question. The agent reads the notes and marks where each stands. -->
 <style>
 /* shared.css */
 :root {
@@ -19,7 +19,7 @@ h1 { margin: 0 0 18px; font-size: clamp(33px, 9.2vw, 54px); line-height: 1.08; f
 .pen { background: linear-gradient(transparent 8%, var(--p) 8%, var(--p) 92%, transparent 92%); color: var(--mark); border-radius: 5px 3px 6px 2px; padding: 0 .13em; box-decoration-break: clone; -webkit-box-decoration-break: clone }
 .decision { --p: var(--decision) } .todo { --p: var(--todo) } .question { --p: var(--question) }
 .cols { display: grid; gap: 26px; grid-template-columns: minmax(0, 1fr) }
-@media (min-width: 780px) { main { padding: 34px 28px 60px } .cols { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 34px; align-items: start } }
+@media (min-width: 780px) { main { padding: 34px 28px 60px } .cols { grid-template-columns: minmax(0, 7fr) minmax(0, 6fr); gap: 34px; align-items: start } }
 h2 { margin: 0 0 8px; font-size: 16px; font-weight: 750; display: flex; align-items: baseline; gap: 8px } h2 .link { margin-left: auto }
 
 .todos { list-style: none; margin: 0; padding: 0 }
@@ -41,33 +41,38 @@ h2 { margin: 0 0 8px; font-size: 16px; font-weight: 750; display: flex; align-it
 .notes mark { font-weight: 600; animation: draw .5s ease-out backwards; background-repeat: no-repeat; background-size: 100% 100% } @keyframes draw { from { background-size: 0 100% } }
 .pens { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 16px 0 0; color: var(--dim); font-size: 13.5px }
 .pens button { height: 32px; padding: 0 12px; border-radius: 8px; background: var(--p); color: #161a26; font-weight: 700; font-size: 13.5px } .pens .link { margin-left: auto; background: none; color: var(--dim); font-weight: 600 }
-h1 .pen { white-space: nowrap } h1 + .ask { margin: -4px 0 22px }
-.paper .ask { margin-top: 16px }
-.found { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 7px } .found button { display: block; text-align: left; font-weight: 600; line-height: 1.5 } .found button:hover { opacity: .75 }
+h1 .pen { white-space: nowrap }
 textarea.new { display: block; width: 100%; min-height: 172px; border: 0; background: none; line-height: 28px; font-size: 16px; padding: 0; resize: none; field-sizing: content; max-height: 60vh } textarea.new:focus-visible { outline: 0 }
 .write { padding-top: 22px } .write.small { padding: 10px 14px 10px 58px; display: flex; align-items: flex-end } .write.small textarea.new { min-height: 38px; line-height: 24px; padding: 7px 0 } .write.small .bar { margin: 0 0 1px } .write.small textarea.new:placeholder-shown + .bar { display: none } .write .bar { display: flex; align-items: center; gap: 12px; margin-top: 10px; color: var(--dim); font-size: 13.5px } .write .bar .btn { margin-left: auto }
 .paper:focus-within { box-shadow: 0 0 0 2px var(--ink) } .paper.read:focus-within { box-shadow: 0 1px 2px #161a2622, 0 18px 36px -24px #161a2688 }
 .more { display: flex; width: 100%; gap: 12px; align-items: baseline; text-align: left; padding: 12px 16px; margin-bottom: 7px; border-radius: 10px; background: color-mix(in srgb, var(--card), #0000 35%); font-weight: 650 } .more:hover { background: var(--card) }
 .more span:first-child { flex: 1; min-width: 0 } .more i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: var(--p); margin-left: 4px } .more small { color: var(--dim); font-weight: 550; font-size: 13px; white-space: nowrap }
 .how { color: var(--dim); font-size: 16px; line-height: 2; margin: 0; max-width: 34em } .how b { font-weight: 650 }
+#sum { margin: -8px 0 22px; font-size: 17px; font-weight: 600; line-height: 1.9 }
+.recap { display: block; width: 100%; text-align: left; margin: 0; font-size: 20px; line-height: 1.5; font-weight: 550; white-space: pre-line; text-wrap: pretty } button.recap:hover { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 5px } .recap.wait { color: var(--dim) }
+.part { margin-top: 26px } .part h2 { font-size: 17px; margin-bottom: 6px }
+.said { list-style: none; margin: 0; padding: 0; font-size: 17px; line-height: 1.4; font-weight: 600 } .said li { padding: 8px 0 } .said li + li { border-top: 1.5px solid var(--line) } .said button { width: 100%; text-align: left } .said button:hover { text-decoration: underline; text-underline-offset: 3px }
+.people { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 14px 24px; margin-top: 10px } h3 { margin: 0; font-size: 15px; font-weight: 750; display: flex; align-items: center; gap: 9px } .face { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--todo); color: var(--mark); font-size: 12.5px; font-weight: 800; text-transform: uppercase } .people .todos li { padding: 9px 0 }
 </style>
 </head>
 <body>
 <main>
   <div id="came"></div>
   <h1 id="title"></h1>
+  <p id="sum"></p>
   <div class="cols"><section id="left"></section><section id="right"></section></div>
 </main>
 <script>
-// meetings: { id, title, date, notes, sorted }, items: { id, meeting, kind, text, who, due, quote, done }
+// meetings: { id, title, date, notes, recap, sorted }, items: { id, meeting, kind, text, who, due, quote, done }
 const LISTS = {
-  meetings: { agent: { title: 'line', sorted: 'yes' }, once: { notes: 'paste', date: 'day' }, needs: ['title', 'notes'], fresh: () => ({ date: today(), sorted: false }) },
+  meetings: { agent: { title: 'line', recap: 'text', sorted: 'yes' }, once: { notes: 'paste', date: 'day' }, needs: ['title', 'notes'], fresh: () => ({ date: today(), sorted: false }) },
   items: { agent: { meeting: 'line', kind: ['decision', 'todo', 'question'], text: 'line', who: 'line', due: 'day or none', quote: 'line', done: 'yes' }, needs: ['meeting', 'kind', 'text'], ok: (i) => (!i.meeting || DB.meetings.some((m) => m.id === i.meeting) ? '' : 'there is no such meeting') }
 }
 /* shared.js */
 const KINDS = { decision: 'Decision', todo: 'To-do', question: 'Question' }
 const TICK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.3 3.3L13 4.8"/></svg>'
 let open = null, showDone = false
+const shownNow = () => (DB.meetings.find((x) => x.id === open) || newest()[0])?.id
 const of = (m) => DB.items.filter((i) => i.meeting === m.id)
 const newest = () => [...DB.meetings].sort((a, b) => b.date.localeCompare(a.date))
 const pen = (kind, words) => el('span', 'pen ' + kind, words)
@@ -101,17 +106,15 @@ function todoRow(i) {
   })
   box.setAttribute('role', 'checkbox'); box.setAttribute('aria-checked', !!i.done); if (i.done) box.innerHTML = TICK
   const t = button('t', '', '', () => change(i)), line = el('span')
-  if (i.who) line.append(i.who)
-  if (i.due) line.append(i.who ? ', ' : '', el('span', !i.done && until(i.due) < 0 ? 'late' : '', show(i.due)))
-  if (m) line.append(i.who || i.due ? ' · ' : '', m.title)
+  if (i.due) line.append(el('span', !i.done && until(i.due) < 0 ? 'late' : '', show(i.due)))
+  if (m && m.id !== shownNow()) line.append(line.textContent ? ' · ' : '', m.title)
   t.append(fits(el('b'), .85, i.text), line); t.dataset.key = 't' + i.id
   return el('li', i.done ? 'done' : '', box, t)
 }
 
 function paper(m) {
-  const items = of(m), head = el('header', '', fits(el('h3'), .8, m.title), el('span', '', show(m.date)))
-  const p = el('article', 'paper read', head, marked(m)), rest = items.filter((i) => i.kind !== 'todo')
-  if (rest.length) p.append(el('ul', 'found', ...rest.map((i) => { const b = button('', '', '', () => change(i)); b.append(pen(i.kind, KINDS[i.kind]), ' ' + i.text); return el('li', '', b) })))
+  const head = el('header', '', el('h3', '', 'Your notes'), el('span', '', show(m.date)))
+  const p = el('article', 'paper read', head, marked(m))
   // Pens for doing it by hand: mark words in the notes, press one.
   const pens = el('div', 'pens', 'Mark some words, then')
   for (const k in KINDS) {
@@ -145,26 +148,53 @@ const line = el('input'); line.placeholder = 'Add a to-do'; line.maxLength = 300
 const adding = el('form', 'add', line, el('button', 'btn', 'Add'))
 adding.onsubmit = (e) => { e.preventDefault(); const r = readDay(line.value); if (!r.text) return; DB.items.push({ id: uid(), meeting: '', kind: 'todo', text: r.text, due: r.date, done: false }); save('items'); line.value = ''; redraw(); line.focus() }
 
-function draw() {
-  const list = newest(), todos = DB.items.filter((i) => i.kind === 'todo'), left = todos.filter((i) => !i.done).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')), done = todos.filter((i) => i.done)
-  const unsorted = list.filter((m) => !m.sorted && !of(m).length), asks = DB.items.filter((i) => i.kind === 'question').length
-  $('came').replaceChildren(came(redraw))
-  $('title').replaceChildren(...(!list.length && !todos.length ? ['Notes in. ', pen('todo', 'To-dos'), ' out.'] : [pen('todo', left.length ? plural(left.length, 'to-do') : 'Nothing'), left.length ? ' left' : ' left to do', ...(asks ? [', ', pen('question', plural(asks, 'question')), ' open'] : [])]))
-  const m = list.find((x) => x.id === open) || list[0]
-  document.querySelector('h1 + .ask')?.remove()
-  if (unsorted.length) $('title').after(ask('Sort my new notes'))
-  writing.classList.toggle('small', !!list.length || !!todos.length)
-  draft.placeholder = list.length ? 'New notes' : 'Paste or type your notes. The first line is the title.'
-  if (!list.length && !todos.length) {
-    $('left').replaceChildren(el('p', 'how', AGENT ? 'Paste the notes of a meeting, then ask your agent to sort them. It marks every ' : 'Paste the notes of a meeting. Then mark every ', pen('decision', 'decision'), ', ', pen('todo', 'to-do'), ' and ', pen('question', 'open question'), AGENT ? ' right where it stands, so you can check it. Or mark them yourself.' : ' right where it stands.'))
-    $('right').replaceChildren(writing); return
+const hand = byHand('Add something by hand', adding)
+
+/** Who owes what, one block per person: the ones with something late or soon first. */
+function owed(todos) {
+  const who = new Map()
+  for (const i of [...todos].sort((a, b) => (a.due || '9').localeCompare(b.due || '9'))) { const k = i.who?.trim() || ''; who.set(k, [...(who.get(k) || []), i]) }
+  return el('div', 'people', ...[...who].sort(([a], [b]) => !a - !b).map(([name, list]) => el('section', '', el('h3', '', el('span', 'face', name ? name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('') : '?'), name || 'Nobody yet'), el('ul', 'todos', ...list.map(todoRow)))))
+}
+/** What came out of one meeting: this is what the app is for. */
+function outcome(m, more) {
+  const all = of(m), kind = (k) => all.filter((i) => i.kind === k), decided = kind('decision'), asked = kind('question'), todos = kind('todo').filter((i) => !i.done)
+  const box = el('article', 'outcome')
+  if (!m.sorted && !all.length) {
+    box.append(el('p', 'recap wait', 'Not read yet.'), AGENT ? '' : el('p', 'how', 'Mark some words in the notes, then press what they are.'))
+    return box
   }
-  $('left').replaceChildren(el('ul', 'todos', ...left.map(todoRow)), adding)
+  if (m.recap) { const r = button('recap', m.recap, 'Change the recap', () => sheet('Recap', m, [['recap', 'What came out of it', 'text']], (v) => { Object.assign(m, v); save('meetings'); redraw() })); r.dataset.key = 'recap'; box.append(r) }
+  const lines = (k, title, list) => list.length && box.append(el('section', 'part', el('h2', '', pen(k, title)), el('ul', 'said', ...list.map((i) => { const b = button('', i.text, 'Change: ' + i.text, () => change(i)); b.dataset.key = 'i' + i.id; return el('li', '', b) }))))
+  lines('decision', 'Decided', decided)
+  if (todos.length) box.append(el('section', 'part', el('h2', '', pen('todo', 'Who does what')), owed(todos)))
+  lines('question', 'Still open', asked)
+  return box
+}
+
+function draw() {
+  const list = newest(), todos = DB.items.filter((i) => i.kind === 'todo'), done = todos.filter((i) => i.done)
+  const m = list.find((x) => x.id === open) || list[0], empty = !list.length && !todos.length
+  $('came').replaceChildren(came(redraw))
+  const mine = m ? of(m) : [], n = (k) => mine.filter((i) => i.kind === k && !i.done).length
+  $('title').replaceChildren(...(empty ? ['Notes in. ', pen('decision', 'Outcome'), ' out.'] : m ? [fits(el('span'), .7, m.title)] : ['Left to do']))
+  $('sum').replaceChildren(...(!mine.length ? [m ? show(m.date) : ''] : [show(m.date) + ': ', ...[['decision', 'decided'], ['todo', 'to do'], ['question', 'open']].filter(([k]) => n(k)).flatMap(([k, w]) => [pen(k, n(k) + ' ' + w), ' '])]))
+  writing.classList.toggle('small', !empty)
+  draft.placeholder = empty ? 'Paste or type your notes. The first line is the title.' : 'Paste the notes of the next meeting'
+  if (empty) {
+    $('left').replaceChildren(el('p', 'how', 'Rough notes are enough. Out comes what was ', pen('decision', 'decided'), ', who has ', pen('todo', 'to do'), ' what, and what is still ', pen('question', 'open'), ', each marked where it stands in your notes, so you can check it.'), '')
+    $('right').replaceChildren(AGENT ? '' : writing); return
+  }
+  // From the other meetings, and what has none.
+  const rest = todos.filter((i) => !i.done && i.meeting !== m?.id), unsorted = list.filter((x) => x !== m && !x.sorted && !of(x).length)
+  $('left').replaceChildren(...(m ? [outcome(m, unsorted.length > 0)] : []))
+  if (rest.length) $('left').append(el('section', 'part', el('h2', '', m ? 'From earlier' : ''), owed(rest)))
+  $('left').append(hand)
   if (done.length) $('left').append(el('p', '', button('link', showDone ? 'Hide what’s done' : plural(done.length, 'done', 'done'), '', () => { showDone = !showDone; redraw() })), showDone ? el('ul', 'todos', ...done.map(todoRow)) : '')
-  $('right').replaceChildren(writing, ...(m ? [paper(m)] : []))
+  $('right').replaceChildren(...(m ? [paper(m)] : []), AGENT ? '' : writing)
   for (const x of list) if (x !== m) {
     const dots = el('small', '', show(x.date), ...(of(x).length ? of(x).slice(0, 9).map((i) => el('i', i.kind)) : x.sorted ? [] : [' · not sorted yet']))
-    const b = button('more', '', '', () => { open = x.id; redraw(); $('right').scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }) }); b.append(el('span', '', x.title), dots); b.dataset.key = 'm' + x.id
+    const b = button('more', '', '', () => { open = x.id; redraw(); scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }) }); b.append(el('span', '', x.title), dots); b.dataset.key = 'm' + x.id
     $('right').append(b)
   }
 }

@@ -231,7 +231,7 @@ export interface LimitNotice {
    * What to send once the chat runs again (agent.ts, `limitCarryOn`): a short carry-on for
    * the same conversation, the message itself for a fresh one.
    */
-  carryOn?: { text: string; quiet: boolean } | null
+  carryOn?: { text: string; quiet: boolean; place?: number } | null
 }
 
 export const LOGIN_ID: Record<AgentProvider, string> = {
@@ -1140,7 +1140,7 @@ export function reportLimit(
   window?: string | null,
   again?: string,
   cut?: {
-    again?: { text: string; images: { mediaType: string; data: string }[]; midTurn?: boolean }
+    again?: { text: string; images: { mediaType: string; data: string }[]; midTurn?: boolean; place?: number }
     resumable: boolean
   },
   blocked?: string
@@ -1214,7 +1214,7 @@ export function reportLimit(
     ...(cut
       ? (() => {
           const c = limitCarryOn(cut.again, cut.resumable && !switchedToAgent)
-          return { carryOn: c ? { text: c.text, quiet: c.quiet } : null }
+          return { carryOn: c ? { text: c.text, quiet: c.quiet, place: c.place } : null }
         })()
       : {})
   }

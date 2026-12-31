@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig } from './_user-apps'
+import { inApp, openPage, rig } from './_user-apps'
 
 /**
  * No page of an app may take Superagent down (review of 2026-12-28). Electron 39 ends the whole app
@@ -132,6 +132,7 @@ test('a page still gets the file the person picks, and only then', async () => {
         '<input type=file id=f accept=".csv" onchange="this.files[0].text().then(t=>window.got=t)">'
       )
     )
+    await openPage(app, page, id)
     await page.evaluate((id) => window.cove.userApps.reload(id), id)
     await expect
       .poll(async () => {
