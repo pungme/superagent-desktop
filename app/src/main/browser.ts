@@ -44,7 +44,7 @@ import { appendFileSync, renameSync, statSync, writeFileSync } from 'fs'
 import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
-import { getRecentHistory, isIncognitoChat, kvGet, kvSet } from './store'
+import { isIncognitoChat, kvGet, kvSet } from './store'
 import { parseZooms, withZoom, zoomIn, zoomSite, type Zooms } from '../shared/page-zoom'
 import { isPdfPage, pdfZoom, pdfZoomReady } from './pdf-zoom'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
@@ -143,6 +143,9 @@ export interface BrowserPaneState {
   loading: boolean
 }
 
+/** The page that is there. `getURL` already names one on its way, and one Chromium shows its own error for. */
+const arrivedAt = new WeakMap<Electron.WebContents, string>()
+
 /**
  * Publish what a pane is showing: to anything outside the window (the phone),
  * and — for a pane the window owns — to its omnibar. Every pane reports,
@@ -168,6 +171,9 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
     window.webContents.send(`browser:state:${id}`, {
       ...state,
       favicon: empty ? undefined : faviconByPane.get(id),
+      empty,
+      failed: !empty && !!errUrl,
+      arrived: !empty && !errUrl && arrivedAt.get(wc) === state.url,
       pdf: pdfPages.get(id)
     })
   }
@@ -180,6 +186,12 @@ const docLoaded = new Set<string>()
 const READY_GRACE_MS = 2500
 
 function trackDocLoaded(id: string, wc: Electron.WebContents, emit: () => void): void {
+  const here = (url: string): void => {
+    arrivedAt.set(wc, url)
+    emit()
+  }
+  wc.on('did-navigate', (_e, url) => here(url))
+  wc.on('did-navigate-in-page', (_e, url, isMainFrame) => isMainFrame && here(url))
   let timer: ReturnType<typeof setTimeout> | undefined
   const done = (): void => {
     if (timer) clearTimeout(timer)
@@ -819,11 +831,6 @@ function isNavigable(url: string): boolean {
   }
 }
 
-// A themed "new tab" page loaded into a blank browser project — rendered inside
-// the native view (no HTML overlay needed) and theme-aware via prefers-color-scheme.
-// Recently-visited sites are shown as plain <a> links: clicking one navigates the
-// native view (no IPC), which clears the empty state. Panes showing it are tracked
-// so the URL bar/title report blank, not the data: URL.
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
 const hostOf = (u: string): string => {
@@ -833,17 +840,12 @@ const hostOf = (u: string): string => {
     return u
   }
 }
-function emptyStateUrl(recent: { url: string; title: string }[]): string {
-  const items = recent
-    .map((h) => {
-      const host = hostOf(h.url)
-      return `<a class="site" href="${esc(h.url)}"><span class="fav"></span><span class="t">${esc(h.title || host)}</span><span class="h">${esc(host)}</span></a>`
-    })
-    .join('')
-  const recentBlock = items
-    ? `<div class="recent"><div class="lbl">Recently visited</div>${items}</div>`
-    : ''
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+// A themed "new tab" page loaded into a blank browser project, theme-aware via prefers-color-scheme. An agent can read
+// it like any page, so the person's most visited pages are not in it: the window draws those over it (NewTabPage.tsx).
+// Panes showing it are tracked so the URL bar/title report blank, not the data: URL.
+const EMPTY_PAGE =
+  'data:text/html;charset=utf-8,' +
+  encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><style>
 :root{--bg:#fff;--fg:rgba(0,0,0,.85);--muted:#8a8a8e;--card:#f4f4f6;--line:#e6e6e9;--hover:#f2f2f4}
 @media(prefers-color-scheme:dark){:root{--bg:#1e1f24;--fg:rgba(255,255,255,.86);--muted:#83848a;--card:#26272e;--line:rgba(255,255,255,.09);--hover:rgba(255,255,255,.05)}}
 *{margin:0;box-sizing:border-box}html,body{height:100%}
@@ -853,20 +855,10 @@ body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSyst
 .mark svg{width:29px;height:29px;stroke:var(--muted);fill:none;stroke-width:1.5;stroke-linecap:round}
 h1{font-size:17px;font-weight:600;letter-spacing:-.01em}
 .sub{margin-top:6px;font-size:13px;color:var(--muted);line-height:1.5}
-.recent{margin-top:26px;text-align:left}
-.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px 8px}
-.site{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;text-decoration:none;color:var(--fg)}
-.site:hover{background:var(--hover)}
-.fav{width:16px;height:16px;border-radius:5px;background:var(--card);border:1px solid var(--line);flex-shrink:0}
-.t{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:1;min-width:0}
-.h{margin-left:auto;font-size:12px;color:var(--muted);white-space:nowrap;flex-shrink:0;padding-left:10px}
 </style></head><body><div class="wrap">
 <div class="mark"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 2.6 15.3 0 18M12 3c-2.6 2.7-2.6 15.3 0 18"/></svg></div>
 <h1>New tab</h1><div class="sub">Type a URL in the bar above — or ask the agent to open a page for you.</div>
-${recentBlock}
-</div></body></html>`
-  return 'data:text/html;charset=utf-8,' + encodeURIComponent(html)
-}
+</div></body></html>`)
 const emptyPanes = new Set<string>()
 
 // A failed main-frame load used to leave the pane silently blank (the
@@ -1875,7 +1867,7 @@ function wakePane(id: string): BrowserPane | undefined {
   if (!wc) return pane
   if (s.empty) {
     emptyPanes.add(id)
-    wc.loadURL(emptyStateUrl(getRecentHistory(6))).catch(() => {})
+    wc.loadURL(EMPTY_PAGE).catch(() => {})
   } else if (s.history) {
     restoring.add(id)
     wc.navigationHistory
@@ -2157,7 +2149,7 @@ export function registerBrowserIpc(): void {
     paneLog('show-empty', id, wc ? `over=${wc.getURL().slice(0, 80)}` : 'NO-PANE')
     if (!wc) return
     emptyPanes.add(id)
-    wc.loadURL(emptyStateUrl(getRecentHistory(6)))
+    wc.loadURL(EMPTY_PAGE)
   })
   ipcMain.on('browser:set-bounds', (_e, id: string, bounds: BrowserBounds) => {
     const pane = panes.get(id) ?? wakePane(id)

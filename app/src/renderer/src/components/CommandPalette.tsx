@@ -70,6 +70,8 @@ interface PaletteItem {
   /** This lands you in a conversation: put the cursor in its composer, so the
    *  next thing you do is type, not click. */
   thenType?: boolean
+  /** The person's own: an agent working the screen does not press it. */
+  agentOff?: boolean
   /** What ↩ does, when it is not "Open". */
   verb?: string
   run: () => void
@@ -734,6 +736,7 @@ export function CommandPalette({
         label: 'Browser history',
         shortcut: keyLabel('⌘Y'),
         keywords: 'visited pages websites recent clear',
+        agentOff: true,
         run: () => openBrowserLibrary('history')
       },
       {
@@ -741,6 +744,7 @@ export function CommandPalette({
         label: 'Bookmarks',
         shortcut: keyLabel('⌥⌘B'),
         keywords: 'favorites favourites saved pages websites browser star',
+        agentOff: true,
         run: () => openBrowserLibrary('bookmarks')
       },
       {
@@ -1241,6 +1245,7 @@ export function CommandPalette({
                     type="button"
                     data-idx={idx}
                     data-kind={kind}
+                    data-agent-off={item.agentOff ? '' : undefined}
                     className={`cmdk-item${idx === activeIndex ? ' active' : ''}${kind ? ` cmdk-${kind}` : ''}${item.hit?.agent.state === 'closed' ? ' is-closed' : ''}`}
                     onMouseEnter={(e) => {
                       if (pointerLive) setSelected(idx)

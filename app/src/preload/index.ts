@@ -144,6 +144,12 @@ export interface BrowserState {
   canGoForward: boolean
   loading: boolean
   favicon?: string // data: URI of the current page's favicon, if loaded
+  /** The new tab page. */
+  empty?: boolean
+  /** The page did not load: `title` is ours, not the page's. */
+  failed?: boolean
+  /** The page is there, not only on its way. */
+  arrived?: boolean
   /** The page is a PDF, which has a zoom of its own: our buttons reach it ('zoom') or not ('plain'). */
   pdf?: 'zoom' | 'plain'
 }
@@ -1163,7 +1169,9 @@ export interface CoveApi {
   deleteWorkspace: (id: string) => Promise<TreeGroup[]>
   updateWorkspace: (
     id: string,
-    patch: Partial<{ browserUrl: string | null; lastSessionId: string | null; name: string }>
+    patch: Partial<{ browserUrl: string | null; lastSessionId: string | null; name: string }>,
+    /** Whose page `browserUrl` is; an incognito chat's is not kept. */
+    paneId?: string
   ) => Promise<TreeGroup[]>
   moveWorkspace: (workspaceId: string, toGroupId: string, toIndex: number) => Promise<TreeGroup[]>
   pickFolder: () => Promise<{ path: string; name: string } | null>
@@ -1345,6 +1353,8 @@ export interface CoveApi {
       path?: string
       url?: string
       newTab?: boolean
+      /** An incognito chat's agent asks. */
+      incognito?: boolean
       position?: string
       x?: number
       y?: number
@@ -1394,6 +1404,7 @@ export interface CoveApi {
 
   /** `paneId`: whose page it is; an incognito chat's is not recorded. `visited`: it just got there, else only its title changed. */
   historyRecord: (url: string, title: string, paneId: string, visited: boolean) => void
+  /** The pages opened most that match; all of them for ''. */
   historySearch: (query: string) => Promise<{ url: string; title: string }[]>
   /** The person's history and bookmarks (main/browser-library.ts). */
   libraryVisits: (query: string, before?: { at: number; id: number }) => Promise<VisitRow[]>
@@ -1406,8 +1417,18 @@ export interface CoveApi {
   bookmarkSearch: (query: string) => Promise<{ url: string; title: string }[]>
   /** False in an incognito chat. */
   libraryMayKeep: (paneId: string) => Promise<boolean>
+  /** Nothing from this tab of the Computer's browser is saved from now on: an incognito chat uses it. */
+  libraryPrivateTab: (tabId: string) => void
   bookmarkSave: (
-    b: { id?: string; url: string; title: string; folderId?: string | null; createdAt?: number },
+    b: {
+      id?: string
+      url: string
+      title: string
+      folderId?: string | null
+      createdAt?: number
+      /** Undo: bring a removed one back. */
+      restore?: boolean
+    },
     paneId: string | null
   ) => Promise<{ ok: true; bookmark: Bookmark } | { ok: false; error: string }>
   bookmarkRemove: (id: string) => Promise<void>
@@ -2819,7 +2840,8 @@ const cove: CoveApi = {
   createBrowserWorkspace: (groupId, name) =>
     ipcRenderer.invoke('store:createBrowserWorkspace', groupId, name),
   deleteWorkspace: (id) => ipcRenderer.invoke('store:deleteWorkspace', id),
-  updateWorkspace: (id, patch) => ipcRenderer.invoke('store:updateWorkspace', id, patch),
+  updateWorkspace: (id, patch, paneId) =>
+    ipcRenderer.invoke('store:updateWorkspace', id, patch, paneId),
   moveWorkspace: (workspaceId, toGroupId, toIndex) =>
     ipcRenderer.invoke('store:moveWorkspace', workspaceId, toGroupId, toIndex),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
@@ -2927,6 +2949,7 @@ const cove: CoveApi = {
   libraryClear: (range) => ipcRenderer.invoke('browser-library:clear', range),
   libraryBookmarks: () => ipcRenderer.invoke('browser-library:bookmarks'),
   bookmarkSearch: (query) => ipcRenderer.invoke('browser-library:search-bookmarks', query),
+  libraryPrivateTab: (tabId) => ipcRenderer.send('browser-library:private-tab', tabId),
   libraryMayKeep: (paneId) => ipcRenderer.invoke('browser-library:may-keep', paneId),
   bookmarkSave: (b, paneId) => ipcRenderer.invoke('browser-library:save-bookmark', b, paneId),
   bookmarkRemove: (id) => ipcRenderer.invoke('browser-library:remove-bookmark', id),

@@ -93,7 +93,8 @@ export function BookmarkStar({
     read()
     return window.cove.onLibraryChanged(read)
   }, [])
-  useEffect(() => void window.cove.libraryMayKeep(paneId).then(setMay), [paneId])
+  // Per page: an incognito chat's agent can take over a tab of the Computer.
+  useEffect(() => void window.cove.libraryMayKeep(paneId).then(setMay), [paneId, url])
   useEffect(() => {
     onOpenChange(open)
     return () => onOpenChange(false)
@@ -107,7 +108,9 @@ export function BookmarkStar({
 
   const press = async (): Promise<void> => {
     if (!address) return
-    if (may && !mark) {
+    const can = await window.cove.libraryMayKeep(paneId)
+    setMay(can)
+    if (can && !mark) {
       const r = await window.cove.bookmarkSave({ url: address, title }, paneId)
       if (!r.ok) return
       setMarks(await window.cove.libraryBookmarks())
@@ -150,6 +153,7 @@ export function BookmarkStar({
           mark={may ? mark : undefined}
           folders={marks.folders}
           incognito={!may}
+          tab={!paneId.includes('::')}
           onClose={() => setOpen(false)}
         />
       )}
@@ -162,12 +166,15 @@ function StarCard({
   mark,
   folders,
   incognito,
+  tab,
   onClose
 }: {
   near: React.RefObject<HTMLButtonElement | null>
   mark?: Bookmark
   folders: BookmarkFolder[]
   incognito: boolean
+  /** A tab of the Computer's browser, not a chat's own page. */
+  tab: boolean
   onClose: () => void
 }): React.JSX.Element | null {
   const card = useRef<HTMLDivElement>(null)
@@ -223,7 +230,10 @@ function StarCard({
     <div ref={card} className="star-card" style={at} role="dialog" aria-label="Bookmark" data-agent-off="">
       {incognito || !mark ? (
         <>
-          <p>This chat is incognito, so nothing from it is saved, bookmarks included.</p>
+          <p>
+            {tab ? 'An incognito chat used this tab' : 'This chat is incognito'}, so nothing from it is saved, bookmarks
+            included.
+          </p>
           <div className="star-acts">
             <button onClick={onClose}>OK</button>
           </div>

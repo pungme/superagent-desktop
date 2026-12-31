@@ -8,6 +8,11 @@ describe('what may be saved', () => {
     expect(savedAddress('https://rosa:secret@garden.test/beds?x=1#top')).toBe('https://garden.test/beds?x=1#top')
     expect(savedAddress('http://rosa@garden.test')).toBe('http://garden.test/')
   })
+  it('drops a sign-in handed back after the #, and keeps an ordinary #', () => {
+    for (const h of ['#access_token=T&state=1', '#state=1&id_token=T', '#/back?access_token=T'])
+      expect(savedAddress('https://garden.test/cb' + h)).toBe('https://garden.test/cb')
+    expect(savedAddress('https://garden.test/#id_token')).toBe('https://garden.test/#id_token')
+  })
   it('keeps an @ that is part of the page', () => {
     expect(savedAddress('https://garden.test/@rosa')).toBe('https://garden.test/@rosa')
   })
@@ -32,6 +37,21 @@ describe('days', () => {
   })
   it('ends a day at the next midnight', () => {
     expect(dayEnd(at(3, 15))).toBe(at(4, 0))
+  })
+  it('ends where the next begins, also where the clock changes at midnight', () => {
+    const home = process.env.TZ
+    try {
+      for (const zone of ['Africa/Cairo', 'America/Santiago', 'Asia/Beirut', 'America/Havana', 'Europe/Berlin']) {
+        process.env.TZ = zone
+        for (let i = 0; i < 730; i++) {
+          const next = dayStart(new Date(2026, 0, 2 + i, 12).getTime())
+          expect(dayEnd(new Date(2026, 0, 1 + i, 12).getTime()), `${zone} ${i}`).toBe(next)
+        }
+      }
+    } finally {
+      if (home === undefined) delete process.env.TZ
+      else process.env.TZ = home
+    }
   })
   it('knows the ranges', () => {
     const now = at(3, 15)

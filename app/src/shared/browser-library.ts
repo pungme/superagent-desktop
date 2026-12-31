@@ -33,7 +33,10 @@ const MAX_ADDRESS = 4000
 export const MAX_TITLE = 300
 export const MAX_FOLDER = 60
 
-/** The address as it may be saved: a web page's, without the user name and password one can carry. Null: not saved. */
+/** A sign-in handed back in the address: whoever has it is signed in. */
+const SIGN_IN = /[#&?](access_token|id_token)=/i
+
+/** The address as it may be saved: a web page's, without the name, password or sign-in one can carry. Null: not saved. */
 export function savedAddress(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length > MAX_ADDRESS) return null
   try {
@@ -41,6 +44,7 @@ export function savedAddress(raw: unknown): string | null {
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
     u.username = ''
     u.password = ''
+    if (SIGN_IN.test(u.hash)) u.hash = ''
     return u.href
   } catch {
     return null
@@ -65,6 +69,8 @@ export function dayStart(at: number): number {
 export function dayEnd(at: number): number {
   const d = new Date(dayStart(at))
   d.setDate(d.getDate() + 1)
+  // Where the clock changes at midnight a day starts at 1:00, and the next one does not.
+  d.setHours(0, 0, 0, 0)
   return d.getTime()
 }
 

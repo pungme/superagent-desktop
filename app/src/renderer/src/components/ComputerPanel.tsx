@@ -602,7 +602,7 @@ export function ComputerPanel({
           () =>
             window.dispatchEvent(
               new CustomEvent('cove:desktop-browser-open', {
-                detail: { url: c.url, newTab: c.newTab }
+                detail: { url: c.url, newTab: c.newTab, incognito: c.incognito }
               })
             ),
           80

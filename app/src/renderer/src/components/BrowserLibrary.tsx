@@ -137,7 +137,7 @@ function Panel({
     setNote({
       text: `Removed “${b.title}”`,
       undo: () => {
-        void window.cove.bookmarkSave(b, null)
+        void window.cove.bookmarkSave({ ...b, restore: true }, null)
         setNote(null)
       }
     })
@@ -225,7 +225,7 @@ function Panel({
           ) : (
             <span className="blib-note">
               {incognito
-                ? 'Incognito: pages you open in this chat are not saved here.'
+                ? `Incognito: pages you open in this ${paneId?.includes('::') ? 'chat' : 'tab'} are not saved here.`
                 : keyLabel('↩ opens a page, ⌘-click opens it in a new tab.')}
             </span>
           )}
@@ -327,7 +327,7 @@ function History({
             {d.rows.map((v) => (
               <div className="blib-row" key={v.id}>
                 <time dateTime={new Date(v.at).toISOString()}>
-                  {new Date(v.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {new Date(v.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                 </time>
                 <Page url={v.url} title={v.title} onGo={onGo} />
                 {onStar && (

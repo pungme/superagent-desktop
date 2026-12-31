@@ -84,7 +84,9 @@ import {
   updateCard,
   moveCard,
   removeCard,
-  getChat
+  getChat,
+  isIncognitoChat,
+  keepComputerTabPrivate
 } from './store'
 import { activeDesktopTab, describeDesktop, desktopState } from './desktop'
 import {
@@ -267,6 +269,7 @@ function buildServer(
   // PANE_ID may now carry a chat suffix (workspace::chat) so each conversation
   // drives its own browser view — so compare the workspace part, not the raw id.
   const isDesktop = workspaceIdFromPane(PANE_ID) === DESKTOP_WORKSPACE_ID
+  const incognito = !!chatId && isIncognitoChat(chatId)
 
   /**
    * Which browser the browser_* tools drive.
@@ -279,8 +282,13 @@ function buildServer(
    * so a tab the user opens to look something up is not taken over by the
    * agent's next navigate.
    */
-  const browserPane = (): string =>
-    isDesktop ? (activeDesktopTab() ?? PANE_ID) : agentChatTab(PANE_ID)
+  const browserPane = (): string => {
+    if (!isDesktop) return agentChatTab(PANE_ID)
+    const tab = activeDesktopTab()
+    // An incognito chat in Chats works in the Computer's tabs, whose id does not say so.
+    if (tab && incognito) keepComputerTabPrivate(tab)
+    return tab ?? PANE_ID
+  }
 
   // Saved logins (logins.ts): only for a caller that proved which conversation it is,
   // as computer use. A routine may use a login the person already allowed "Always".
@@ -2504,7 +2512,7 @@ function buildServer(
         }
       },
       async ({ url, newTab }) => {
-        command('browser', { url, newTab: newTab ?? false })
+        command('browser', { url, newTab: newTab ?? false, incognito })
         // The tab has to exist before it can be navigated, and both happen in
         // the renderer — wait for it rather than reporting a page that is not
         // loading yet.

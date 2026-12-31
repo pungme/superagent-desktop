@@ -22,16 +22,16 @@ let mcpUrl = ''
 let wsId = ''
 let chatId = ''
 
-async function rpc(method: string, params: object, chat = chatId): Promise<string> {
-  const r = await fetch(`${mcpUrl}?ws=${encodeURIComponent(wsId)}&chat=${encodeURIComponent(chat)}`, {
+async function rpc(method: string, params: object, chat = chatId, ws = wsId): Promise<string> {
+  const r = await fetch(`${mcpUrl}?ws=${encodeURIComponent(ws)}&chat=${encodeURIComponent(chat)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
   })
   return r.text()
 }
-const tool = (name: string, args: object = {}, chat = chatId): Promise<string> =>
-  rpc('tools/call', { name, arguments: args }, chat)
+const tool = (name: string, args: object = {}, chat = chatId, ws = wsId): Promise<string> =>
+  rpc('tools/call', { name, arguments: args }, chat, ws)
 
 test.describe.configure({ mode: 'serial', timeout: 40_000 })
 
@@ -129,9 +129,9 @@ test.afterAll(async () => {
 })
 
 /** By the app's own tools, as when a person asks for it. */
-async function showChat(id: string): Promise<void> {
+async function showChat(id: string, project = 'e2e-project'): Promise<void> {
   await tool('app_open_chat', { chatId: id })
-  await tool('app_open_view', { view: 'browser', project: 'e2e-project' })
+  await tool('app_open_view', { view: 'browser', project })
   await expect(window.locator('.browser-host:visible')).toHaveAttribute('data-pane-id', new RegExp(id))
 }
 async function go(path: string, chat = chatId): Promise<void> {
@@ -336,4 +336,132 @@ test('an incognito chat writes to neither, and its pages are never offered', asy
     await window.cove.bookmarkSearch('secret')
   ])
   expect(offered).toEqual([[], [], []])
+})
+
+test('an incognito chat in Chats: its agent works in the Computer’s tabs, and nothing from them is written down', async () => {
+  const [home, open, secret] = await window.evaluate(async () => {
+    const ws = (await window.cove.desktopChatHome())!.workspaceId
+    return [ws, await window.cove.chatCreate(ws), await window.cove.chatCreate(ws, undefined, true)]
+  })
+  await window.reload()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  await tool('app_open_view', { view: 'computer' })
+  await window.waitForTimeout(800)
+  const at = async (path: string): Promise<void> =>
+    void (await expect
+      .poll(() => window.evaluate(() => [...document.querySelectorAll<HTMLInputElement>('.dbrowser-pane.on .browser-address')].map((i) => i.value)))
+      .toEqual([base + path]))
+  // An ordinary chat's is: the tab is known. (The first one only opens the Browser app: its tab is not up in time.)
+  await tool('computer_browser_open', { url: base + '/' }, open, home)
+  await window.waitForTimeout(1000)
+  await tool('computer_browser_open', { url: base + '/Plain%20tab' }, open, home)
+  await at('/Plain%20tab')
+  await expect.poll(async () => (await visits('Plain%20tab')).length).toBe(1)
+  // In a tab of its own from the first page on, and in that tab afterwards.
+  await tool('computer_browser_open', { url: base + '/Hush%20one', newTab: true }, secret, home)
+  await at('/Hush%20one')
+  await tool('browser_navigate', { url: base + '/Hush%20two' }, secret, home)
+  await at('/Hush%20two')
+  await tool('computer_browser_open', { url: base + '/Hush%20three' }, secret, home)
+  await at('/Hush%20three')
+  await window.waitForTimeout(600)
+  expect(await visits('Hush')).toEqual([])
+  // Also after a start: the tab is still there.
+  await window.reload()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  const tabs = await window.evaluate(() => (JSON.parse(localStorage.getItem('cove.desktopTabs')!) as { id: string }[]).map((t) => t.id))
+  const may = (): Promise<boolean[]> => window.evaluate((ids) => Promise.all(ids.map((id) => window.cove.libraryMayKeep(id))), tabs)
+  await tool('app_open_view', { view: 'computer' })
+  await expect.poll(may).toEqual([true, false])
+  // The person's own tab, in front after the start: once its agent works there, that one is not either.
+  await at('/Plain%20tab')
+  await tool('browser_navigate', { url: base + '/Hush%20four' }, secret, home)
+  await at('/Hush%20four')
+  await window.waitForTimeout(600)
+  expect(await visits('Hush')).toEqual([])
+  expect(await may()).toEqual([false, false])
+})
+
+test('an incognito chat’s page does not become the address its project opens with', async () => {
+  const [ws, open, secret] = await window.evaluate(async () => {
+    await window.cove.createBrowserWorkspace((await window.cove.storeTree())[0].id, 'webproj')
+    const w = (await window.cove.storeTree()).flatMap((x) => x.workspaces).find((x) => x.name === 'webproj')!.id
+    return [w, await window.cove.chatCreate(w), await window.cove.chatCreate(w, undefined, true)]
+  })
+  await window.reload()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  const kept = (): Promise<string | null> =>
+    window.evaluate(async (w) => (await window.cove.storeTree()).flatMap((x) => x.workspaces).find((x) => x.id === w)!.browserUrl, ws)
+  await showChat(secret, 'webproj')
+  await tool('browser_navigate', { url: base + '/Veiled' }, secret, ws)
+  await window.waitForTimeout(1600)
+  expect(await kept()).toBeNull()
+  // The main process refuses it too, whoever asks.
+  for (const from of [`${ws}::${secret}`, undefined])
+    await window.evaluate(([w, u, p]) => window.cove.updateWorkspace(w!, { browserUrl: u! }, p), [ws, base + '/Veiled', from])
+  expect(await kept()).toBeNull()
+  await showChat(open, 'webproj')
+  await tool('browser_navigate', { url: base + '/Seen' }, open, ws)
+  await expect.poll(kept).toBe(base + '/Seen')
+  expect(await visits('Veiled')).toEqual([])
+})
+
+test('a page that does not load is no visit, and does not rename the page', async () => {
+  await showChat(chatId)
+  await go('/Pond')
+  await expect.poll(async () => (await visits('Pond')).length).toBe(1)
+  const dead = createServer((_q, r) => void r.destroy())
+  await new Promise<void>((r) => dead.listen(0, '127.0.0.1', () => r()))
+  const url = `http://127.0.0.1:${(dead.address() as AddressInfo).port}/Nowhere`
+  await tool('browser_navigate', { url })
+  await expect(window.locator('.browser-address:visible')).toHaveValue(url)
+  await window.waitForTimeout(500)
+  dead.close()
+  expect(await visits('Nowhere')).toEqual([])
+  expect((await visits('')).filter((v) => /Couldn.t load/.test(v.title))).toEqual([])
+})
+
+test('a new tab shows the person their pages, an agent none, and a cleared one leaves it at once', async () => {
+  await showChat(chatId)
+  await tool('browser_open_tab', {})
+  await window.waitForTimeout(800)
+  const everything = async (): Promise<string> =>
+    (await tool('browser_read_page')) +
+    (await tool('browser_evaluate', { expression: 'document.documentElement.outerHTML + location.href' })) +
+    (await tool('browser_tabs'))
+  const read = await everything()
+  expect(read).toContain('New tab')
+  expect(read).not.toMatch(/garden-almanac|tidepool|harbour|fernweh|kettle|paperboat|lighthouse/)
+  const page = window.locator('[data-testid="new-tab"]:visible')
+  await expect(page.locator('button')).toHaveCount(6)
+  await shot('new-tab')
+  const covered = (sel: string): Promise<boolean> =>
+    window.evaluate((s) => {
+      const r = [...document.querySelectorAll(s)].find((x) => x.getClientRects().length)!.getBoundingClientRect()
+      type Box = { x: number; y: number; w: number; h: number }
+      return (window as unknown as { __agentGuard: () => { regions: Box[] } }).__agentGuard().regions.some((x) => x.x === r.x && x.y === r.y && x.w === r.width)
+    }, sel)
+  expect(await covered('[data-testid="new-tab"]')).toBe(true)
+  // It follows the pane.
+  await size(1200, 760)
+  const [a, b] = [(await page.boundingBox())!, (await window.locator('.browser-sim-frame:visible').first().boundingBox())!]
+  expect([a.x, a.y, a.width, a.height].map(Math.round)).toEqual([b.x, b.y, b.width, b.height].map(Math.round))
+  await shot('new-tab-narrow')
+  await size(1500, 900)
+  await window.evaluate(() => window.cove.libraryClear('all'))
+  await expect(page).toHaveCount(0)
+  expect(await everything()).not.toMatch(/garden-almanac|tidepool|harbour|fernweh|kettle|paperboat|lighthouse/)
+  // A page opened from here is shown as ever.
+  await go('/Orchard')
+  await tool('browser_open_tab', {})
+  await expect(page.locator('button')).toHaveCount(1)
+  await go('/Orchard')
+  await expect(page).toHaveCount(0)
+})
+
+test('the quick search rows and what the address bar offers are out of an agent’s reach', async () => {
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu:command-palette'))
+  await expect(window.locator('.cmdk-item').first()).toBeVisible()
+  const marked = await window.evaluate(() => [...document.querySelectorAll('.cmdk-item[data-agent-off]')].map((e) => e.textContent))
+  expect(marked.join()).toMatch(/Browser history.*Bookmarks/)
 })

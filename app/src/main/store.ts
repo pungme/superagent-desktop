@@ -63,7 +63,7 @@ import { chatHistoryBus } from './chat-history-bus'
 import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { ensureFavoriteColumns } from './favorites'
-import { ensureBrowserLibrary, registerBrowserLibraryIpc } from './browser-library'
+import { ensureBrowserLibrary, keepTabPrivate, mayStartWith, registerBrowserLibraryIpc } from './browser-library'
 import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
@@ -2009,11 +2009,8 @@ export function getWorkspacePath(id: string): string | undefined {
   return row?.path
 }
 
-export function getRecentHistory(limit = 6): { url: string; title: string }[] {
-  return db
-    .prepare('SELECT url, title FROM history ORDER BY visitCount DESC, lastVisit DESC LIMIT ?')
-    .all(limit) as { url: string; title: string }[]
-}
+/** An incognito chat's agent works in this tab of the Computer's browser (browser-library.ts). */
+export const keepComputerTabPrivate = (id: string): void => keepTabPrivate(db, id)
 
 export function getWorkspaceName(id: string): string | undefined {
   const row = db.prepare('SELECT name FROM workspaces WHERE id = ?').get(id) as
@@ -2953,20 +2950,16 @@ function registerStoreIpcTail(): void {
 
   // Browsing history — powers omnibar autocomplete.
   registerBrowserLibraryIpc(getDb)
-  ipcMain.handle('history:search', (_e, query: string, limit = 6) => {
-    const q = `%${query.trim()}%`
-    return db
-      .prepare(
-        `SELECT url, title FROM history
-         WHERE url LIKE ? OR title LIKE ?
-         ORDER BY visitCount DESC, lastVisit DESC LIMIT ?`
-      )
-      .all(q, q, limit) as { url: string; title: string }[]
-  })
-
   ipcMain.handle(
     'store:updateWorkspace',
-    (_e, id: string, patch: Partial<Pick<Workspace, 'browserUrl' | 'lastSessionId' | 'name'>>) => {
+    (
+      _e,
+      id: string,
+      patch: Partial<Pick<Workspace, 'browserUrl' | 'lastSessionId' | 'name'>>,
+      /** Whose page `browserUrl` is. */
+      paneId?: unknown
+    ) => {
+      if (patch.browserUrl && !mayStartWith(db, id, paneId)) patch = { ...patch, browserUrl: undefined }
       const cur = db.prepare('SELECT * FROM workspaces WHERE id = ?').get(id) as
         Workspace | undefined
       if (!cur) return getTree()

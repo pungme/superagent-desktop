@@ -94,8 +94,10 @@ export function DesktopBrowser({
   // Closing the Browser window leaves no tab to drive.
   useEffect(() => () => window.cove.desktopReport?.({ tabs: [] }), [])
 
-  const openTab = (url?: string): void => {
+  const openTab = (url?: string, incognito?: boolean): void => {
     const t: Tab = { id: newId(), initialUrl: url }
+    // Before its page can load.
+    if (incognito) window.cove.libraryPrivateTab(t.id)
     setTabs((cur) => [...cur, t])
     setActiveId(t.id)
   }
@@ -119,10 +121,11 @@ export function DesktopBrowser({
   // The agent asks for a page by name; the browser decides which tab gets it.
   useEffect(() => {
     const onOpen = (e: Event): void => {
-      const d = (e as CustomEvent<{ url?: string; newTab?: boolean }>).detail
+      const d = (e as CustomEvent<{ url?: string; newTab?: boolean; incognito?: boolean }>).detail
       if (!d?.url) return
-      if (d.newTab) openTab(d.url)
-      else window.cove.browserNavigate(activeId, d.url)
+      if (d.newTab) return openTab(d.url, d.incognito)
+      if (d.incognito) window.cove.libraryPrivateTab(activeId)
+      window.cove.browserNavigate(activeId, d.url)
     }
     const onBeside = (e: Event): void => {
       const d = (e as CustomEvent<{ paneId: string; url: string }>).detail

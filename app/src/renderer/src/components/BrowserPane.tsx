@@ -7,6 +7,7 @@ import { useStore } from '../state'
 import { enterTarget, interpretOmnibox, topHit } from '../lib/omnibox'
 import { openBrowserLibrary } from '../lib/browser-library'
 import { keyLabel } from '../lib/platform'
+import { NewTabPage, useTopPages } from './NewTabPage'
 import { BookmarkStar, Star } from './BookmarkStar'
 import { connectionOf } from '../../../shared/site-address'
 
@@ -643,6 +644,8 @@ export function BrowserPane({
    * reads it, and kept in step with paneCovered further down.
    */
   const coveredRef = useRef(false)
+  /** The new tab is drawn by the window: the page is placed (viewRect) but not put up. */
+  const newTabRef = useRef(false)
 
   const syncBounds = useCallback((): void => {
     // Don't position the native view while this workspace is hidden (it would
@@ -677,7 +680,7 @@ export function BrowserPane({
       )
       // What the pane is actually pinned to, for the reconciler below.
       sentRectRef.current = { x: x0, y: y0, width: W, height: H }
-      window.cove.browserSetBounds(paneId, b)
+      if (!newTabRef.current) window.cove.browserSetBounds(paneId, b)
     }
     // WebContentsView bounds are window-relative CSS pixels.
     const mode = miniRef.current ? 'none' : viewportRef.current
@@ -859,17 +862,18 @@ export function BrowserPane({
   // The browser picker's menu (BrowserSourceMenu): the pane's own, so it freezes gently.
   const [menuOpen, setMenuOpen] = useState(false)
   const [starOpen, setStarOpen] = useState(false)
-  const cover = coverKind({
-    overlay: overlayOpen,
-    away,
-    occluded,
-    snipping,
-    menu: suggestOpen || menuOpen || starOpen
-  })
+  // The person's own pages on a new tab: an agent can read the page itself, so the window draws them over it.
+  const topPages = useTopPages(!!state.empty && !mini)
+  const newTab = topPages.length > 0
+  const covers = { overlay: overlayOpen, away, occluded, snipping, menu: suggestOpen || menuOpen || starOpen }
+  const cover = coverKind({ ...covers, newTab })
   const paneCovered = cover !== 'none'
+  /** By something besides the new tab, which still follows the pane's size. */
+  const coveredOver = coverKind(covers) !== 'none'
   useLayoutEffect(() => {
-    coveredRef.current = paneCovered
-  }, [paneCovered])
+    coveredRef.current = coveredOver
+    newTabRef.current = newTab
+  }, [coveredOver, newTab])
 
   // Follow the page's corner colour: once immediately, then a lazy tick — catches
   // navigations, theme flips and repaints without chasing every frame.
@@ -909,10 +913,11 @@ export function BrowserPane({
   // the next one for as long as main took: "it show as ghost for a second"). The pane being left and
   // the one being shown are in the same commit, so one page replaces the other.
   useLayoutEffect(() => {
-    if (visible && !paneCovered) syncBoundsSettled()
+    if (visible && !coveredOver) syncBoundsSettled()
     else if (!visible) window.cove.browserHide(paneId)
     // The covered case is handled below, so the page can be frozen before it goes.
-  }, [visible, paneCovered, paneId, syncBoundsSettled, positionKey])
+    // `paneCovered` too: the page comes back when the new tab drawn over it goes.
+  }, [visible, coveredOver, paneCovered, paneId, syncBoundsSettled, positionKey])
   // Closed, or another pane in its place: the same, before the next frame.
   useLayoutEffect(() => () => window.cove.browserHide(paneId), [paneId])
 
@@ -991,6 +996,8 @@ export function BrowserPane({
 
   /** What the history was last told of this page. */
   const notedRef = useRef({ url: '', title: '' })
+  /** An address on its way, or one that did not load: a visit when it is there. */
+  const awaitedRef = useRef('')
   useEffect(() => {
     let alive = true
     const offState = window.cove.onBrowserState(paneId, (s) => {
@@ -999,9 +1006,13 @@ export function BrowserPane({
       // after an app restart (browser projects use workspace.browserUrl instead).
       if (/^(https?|file):/.test(s.url)) {
         // Where this pane already stood is no visit: a chat shown again, a start with yesterday's tabs.
-        const got = localStorage.getItem(`paneUrl:${paneId}`) !== s.url
+        const got = localStorage.getItem(`paneUrl:${paneId}`) !== s.url || awaitedRef.current === s.url
+        // A visit once the page is there: one on its way may never come.
+        awaitedRef.current = got && !s.arrived ? s.url : ''
         const last = notedRef.current
-        if (got || last.url !== s.url || last.title !== s.title) {
+        if (!s.arrived) {
+          // Nothing to write down, nor its title: that is the address, or our "Couldn't load".
+        } else if (got || last.url !== s.url || last.title !== s.title) {
           notedRef.current = { url: s.url, title: s.title }
           window.cove.historyRecord(s.url, s.title, paneId, got)
         }
@@ -1029,7 +1040,7 @@ export function BrowserPane({
       // event on re-show, so the omnibar sat empty over a visible website until
       // the next navigation.
       if (currentUrl) {
-        setState((prev) => (prev.url ? prev : { ...prev, url: currentUrl }))
+        setState((prev) => (prev.url || prev.empty ? prev : { ...prev, url: currentUrl }))
         notePage(currentUrl)
         // …unless an explicit open request arrived while this pane was down.
         // Without this, clicking a PDF with the pane closed remounted it, the
@@ -1192,7 +1203,10 @@ export function BrowserPane({
     if (closable) return // closable === true means a code project (not browser)
     if (!/^https?:\/\//i.test(state.url)) return
     const t = setTimeout(() => {
-      window.cove.updateWorkspace(workspaceId, { browserUrl: state.url })
+      // Not an incognito chat's: the project's next chat would open there. Main refuses it too.
+      void window.cove.libraryMayKeep(paneId).then((may) => {
+        if (may) void window.cove.updateWorkspace(workspaceId, { browserUrl: state.url }, paneId)
+      })
     }, 1000)
     return () => clearTimeout(t)
   }, [state.url, paneId, closable, workspaceId])
@@ -1448,9 +1462,9 @@ export function BrowserPane({
               </button>
             </div>
           )}
-          <BookmarkStar paneId={paneId} url={state.url} title={state.title} onOpenChange={setStarOpen} />
+          <BookmarkStar paneId={paneId} url={state.url} title={state.failed ? '' : state.title} onOpenChange={setStarOpen} />
           {showSuggest && suggestions.length > 0 && (
-            <div className="omnibox-suggest" ref={suggestRef}>
+            <div className="omnibox-suggest" ref={suggestRef} data-agent-off="">
               {suggestions.map((s, idx) => (
                 <button
                   key={s.target}
@@ -1671,6 +1685,15 @@ export function BrowserPane({
               borderRadius:
                 viewport === 'desktop' ? '0 0 10px 10px' : viewport === 'mobile' ? '10px' : '0'
             }}
+          />
+        )}
+        {newTab && viewRect && (
+          <NewTabPage
+            pages={topPages}
+            paneId={paneId}
+            at={viewRect}
+            // As the page under it: a simulated screen is drawn smaller.
+            zoom={onCard ? viewRect.width / (viewport === 'mobile' ? 390 : 1440) : zoom}
           />
         )}
         {snipping && twinStill && twinFrame && (

@@ -21,8 +21,11 @@ import {
   allBookmarks,
   clearHistory,
   ensureBrowserLibrary,
+  keepTabPrivate,
+  mayStartWith,
   recordPage,
   registerBrowserLibraryIpc,
+  removeBookmark,
   removeFolder,
   removeVisits,
   saveBookmark,
@@ -31,10 +34,13 @@ import {
   visits
 } from './browser-library'
 import { stripCopiedCompanion } from './data-copy'
+import { registerDesktopIpc } from './desktop'
 
 const HISTORY = `CREATE TABLE history (url TEXT PRIMARY KEY, title TEXT, visitCount INTEGER NOT NULL DEFAULT 1, lastVisit INTEGER NOT NULL);
   CREATE TABLE chats (id TEXT PRIMARY KEY, incognito INTEGER NOT NULL DEFAULT 0);
-  INSERT INTO chats VALUES ('open', 0), ('secret', 1);`
+  INSERT INTO chats VALUES ('open', 0), ('secret', 1);
+  CREATE TABLE workspaces (id TEXT PRIMARY KEY); INSERT INTO workspaces VALUES ('ws'), ('__desktop_chat__');
+  CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`
 let db: Database.Database
 beforeEach(() => {
   db = new Database(':memory:')
@@ -62,12 +68,37 @@ describe('history', () => {
     for (const id of ['ws::secret', 'ws::secret::t17-ab', 'ws::deleted', '', null, 5])
       recordPage(db, { url: G, title: 'x', at: 1, paneId: id, visited: true })
     expect(history()).toEqual([])
-    for (const id of ['ws::open', 'ws::open::t17-ab', 'ws', 'dtab-1']) visit(G, 1, '', id)
-    expect(visits(db)).toHaveLength(4)
+    for (const id of ['ws::open', 'ws::open::t17-ab', 'ws']) visit(G, 1, '', id)
+    expect(visits(db)).toHaveLength(3)
+  })
+  it('writes nothing for an id nobody knows', () => {
+    for (const id of ['what-is-this', 'dtab-1', 'gone-project', '__desktop_chat__', 'ws::', '::open::x::']) visit(G, 1, '', id)
+    db.exec('DROP TABLE workspaces')
+    visit(G, 1, '', 'ws')
+    expect(visits(db).length).toBe(0)
+  })
+  it('a tab of the Computer is written down while it is open and no incognito chat worked in it', () => {
+    registerDesktopIpc()
+    h.on.get('desktop:report')!({}, { tabs: [{ id: 'dtab-1', url: '', active: true }, { id: 'dtab-2', url: '', active: false }] })
+    visit(G, 1, '', 'dtab-1')
+    keepTabPrivate(db, 'dtab-2')
+    keepTabPrivate(db, 'dtab-2')
+    visit(G + 'secret', 2, '', 'dtab-2')
+    expect(visits(db).map((v) => v.url)).toEqual([G])
+    h.on.get('desktop:gone')!({})
+    visit(G, 3, '', 'dtab-1')
+    expect(visits(db)).toHaveLength(1)
+  })
+  it('a project never starts with an incognito chat’s page, nor with another project’s', () => {
+    const may = (id: unknown): boolean => mayStartWith(db, 'ws', id)
+    expect(['ws', 'ws::open', 'ws::open::t1'].map(may)).toEqual([true, true, true])
+    expect(['ws::secret', 'ws::deleted', 'other::open', undefined].map(may)).toEqual([false, false, false, false])
   })
   it('never holds a user name or password', () => {
     visit('https://rosa:secret@garden.test/', 1)
+    visit('https://garden.test/#access_token=secret&state=1', 2)
     expect(JSON.stringify([history(), visits(db)])).not.toMatch(/rosa|secret/)
+    expect(history()).toHaveLength(1)
   })
   it('takes over what was kept before, cleaned, once', () => {
     db = new Database(':memory:')
@@ -80,6 +111,38 @@ describe('history', () => {
       { url: G, title: 'Garden', n: 5, last: 70 }
     ])
     expect(visits(db).map((v) => [v.url, v.at])).toEqual([[G, 70], ['https://a.test/@x', 60]])
+  })
+  it('a first start cut short after the tables leaves nothing for the next one to miss', () => {
+    db = new Database(':memory:')
+    db.exec(HISTORY)
+    db.exec(`INSERT INTO history VALUES ('https://rosa:secret@garden.test/', 'Garden', 2, 70)`)
+    // The app is gone before the first page is taken over.
+    const cut = new Proxy(db, {
+      get: (d, k: 'prepare') => {
+        if (k === 'prepare')
+          return (sql: string) => {
+            if (/FROM history\b/.test(sql)) throw new Error('cut')
+            return d.prepare(sql)
+          }
+        return typeof d[k] === 'function' ? (d[k] as () => unknown).bind(d) : d[k]
+      }
+    })
+    expect(() => ensureBrowserLibrary(cut)).toThrow('cut')
+    ensureBrowserLibrary(db)
+    expect(history()).toEqual([{ url: G, title: 'Garden', n: 2, last: 70 }])
+    expect(visits(db)).toHaveLength(1)
+  })
+  it('what an older version writes afterwards is cleaned, shown and cleared by time', () => {
+    visit(G + 'mine', 10)
+    db.exec(`INSERT INTO history VALUES ('https://rosa:secret@garden.test/', 'Garden', 1, 5000), ('${G}#id_token=secret', 'Garden', 1, 5001);
+      UPDATE history SET lastVisit = 6000 WHERE url = '${G}mine'`)
+    ensureBrowserLibrary(db)
+    ensureBrowserLibrary(db)
+    expect(history()).toMatchObject([{ url: G, last: 5001 }, { url: G + 'mine', last: 6000 }])
+    expect(visits(db).map((v) => [v.url, v.at])).toEqual([[G + 'mine', 6000], [G, 5001], [G + 'mine', 10]])
+    db.exec(`INSERT INTO history VALUES ('https://late.test/', '', 1, 7000)`)
+    clearHistory(db, 4000)
+    expect(history()).toEqual([{ url: G + 'mine', title: '', n: 1, last: 10 }])
   })
   it('clears a time: older visits of the same page stay, a page with none left leaves the suggestions', () => {
     visit(G, 10)
@@ -128,6 +191,15 @@ describe('bookmarks', () => {
     expect(saveBookmark(db, { url: 'javascript:alert(1)', title: 'x' }).ok).toBe(false)
     expect(allBookmarks(db).bookmarks).toHaveLength(2)
     expect(searchBookmarks(db, 'gard')).toHaveLength(2)
+  })
+  it('a removed one stays removed when a late change to it arrives; Undo brings it back', () => {
+    const r = saveBookmark(db, { url: G, title: 'Garden' }, 5)
+    if (!r.ok) throw new Error()
+    removeBookmark(db, r.bookmark.id)
+    expect(saveBookmark(db, { ...r.bookmark, folderId: null }).ok).toBe(false)
+    expect(allBookmarks(db).bookmarks).toEqual([])
+    saveBookmark(db, { ...r.bookmark, restore: true })
+    expect(allBookmarks(db).bookmarks).toEqual([r.bookmark])
   })
   it('a removed folder leaves its bookmarks', () => {
     const f = saveFolder(db, 'Plants')!

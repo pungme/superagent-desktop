@@ -14,7 +14,7 @@ test('Return opens the address that was typed', async () => {
         ['https://www.soundstripe.test/', 'Soundstripe'],
         ['https://soundstripe.test/music', 'Music']
       ])
-        await window.cove.historyRecord(url, title)
+        window.cove.historyRecord(url, title, ws.id, true)
     })
     // The Browser is not in a new project's strip by itself.
     await page.evaluate(() =>
