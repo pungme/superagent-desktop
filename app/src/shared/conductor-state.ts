@@ -532,7 +532,7 @@ export interface StateInput {
   /** A reviewer's row (started by conductor_review, or titled "Review: …"). With a verdict saved it is Done. */
   reviewer?: boolean
   /** Its review: one running is a wait, a failed one is not done. */
-  review?: 'reviewing' | 'verified' | 'needs-fixes' | 'inconclusive' | null
+  review?: 'reviewing' | 'verified' | 'needs-fixes' | 'inconclusive' | 'not-tested' | null
   /** Commits on its branch not yet on main. */
   unmerged?: number
   /** Which repo and commit keep it off main ("iOS: 1 commit off main (a1b2c3d Bump build 243)"). */
@@ -709,6 +709,8 @@ function agentStatusQuiet(
   if (i.review === 'reviewing') return { state: 'waiting', why: 'review' }
   if (saved === 'done') {
     if (i.review === 'needs-fixes') return { state: 'waiting', why: 'review fixes' }
+    // Nothing wrong was found, and one part was never tested.
+    if (i.review === 'not-tested') return { state: 'waiting', why: 'not tested yet' }
     // A review that could not tell is not a verified finish.
     if (i.review === 'inconclusive') return { state: 'waiting', why: 'review unclear' }
     // Done-done means on main: commits only on its branch are not finished (rules v7).

@@ -1,17 +1,38 @@
 import { createHash } from 'crypto'
-import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from 'fs'
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'fs'
 import { basename, dirname, extname, join, resolve } from 'path'
 import { fileMark, namedPaths, type Asked } from './asked-files'
 import { isReally, keyStandsAlone, listed, type Given } from './key-programs'
-import { ALWAYS_FOR_PROGRAMS, runsCode } from '../shared/keys'
+import { ALWAYS_FOR_PROGRAMS, runsCode, type KeyUse } from '../shared/keys'
 
 /**
  * "Always allow" on a key's card (2026-12-29, "lets please add always allow please", on a python script).
- * A standing yes is for one command to the letter: `commandHash` (program, arguments, folder, how the key
- * is given, the files it names), and for a script also the code in its folder. Any of it changed: asked
- * again. It is offered for two things only, and the card says why not for the rest: python, node, ruby and
- * perl running a file they are given, and the short list in key-programs.ts (security review #750).
+ * Every card offers it (2026-12-31, "always allow should always be possible"), and there are two kinds:
+ *  - PINNED (`standingFor`): `commandHash` (program, arguments, folder, how the key is given, the files it
+ *    names), and for a script also the code in its folder. Any of it changed: asked again. For python, node,
+ *    ruby and perl running a file they are given, and the short list in key-programs.ts (security review #750).
+ *  - WIDE (`wideHash`), where that cannot be told: the same words in the same folder with the key given the
+ *    same way, whatever the code behind them has become. The card says so in other words, the vault keeps
+ *    which kind was given, and one never counts as the other.
  */
+
+/** What a wide yes is for. Nothing here reads a file: what the program holds is not part of it. */
+export function wideHash(
+  commands: { argv: string[]; path: string }[],
+  uses: KeyUse[],
+  cwd: string | null
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        'wide',
+        cwd,
+        uses.map((u) => [u.key, u.as, u.env ?? null, u.template ?? null]),
+        commands.map((c) => [c.path, c.argv])
+      ])
+    )
+    .digest('hex')
+}
 
 /** Interpreters that run the one file they are given, and the switches before it that load nothing themselves. */
 const PLAIN: [kind: string, name: RegExp, quiet: RegExp][] = [
@@ -36,13 +57,11 @@ const withReal = (d: string): string[] => {
   }
 }
 
-/** `places`: the folders and files beside the command whose code counts too; `whole`: folders of which all does. */
+/** `no`: why it cannot be pinned (the card then offers the wide kind). `places`: the folders and files beside the command whose code counts too; `whole`: folders of which all does. */
 export type Standing =
   { hash: string; script: boolean; places: string[]; whole: string[] } | { no: string }
 
-const never = (why: string): { no: string } => ({
-  no: `It can’t be always allowed: ${why}, so it asks each time.`
-})
+const never = (no: string): { no: string } => ({ no })
 const NOT_PINNED = never('it runs whatever is in the project at that moment')
 const NOT_LISTED = never(
   'only a python, node, ruby or perl script given as a file can be' +
@@ -59,17 +78,61 @@ const STARTS_ANOTHER = never(
   'the script is given another program, and what that one loads is not checked'
 )
 
-/** The script a plain `python3 x.py` runs, or null when that is not certain. */
+/** The file each switch of node may name to run TypeScript, in the package that is known for it. */
+const LOADERS: Record<string, [pkg: string, file: string][]> = {
+  '--import': [
+    ['tsx', 'dist/loader.mjs'],
+    ['tsx', 'dist/esm/index.mjs']
+  ],
+  '--require': [
+    ['tsx', 'dist/cjs/index.cjs'],
+    ['ts-node', 'register/index.js']
+  ]
+}
+
+/**
+ * The folder of the installed tsx or ts-node whose loader `path` really is, or null. Only a path: a bare
+ * name (`--import tsx`) is looked up by node itself. `--import` reads it as an address, so nothing in it may
+ * mean something else there (`%2F`, `?`, `#`, `//host`, a blank at the end).
+ */
+function loaderOf(flag: string, path: string, cwd: string): string | null {
+  if (!/^(\/(?!\/)|\.{1,2}\/)[\p{L}\p{N}_.+@/ -]*$/u.test(path) || path !== path.trim()) return null
+  const file = real(resolve(cwd, path))
+  for (const [pkg, inside] of LOADERS[flag] ?? []) {
+    const folder = file.slice(0, -inside.length - 1)
+    if (file !== join(folder, inside) || !folder.endsWith(`/node_modules/${pkg}`)) continue
+    const says = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as { name?: unknown }
+    return says.name === pkg && statSync(file).isFile() ? folder : null
+  }
+  return null
+}
+
+/**
+ * The script a plain `python3 x.py` runs, or null when that is not certain. node may have one loader for
+ * TypeScript in front of it; `loader` is that package's folder.
+ */
 function scriptOf(
+  kind: string,
   quiet: RegExp,
   argv: string[],
   cwd: string | null
-): { file: string; at: number } | null {
-  const at = argv.findIndex((a, i) => i > 0 && !quiet.test(a))
-  if (!cwd || at < 0 || argv[at].startsWith('-')) return null
+): { file: string; at: number; loader?: string } | null {
+  if (!cwd) return null
   try {
+    let loader: string | undefined
+    let at = 1
+    for (; at < argv.length; at++) {
+      if (quiet.test(argv[at])) continue
+      const [, flag, joined] = /^(--import|--require)(?:=(.*))?$/s.exec(argv[at]) ?? []
+      if (kind !== 'node' || !flag) break
+      const found = loader ? null : loaderOf(flag, joined ?? argv[++at] ?? '', cwd)
+      if (!found) return null
+      loader = found
+    }
+    if (at >= argv.length || argv[at].startsWith('-')) return null
     const p = real(resolve(cwd, argv[at]))
-    return statSync(p).isFile() ? { file: p, at } : null
+    if (!statSync(p).isFile()) return null
+    return { file: p, at, ...(loader ? { loader } : {}) }
   } catch {
     return null
   }
@@ -108,7 +171,7 @@ function givenAnother(args: string[], cwd: string, find: Find): boolean {
 /** Where a program of that name is, on the PATH the command gets. */
 type Find = (name: string) => string | null
 
-/** What an "Always" on this card would be for, or why there is none. `hash`: from `commandHash`. */
+/** What a pinned "Always" on this card would be for, or why it cannot be pinned. `hash`: from `commandHash`. */
 export function standingFor(
   hash: string,
   commands: { argv: string[]; path: string }[],
@@ -139,10 +202,12 @@ export function standingFor(
         continue
       }
       if (!isReally(kind[0], program)) return NOT_KNOWN
-      const run = scriptOf(kind[2], c.argv, cwd)
+      const run = scriptOf(kind[0], kind[2], c.argv, cwd)
       if (!run) return NOT_PINNED
       if (givenAnother(c.argv.slice(run.at + 1), cwd!, find)) return STARTS_ANOTHER
       places.add(dirname(run.file))
+      // Named in the command, so all of it counts, though other packages do not.
+      if (run.loader) whole.add(run.loader)
       // An interpreter in the project: what lies beside it, and a venv's own settings.
       for (const p of own) {
         places.add(dirname(p))

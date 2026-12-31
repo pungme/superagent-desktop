@@ -255,6 +255,11 @@ export function openFindingsNext(name: string, author: string): string {
   return `Not closed: ${name} found problems and ${author} has not landed a fix. Next: nothing for ${name}; it closes by itself once ${author}'s work is on main or closed, or a re-review of the same points (conductor_review with rereview_of) took its place. Do not ask the person and do not call this again for it. If ${author} does not have the findings yet, send them; if they are fixed already, check each one in the code and record it with conductor_check_review.`
 }
 
+/** The same when it found no problem and a run is missing. Never a question for the person. */
+export function untestedNext(name: string, missing: string, ticket: number | null): string {
+  return `Not closed: ${name} found no problem and could not test this: ${missing} Its card says "not tested yet" and goes by itself once a new review has done that. Next: conductor_review with rereview_of: ${ticket ?? 'its number'}, asking for exactly that run. Do not ask the person and do not call this again for it.`
+}
+
 /** What Main does about a review somebody checked that still has open points. Never a question for the person. */
 export function openPointsNext(name: string, line: string): string {
   return `Not closed: ${name} still has open findings: ${line}. Next: get each open one fixed or show that it is not a problem, and record it with conductor_check_review (call it with the review's number alone for the list); ${name} closes by itself once none is left and the fixes are on main. Do not ask the person and do not call this again for it.`

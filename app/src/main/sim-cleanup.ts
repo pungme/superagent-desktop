@@ -1,7 +1,15 @@
+import { setSimAppActivity } from './sim-app-activity'
+import { simHasWaiters, simWaiters, simWanted } from './sim-handoff'
+import { APP_GRACE_MS, SimAppCleanup, knownStarts, sharedAppDevices, type AgentSpan } from './sim-app-cleanup-core'
+import type { Stats } from 'fs'
+import { stat } from 'fs/promises'
+import { fileURLToPath } from 'url'
+import { firstMessageAt } from './transcripts'
+import { appCleanupSimctl } from './sim-app-command'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { getChat, getDb, kvGet, kvSet } from './store'
+import { clearedKey, getChat, getDb, kvGet, kvSet } from './store'
 import {
   chatHoldingSimulator,
   chatsOnSimulator,
@@ -31,8 +39,9 @@ import {
   warmSimulators,
   warmStep
 } from './sim-warm'
-import { createdSims, forgetCreated, noteCreated, setStockNames } from './sim-created'
-import { madeByAgents, prunePlan } from '../shared/sim-pool'
+import { xcodeMayUse } from '../shared/sim-commands'
+import { createdSims, forgetCreated, madeSims, noteAdopted, setStockNames } from './sim-created'
+import { POOL_NAMES, madeByAgents, prunePlan } from '../shared/sim-pool'
 import { claimsToRelease } from '../shared/sim-claims'
 import { LOAD_POLICY, simBootCap } from '../shared/load-policy'
 import { loadSample, macMemory } from './conductor-load'
@@ -72,9 +81,9 @@ export function autoCleanOn(): boolean {
 }
 
 /** Every device simctl knows, unavailable ones included, with size and last use. */
-export async function scanSimulators(): Promise<SimInfo[]> {
+export async function scanSimulators(timeout = 30_000): Promise<SimInfo[]> {
   const { stdout } = await run('xcrun', ['simctl', 'list', 'devices', '--json'], {
-    timeout: 30_000,
+    timeout,
     maxBuffer: 16 * 1024 * 1024
   })
   const parsed = JSON.parse(stdout) as {
@@ -270,7 +279,7 @@ function busyWithAnyUser(udid: string): boolean {
 }
 async function simulatorAppOpen(): Promise<boolean> {
   try {
-    await run('pgrep', ['-x', 'Simulator'])
+    await run('pgrep', ['-x', 'Simulator'], { timeout: 5_000 })
     return true // pgrep exits 0 when it found one
   } catch (e) {
     // exit 1: none running. Anything else: cannot tell, so assume someone is using it.
@@ -288,7 +297,7 @@ export async function namedByCommands(
 ): Promise<Set<string>> {
   if (!udids.length) return new Set()
   try {
-    const { stdout } = await run('ps', ['-Ao', 'args'], { maxBuffer: 16 * 1024 * 1024 })
+    const { stdout } = await run('ps', ['-Ao', 'args'], { timeout: 5_000, maxBuffer: 16 * 1024 * 1024 })
     return simulatorsNamedByCommands(stdout.split('\n'), udids, off)
   } catch {
     // Cannot tell: count them all as in use rather than shut one down under a test.
@@ -623,7 +632,7 @@ export async function sweepExtraSimulators(): Promise<{ deleted: string[]; renam
     // After the deletes, so the pool's name is free.
     try {
       await run('xcrun', ['simctl', 'rename', r.udid, r.name], { timeout: 30_000 })
-      noteCreated(r.udid)
+      noteAdopted(r.udid)
       out.renamed.push(r.name)
     } catch {
       // next sweep
@@ -979,6 +988,154 @@ async function askShutDownAll(names: string[], affected: string[]): Promise<bool
   return response === 1
 }
 
+/** Only shared pool devices Superagent made itself (sim-created.ts); neither a familiar name nor adoption counts. */
+const APP_UNCERTAIN_KEY = 'sim.appCleanupUncertain'
+const APP_OWNERS_KEY = 'sim.appOwners'
+let appCleaner: SimAppCleanup | null = null
+const startedAt = Date.now()
+/** This long after its last turn an agent that did not say how it stands may still wait for the person. */
+const OPEN_END_MS = 24 * 60 * 60_000
+interface OwnerRow { c: number | null; s: string | null; at: number }
+const OWNER_COLUMNS = 'conductorClosedAt AS c, conductorState AS s, updatedAt AS at'
+/** Just started: agents that were cut off are being resumed and do not show as working yet. */
+const starting = (now: number): boolean => now - startedAt < APP_GRACE_MS
+function ownerActive(chatId: string, r: OwnerRow | undefined, now: number): boolean {
+  if (isAgentBusy(chatId) || simWanted(chatId)) return true
+  if (!r || r.c != null || r.s === 'done') return false
+  if (r.s === 'waiting' || r.s === 'needs-you' || r.s === 'ready') return true
+  // An ordinary chat saves no state, and a stopped or parked agent may have ended on a question.
+  return !(now - r.at >= OPEN_END_MS)
+}
+/** Its apps on a shared simulator stay: it works, waits for something or somebody, or that cannot be told. */
+export function appOwnerActive(chatId: string, now = Date.now()): boolean {
+  if (starting(now)) return true
+  try {
+    return ownerActive(chatId, getDb().prepare(`SELECT ${OWNER_COLUMNS} FROM chats WHERE id = ?`).get(chatId) as OwnerRow | undefined, now)
+  } catch {
+    return true
+  }
+}
+/** Every agent whose apps stay now: the possible owners of an app nobody is known for. Null: cannot be told. */
+export function activeAppOwners(now = Date.now()): string[] | null {
+  if (starting(now)) return null
+  try {
+    const rows = getDb().prepare(`SELECT id, ${OWNER_COLUMNS} FROM chats`).all() as (OwnerRow & { id: string })[]
+    return rows.filter((r) => ownerActive(r.id, r, now)).map((r) => r.id)
+  } catch {
+    return null
+  }
+}
+/**
+ * When they began and had their last turn, for whom that is known; whoever is in a turn or wants a simulator is left
+ * out, and so counts. A chat began with the earlier of its first message and its first event: a message edited and sent
+ * again carries a new time, and its events stay. Without both it is not known. Read only when an app of unknown owner
+ * turns up.
+ */
+export function appOwnerSpans(chatIds: string[]): Map<string, AgentSpan> {
+  const out = new Map<string, AgentSpan>()
+  try {
+    // rowid: the order they were made in.
+    const rows = getDb()
+      .prepare(
+        `SELECT id, updatedAt AS at, (SELECT ts FROM chat_events WHERE chatId = chats.id ORDER BY seq LIMIT 1) AS event
+         FROM chats ORDER BY rowid`
+      )
+      .all() as { id: string; at: number; event: number | null }[]
+    const starts = knownStarts(rows.map(({ id, event }) => {
+      const message = event && !kvGet(clearedKey(id)) ? firstMessageAt(id) : null
+      return { id, first: message && event ? Math.min(message, event) : null }
+    }))
+    const wanted = new Set(chatIds)
+    for (const { id, at } of rows)
+      if (wanted.has(id) && !isAgentBusy(id) && !simWanted(id)) out.set(id, { began: starts.get(id) ?? null, last: at > 0 ? at : null })
+  } catch (e) {
+    healthLog(`sim app cleanup: when agents worked is not known: ${String(e)}`)
+    out.clear()
+  }
+  return out
+}
+const appFolder = async (bundle: string): Promise<Stats | null> => {
+  const folder = /^.*\/Containers\/Bundle\/Application\/[0-9A-F-]{36}(?=\/)/i.exec(fileURLToPath(bundle))?.[0]
+  return folder ? stat(folder) : null
+}
+/** When it was last changed: whether every install makes a new folder is not certain. */
+export async function appChangedAt(bundle: string): Promise<number | null> {
+  try {
+    const s = await appFolder(bundle)
+    return s && Math.max(s.mtimeMs, s.ctimeMs)
+  } catch {
+    return null
+  }
+}
+/** When the folder of an installed app was made. A folder changed before it was made was copied here: not known. */
+export async function appInstalledAt(bundle: string): Promise<number | null> {
+  try {
+    const s = await appFolder(bundle)
+    if (!s) return null
+    return s.birthtimeMs > 0 && s.birthtimeMs <= Date.now() + 1000 && s.mtimeMs >= s.birthtimeMs - 1000 ? s.birthtimeMs : null
+  } catch {
+    return null
+  }
+}
+function makeAppCleaner(uncertain: string[]): SimAppCleanup {
+  return new SimAppCleanup({
+  now: Date.now,
+  unclaimed: (u, handoff) => !chatsOnSimulator(u).length && (handoff || (!isMirroring(u) && !simHasWaiters(u))),
+  viewed: isMirroring,
+  waiting: simWaiters,
+  active: (chatId) => appOwnerActive(chatId),
+  about: () => activeAppOwners(),
+  spans: appOwnerSpans,
+  installedAt: appInstalledAt,
+  changedAt: appChangedAt,
+  saveApps: (json) => kvSet(APP_OWNERS_KEY, json),
+  unused: async (u, handoff) => {
+    if (chatsOnSimulator(u).length || (!handoff && (isMirroring(u) || simHasWaiters(u)))) return false
+    const devices = await scanSimulators(5_000)
+    if (!sharedAppDevices(devices, madeSims()).some((d) => d.udid.toUpperCase() === u && d.state === 'Booted')) return false
+    if (await simulatorAppOpen()) return false
+    // Tests launched outside the ownership hooks: anything that may be on THIS device counts, and so does one that
+    // does not say where it runs. Only pgrep's exit 1 proves absence; a failed look counts as in use.
+    try { await run('pgrep', ['-x', 'DeviceHub|Device Hub|xctest'], { timeout: 5_000 }); return false }
+    catch (e) { if ((e as { code?: number }).code !== 1) return false }
+    // Last, so that nothing slow lies between it and the uninstall: a job started meanwhile is seen.
+    try {
+      const { stdout } = await run('ps', ['-wwAo', 'args'], { timeout: 5_000, maxBuffer: 16 * 1024 * 1024 })
+      const lines = stdout.split('\n')
+      return !lines.some((l) => xcodeMayUse(l, u)) && !simulatorsNamedByCommands(lines, [u]).size
+    } catch { return false }
+  },
+  simctl: appCleanupSimctl,
+  log: healthLog,
+  saveUncertain: (udids) => kvSet(APP_UNCERTAIN_KEY, JSON.stringify(udids))
+  }, uncertain, kvGet(APP_OWNERS_KEY) ?? undefined)
+}
+
+const appUnknownLogged = new Set<string>()
+let appSweepRunning = false
+/** Automatic, independent of disk-cleanup settings; never boots a device to clean it. */
+export async function cleanLeftoverSimulatorApps(): Promise<void> {
+  if (process.env.COVE_USER_DATA || appSweepRunning || !appCleaner) return
+  appSweepRunning = true
+  try {
+    const all = await scanSimulators()
+    const devices = sharedAppDevices(all, madeSims())
+    for (const d of all) {
+      if (Object.values(POOL_NAMES).includes(d.name) && !devices.includes(d) && !appUnknownLogged.has(d.udid)) {
+        appUnknownLogged.add(d.udid)
+        healthLog(`sim app cleanup kept ${d.name} (${d.udid}): shared ownership unknown or ambiguous`)
+      }
+    }
+    for (const d of devices) {
+      const gone = await appCleaner.sweep({ udid: d.udid, shared: true, booted: d.state === 'Booted' })
+      if (gone.length) healthLog(`sim app cleanup removed ${gone.length} leftover apps from ${d.name}`)
+    }
+  } catch (e) {
+    healthLog(`sim app cleanup skipped: ${String(e)}`)
+  } finally { appSweepRunning = false }
+}
+
+let appTimer: NodeJS.Timeout | null = null
 let sleepTimer: NodeJS.Timeout | null = null
 const SLEEP_EVERY_MS = 60 * 1000
 
@@ -987,6 +1144,15 @@ let timer: NodeJS.Timeout | null = null
 export function startSimCleanup(): void {
   if (timer) return
   if (process.env.COVE_USER_DATA) return
+  try {
+    const saved: unknown = JSON.parse(kvGet(APP_UNCERTAIN_KEY) ?? '[]')
+    if (!Array.isArray(saved) || !saved.every((u) => typeof u === 'string')) throw new Error('unknown prior uninstall state')
+    appCleaner = makeAppCleaner(saved)
+    setSimAppActivity(appCleaner)
+    void cleanLeftoverSimulatorApps()
+    appTimer = setInterval(() => void cleanLeftoverSimulatorApps(), 15_000)
+    appTimer.unref()
+  } catch (e) { healthLog(`sim app cleanup disabled: ${String(e)}`) }
   const tick = (): void => {
     void autoCleanSimulators()
       .catch(() => [])

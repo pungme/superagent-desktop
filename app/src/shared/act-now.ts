@@ -52,7 +52,7 @@ export const releaseOrderNote = (o: { kind: 'stable' | 'beta' | null }): string 
 
 /** Tools that DO something for the person's request (start, send, answer, merge, review, free…). */
 const ACT_TOOLS =
-  /conductor_(?:spawn_session|send_to_session|start_held|answer_ask|merge_session|close_session|review|mark_session|set_account|tidy|free_simulator|delete_sessions|rename_session|group)$/
+  /conductor_(?:spawn_session|send_to_session|start_held|answer_ask|merge_session|close_session|review|mark_session|set_account|tidy|free_simulator|join_simulator_tests|delete_sessions|rename_session|group)$/
 const PLAN_TOOLS = /conductor_(?:promise|watch)$/
 
 export const isActTool = (name: string): boolean => ACT_TOOLS.test(name)

@@ -33,6 +33,14 @@ export const RESOLVED_WHY = 'review problems resolved'
 export const isResolved = (why: string | undefined | null): boolean =>
   (why ?? '').trim().toLowerCase() === RESOLVED_WHY
 
+/**
+ * It found no problem and could not test one part, a run on a busy iPhone simulator for one (2026-12-31). Its own calm
+ * state, neither "problems found" nor a pass; the store keeps "verdict: fail", and so does everything that holds work back.
+ */
+export const untestedWhy = (run?: string): string => `not tested yet${run ? `: ${run}` : ''}`
+const UNTESTED = /^not tested yet(?:: (.{1,40}))?$/i
+export const isUntested = (why: string | undefined | null): boolean => UNTESTED.test((why ?? '').trim())
+
 const WHY: Record<ReviewOutcome, string> = {
   pass: 'review passed',
   'pass-with-notes': 'review passed with notes',
@@ -65,6 +73,7 @@ export function reviewedLabel(why: string | undefined | null): string | null {
   // Short enough for a pill; which review it was is on the card's line and in the tooltip.
   if (isReplaced(why)) return 'Replaced by a newer review'
   if (isResolved(why)) return 'Reviewed · problems resolved'
+  if (isUntested(why)) return `Not tested yet${why!.trim().slice('not tested yet'.length)}`
   const minor = MINOR_OPEN.exec((why ?? '').trim())
   if (minor) return `Reviewed · ${minor[1].toLowerCase()}`
   const o = reviewOutcome(why)

@@ -123,7 +123,7 @@ describe('the reviewer brief and the verdict', () => {
     expect(t).toContain('never edit the author’s code')
     expect(t).toMatch(/BOTH light and dark/)
     expect(t).toMatch(/production app/i)
-    expect(t).toContain('VERDICT: pass | pass with notes | fail')
+    expect(t).toContain('VERDICT: pass | pass with notes | not tested | fail')
     expect(t).toContain('make the conductor look good')
   })
   it('caps nits at five, wants file:line evidence and skips what CI checks', () => {
