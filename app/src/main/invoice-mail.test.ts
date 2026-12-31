@@ -333,6 +333,26 @@ describe('every mail and every paper is filed, named, or put aside by the person
   })
 })
 
+it('a receipt that is read before its invoice waits for it, and is filed or named once', async () => {
+  const bill = inv({ company: 'Northwind Cloud', number: 'NW-20', date: '2026-12-20' })
+  const paid = pdf(['Northwind Cloud', 'Receipt', 'Invoice number: NW-20', 'Date paid: 2027-01-05', 'Total amount 24.00 EUR'])
+  const NW = 'Northwind Cloud <billing@northwind.example>'
+  for (const known of [true, false]) {
+    const box = [m(NW, 'Your invoice', '2026-12-20', [bill]), m(NW, 'Your receipt', '2027-01-05', [inv({ company: 'Northwind Cloud', number: 'NW-19' }), paid])]
+    const filed: (string | undefined)[] = []
+    const d: MailDeps<M> = {
+      between: async (from, to) => ({ messages: box.filter((x) => x.date > from && x.date < to), cut: false }),
+      source: async (h) => (h.subject === 'Your invoice' && (await new Promise((go) => setTimeout(go, 60))), { source: h.source, files: (h.source.match(/filename=/g) ?? []).length }),
+      open: words, read: (x, mailed) => readPaper(x, async () => null, mailed),
+      found: (f) => (filed.push(f.facts.number), 'filed'), where: () => (known && filed.includes('NW-20') ? '2026-12' : undefined),
+      doing: () => {}, now: () => Date.parse('2027-01-10T12:00:00Z'), stopped: () => false
+    }
+    const p = await beginMail('2026-12', {}, d)
+    expect(await goOnMail(p, d, 1e9)).toBe(true)
+    expect([filed.sort(), p.open.length, p.at]).toEqual([['NW-19', 'NW-20'], known ? 0 : 1, 2])
+  }
+})
+
 describe('whose paper came by mail (M3)', () => {
   const willow = (more: string[] = []): Buffer => inv({ company: 'Willow Domains', number: 'WD-1' }, more)
   const says = async (): Promise<string> => JSON.stringify({ company: 'Willow Domains' })

@@ -810,11 +810,11 @@ test('a mail of this month does not change a finished one, and a file that goes 
     letter('Duo Studio <billing@duo.example>', 'Invoice', day(M, 7), [inv('Duo Studio', 'D-7', 7, '5.00', '1.00', '6.00')])], ROUND, { reads: true })
   const soft = expect.configure({ soft: true })
   // Without the names of the months on top, which grow.
-  const rowsAndSum = async (): Promise<string> => (await showMonth(t, before)).replace(/^[\s\S]*?(?=\d+ invoices found|All |Both )/, '')
+  const rowsAndSum = async (): Promise<string> => (await showMonth(t, before)).replace(/^[\s\S]*?(?=(All )?\d+ invoices )/, '')
   try {
     await startMonth(t, before)
     const was = await rowsAndSum()
-    soft(was).toMatch(/€48\.00/)
+    soft(was).toMatch(/2 invoices are here, €48\.00/)
     await startMonth(t, M)
     soft(await rowsAndSum(), 'the finished month').toBe(was)
     await t.shot('32-U1-finished-month')

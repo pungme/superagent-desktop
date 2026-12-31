@@ -44,6 +44,9 @@ export interface MailDeps<H extends Head> {
 export interface MailPass<H extends Head = Head> {
   month: string
   queue: H[]
+  /** With a paper whose month is not clear: looked at once more when all others are filed, since its invoice may be among them. */
+  again: H[]
+  last: boolean
   all: number
   at: number
   /** The list of mails is not whole. */
@@ -98,7 +101,7 @@ export async function beginMail<H extends Head>(month: string, senders: Senders,
   // Also the last days before: an invoice of the 1st is often mailed ahead.
   const due = bills.filter((m) => m.date >= ahead || d.also?.(shortId(m))).sort((a, b) => a.date.localeCompare(b.date))
   const queue = due.slice(0, 400)
-  return { month, queue, all: queue.length, at: 0, cut: cut || due.length > queue.length, open: [], done: queue.length === 0, marks: new Set(), papers: [], sent: new Set(), away: new Set(), senders }
+  return { month, queue, again: [], last: false, all: queue.length, at: 0, cut: cut || due.length > queue.length, open: [], done: queue.length === 0, marks: new Set(), papers: [], sent: new Set(), away: new Set(), senders }
 }
 
 const DAMAGED = 'The file in their mail is damaged. Ask them for it again, or get it on their site.'
@@ -195,6 +198,7 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
         if (own) elsewhere.add(of)
         else if (at === p.month) kept = true
         else if (at) there.add(at)
+        else if (!p.last) return void p.again.push(m)
         else not('the day on its invoice is not clear, so it may be of another month', 'The day on the invoice in their mail is not clear. Look at it yourself.')
         continue
       }
@@ -261,6 +265,12 @@ export async function goOnMail<H extends Head>(p: MailPass<H>, d: MailDeps<H>, m
     }
   }
   await Promise.all([lane(), lane(), lane()])
+  if (!p.queue.length && !p.last && !d.stopped()) {
+    p.last = true
+    p.queue = p.again
+    p.at -= p.again.length
+    await Promise.all([lane(), lane(), lane()])
+  }
   p.done = !p.queue.length && !d.stopped()
   return p.done
 }
