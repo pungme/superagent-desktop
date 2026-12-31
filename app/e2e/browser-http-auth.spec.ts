@@ -376,6 +376,14 @@ test('background tab waits, and the HTML overlay lock hides the prompt', async (
 test('proxy is labelled independently of the website', async () => {
   await navigate('/public')
   await expect.poll(title).toBe('Public')
+  const zoom = (action: 'in' | 'reset'): Promise<number> =>
+    shell.evaluate(({ id, action }) => window.cove.browserZoom(id, action), { id: `${ws}::${chat}`, action })
+  const kept = (): string =>
+    readdirSync(data).filter((n) => n.startsWith('cove.db')).map((n) => readFileSync(join(data, n), 'latin1')).join('')
+  // An ordinary page's zoom is written down, by its host.
+  expect(await zoom('in')).toBe(1.1)
+  await expect.poll(kept).toContain('"127.0.0.1":1.1')
+  expect(await zoom('reset')).toBe(1)
   await app.evaluate(
     async ({ webContents }, { origin, proxy }) => {
       const wc = webContents.getAllWebContents().find((w) => w.getURL() === origin + '/public')!
@@ -389,6 +397,11 @@ test('proxy is labelled independently of the website', async () => {
   await expect(p.getByRole('dialog')).toContainText(proxyUrl.replace('http://', ''))
   await sign()
   await expect.poll(title).toBe('Proxy accepted')
+  // M3: such a page has no site to name. Its zoom works, and is not kept as the new-tab page's.
+  expect([await zoom('in'), await zoom('in')]).toEqual([1.1, 1.2])
+  await shell.waitForTimeout(500)
+  expect(kept()).not.toContain('own pages')
+  expect(await zoom('reset')).toBe(1)
 })
 test('a response that repeats the password stays inaccessible to tools', async () => {
   await navigate('/echo')

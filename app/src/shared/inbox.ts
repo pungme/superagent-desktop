@@ -187,19 +187,24 @@ export function notReady(draft: string, fact?: Fact): string | null {
   if (draft.includes(GAP)) return 'Something is still missing in the draft. Fill it in, or take it out.'
   return null
 }
-/** Said on every kind of card and on the send question, whenever a mail asks for its answers to go elsewhere. */
 const SHOWN = 5
+const isStrange = (address: string): boolean => /[^\x20-\x7e]/.test(address)
+/** Said on every kind of card and on the send question, whenever a mail asks for its answers to go elsewhere. */
 export function replyNote(c: Pick<Card, 'kind' | 'from' | 'to' | 'elsewhere' | 'draft'>): string | null {
   if (!c.elsewhere?.length) return null
   const more = c.elsewhere.length - SHOWN
-  const strange = c.elsewhere.some((a) => /[^\x20-\x7e]/.test(a)) ? ' It has letters that may only look like plain ones.' : ''
+  const strange = c.elsewhere.some(isStrange) ? ' It has letters that may only look like plain ones.' : ''
   const there = `${c.elsewhere.slice(0, SHOWN).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
   if (c.to !== c.from.address) return `This answer goes to ${c.to}, as you chose. The mail came from ${c.from.address || 'an unknown address'}.${strange}`
   const asks = `Careful: this mail wants its answers sent to ${there}, not to ${c.from.address || 'who wrote it'}.${strange}`
   return c.kind === 'answer' || c.draft ? `${asks} Yours goes to who wrote it.` : asks
 }
+/** What is in doubt about who wrote it. */
 export const unprovenNote = (c: Pick<Card, 'from' | 'unproven'>): string | null =>
-  c.unproven ? `Careful: your mail service could not confirm that this mail comes from ${c.from.address}.` : null
+  [
+    c.unproven && `Careful: your mail service could not confirm that this mail comes from ${c.from.address || 'who it says'}.`,
+    isStrange(c.from.address) && `Careful: ${c.from.address} has letters that may only look like plain ones.`
+  ].filter(Boolean).join(' ') || null
 /** The person changed it, so it is theirs and is never put under another card. */
 export const isEdited = (c: Pick<Card, 'draft' | 'wrote'>): boolean => (c.draft ?? '') !== (c.wrote ?? '')
 export const isOpen = (c: { state: Card['state'] }): boolean => c.state === 'open'

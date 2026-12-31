@@ -31,6 +31,8 @@ export interface KeyboardOwner {
   owner: () => Place
   /** Put there on purpose: a shortcut, a command. */
   give: (place: Place) => void
+  /** Put there without the person: what they clicked or typed before says nothing about this place. */
+  pass: (place: Place) => void
   /** The person pressed the mouse there. */
   mouseDown: (place: Place) => void
   /** A key arrived there. Null: it is where it belongs. Otherwise the place it was typed for. */
@@ -58,6 +60,10 @@ export function createKeyboardOwner(now: () => number = Date.now): KeyboardOwner
   return {
     owner: () => owner,
     give: move,
+    pass(place): void {
+      move(place)
+      actedAt = gestureAt = -Infinity
+    },
     mouseDown(place): void {
       move(place)
       tabAt = -Infinity

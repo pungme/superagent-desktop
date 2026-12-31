@@ -72,4 +72,10 @@ it('puts the prompt over its page, taller than a small preview but never wider o
   expect(promptBox({ ...low, y: 10 }, 800).y).toBe(0)
   expect(promptBox({ ...low, width: 520 }, 800).height).toBe(320)
   expect(promptBox(low, 200)).toMatchObject({ y: 0, height: 200 })
+  // Pop-ups as small as a page may ask for: the bar on top stays free.
+  for (const [width, height] of [[320, 400], [390, 430], [395, 450], [520, 400], [900, 900]]) {
+    const box = promptBox({ x: 0, y: 38, width, height }, height + 38, 38)
+    expect(box.y).toBeGreaterThanOrEqual(38)
+    expect(box.y + box.height).toBeLessThanOrEqual(height + 38)
+  }
 })

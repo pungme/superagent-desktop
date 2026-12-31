@@ -132,6 +132,18 @@ export function giveKeyboard(window: BrowserWindow, place: Place): void {
 }
 
 /**
+ * A page of ours lies over one that has the keyboard (a sign-in question), or goes again: whoever types is typing
+ * for the one on top. Only from the places in `from`: the keyboard is never taken from the chat. In a window that
+ * is not in front nothing gets the focus; `to` has it when the person is back. `focus` false: `to` is off screen.
+ */
+export function passKeyboard(window: BrowserWindow, from: Place[], to: Place, focus = true): void {
+  const d = window.isDestroyed() ? undefined : desks.get(window)
+  if (!d || !from.includes(d.guard.owner())) return
+  d.guard.pass(live(d.places.get(to)) ? to : APP_PLACE)
+  if (focus) giveBack(d)
+}
+
+/**
  * The person is back in the window, or a page is on screen again: whoever had the keyboard has it.
  * A page taken out of the window while they were away lost it, and nothing else would return it.
  */

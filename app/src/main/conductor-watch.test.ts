@@ -14,6 +14,7 @@ vi.mock('./prompts', () => ({ setConductorProbe: () => undefined }))
 vi.mock('./store', () => ({
   onChatsCleared: () => undefined,
   getDb: () => h.db,
+  getChatIdBySession: (s: string) => s,
   getChat: () => ({ cwd: null }),
   getWorkspace: () => ({ name: 'proj', path: '/tmp' }),
   createChat: () => 'x',
@@ -25,6 +26,7 @@ vi.mock('./store', () => ({
 }))
 
 const { failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
+const { mainEditNote } = await import('./main-edits')
 const { enableConductor, connectChat, getConductor } = await import('./conductor-store')
 
 let logBus: EventEmitter
@@ -83,6 +85,19 @@ describe('conductor: what the workers say without being asked', () => {
     hookBus.emit('approval-end', { requestId: 'r1' })
     expect(sessions()[0].status).toBe('idle')
     expect(sessions()[0].approval).toBeUndefined()
+  })
+
+  it("a Conductor's file edits are counted from the turn's end and from the person's words, not a notice's", () => {
+    const edit = (): string => mainEditNote({ session_id: 'main', tool_name: 'Edit', tool_input: { file_path: '/p/a.ts' } })
+    const say = (data: object): unknown => logBus.emit('event', { event: { chatId: 'main', data } })
+    for (const over of [{ kind: 'turn_end' }, { kind: 'user', text: 'now the footer' }]) {
+      expect(edit() + edit()).toBe('')
+      say(over)
+      expect(edit() + edit()).toBe('')
+      say({ kind: 'user', text: '[Superagent] heartbeat', source: 'superagent' })
+      expect(edit()).toContain('3 file edits')
+      say({ kind: 'turn_end' })
+    }
   })
 
   it('ignores a chat that is not a session', () => {

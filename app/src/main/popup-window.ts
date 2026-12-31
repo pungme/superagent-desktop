@@ -62,8 +62,8 @@ export function openPopupWindow(o: {
   wire: (window: BrowserWindow, page: WebContents, changed: () => void) => void
   /** The site of the sign-in question on screen ('' for a proxy's on no site); null: none (browser-http-auth.ts). */
   asks?: (page: WebContents) => string | null
-  /** Gives that question the keyboard. False: there is none. */
-  focusQuestion?: (page: WebContents) => boolean
+  /** The window came to the front: gives the keyboard to the site, or to a question over it. */
+  focus?: (window: BrowserWindow, page: WebContents) => void
 }): WebContents {
   const window = new BrowserWindow({
     width: o.width,
@@ -99,9 +99,10 @@ export function openPopupWindow(o: {
   const say = (): void => {
     if (!ready || window.isDestroyed() || page.isDestroyed()) return
     // The address the page is on, not one it is on its way to. While a sign-in is asked for, only the site that
-    // asks: any other name beside the question would vouch for it.
-    const a = popupAddress(o.asks?.(page) || page.getURL(), o.openedBy)
-    window.setTitle(a.site)
+    // asks: any other name beside the question would vouch for it. No site at all: no name.
+    const asks = o.asks?.(page) ?? null
+    const a = asks === '' ? { site: '', path: '', connection: null } : popupAddress(asks ?? page.getURL(), o.openedBy)
+    window.setTitle(a.site || 'Pop-up')
     bar.executeJavaScript(`(${DRAW})(${JSON.stringify(a)})`).catch(() => {})
   }
   page.on('did-navigate', say)
@@ -115,8 +116,7 @@ export function openPopupWindow(o: {
     .catch(() => {})
 
   // The person came to this window: what they type is for the site (the window already has the keyboard).
-  // A sign-in question over it comes first: a password must not land in the page below.
-  window.on('focus', () => !page.isDestroyed() && !o.focusQuestion?.(page) && page.focus())
+  window.on('focus', () => !page.isDestroyed() && (o.focus ? o.focus(window, page) : page.focus()))
   page.once('destroyed', () => !window.isDestroyed() && window.close())
   window.once('closed', () => !page.isDestroyed() && page.close())
   o.wire(window, page, say)

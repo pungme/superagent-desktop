@@ -1,5 +1,6 @@
 // Before everything: what the released app will not be started with.
 import { noAgentNear } from './login-hand'
+import { watchMainEdits } from './main-edits'
 import { setHandOverAsk } from './external-browser'
 import { requestApprovalOutcome } from './hooks'
 import { restoreKeyboard } from './keyboard-owner'
@@ -793,6 +794,7 @@ app.whenReady().then(async () => {
   )
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
+  watchMainEdits(agentBus)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
   agentBus.on(
     'compacted',

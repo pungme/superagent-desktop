@@ -131,8 +131,10 @@ faked: the person signs in in a Brave without the agent.
   from where the page is, goes or what its title says: a page can start a slow load that redirects to a bank and ask
   meanwhile. A load that is redirected to or arrives at another site drops the open questions (K2, `clearFor`); a page's
   `did-navigate` can come after the next load has asked, so that load's `own` question stays. A pop-up's bar (`popup-window.ts`: `asks`, `focusQuestion`) follows the
-  same rule: it names the site that asks, the question lies below it, and a window that comes to the front gives the
-  question the keyboard, never the page. The kept zoom list (`zoomSiteOf`) has only the signed-in site of a closed page. What is saved and told to agents stays the site signed in to. `browser:state` carries `asks`; `changed()` fires when asking begins or ends too.
+  same rule: it names the site that asks, the question lies below it, however small the window. The kept zoom list
+  (`zoomSiteOf`) has only the signed-in site of a closed page, and nothing of one behind a proxy's sign-in.
+  **Typing goes to the question, never to the page below** (F1): from the moment it lies over the page it has the
+  keyboard, if the page had it (`passKeyboard`, keyboard-owner.md), and the page has it back when it goes. What is saved and told to agents stays the site signed in to. `browser:state` carries `asks`; `changed()` fires when asking begins or ends too.
 - The pane's ✕ is on whichever tab is on screen (`onClosePane`, Y2), not only on the first, which may be closed.
 - A built-in pane with no page answers no script: `driver()` waits a second for one, then says `NO_PAGE` (Y3), not a time-out.
 - Addresses are compared by `addressKey` (`shared/bare-address.ts`) everywhere: without a name and password, `|` as `%7C`.

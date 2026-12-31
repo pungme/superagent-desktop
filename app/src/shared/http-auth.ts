@@ -52,11 +52,12 @@ export const promptMinHeight = (width: number): number => (width < 396 ? 450 : 3
 /**
  * Where the prompt goes: over its page, and never wider than it (another pane may be beside it). A page shown
  * as a small preview is too low for the form, so there it grows up and down into the space around, in the window.
+ * Never above `top`: a pop-up's bar says whose page it is.
  */
-export function promptBox(page: Box, windowHeight: number): Box {
-  const height = Math.min(Math.max(page.height, promptMinHeight(page.width)), windowHeight)
+export function promptBox(page: Box, windowHeight: number, top = 0): Box {
+  const height = Math.min(Math.max(page.height, promptMinHeight(page.width)), windowHeight - top)
   const y = Math.round(page.y + (page.height - height) / 2)
-  return { ...page, height, y: Math.max(0, Math.min(y, windowHeight - height)) }
+  return { ...page, height, y: Math.max(top, Math.min(y, windowHeight - height)) }
 }
 
 /** How much a page may ask of the person. Per pane, the windows its page opened included. */

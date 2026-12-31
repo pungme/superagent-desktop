@@ -52,11 +52,12 @@ it("window.open: Electron's page is kept as it is, and Electron loads it", () =>
   expect(h.did.filter((d) => !d.startsWith('bar'))).toEqual(['wired'])
 })
 
-it('while a sign-in is asked for, the title names the site that asks, and the keyboard is for the question', () => {
+it('while a sign-in is asked for, the title names the site that asks, or no site', () => {
   let asks: string | null = null
   let changed = (): void => {}
   const page = new EventEmitter()
   const focus = vi.fn()
+  const given = vi.fn()
   Object.assign(page, { isDestroyed: () => false, getURL: () => 'https://bank.example/in', focus })
   let win = new EventEmitter()
   const title = vi.fn()
@@ -64,7 +65,7 @@ it('while a sign-in is asked for, the title names the site that asks, and the ke
     ...ask,
     contents: page as never,
     asks: () => asks,
-    focusQuestion: () => asks !== null,
+    focus: given,
     wire: (w, _page, say) => {
       win = w as never
       Object.assign(w, { setTitle: title })
@@ -77,12 +78,16 @@ it('while a sign-in is asked for, the title names the site that asks, and the ke
     asks = 'https://evil.example'
     changed()
     expect(title).toHaveBeenLastCalledWith('evil.example')
-    win.emit('focus')
-    expect(focus).not.toHaveBeenCalled()
+    // A proxy's, over a page of no site: no name, and not the page's either.
+    asks = ''
+    changed()
+    expect(title).toHaveBeenLastCalledWith('Pop-up')
     asks = null
     changed()
     expect(title).toHaveBeenLastCalledWith('bank.example')
+    // Who gets the keyboard is not decided here (browser-http-auth-keyboard.test.ts).
     win.emit('focus')
-    expect(focus).toHaveBeenCalledOnce()
+    expect(given).toHaveBeenCalledWith(win, page)
+    expect(focus).not.toHaveBeenCalled()
   })
 })

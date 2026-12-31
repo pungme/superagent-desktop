@@ -798,14 +798,16 @@ async function smallShot(name: string): Promise<void> {
 for (const kind of ['a slow redirect that hangs', 'a slow redirect that loads', 'a blob: page', 'its own picture'])
   test(`K1, K2: a hostile page in a small window of its own: ${kind}`, async () => {
     test.setTimeout(60_000)
+    // As small as a page may ask for: the question must not cover the bar there either.
+    const size = kind === 'a blob: page' ? 'width=320,height=400' : 'width=520,height=600'
     const { port } = new URL(base)
     const evil = `http://evil.localhost:${port}/evil`
     await go(`${evil}?k=none`)
     await app.evaluate(
-      ({ webContents }, [at, to]) =>
+      ({ webContents }, [at, to, size]) =>
         void webContents.getAllWebContents().find((w) => w.getURL() === at)!
-          .executeJavaScript(`window.open(${JSON.stringify(to)}, 'w', 'width=520,height=600'); 1`, true),
-      [`${evil}?k=none`, `${evil}?k=${encodeURIComponent(kind)}`]
+          .executeJavaScript(`window.open(${JSON.stringify(to)}, 'w', '${size}'); 1`, true),
+      [`${evil}?k=none`, `${evil}?k=${encodeURIComponent(kind)}`, size]
     )
     // Quiet test windows remain transparent and click-through when shown.
     await expect.poll(async () => !!(await small())).toBe(true)
@@ -813,7 +815,7 @@ for (const kind of ['a slow redirect that hangs', 'a slow redirect that loads', 
       for (const w of BrowserWindow.getAllWindows()) if (w.getParentWindow()) BaseWindow.prototype.showInactive.call(w)
     })
     await expect.poll(asksFor).toBe('evil.localhost')
-    if (SHOTS && kind === 'its own picture') await smallShot('hostile-small-window')
+    if (SHOTS && !/redirect/.test(kind)) await smallShot(kind === 'a blob: page' ? 'hostile-smallest-window' : 'hostile-small-window')
     const wrong = new Set<string>()
     let looks = 0
     for (const end = Date.now() + (/redirect/.test(kind) ? SLOW + 1500 : 1200); Date.now() < end; ) {

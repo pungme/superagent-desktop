@@ -11,7 +11,8 @@ import {
 import {
   dropPage,
   askedBy,
-  focusHttpAuth,
+  focusPopup,
+  popupPlace,
   shutAddress,
   shutsAgentsOut,
   leavesClosedPage,
@@ -240,10 +241,11 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
     const here = asked ? asked.site : by !== null ? (originOf(at) ?? originOf(going)) : null
     const typed = !at && by === null && (!asked || originOf(going) === asked.site)
     const bar = typed ? bareAddress(scrubHttpSecrets(going, id)) : here ? `${here}/` : ''
-    const tabName = here && (asked || here !== (originOf(url) ?? site)) ? hostOf(here) : ''
+    const tabName = asked ? hostOf(here ?? '') || 'Sign in' : here && here !== (originOf(url) ?? site) ? hostOf(here) : ''
     window.webContents.send(`browser:state:${id}`, {
       ...state,
-      ...(bar ? { bar } : {}),
+      // A proxy asks and the page has no site: no name at all, rather than the page's own.
+      ...(bar || asked ? { bar } : {}),
       ...(tabName ? { tabName } : {}),
       ...(site ? { asksAt: `${site}/` } : {}),
       asks: shutsAgentsOut(wc),
@@ -1371,6 +1373,8 @@ function attachPaneView(pane: BrowserPane): void {
   }
   // The person was typing in this page when it was taken off screen.
   if (hasKeyboard(pane.window, pane.id)) restoreKeyboard(pane.window)
+  // A sign-in question of this page lies over it again, and what is typed is for that.
+  refreshHttpAuth(pane.id)
 }
 
 export function createBrowserPane(
@@ -1534,7 +1538,7 @@ function makePane(
             contents: (options as { webContents?: Electron.WebContents }).webContents,
             wire: (child, page, changed) => wirePopup(child, page, url, changed),
             asks: (page) => askedBy(page)?.site ?? null,
-            focusQuestion: focusHttpAuth
+            focus: focusPopup
           })
         }
       }
@@ -1550,6 +1554,7 @@ function makePane(
   const wirePopup = (child: BrowserWindow, page: Electron.WebContents, url: string, changed: () => void): void => {
     // The same browser the pane is, or Google turns the popup away.
     applyBrowserIdentity(page)
+    watchPlace(child, popupPlace(page), page)
     watchHttpAuth(page, id, child, 'popup', url, changed)
     page.setWindowOpenHandler(() => ({ action: 'deny' }))
     popups.add(child)
@@ -1792,12 +1797,16 @@ function isIncognitoPane(id: string): boolean {
   return incognitoZooms.has(base) || (!!chat && isIncognitoChat(chat))
 }
 
-/** The site a pane's zoom belongs to; also for a sleeping page, which the window asks about before it wakes. */
-function zoomSiteOf(id: string): string {
+/**
+ * The site a pane's zoom belongs to; also for a sleeping page, which the window asks about before it wakes. Null: a
+ * closed page with no site to name (signed in to a proxy), whose zoom is not kept.
+ */
+function zoomSiteOf(id: string): string | null {
   const wc = livePage(panes.get(id))
   const url = errorUrlByPane.get(id) ?? wc?.getURL() ?? sleepingUrl(id)
   // The list is written down: of a page agents are shut out of, only the site signed in to is in it.
-  return zoomSite(publicAddress(id, url, (wc ? pageClosedBy(wc) : sleeping.get(id)?.closed) ?? closedBy(id, url)))
+  const at = publicAddress(id, url, (wc ? pageClosedBy(wc) : sleeping.get(id)?.closed) ?? closedBy(id, url))
+  return url && !at ? null : zoomSite(at)
 }
 function savedZooms(): Zooms {
   return (zooms ??= parseZooms(kvGet(ZOOMS_KEY)))
@@ -1817,6 +1826,7 @@ function holdSite(site: string): void {
 }
 function meantZoom(id: string): number {
   const site = zoomSiteOf(id)
+  if (site === null) return frameScale.get(id) ?? livePage(panes.get(id))?.getZoomFactor() ?? 1
   return frameScale.get(id) ?? zoomIn(incognitoZooms.get(tabBase(id)), site) ?? zoomIn(savedZooms(), site) ?? 1
 }
 
@@ -1860,6 +1870,7 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
     return next
   }
   const site = zoomSiteOf(id)
+  if (site === null) return next
   if (isIncognitoPane(id)) {
     // 100% too: it may differ from the saved one.
     incognitoZooms.set(tabBase(id), { ...incognitoZooms.get(tabBase(id)), [site]: next })

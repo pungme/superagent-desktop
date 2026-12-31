@@ -99,14 +99,14 @@ export function matchHeld(
 export function startHeldHint(ref: string): string {
   return (
     `To start it anyway, call conductor_start_held with ${ref} (or conductor_spawn_session again with the same title and now: true: it starts this agent, not a new one). ` +
-    'Never spawn a second agent to unblock a held one.'
+    'Never spawn a second agent to unblock a held one, and never do its work yourself.'
   )
 }
 
 /** The rule in Main's prompt. */
 export const HELD_SPAWN_RULE =
   'A held agent ("Queued: …") is started with conductor_start_held (or the same spawn with now: true), only when the person wants it now. ' +
-  'Never spawn a duplicate, re-send its brief or close it to get round the queue.'
+  'Never spawn a duplicate, re-send its brief, close it or do its work yourself to get round the queue.'
 
 /**
  * A stub brief like "(Start the held brief for #166 now…)" says nothing about the work: a receipt

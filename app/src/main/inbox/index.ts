@@ -57,9 +57,9 @@ const mailOf = (a: AppRow): InboxMail => ({
   // The existing draft tool: read back from Drafts before it counts as saved.
   save: async (m) => void (await callMail('draft', say(m))),
   // The existing send with a card each time that shows all of the mail. No standing yes, whatever the app's chat may do.
-  send: async (m) => {
+  send: async (m, signal) => {
     const tool = 'mcp__cove-browser__mail_send'
-    if ((await requestApprovalOutcome(DESKTOP_WORKSPACE_ID, a.chatId, tool, sendPreview(m), 'permission', undefined, false, undefined, SEND_CARD)) !== 'yes') return 'no'
+    if ((await requestApprovalOutcome(DESKTOP_WORKSPACE_ID, a.chatId, tool, sendPreview(m), 'permission', undefined, false, signal, SEND_CARD)) !== 'yes' || signal.aborted) return 'no'
     await callMail('send', say(m))
     return 'sent'
   }
@@ -101,10 +101,16 @@ export async function inboxState(id: string): Promise<InboxState | null> {
   const { supported, connected } = mailStatus()
   return { supported, connected, agent: await reader(), ...engine(row).view() }
 }
-/** The app was deleted: nothing goes on, and nothing is written into its folder again. */
-export function inboxGone(id: string): void {
-  engines.get(id)?.close()
-  engines.delete(id)
+/**
+ * It is being deleted: nothing goes on, no question of its stays open, and nothing is written into its folder again.
+ * It stays here until that is over, or a look at it meanwhile would start an empty one. Say then how it went.
+ */
+export function closeInbox(id: string): ((deleted: boolean) => void) | undefined {
+  const row = rowOf(id)
+  if (!row) return undefined
+  const e = engine(row)
+  e.close()
+  return (deleted) => (deleted ? void engines.delete(id) : e.reopen())
 }
 
 /** In the morning, when the person switched that on: the same reading, never the chat's agent. */

@@ -13,6 +13,9 @@
 - **Never call `webContents.focus()` in main for a page or the app's window**: on a Mac it also raises the window over
   the app in front. Use `giveKeyboard` (a shortcut or command) or `restoreKeyboard` (only in a focused window).
 - A new view that can hold the keyboard needs `watchPlace` (offscreen panes were missed before).
+- One exception to "nothing else moves it": a sign-in question over a page (`passKeyboard`, browser-http-auth.ts). Only the
+  page below gives it up, never the chat; a window not in front gets no focus, only the owner changes; and passing it on is
+  no click or key of the person in that page (`pass` clears the gesture). A pop-up's page is a place too (`popupPlace`).
 - Agent tools that click, type, load or switch tabs wait up to 15 s while the person types in that same chat's browser,
   then fail with `PERSON_TYPING`. `browser_ask_user` no longer raises Brave / Chrome; its card has the Open button.
 - Brave / Chrome / Edge (`external-browser.ts`): started with `--no-startup-window`, every agent tab made by `openBehind`
@@ -25,5 +28,5 @@
   would throw them out of Superagent while an agent browses.
 - Page side: after an `await`, use `refocus(el)` (lib/composer-autofocus.ts), never a bare `focus()`.
 
-Tests: `pane-key-guard.test.ts`, `external-browser.test.ts` (opens behind, asks first), `phone-browser-input.spec.ts`, `e2e/pane-key-guard.spec.ts`, `e2e/keyboard-owner-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS).
+Tests: `pane-key-guard.test.ts`, `browser-http-auth-keyboard.test.ts` (the question, with the real owner), `external-browser.test.ts` (opens behind, asks first), `phone-browser-input.spec.ts`, `e2e/pane-key-guard.spec.ts`, `e2e/keyboard-owner-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS).
 `COVE_E2E_OUT=<folder>` runs them against another build.

@@ -18,7 +18,8 @@ import {
 } from './http-auth-guard'
 import { POPUP_BAR } from './popup-window'
 import { basePaneOf, computerActing } from './login-hold'
-import { watchPlace } from './keyboard-owner'
+import { giveKeyboard, passKeyboard, restoreKeyboard, watchPlace } from './keyboard-owner'
+import { APP_PLACE } from './pane-key-guard'
 import { paneForOffer } from './browser'
 import { dropRecordedSince } from './automation'
 import { takeTypedLogin } from './typed-login'
@@ -54,8 +55,8 @@ interface Entry {
   waiting(): number
   /** The question on screen, or next to come on it. */
   question(): Question | undefined
-  /** Gives the question on screen the keyboard, and not the page below it. */
-  focusQuestion(): void
+  /** What the person sees of it, and types in: the question over it, or the page. */
+  place(): string
   /** Shut agents out of this page. `address`: also when somebody comes back to where it is now. */
   close(address: boolean, by: string): void
   /** A page on its way here is not a clean start any more. `page`: the page that is here used the sign-in too. */
@@ -125,12 +126,12 @@ export const askedBy = (wc: WebContents): { site: string; n: number } | null => 
   const q = byContents.get(wc.id)?.entry.question()
   return q ? { site: q.site, n: q.n } : null
 }
-/** The window of a page that asks came to the front: what is typed is for the question. False: it asks nothing. */
-export function focusHttpAuth(wc: WebContents): boolean {
-  const entry = byContents.get(wc.id)?.entry
-  if (!entry?.waiting()) return false
-  entry.focusQuestion()
-  return true
+/** A pop-up's page and a question over a page, as places the keyboard can be in (keyboard-owner.ts). */
+export const popupPlace = (wc: WebContents): string => `popup:${wc.id}`
+const questionPlace = (id: number): string => `http-auth:${id}`
+/** A pop-up came to the front: what is typed is for its page, or for the question over it, never for the page below. */
+export function focusPopup(window: BrowserWindow, page: WebContents): void {
+  giveKeyboard(window, byContents.get(page.id)?.entry.place() ?? popupPlace(page))
 }
 /** Where such a page is going, before there is a page of it to name; '' for one that shuts nobody out. */
 export function shutAddress(wc: WebContents): string {
@@ -321,8 +322,13 @@ export function watchHttpAuth(
     since = 0
     releaseAuth(paneId, token)
   }
+  /** The page below, and in a pop-up its bar too: nothing is typed there. */
+  const below = popup ? popupPlace(wc) : paneId
+  const question = questionPlace(wcId)
+  const takeKeyboard = (): void => passKeyboard(window, popup ? [below, APP_PLACE] : [below], question)
   const removeView = (): void => {
     if (!view) return
+    passKeyboard(window, [question], below, attached)
     active.delete(view.webContents.id)
     if (attached && !window.isDestroyed()) window.contentView.removeChildView(view)
     attached = false
@@ -402,7 +408,10 @@ export function watchHttpAuth(
     const visible = popup ? window.isVisible() : !!pane?.visible
     const bounds = popup ? window.getContentBounds() : pane?.view.getBounds()
     if (!visible || !bounds || computerActing()) {
-      if (attached && view) window.contentView.removeChildView(view)
+      if (attached && view) {
+        passKeyboard(window, [question], below, false)
+        window.contentView.removeChildView(view)
+      }
       attached = false
       return
     }
@@ -421,7 +430,7 @@ export function watchHttpAuth(
       v.setBackgroundColor('#00000000')
       v.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       v.webContents.on('will-navigate', (e) => e.preventDefault())
-      watchPlace(window, `http-auth:${wc.id}`, v.webContents)
+      watchPlace(window, question, v.webContents)
       active.set(v.webContents.id, answer)
       v.webContents.once('did-finish-load', () => {
         if (view !== v || queue[0] !== q) return
@@ -434,16 +443,20 @@ export function watchHttpAuth(
           retry: q.attempts > 0,
           ended: q.ended
         })
+        restoreKeyboard(window)
       })
       void v.webContents.loadURL(PAGE).catch(() => clear())
     }
     // In a pop-up: below the bar that names the site (popup-window.ts).
     const over = popup ? { x: 0, y: POPUP_BAR, width: bounds.width, height: Math.max(0, bounds.height - POPUP_BAR) } : bounds
-    view.setBounds(promptBox(over, window.getContentBounds().height))
+    view.setBounds(promptBox(over, window.getContentBounds().height, popup ? POPUP_BAR : 0))
     const children = window.contentView.children
     if (!attached || children.indexOf(view) < (pane ? children.indexOf(pane.view) : 0))
       window.contentView.addChildView(view)
     attached = true
+    // At once, before it can be read: from here on the page below is out of sight. And at every look, should the
+    // page have got it back.
+    takeKeyboard()
   }
   const entry: Entry = {
     wc,
@@ -451,9 +464,7 @@ export function watchHttpAuth(
     clear,
     waiting: () => queue.length,
     question: () => queue[0],
-    focusQuestion: () => {
-      if (attached && view && !view.webContents.isDestroyed()) view.webContents.focus()
-    },
+    place: () => (attached ? question : below),
     close: (address, site) => {
       if (stopped) return
       shut(site, ...(address && !wc.isDestroyed() ? [wc.getURL()] : []))

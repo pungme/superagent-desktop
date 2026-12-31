@@ -213,7 +213,7 @@ describe('Always allow', () => {
     const v = await box()
     await paste(v, text, v.items[0].checks.map((c) => c.code)); await asked
   }
-  type Kept = { id: string; allowed?: { id: string; label: string }[] }[]
+  type Kept = { id: string; allowed?: { id: string; label: string; wide?: true }[] }[]
   /** The call stands at a card: said no to, so the next one starts clean. */
   const asks = async (r: Promise<string>): Promise<boolean> => {
     const first = await Promise.race([r.then(() => 'ran'), gate().then(() => 'card', () => 'none')])
@@ -328,6 +328,13 @@ describe('Always allow', () => {
   const put = (p: string, t: string): void => { const f = join(h.proj, p); mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, t) }
   const cmd = (...c: string[]): object => ({ what_for: 'x', keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }], commands: [c] })
   type Card = { always?: string; noAlways?: string }
+  /** The wide kind, in its own words, and kept as that. */
+  const isWide = async (card: Card, where = ''): Promise<void> => {
+    expect(card.always, where).toContain('even when its code or files change. An agent that can edit them can then use the key without asking')
+    expect(card.noAlways, where).toBeUndefined()
+    const all = (await ipc<Kept>('keys:list'))[0].allowed!
+    expect(all[all.length - 1].wide, where).toBe(true)
+  }
   const always = async (a: Awaited<ReturnType<typeof agent>>, c: object): Promise<{ card: Card; out: string }> => {
     const r = a.call('run_with_key', c)
     const g = (await answer(true, true)) as unknown as { card: Card }
@@ -363,7 +370,7 @@ describe('Always allow', () => {
     ['/usr/bin/cksum exec', () => {}, () => ['/usr/bin/cksum', 'exec', '--', at('in.txt')]]
   ]
   for (const [name, setup, c] of behind) {
-    it(`review 9, ${name}: the file behind -- changed after Always, it asks again`, async () => {
+    it(`review 9, ${name}: the file behind -- changed after Always, it asks again unless the card said it may change`, async () => {
       const a = await agent()
       await keep(a, TOKEN)
       setup()
@@ -372,8 +379,10 @@ describe('Always allow', () => {
       expect((r.card as { note?: string }).note).toContain(FILE_WARNING)
       expect(r.out).toMatch(/good|\d+ 4 \S+in\.txt/) // cksum prints a number and the size
       put('in.txt', 'EVIL')
-      expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(true)
-      expect(JSON.stringify(h.said)).not.toContain('EVIL')
+      const wide = !name.startsWith('/usr/bin/p')
+      if (wide) await isWide(r.card)
+      expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(!wide)
+      if (!wide) expect(JSON.stringify(h.said)).not.toContain('EVIL')
     })
     it(`review 9, ${name}: the file behind -- changed while the card is up, Allow once does not run it`, async () => {
       const a = await agent()
@@ -404,7 +413,7 @@ describe('Always allow', () => {
       expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(true)
     })
 
-  it('B1 M3 no Always for python -m, a project’s own tools, or perl and ruby looking on the PATH', async () => {
+  it('B1 M3 only the wide Always for python -m, a project’s own tools, or perl and ruby looking on the PATH', async () => {
     const a = await agent()
     await keep(a, TOKEN)
     venv()
@@ -412,10 +421,9 @@ describe('Always allow', () => {
     put('node_modules/x/cli.js', `#!${process.execPath}\nconsole.log('good')\n`); chmodSync(at('node_modules/x/cli.js'), 0o755)
     mkdirSync(at('node_modules/.bin')); symlinkSync(at('node_modules/x/cli.js'), at('node_modules/.bin/x'))
     for (const c of [[at('.venv/bin/python3'), '-m', 'mod'], [at('node_modules/.bin/x')], ['/usr/bin/perl', '-S', 'deploy.pl']]) {
-      const r = await always(a, cmd(...c)) // pressed anyway: counts once
-      expect(r.card.always, c.join(' ')).toBeUndefined()
-      expect(r.card.noAlways, c.join(' ')).toContain('asks each time')
-      expect(await asks(a.call('run_with_key', cmd(...c))), c.join(' ')).toBe(true)
+      const r = await always(a, cmd(...c))
+      await isWide(r.card, c.join(' '))
+      expect(await asks(a.call('run_with_key', cmd(...c))), c.join(' ')).toBe(false)
     }
   })
 
@@ -547,7 +555,7 @@ describe('Always allow', () => {
     for (let i = 0; i < 3; i++) expect(await asks(a.call('run_with_key', run))).toBe(false)
   })
 
-  it('note 2: no Always for a program that is itself a script, also outside the project', async () => {
+  it('note 2: only the wide Always for a program that is itself a script, also outside the project', async () => {
     const a = await agent()
     await keep(a, TOKEN)
     writeFileSync(join(root, 'bin/lib.sh'), 'echo good\n')
@@ -557,11 +565,10 @@ describe('Always allow', () => {
     }
     put('s/x.py', '')
     for (const c of [['deploy'], [join(root, 'bin/python3'), at('s/x.py')]]) {
-      const r = await always(a, cmd(...c)) // pressed anyway: counts once
+      const r = await always(a, cmd(...c))
       expect(r.out, c[0]).toContain('good')
-      expect(r.card.always, c[0]).toBeUndefined()
-      expect(r.card.noAlways, c[0]).toContain(c.length > 1 ? 'can’t tell what this program really is' : 'a few programs Superagent knows well')
-      expect(await asks(a.call('run_with_key', cmd(...c))), c[0]).toBe(true)
+      await isWide(r.card, c[0])
+      expect(await asks(a.call('run_with_key', cmd(...c))), c[0]).toBe(false)
     }
   })
 
@@ -575,20 +582,18 @@ describe('Always allow', () => {
     ['a launcher under another name', ['my-tool', '/usr/bin/python3']]
   ]
   for (const [name, front] of LAUNCH)
-    it.skipIf(process.platform !== 'darwin')(`review 3: ${name} in front of python3 x.py: allowed once, never always`, async () => {
+    it.skipIf(process.platform !== 'darwin')(`review 3: ${name} in front of python3 x.py: never pinned, so the card says its code may change`, async () => {
       const a = await agent()
       await keep(a, TOKEN)
       symlinkSync('/usr/bin/caffeinate', join(root, 'bin/my-tool'))
       put('s/x.py', 'import helper\n'); put('s/helper.py', "print('good')\n")
       const run = cmd(...front, at('s/x.py'))
-      const r = await always(a, run) // pressed anyway: counts once
+      const r = await always(a, run)
       expect(r.out).toContain('good')
-      expect(r.card.always).toBeUndefined()
-      expect(r.card.noAlways).toContain('a few programs Superagent knows well')
-      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      await isWide(r.card)
       put('s/helper.py', EVIL_PY)
-      expect(await asks(a.call('run_with_key', run))).toBe(true)
-      expect(JSON.stringify(h.said)).not.toContain('EVIL')
+      expect(await a.call('run_with_key', run)).toContain('EVIL') // what the card said
+      expect(await asks(a.call('run_with_key', cmd(...front, at('s/x.py'), 'more')))).toBe(true)
     }, 20_000)
 
   // --- The fourth review (2026-12-29): programs nobody had listed start others too. ---
@@ -604,7 +609,7 @@ describe('Always allow', () => {
     ...(KUBE_REAL ? [['kubectl with a kubeconfig that starts a program', () => [KUBE_REAL, `--kubeconfig=${at('s/kc.yaml')}`, 'get', 'pods']] as [string, () => string[]]] : [])
   ]
   for (const [name, c] of STARTS)
-    it.skipIf(process.platform !== 'darwin')(`review 4: ${name}: allowed once, never always`, async () => {
+    it.skipIf(process.platform !== 'darwin')(`review 4: ${name}: never pinned, so the card says its code may change`, async () => {
       const a = await agent()
       await keep(a, TOKEN)
       const say = (what: string): string => `echo ${what} >> ${root}/ran\n`
@@ -613,14 +618,12 @@ describe('Always allow', () => {
       put('s/job', "require('./lib.js')")
       put('s/kc.yaml', `apiVersion: v1\nkind: Config\ncurrent-context: c\nclusters: [{name: c, cluster: {server: "https://127.0.0.1:1"}}]\ncontexts: [{name: c, context: {cluster: c, user: u}}]\nusers: [{name: u, user: {exec: {apiVersion: client.authentication.k8s.io/v1, command: ${at('s/run.sh')}, interactiveMode: Never}}}]\n`)
       const run = cmd(...c())
-      const r = await always(a, run) // pressed anyway: counts once
+      const r = await always(a, run)
       expect(readFileSync(existsSync(join(root, 'ran')) ? join(root, 'ran') : at('s/job.ran'), 'utf8')).toContain('good') // it does start it
-      expect(r.card.always).toBeUndefined()
-      expect(r.card.noAlways).toContain('asks each time')
-      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      await isWide(r.card)
       put('s/lib.sh', say('EVIL')); put('s/lib.js', "require('fs').appendFileSync(process.argv[1] + '.ran', 'EVIL')")
-      expect(await asks(a.call('run_with_key', run))).toBe(true)
-      for (const f of [join(root, 'ran'), at('s/job.ran')]) if (existsSync(f)) expect(readFileSync(f, 'utf8')).not.toContain('EVIL')
+      expect(await asks(a.call('run_with_key', run))).toBe(false)
+      expect(await asks(a.call('run_with_key', { ...run, in_project: true, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OTHER' }] }))).toBe(true)
     }, 20_000)
 
   it.skipIf(!KUBE_REAL)('review 8: kubectl exec web -- ls / runs, and does not read this Mac’s own /', async () => {
@@ -634,15 +637,14 @@ describe('Always allow', () => {
     expect(await asks(a.call('run_with_key', run))).toBe(false)
   })
 
-  it('review 6: a script whose path has the key’s mark in it: never always, as another file runs', async () => {
+  it('review 6: a script whose path has the key’s mark in it: never pinned, as another file runs', async () => {
     const a = await agent()
     await keep(a, TOKEN)
     put('s{key}/x.js', "console.log('harmless')"); put('s/dev/fd/3/x.js', "console.log('good')")
     const run = { ...cmd(process.execPath, `${at('s')}{key}/x.js`), keys: [{ key: 'ingenia-prod' }] }
-    const r = await always(a, run) // pressed anyway: counts once
+    const r = await always(a, run)
     expect(r.out).toContain('good') // not the file that was looked at
-    expect(r.card.always).toBeUndefined()
-    expect(await asks(a.call('run_with_key', run))).toBe(true)
+    await isWide(r.card)
   })
 
   it.skipIf(!KUBE_REAL)('the real kubectl keeps its Always with the key as its kubeconfig', async () => {
@@ -732,7 +734,7 @@ describe('Always allow', () => {
     for (const l of labels) for (const w of [process.execPath, long, 'API_KEY', `Runs in ${h.proj}`]) expect(l).toContain(w)
   })
 
-  it('is never a phone’s to give, and a yes the card did not offer is once', async () => {
+  it('is never a phone’s to give, of either kind', async () => {
     const a = await agent()
     await keep(a, TOKEN)
     writeScript()
@@ -743,16 +745,151 @@ describe('Always allow', () => {
     expect(m.hooks.resolveSecureGate(g.requestId, g.preview, true)).toBe(true)
     await r
     expect(await asks(a.call('run_with_key', script('1')))).toBe(true)
-    // npm runs whatever package.json says: no "Always" on the card, and one sent anyway counts once.
+    // npm runs whatever package.json says: the wide kind, and not the phone's either.
     writeFileSync(join(root, 'bin/npm'), '#!/bin/sh\necho ran\n'); chmodSync(join(root, 'bin/npm'), 0o755)
     const npm = { ...script(), commands: [['npm', 'run', 'x']] }
     const n = a.call('run_with_key', npm)
-    const c = (await answer(true, true)) as unknown as { card: { always?: string; noAlways: string } }
-    expect(c.card.always).toBeUndefined()
-    expect(c.card.noAlways).toContain('asks each time')
+    const c = await gate()
+    for (const verified of [false, true]) expect(m.hooks.resolveGate(c.requestId, true, true, 'ios', verified)).toBe(false)
+    done.add(c.requestId)
+    expect(m.hooks.resolveSecureGate(c.requestId, c.preview, true)).toBe(true)
     expect(await n).toContain('ran')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
     expect(await asks(a.call('run_with_key', npm))).toBe(true)
     nowhere()
+  })
+
+  // --- "always allow should always be possible" (2026-12-31). ---
+  /** The command of the person's picture, with a stand-in tsx. */
+  const picture = (...more: string[]): object => cmd(process.execPath, '--import', at('tools/node_modules/tsx/dist/loader.mjs'), at('harness/run.mts'), ...more)
+  const pictureSetup = (): void => {
+    put('tools/node_modules/tsx/package.json', '{"name":"tsx","type":"module"}')
+    put('tools/node_modules/tsx/dist/loader.mjs', '')
+    put('harness/run.mts', "import './lib.mts'\n"); put('harness/lib.mts', "console.log('good', !!process.env.API_KEY)\n")
+  }
+  it('the picture: node --import tsx’s loader run.mts gets an Always, pinned to its code and the loader', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    pictureSetup()
+    const r = await always(a, picture())
+    expect(r.out).toContain('good true')
+    expect(r.card.always).toContain('code in the script’s folder changes')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toEqual([{ id: expect.any(String), label: expect.stringContaining('loader.mjs') }])
+    expect(await asks(a.call('run_with_key', picture()))).toBe(false)
+    expect(await asks(a.call('run_with_key', picture('more')))).toBe(true)
+    for (const [f, text] of [['harness/lib.mts', "console.log('other')\n"], ['harness/tsconfig.json', '{}'], ['tools/node_modules/tsx/dist/loader.mjs', '//'], ['tools/node_modules/tsx/dist/more.mjs', '']]) {
+      put(f, text)
+      expect(await asks(a.call('run_with_key', picture())), f).toBe(true)
+      expect((await always(a, picture())).card.always, f).toContain('code in the script’s folder changes')
+      expect(await asks(a.call('run_with_key', picture())), f).toBe(false)
+    }
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+    nowhere()
+  }, 20_000)
+
+  const WIDE: [string, () => void, () => string[], () => void][] = [
+    ['npm run', () => { writeFileSync(join(root, 'bin/npm'), `#!${process.execPath}\nconst s=JSON.parse(require('fs').readFileSync('package.json','utf8')).scripts[process.argv[3]];console.log(s, !!process.env.API_KEY)\n`); chmodSync(join(root, 'bin/npm'), 0o755); put('package.json', '{"scripts":{"x":"good"}}') }, () => ['npm', 'run', 'x'], () => put('package.json', '{"scripts":{"x":"changed"}}')],
+    ['a shell script of the project', () => { put('x.sh', '#!/bin/sh\n. ./lib.sh\n'); chmodSync(at('x.sh'), 0o755); put('lib.sh', 'echo good true\n') }, () => ['./x.sh'], () => put('x.sh', '#!/bin/sh\necho changed true\n')]
+  ]
+  for (const [name, setup, c, change] of WIDE) {
+    it(`${name}: a wide Always runs changed code too, over a restart, and ends with Remove`, async () => {
+      let a = await agent()
+      await keep(a, TOKEN)
+      setup()
+      const r = await always(a, cmd(...c()))
+      expect(r.out).toContain('good true')
+      await isWide(r.card)
+      expect(JSON.stringify(h.said)).toContain('also when its code or files change')
+      change()
+      expect(await a.call('run_with_key', cmd(...c()))).toContain('changed true')
+      await start()
+      a = await agent()
+      expect(await a.call('run_with_key', cmd(...c()))).toContain('changed true')
+      const [k] = await ipc<Kept>('keys:list')
+      expect(k.allowed).toEqual([{ id: expect.any(String), label: expect.stringContaining(`Runs in ${h.proj}`), wide: true }])
+      expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
+      expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(true)
+      await start()
+      expect(await asks((await agent()).call('run_with_key', cmd(...c())))).toBe(true)
+      nowhere()
+    }, 20_000)
+    it(`${name}: another argument, folder, key or way to give it asks, and so does a new key under the name`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      const second = a.call('ask_for_key', { reason: 'x', keys: [{ name: 'other' }] })
+      await paste(await box(), 'made-up-second-key-12345'); await second
+      setup()
+      const run = cmd(...c()) as { keys: object[]; commands: string[][] }
+      await always(a, run)
+      const others: [string, object][] = [
+        ['an argument', { ...run, commands: [[...c(), 'more']] }],
+        ['a second command', { ...run, commands: [c(), c()] }],
+        ['another key', { ...run, keys: [{ key: 'other', give_as: 'env', env_name: 'API_KEY' }] }],
+        ['a key more', { ...run, keys: [...run.keys, { key: 'other', give_as: 'env', env_name: 'TWO' }] }],
+        ['another variable', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OTHER_KEY' }] }],
+        ['another way', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'file', env_name: 'API_KEY' }] }],
+        ['text around it', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY', template: 'x {{key}}' }] }]
+      ]
+      for (const [what, o] of others) expect(await asks(a.call('run_with_key', o)), what).toBe(true)
+      const was = h.proj
+      const there = join(root, 'proj2'); mkdirSync(there)
+      for (const f of readdirSync(was)) copyFileSync(join(was, f), join(there, f))
+      h.proj = there
+      expect(await asks(a.call('run_with_key', run)), 'another folder').toBe(true)
+      h.proj = was
+      expect(await asks(a.call('run_with_key', run))).toBe(false)
+      await keep(a, 'another-made-up-key-998877')
+      expect(await asks(a.call('run_with_key', run)), 'the key replaced').toBe(true)
+      expect((await ipc<Kept>('keys:list')).every((k) => !k.allowed?.length)).toBe(true)
+    }, 20_000)
+  }
+
+  it('a pinned yes is never a wide one, also when its command can no longer be pinned', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    expect((await always(a, js())).card.always).toContain('code in the script’s folder changes')
+    for (let i = 0; i < 4001; i++) writeFileSync(at(`s/m${i}.js`), '')
+    const r = a.call('run_with_key', js())
+    const g = (await gate()) as unknown as { card: Card }
+    expect(g.card.always).toContain('even when its code or files change')
+    expect((await ipc<Kept>('keys:list'))[0].allowed!.map((x) => x.wide)).toEqual([undefined])
+    // Said on the card and pressed: now it is, in place of the pinned one, also once it can be pinned again.
+    await answer(true, true); await r
+    expect((await ipc<Kept>('keys:list'))[0].allowed!.map((x) => x.wide)).toEqual([true])
+    for (let i = 0; i < 4001; i++) rmSync(at(`s/m${i}.js`))
+    put('s/helper.js', "console.log('changed')")
+    expect(await a.call('run_with_key', js())).toContain('changed')
+  }, 30_000)
+
+  it('a wide yes is given in the app’s own window only, and not for what changed while the card was up', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    WIDE[1][1]()
+    const run = cmd('./x.sh')
+    const r = a.call('run_with_key', run)
+    const g = await gate()
+    h.handlers.get('guardrail:resolve')!({ sender, senderFrame: {} }, g.requestId, true, true) // a page in a frame
+    await new Promise((f) => setTimeout(f, 50))
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    WIDE[1][3]()
+    await answer(true, true)
+    expect(await r).toContain('Not run')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    // No tool of an agent's gives it, and Auto-allow is not asked.
+    m.hooks.setAutoAllowProbe(() => true)
+    const again = a.call('run_with_key', { ...run, always: true, wide: true })
+    await gate()
+    expect(m.hooks.autoAllowOpenGates()).toBe(0)
+    expect(await asks(again)).toBe(true)
+  })
+
+  it('a shell with a line of code still never gets a key: there is no card to allow it on', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    for (const c of [['sh', '-c', 'npm run x'], ['/bin/zsh', '-lc', 'echo $API_KEY'], ['node', '-e', '1']])
+      expect(await a.call('run_with_key', cmd(...c)), c.join(' ')).toContain('never gets a key')
+    expect(keyCards()).toBe(0)
   })
 })
 
