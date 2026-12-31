@@ -1,3 +1,7 @@
+import { authAsking, authAware, authHeld, authMessage, publicAddress } from './http-auth-guard'
+import { pageClosedBy } from './browser-http-auth'
+import { loadAddress } from './typed-login'
+import { bareAddress, bareText, loggedAddress, withoutOwnLogin } from '../shared/bare-address'
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
 import { basePaneOf, HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
@@ -49,6 +53,8 @@ import {
   ensureCompositing,
   releaseCompositing,
   getPaneWebContents,
+  pageFor,
+  paneForOffer,
   paneLog,
   withoutStealingFocus,
   markAgentLoad,
@@ -133,6 +139,9 @@ export const SEALED_MESSAGE =
   'Superagent is signing in on this page right now. Wait for sign_in to finish, then carry on.'
 
 export function isSealed(paneId: string): boolean {
+  return authHeld(paneId) || signingIn(paneId)
+}
+function signingIn(paneId: string): boolean {
   for (const base of sealedPanes.keys())
     if (paneId === base || paneId.startsWith(`${base}::`)) return true
   return false
@@ -166,8 +175,11 @@ export function dropRecordedSince(base: string, since: number): void {
 }
 
 function assertNotSealed(paneId: string, opts: Quiet): void {
+  // The one step left to an agent there is to go elsewhere, once nobody is typing a password.
+  if (authHeld(paneId) && !(opts.leaves && !authAsking(paneId)))
+    throw new Error(authMessage(paneId))
   if (opts.internal || opts.quiet) return
-  if (isSealed(paneId)) throw new Error(SEALED_MESSAGE)
+  if (signingIn(paneId)) throw new Error(SEALED_MESSAGE)
   // The person just filled a saved login here (login-hand.ts).
   if (isHeld(paneId)) throw new Error(HELD_MESSAGE)
 }
@@ -225,14 +237,18 @@ export async function peek(
         'peek'
       )) as [string, string]
       const jpeg = picture ? await snap(page, w).catch(() => undefined) : undefined
-      return { url: String(url ?? ''), title: String(title ?? ''), jpeg, external }
+      return { url: bareAddress(String(url ?? '')), title: bareText(String(title ?? '')), jpeg, external }
     } catch {
       return null
     }
   }
   const contents = getPaneWebContents(paneId)
   if (!contents) return null
-  const out: PagePeek = { url: contents.getURL(), title: contents.getTitle() }
+  const at = publicAddress(paneId, contents.getURL(), pageClosedBy(contents))
+  const out: PagePeek = {
+    url: at,
+    title: at === bareAddress(contents.getURL()) ? bareText(contents.getTitle()) : siteOf(at).site
+  }
   // Mid sign-in the page is the person's: no debugger, no picture.
   if (!picture || isHandsOff(paneId) || stopped.has(paneId) || detachPending(contents.id))
     return out
@@ -291,6 +307,8 @@ interface Quiet {
   quiet?: boolean
   /** Superagent's own sign-in (logins.ts): the one thing that may act on a sealed page. */
   internal?: boolean
+  /** It loads another address and reads nothing (a page closed by http-auth-guard.ts). */
+  leaves?: boolean
   /** It only waits for something: nothing it does can take the page elsewhere. */
   looks?: boolean
 }
@@ -360,6 +378,7 @@ interface PageDriver {
 
 /** Console and network events, into the pane's buffers — same shape from either browser. */
 function recordCdpEvent(paneId: string, method: string, params: Record<string, unknown>): void {
+  if (isSealed(paneId)) return
   if (method === 'Runtime.consoleAPICalled') {
     const args = (params.args ?? []) as { value?: unknown; description?: string }[]
     const message = args
@@ -367,20 +386,20 @@ function recordCdpEvent(paneId: string, method: string, params: Record<string, u
       .join(' ')
     pushBounded(consoleBuffers, paneId, {
       level: String(params.type),
-      message: message.slice(0, 500),
+      message: withoutOwnLogin(message, fullAddress(paneId)).slice(0, 500),
       ts: Date.now()
     })
   } else if (method === 'Network.responseReceived') {
     const response = params.response as { url?: string; status?: number } | undefined
     pushBounded(netBuffers, paneId, {
-      url: response?.url ?? '(unknown)',
+      url: bareAddress(response?.url ?? '(unknown)'),
       status: response?.status,
       ts: Date.now()
     })
   } else if (method === 'Network.loadingFailed') {
     const request = params.request as { url?: string } | undefined
     pushBounded(netBuffers, paneId, {
-      url: request?.url ?? '(unknown)',
+      url: bareAddress(request?.url ?? '(unknown)'),
       failed: String(params.errorText ?? ''),
       ts: Date.now()
     })
@@ -506,13 +525,15 @@ export function answerDialog(
   paneId: string,
   type: DialogType,
   message: string,
-  defaultPrompt = ''
+  defaultPrompt = '',
+  /** What it says is not for the agent. */
+  unheard = false
 ): { accept: boolean; text: string } {
   const plan = dialogPlans.get(paneId)
   dialogPlans.delete(paneId)
   const accept = plan ? plan.accept : type === 'alert' || type === 'beforeunload'
   const text = type === 'prompt' && accept ? (plan?.text ?? defaultPrompt) : ''
-  noteDialog(paneId, type, message, accept, text, !!plan)
+  noteDialog(paneId, type, unheard ? '' : message, accept, unheard ? (plan?.text ?? '') : text, !!plan)
   return { accept, text }
 }
 
@@ -615,6 +636,15 @@ async function untilSignedIn(paneId: string, opts: Quiet = {}): Promise<void> {
     await new Promise((r) => setTimeout(r, 500))
 }
 
+const NO_PAGE =
+  'No page is open in this tab of the browser: it is new, or the person closed the page. browser_navigate opens one; browser_tabs lists the others.'
+
+/** Looking in one document of several failed: on to the next, unless there is no page to look in at all. */
+function notHere(e: Error): null {
+  if (e.message === NO_PAGE) throw e
+  return null
+}
+
 /** The page this pane's tools act on: its tab in the project's external browser, or the pane. */
 async function driver(paneId: string, opts: Quiet = {}): Promise<PageDriver> {
   const page = await driverInner(paneId, opts)
@@ -622,14 +652,28 @@ async function driver(paneId: string, opts: Quiet = {}): Promise<PageDriver> {
   // Every use checks again: a call that began before a sign-in sealed the page
   // (a wait_for loop, a slow script) stops at its next step.
   const check = (): void => assertNotSealed(paneId, opts)
+  const contents = externalBrowserForPane(paneId) ? null : getPaneWebContents(paneId)
+  const empty = (): boolean => !!contents && !contents.isDestroyed() && !contents.getURL() && !contents.isLoading()
+  // A pane that never had a page answers no script: it would only time out. A new one gets its page in a moment.
+  const somePage = async (): Promise<void> => {
+    if (!empty()) return
+    await pollUntil(() => !empty(), 1000)
+    check()
+    if (empty()) throw new Error(NO_PAGE)
+  }
   return {
     loadURL: (url) => (check(), page.loadURL(url)),
     getURL: () => (check(), page.getURL()),
-    executeJavaScript: (expression) => (check(), page.executeJavaScript(expression)),
-    sendCommand: <T>(method: string, params?: Record<string, unknown>) => (
-      check(),
-      page.sendCommand<T>(method, params)
-    )
+    executeJavaScript: async (expression) => {
+      check()
+      await somePage()
+      return page.executeJavaScript(expression)
+    },
+    sendCommand: async <T>(method: string, params?: Record<string, unknown>) => {
+      check()
+      await somePage()
+      return page.sendCommand<T>(method, params)
+    }
   }
 }
 
@@ -647,8 +691,8 @@ async function driverInner(paneId: string, opts: Quiet = {}): Promise<PageDriver
     const contents = wc(paneId, opts)
     hookDialogs(contents, paneId)
     return {
-      loadURL: (url) => contents.loadURL(url),
-      getURL: async () => contents.getURL(),
+      loadURL: (url) => loadAddress(contents, url),
+      getURL: async () => bareAddress(contents.getURL()),
       executeJavaScript: (expression) => contents.executeJavaScript(expression),
       sendCommand: <T>(method: string, params?: Record<string, unknown>) =>
         ensureDebugger(paneId, opts).debugger.sendCommand(method, params) as Promise<T>
@@ -659,13 +703,18 @@ async function driverInner(paneId: string, opts: Quiet = {}): Promise<PageDriver
   if (!opts.quiet && !opts.internal) agentWorksOn(paneId, page)
   if (!listening.has(page)) {
     listening.add(page)
+    // Nothing is written down of a page with a login in its address: it can say it in any spelling. What was
+    // written just before that was known goes too, and what comes in after such a page is left is not taken.
+    page.onLogin(() => {
+      for (const kept of [consoleBuffers, netBuffers, dialogNotes]) kept.delete(paneId)
+    })
     page.session.on((method, params) => {
-      recordCdpEvent(paneId, method, params)
+      if (!page.isUnheard(params)) recordCdpEvent(paneId, method, params)
       // The user's own browser shows the dialog itself; answer it only when it
       // is the agent's doing, so their own browsing keeps its dialogs.
       if (method !== 'Page.javascriptDialogOpening' || !agentActing(paneId)) return
       const p = params as { type?: DialogType; message?: string; defaultPrompt?: string }
-      const a = answerDialog(paneId, p.type ?? 'alert', p.message ?? '', p.defaultPrompt ?? '')
+      const a = answerDialog(paneId, p.type ?? 'alert', p.message ?? '', p.defaultPrompt ?? '', page.isUnheard())
       void page.session
         .send('Page.handleJavaScriptDialog', { accept: a.accept, promptText: a.text })
         .catch(() => {})
@@ -702,6 +751,9 @@ function ensureDebugger(paneId: string, opts: Quiet = {}): WebContents {
     contents.debugger.attach('1.3')
     attached.add(paneId)
     contents.once('destroyed', () => {
+      // Another page may have the pane by now (browser.ts pageFor).
+      const now = paneForOffer(paneId)?.view.webContents
+      if (now && now !== contents) return
       attached.delete(paneId)
       consoleBuffers.delete(paneId)
       netBuffers.delete(paneId)
@@ -756,7 +808,8 @@ export async function navigate(paneId: string, url: string, opts: Quiet = {}): P
   return withoutStealingFocus(() => navigateInner(paneId, url, opts), paneId)
 }
 
-async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Promise<string> {
+async function navigateInner(paneId: string, url: string, given: Quiet = {}): Promise<string> {
+  const opts: Quiet = { ...given, leaves: true }
   await untilSignedIn(paneId, opts)
   // The project browses in the user's real browser: open the pane so its live
   // view shows, then drive that tab. None of the built-in pane's cold-start
@@ -796,36 +849,40 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
       await new Promise((r) => setTimeout(r, 350))
     }
   }
-  const contents = wc(paneId, opts)
   const target = normalizeUrl(url)
+  // A new page when this one is closed to agents and the address is not.
+  let contents = wc(paneId, opts)
+  contents = pageFor(paneId, target) ?? contents
   // The agent drives the user's own browser on their own machine — real sites
   // included (that's the whole point of browser automation / routines).
-  paneLog('load-start', paneId, target.slice(0, 60))
+  paneLog('load-start', paneId, loggedAddress(target, 60))
   markAgentLoad(paneId)
   try {
-    await contents.loadURL(target)
+    await authAware(paneId, loadAddress(contents, target))
     paneLog('load-done', paneId)
   } catch (err) {
     if (/ERR_ABORTED/.test(String(err))) {
       // Superseded by a competing navigation (pane init, a redirect) — ours
       // still matters, so try once more after the dust settles.
-      paneLog('agent-navigate-aborted-retry', paneId, target.slice(0, 120))
+      paneLog('agent-navigate-aborted-retry', paneId, loggedAddress(target, 120))
       await new Promise((r) => setTimeout(r, 600))
-      await wc(paneId, opts).loadURL(target)
+      contents = wc(paneId, opts)
+      await authAware(paneId, loadAddress(contents, target))
     } else {
       // A rejected loadURL leaves the pane blank — the empty-pane report.
       // Record it here too (did-fail-load in browser.ts has the event view).
       paneLog(
         'agent-navigate-failed',
         paneId,
-        `${target.slice(0, 120)} ${String(err).slice(0, 160)}`
+        // The error repeats the address: only its code.
+        `${loggedAddress(target, 120)} ${/ERR_\w+( \(-?\d+\))?/.exec(String(err))?.[0] ?? 'failed'}`
       )
       throw err
     }
   }
   markAgentLoad(paneId)
-  paneLog('agent-navigate', paneId, contents.getURL().slice(0, 120))
-  return contents.getURL()
+  paneLog('agent-navigate', paneId, loggedAddress(contents.getURL(), 120))
+  return bareAddress(contents.getURL())
 }
 
 /** How long a screenshot may take before the agent is told instead of left waiting. */
@@ -834,6 +891,10 @@ export const SCREENSHOT_TIMEOUT_MS = 15_000
 export async function screenshot(paneId: string, opts: Quiet = {}): Promise<string> {
   return withoutStealingFocus(async () => {
     const page = await driver(paneId, opts)
+    // The browser's own error page prints the address: a login in it would be in the picture, where no text is hidden.
+    const at = fullAddress(paneId)
+    if (bareAddress(at) !== at && /^chrome-error:/.test(await page.getURL()))
+      throw new Error('This page did not open, and its address has a password in it, so there is no picture of it.')
     // driver() parks a pane the window is not showing, so it paints (see keepPainting).
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -1095,7 +1156,7 @@ async function locate(
     if (pos) return pos
   } else if (target.text) {
     for (const root of rootsOf(paneId, page)) {
-      const pos = await within(root, { text: target.text }).catch(() => null)
+      const pos = await within(root, { text: target.text }).catch(notHere)
       if (pos) return pos
     }
   }
@@ -1285,9 +1346,10 @@ export async function selectOption(
       : rootsOf(paneId, page).map((root) => ({ root, t: { text: target.text } }))
   let last: Record<string, unknown> = { error: 'not found' }
   for (const { root, t } of tries) {
-    const res = (await withTimeout(root.exec(selectJs(t, options)), 8000, 'select').catch(
-      () => null
-    )) as Record<string, unknown> | null
+    const res = (await withTimeout(root.exec(selectJs(t, options)), 8000, 'select').catch(notHere)) as Record<
+      string,
+      unknown
+    > | null
     if (!res) continue
     if (Array.isArray(res.selected))
       return withDialogs(paneId, `selected ${(res.selected as string[]).join(', ')}`)
@@ -1547,7 +1609,7 @@ export async function lookAtUpload(paneId: string, pick: UploadPick): Promise<Up
     ? existingExternalPage(paneId)
     : contents && {
         loadURL: async () => {},
-        getURL: async () => contents.getURL(),
+        getURL: async () => bareAddress(contents.getURL()),
         executeJavaScript: (js) => contents.executeJavaScript(js),
         sendCommand: async () => {
           throw new Error('only looking')
@@ -1969,7 +2031,15 @@ export async function evaluate(paneId: string, expression: string): Promise<stri
     10000,
     'evaluate'
   )
-  return withDialogs(paneId, typeof result === 'string' ? result : JSON.stringify(result), 0)
+  const said = typeof result === 'string' ? result : JSON.stringify(result)
+  return withDialogs(paneId, said && withoutOwnLogin(said, fullAddress(paneId)), 0)
+}
+
+/** The page's address as the browser has it, a typed name and password included. Never goes out. */
+function fullAddress(paneId: string): string {
+  return externalBrowserForPane(paneId)
+    ? (existingExternalPage(paneId)?.fullURL ?? '')
+    : (getPaneWebContents(paneId)?.getURL() ?? '')
 }
 
 export function network(paneId: string): NetEntry[] {

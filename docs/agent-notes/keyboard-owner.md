@@ -13,6 +13,20 @@
 - **Never call `webContents.focus()` in main for a page or the app's window**: on a Mac it also raises the window over
   the app in front. Use `giveKeyboard` (a shortcut or command) or `restoreKeyboard` (only in a focused window).
 - A new view that can hold the keyboard needs `watchPlace` (offscreen panes were missed before).
+- One exception to "nothing else moves it": a sign-in question over a page (`passKeyboard`, browser-http-auth.ts). Only the
+  page below gives it up, never the chat; a window not in front gets no focus, only the owner changes; and passing it on is
+  no click or key of the person in that page (`pass` clears the gesture). A pop-up's page is a place too (`popupPlace`).
+- **Nobody can have the keyboard** (`NOBODY`, `nobodyBut`; F1b). The page below can take a question down in the middle of a
+  password for another site (another load, `window.stop()`, closing itself). The page has the keyboard back only after the
+  person's Cancel or Sign in (then only if the page that is HERE is of the site that asked: `mainFrame.url`, never
+  `getURL()`, which can name a load on its way). In every other case keys are dropped, in the app's own page too: a Return
+  must not land in the chat. It ends with a click anywhere, a shortcut (not ⌘V and the other editing ones), a command
+  (`giveKeyboard`), or a question of the SAME asker. A question of another site gets nothing before a click. Another
+  window of ours that comes to the front inherits it (a pop-up that closes itself), until the person answers the question
+  (`questionAnswered`). After Sign in it is still nobody's but the same asker's (R1). A shortcut pressed in the question that
+  takes it off screen (⌘T) is the person moving on: the app has the keyboard (`leftByShortcut`).
+- To put the keyboard in a page for the person use `focusPage` (the question over it first); something that is not the
+  person's own act right now asks `keyboardKept` first.
 - Agent tools that click, type, load or switch tabs wait up to 15 s while the person types in that same chat's browser,
   then fail with `PERSON_TYPING`. `browser_ask_user` no longer raises Brave / Chrome; its card has the Open button.
 - Brave / Chrome / Edge (`external-browser.ts`): started with `--no-startup-window`, every agent tab made by `openBehind`
@@ -25,5 +39,5 @@
   would throw them out of Superagent while an agent browses.
 - Page side: after an `await`, use `refocus(el)` (lib/composer-autofocus.ts), never a bare `focus()`.
 
-Tests: `pane-key-guard.test.ts`, `external-browser.test.ts` (opens behind, asks first), `phone-browser-input.spec.ts`, `e2e/pane-key-guard.spec.ts`, `e2e/keyboard-owner-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS).
+Tests: `pane-key-guard.test.ts`, `browser-http-auth-keyboard.test.ts` (the question, with the real owner), `external-browser.test.ts` (opens behind, asks first), `phone-browser-input.spec.ts`, `e2e/pane-key-guard.spec.ts`, `e2e/keyboard-owner-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS).
 `COVE_E2E_OUT=<folder>` runs them against another build.
