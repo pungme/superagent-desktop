@@ -164,6 +164,9 @@ export type WireEventData =
       line?: string
       /** Why it needs a careful look ("force push", "deletes recursively"), when it does. */
       risk?: string
+      /** Why the Mac asks here at all (an Apple Watch message started the work): shown on the card, and
+       *  a yes is then for this one alone, so the phone offers no "Allow for this turn". */
+      why?: string
       /** 'browser': the agent asks to use the user's own browser (toolName is
        *  its name, preview the reason). Phones that don't know it show the
        *  plain yes/no card, which answers it correctly. */
@@ -1159,6 +1162,8 @@ export type RpcMethod =
   | MacSettingsMethod
   | 'tree.list'
   | 'chat.list'
+  | 'watch.status'
+  | 'watch.message'
   | 'chat.send'
   | 'chat.interrupt'
   | 'chat.loop'

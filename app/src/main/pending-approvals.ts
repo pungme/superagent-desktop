@@ -19,6 +19,8 @@ export interface PendingApproval {
   turnTrust?: boolean
   /** The injection check held it: the card always says that this turn read web, email or app content. */
   guard?: boolean
+  /** Why it asks, when it is not that the turn read web content. */
+  why?: string
   /** About a key (keys.ts): answered on its own card in the agent's chat, which shows all of it. */
   openOnly?: boolean
   /** It stays up after the agent's turn ends (secure-ask.ts). */
@@ -39,7 +41,7 @@ export class PendingApprovals {
     preview: string,
     at = Date.now(),
     extra: Partial<
-      Pick<PendingApproval, 'toolName' | 'held' | 'workspaceId' | 'turnTrust' | 'guard' | 'openOnly' | 'outlives' | 'kind'>
+      Pick<PendingApproval, 'toolName' | 'held' | 'workspaceId' | 'turnTrust' | 'guard' | 'why' | 'openOnly' | 'outlives' | 'kind'>
     > = {}
   ): void {
     this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 21_000), at, ...extra })

@@ -693,6 +693,16 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     expect(await phone.next()).toMatchObject({
       event: { data: { kind: 'approval_end', id: 'gate-8', outcome: 'approved' } }
     })
+    // Work an Apple Watch message started: the phone gets the Mac's reason, which an ordinary card has not.
+    const watchCard = { workspaceId: 'w1', sessionId: 'c1', toolName: 'Bash', kind: 'guardrail', preview: 'git push origin main', expiresAt: Date.now() + 120000 }
+    for (const [requestId, why] of [['gate-w', 'A message from your Apple Watch started this work.'], ['gate-o', undefined]] as const) {
+      h.hookBus.emit('approval', { ...watchCard, requestId, ...(why ? { why } : {}) })
+      const data = ((await phone.next()) as { event: { data: Record<string, unknown> } }).event.data
+      expect(data).toMatchObject({ kind: 'approval', id: requestId, approvalKind: 'guardrail' })
+      expect(data.why).toBe(why)
+      h.hookBus.emit('approval-end', { requestId, outcome: 'denied', by: 'desktop' })
+      await phone.next()
+    }
     // Answering twice reports "gone".
     phone.send({
       t: 'req',

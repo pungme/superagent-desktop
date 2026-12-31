@@ -5,6 +5,8 @@
  * main/guardrail.ts): a shell script as is, `Edit <path>`, `Write <path>`, `<tool>: <arg>`, …
  */
 
+import { WATCH_CARD_LINE } from './watch-message'
+
 export interface ApprovalWords {
   /** One plain line, starting "Wants to": "Wants to run: git status", "Wants to edit app/src/Foo.tsx". */
   line: string
@@ -388,6 +390,16 @@ function uploadPlace(said: string): string {
 /** The agent's tool for putting files on a web page (main/upload-approval.ts writes its preview). */
 export const UPLOAD_TOOL = 'mcp__cove-browser__browser_upload_file'
 
+type OwnAsk = (p: string) => { line: string; risk?: string } | null
+const lower: OwnAsk = (p) => ({ line: p[0].toLowerCase() + p.slice(1) })
+const OWN_ASKS: Record<string, OwnAsk> = {
+  create_routine: (p) => ({ line: `set up a routine, e${p.slice(1)}` }),
+  delete_routine: (p) => ({ ...lower(p)!, risk: 'deletes' }),
+  app_routine: (p) => ({ line: p.replace(/^Run now: /, 'run a routine now: ').replace(/^Turn on: /, 'turn on a routine: ') }),
+  app_routine_edit: lower,
+  conductor_merge_session: (p) => ({ ...lower(p)!, risk: p.startsWith('Merge') ? 'merges' : 'deletes' })
+}
+
 const SHELL_TOOL =
   /^(Bash|Run|shell|local_shell|exec|exec_command|run_command|run_shell_command|terminal)$/i
 
@@ -403,6 +415,11 @@ export function describeApproval(
   toolName: string | undefined,
   root?: string
 ): ApprovalWords {
+  // The line on every card of Watch work is about the card, not what it asks; `command` keeps it.
+  if (preview.startsWith(WATCH_CARD_LINE)) {
+    const words = describeApproval(preview.slice(WATCH_CARD_LINE.length), toolName, root)
+    return words.command ? { ...words, command: WATCH_CARD_LINE + words.command } : words
+  }
   const p = preview.trim()
   if (!p || p === '(shell command)') return { line: 'Wants to run a command' }
   if (!toolName) return describeShell(p, root)
@@ -434,6 +451,9 @@ export function describeApproval(
       command: p,
       risk: 'uses a key'
     }
+  // Superagent's own tools that ask in work a Watch message started (main/watch-ask.ts).
+  const say = own && Object.hasOwn(OWN_ASKS, own) ? OWN_ASKS[own](p) : null
+  if (say) return { line: clip(`Wants to ${say.line}`, 90), command: p, ...(say.risk ? { risk: say.risk } : {}) }
   const mail = own === 'mail_send' && /^Send email\b.*?\bto ([^\n]+)/.exec(p)
   if (mail)
     return {

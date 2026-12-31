@@ -609,7 +609,7 @@ export function Request({
           <CommandPreview command={command} open={guard} />
         </div>
       )}
-      {guard && <GuardNote />}
+      {guard && <GuardNote why={d.approval?.why} />}
       {a.held && <HeldNote held={a.held} />}
       {buttons}
     </>

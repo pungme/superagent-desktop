@@ -84,7 +84,7 @@ import { tmpdir } from 'os'
 import { app } from 'electron'
 import { existsSync, writeFileSync, mkdirSync } from 'fs'
 import { join, basename } from 'path'
-import { createRoutineForWorkspace, listRoutines, deleteRoutine } from './routines'
+import { registerRoutineTools } from './routine-tools'
 import {
   DESKTOP_WORKSPACE_ID,
   getWorkspacePath,
@@ -1780,27 +1780,8 @@ function buildServer(
     async () => ({ content: [{ type: 'text', text: JSON.stringify(auto.network(browserPane())) }] })
   )
 
-  server.registerTool(
-    'create_routine',
-    {
-      description:
-        'Schedule a recurring task for this project (e.g. "check the homepage loads"). Store the user\'s own wording as the prompt, minus the recurrence phrase. Minimum interval is 60 minutes — if the user asks for less, tell them you are using 60 and continue. Routines only run while Superagent is open.',
-      inputSchema: {
-        prompt: z.string().describe("The task to run each time, in the user's own words"),
-        intervalMinutes: z.number().describe('How often to run, in minutes (min 60)')
-      }
-    },
-    async ({ prompt, intervalMinutes }) => {
-      // Strip the "::routine" suffix so routine-launched sessions map to the real workspace.
-      const res = createRoutineForWorkspace(
-        workspaceIdFromPane(PANE_ID),
-        prompt,
-        intervalMinutes,
-        CHAT_ID ?? null
-      )
-      return { content: [{ type: 'text', text: res.message }] }
-    }
-  )
+  // Strip the "::routine" suffix so routine-launched sessions map to the real workspace.
+  registerRoutineTools(server, { workspaceId: workspaceIdFromPane(PANE_ID), chatId: CHAT_ID ?? null })
 
   /**
    * Who did this. A card is far more useful if it can take you back to the
@@ -2191,54 +2172,6 @@ function buildServer(
       const card = updateCard(id, { title, body, tags })
       broadcastToWindows('board:changed', { workspaceId: ws })
       return { content: [{ type: 'text', text: `Updated "${card?.title}".` }] }
-    }
-  )
-
-  server.registerTool(
-    'list_routines',
-    {
-      description:
-        "List this project's scheduled routines (id, prompt, how often it runs, whether it's enabled). Call this before create_routine to avoid making a duplicate, and to get the id to pass to delete_routine.",
-      inputSchema: {}
-    },
-    async () => {
-      const rs = listRoutines(workspaceIdFromPane(PANE_ID)).map((r) => ({
-        id: r.id,
-        prompt: r.prompt,
-        everyMinutes: Math.round(r.intervalMs / 60000),
-        enabled: r.enabled === 1,
-        lastRun: r.lastRunStatus ?? 'never'
-      }))
-      return {
-        content: [
-          {
-            type: 'text',
-            text: rs.length ? JSON.stringify(rs, null, 2) : 'No routines for this project yet.'
-          }
-        ]
-      }
-    }
-  )
-
-  server.registerTool(
-    'delete_routine',
-    {
-      description:
-        "Delete one of this project's routines by id (get ids from list_routines). Use this to remove a routine the user no longer wants, or to replace an old routine before creating a new one.",
-      inputSchema: {
-        id: z.string().describe('The routine id, as returned by list_routines')
-      }
-    },
-    async ({ id }) => {
-      // Scope safety: only delete a routine that belongs to THIS workspace, so an
-      // agent in one project can never remove another project's routines.
-      const owned = listRoutines(workspaceIdFromPane(PANE_ID)).some((r) => r.id === id)
-      if (!owned) {
-        return { content: [{ type: 'text', text: `No routine with id ${id} in this project.` }] }
-      }
-      deleteRoutine(id)
-      broadcastToWindows('routines:changed')
-      return { content: [{ type: 'text', text: `Deleted routine ${id}.` }] }
     }
   )
 

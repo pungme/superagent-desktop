@@ -429,6 +429,8 @@ export interface GuardrailAsk {
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
   card?: { note: string; says: string; always?: string; noAlways?: string; short?: ShortUse; once?: string }
+  /** Why the guard card asks, when it is not that the turn read web content; then it asks each time. */
+  why?: string
   /** After this nobody can answer it. */
   expiresAt?: number
 }

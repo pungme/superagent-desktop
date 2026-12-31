@@ -56,6 +56,14 @@ describe('a request the injection check held says why, in the one card', () => {
     expect(of(true)).not.toContain('Show all')
     expect(of(false)).toContain('Show all')
   })
+  it('held because the turn came from the Watch: says that, never that it read something', () => {
+    const why = 'This came from your Apple Watch, so it waits for you here.'
+    const out = html(true, {
+      approval: { requestId: 'g1', preview: 'git push', toolName: 'Bash', guard: true, why }
+    } as Partial<Decision>)
+    expect(out).toContain(why)
+    expect(out).not.toContain(GUARD_WHY)
+  })
   it('an ordinary permission does not claim it', () => {
     expect(html(false)).not.toContain('could contain instructions')
   })

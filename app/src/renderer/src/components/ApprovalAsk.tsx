@@ -131,10 +131,10 @@ export function HeldNote({ held, card }: { held: string; card?: boolean }): Reac
 export const GUARD_WHY =
   'This turn read web, email or an agent’s page that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'
 
-export function GuardNote(): React.JSX.Element {
+export function GuardNote({ why }: { why?: string }): React.JSX.Element {
   return (
     <div className="apx-held" data-testid="guard-why">
-      {GUARD_WHY}
+      {why ?? GUARD_WHY}
     </div>
   )
 }

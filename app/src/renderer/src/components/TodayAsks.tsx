@@ -186,7 +186,7 @@ function Ask({
           </span>
         )}
       </p>
-      {here && held && <GuardNote />}
+      {here && held && <GuardNote why={a.why} />}
       {here && own && <p className="tr-line whole">{a.card!.note}</p>}
       {here && own ? (
         <CommandPreview command={a.preview} open />

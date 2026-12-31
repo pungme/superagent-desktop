@@ -466,6 +466,7 @@ export function startCompanion(): void {
       again?: boolean
       macOnly?: boolean
       card?: { note: string; says: string }
+      why?: string
       expiresAt: number
     }) => {
       const chatId = chatForSession(a.sessionId)
@@ -512,6 +513,7 @@ export function startCompanion(): void {
           preview: a.preview,
           ...(words ? { line: words.line, ...(words.risk ? { risk: words.risk } : {}) } : {}),
           approvalKind: a.kind ?? 'guardrail',
+          ...(a.why ? { why: a.why } : {}),
           expiresAt: a.expiresAt
         })
       }

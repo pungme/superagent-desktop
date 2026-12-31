@@ -9480,11 +9480,13 @@ export const EasyChat = memo(function EasyChat({
             })()}
           </div>
           <p className="easy-guard-why">
-            {guardHere.card?.once
-              ? guardHere.card.note
-              : guardHere.kind === 'permission'
-                ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
-                : GUARD_WHY}
+            {guardHere.why
+              ? guardHere.why
+              : guardHere.card?.once
+                ? guardHere.card.note
+                : guardHere.kind === 'permission'
+                  ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
+                  : GUARD_WHY}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
           <CommandPreview
@@ -9506,7 +9508,7 @@ export const EasyChat = memo(function EasyChat({
               onAllow={() => resolveGuardrailAsk(guardHere.requestId, true, false)}
               onDeny={() => resolveGuardrailAsk(guardHere.requestId, false, false)}
               extra={
-                guardHere.card?.once ? undefined : (
+                guardHere.why || guardHere.card?.once ? undefined : (
                   <button
                     type="button"
                     className="perm-extra"

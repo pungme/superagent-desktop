@@ -111,6 +111,8 @@ export interface ConductorSession {
     turnTrust?: boolean
     /** An injection-check card: this turn read web, email or app content, and the card says so. */
     guard?: boolean
+    /** Why the check asks, when it is not that the turn read web content; the card says this instead. */
+    why?: string
     /** About a key: no Allow here, only Open, its own card in the agent's chat takes the answer. */
     openOnly?: boolean
     /** Not a command: something the person does by hand, or their own browser. */

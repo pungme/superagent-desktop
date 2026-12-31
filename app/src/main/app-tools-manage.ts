@@ -5,6 +5,8 @@ import { basename, isAbsolute, resolve } from 'path'
 import { homedir } from 'os'
 import { z } from 'zod'
 import { requestApproval } from './hooks'
+import { watchYes } from './watch-ask'
+import { WATCH_DENY_REASON } from './watch-turn'
 import { broadcastToWindows } from './util'
 import {
   addProjectWorkspace,
@@ -259,6 +261,10 @@ export function registerManageTools(server: McpServer, ctx: ManageToolsContext):
       const it = listRoutines().find((r) => r.id === id)
       if (!it) return said(`There is no routine with the id "${id}".`, true)
       if (it.appId) return said(OWN_TIME_WORDS, true)
+      if (
+        !(await watchYes([ctx.chatId], ctx.workspaceId, 'app_routine_edit', `Change the routine to: ${prompt ?? it.prompt}${intervalMinutes ? ` (every ${intervalMinutes} minutes)` : ''}`, 'sets up work for later'))
+      )
+        return said(WATCH_DENY_REASON, true)
       if (!updateRoutineAndTell(id, { prompt, intervalMinutes }))
         return said('The routine could not be changed (an empty prompt is refused).', true)
       const r = listRoutines().find((x) => x.id === id)
