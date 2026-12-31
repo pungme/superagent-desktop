@@ -1919,7 +1919,9 @@ async function pressKeyInner(paneId: string, key: string): Promise<string> {
   }
   const k = codes[key]
   if (!k) throw new Error(`Unsupported key "${key}" (supported: ${Object.keys(codes).join(', ')})`)
-  // Space is the one key here that also writes a character.
+  // These two carry a character. A page acts on it, not on the key alone: without it Return in a field never sent the
+  // form, and Return on a button never pressed it.
+  const char = key === 'Space' ? ' ' : key === 'Enter' ? '\r' : ''
   const name = key === 'Space' ? ' ' : key
   // Those two press the button in focus.
   if (key === 'Enter' || key === 'Space') await holdFileWindows(paneId, page)
@@ -1927,11 +1929,11 @@ async function pressKeyInner(paneId: string, key: string): Promise<string> {
     paneId,
     () =>
       page.sendCommand('Input.dispatchKeyEvent', {
-        type: key === 'Space' ? 'keyDown' : 'rawKeyDown',
+        type: char ? 'keyDown' : 'rawKeyDown',
         windowsVirtualKeyCode: k.keyCode,
         code: k.code,
         key: name,
-        ...(key === 'Space' ? { text: ' ' } : {})
+        ...(char ? { text: char, unmodifiedText: char } : {})
       }),
     'keydown'
   )

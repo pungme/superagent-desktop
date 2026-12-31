@@ -28,3 +28,8 @@ mark (Electron sets none). A program is never opened from the row.
 person's click only. A line drawn by us names the site; Esc always leaves; a question for the person leaves it first.
 
 Test trap: `BrowserWindow.getAllWindows()[0]` is the newest window, so an open pop-up takes the main window's place.
+
+**Return in the agent's browser** (`pressKeyInner` in `main/automation.ts`, 2026-12-31). `browser_press_key Enter` sent the key without its
+character, and a page acts on the character: Return in a field sent no form and Return on a button pressed nothing. It carries it now, as
+Space did. So for every agent Return can send a form, order or delete, just as `browser_click` on the button can; nothing new asks first.
+Ship check holds Return to its own rule (`guardReturn`, on its own branch) and does not need this. Test: "Return does what it does for a person" in `e2e/browser-tools.spec.ts`.
