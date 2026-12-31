@@ -1074,6 +1074,14 @@ export interface WireUpdate {
   routines?: number
   /** Incognito chats, deleted when Superagent quits. A number only. */
   incognito?: number
+  /** Where the update stands (`packages.macSettings` 2, as are the three below and `mac.updateCheck`). `idle`: not looked yet. */
+  state?: 'idle' | 'checking' | 'downloading' | 'ready' | 'upToDate' | 'failed'
+  /** The version being downloaded. */
+  next?: string
+  /** Of the download, 0–100. */
+  percent?: number
+  /** Why the check or the download failed, in plain words. */
+  problem?: string
 }
 
 /** `mac.skillPrepare`: read and checked, nothing written yet. */
@@ -1127,6 +1135,8 @@ export type MacSettingsMethod =
   | 'mac.limits'
   /** → `WireUpdate`. */
   | 'mac.update'
+  /** Look for a new version now → `WireUpdate`, at once; `mac.update` says how it goes. */
+  | 'mac.updateCheck'
   /** `{version}`, the one the person was shown: quits and restarts Superagent on it. */
   | 'mac.updateInstall'
   /** `{days}` → what Settings → Statistics shows (main/store-reads.ts getDashboard). */
