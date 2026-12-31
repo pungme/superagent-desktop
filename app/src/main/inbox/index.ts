@@ -1,6 +1,6 @@
 import { basename, join } from 'node:path'
 import { app, ipcMain } from 'electron'
-import { besides, headline, INBOX_CALLS, INBOX_EVENT, isInboxApp, needsYou, type Card, type InboxDid, type InboxState } from '../../shared/inbox'
+import { besides, headline, notRead, INBOX_CALLS, INBOX_EVENT, isInboxApp, needsYou, type Card, type InboxDid, type InboxState } from '../../shared/inbox'
 import { DAY, personOf, plain, repliesTo, type SentMail } from '../../shared/inbox-read'
 import { allProjects } from '../dot-projects'
 import { detectEnvironment, type EnvStatus } from '../environment'
@@ -41,12 +41,12 @@ const mailOf = (a: AppRow): InboxMail => ({
     return { total: r.total, mails: r.mails.map((m) => ({ id: m.id, from: personOf(m.sender), subject: plain(m.subject), at: m.at, answered: m.answered })) }
   },
   mails: async (ids) => {
-    const r = (await mailForInbox({ op: 'inbox.mails', ids })) as { mails: { id: number; gone?: true; replyTo: string; headers: string; me: string[]; to: string[]; body: string }[] }
+    const r = (await mailForInbox({ op: 'inbox.mails', ids })) as { mails: { id: number; gone?: true; replyTo: string; headers: string; me: string[]; to: string[]; body: string; cut?: true }[] }
     return r.mails
       .filter((m) => !m.gone)
       .map((m) => {
         const to = m.to.map((x) => x.toLowerCase())
-        return { id: m.id, replyTo: repliesTo(m.replyTo, m.headers), headers: m.headers, me: m.me.find((x) => to.includes(x.toLowerCase())) ?? m.me[0] ?? '', body: m.body }
+        return { id: m.id, replyTo: repliesTo(m.replyTo, m.headers), headers: m.headers, me: m.me.find((x) => to.includes(x.toLowerCase())) ?? m.me[0] ?? '', body: m.body, ...(m.cut ? { cut: true as const } : {}) }
       })
   },
   heard: async (since) => ((await mailForInbox({ op: 'inbox.heard', since })) as { heard: { sender: string; at: number }[] }).heard.map((h) => ({ address: personOf(h.sender).address, at: h.at })),
@@ -117,8 +117,10 @@ async function byItself(id: string): Promise<OwnRun> {
   const r = await e.read({ own: true })
   const v = e.view()
   if (!r.ok || v.trouble) return { status: 'error', summary: v.trouble?.text ?? 'It could not read your mail.' }
-  // The same words as in the window: a bill or a warning is said here too.
-  return { status: 'ok', summary: needsYou(v.cards).length ? `${headline(v.cards)}. ${besides(v.cards)}`.trim() : 'Nobody waits for an answer.' }
+  // The same words as in the window: a bill or a warning is said here too, and what nobody has read yet.
+  const unread = notRead(v.done)
+  const waits = needsYou(v.cards).length ? [`${headline(v.cards)}.`, besides(v.cards)] : unread ? [] : ['Nobody waits for an answer.']
+  return { status: 'ok', summary: [...waits, unread].filter(Boolean).join(' ') }
 }
 
 export function registerInbox(): void {

@@ -7,7 +7,7 @@ const dated = (a, prompt) => {
   return { ...a, by: d ? `${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}` : null }
 }
 const de = (n) => new Date(Date.now() + n * DAY).toLocaleDateString('de-DE')
-const say = (o) => ({ proof: '', by: null, asks_secret: false, draft: '', fact: null, ...o })
+const say = (o) => ({ proof: '', by: null, owed: false, asks_secret: false, draft: '', fact: null, ...o })
 /** [from, subject, hours ago, body, what the reader says, more] */
 const MAILS = [
   ['Anna Berg <anna@bergstudio.example>', 'Room for the winter workshop', 26,

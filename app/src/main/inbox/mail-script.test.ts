@@ -22,7 +22,7 @@ describe('what Inbox asks Mail, run against Mail-shaped objects', () => {
   it('reads mails by number: which are gone, both ends of a very long one, and the account', () => {
     const { mails } = ask({ op: 'inbox.mails', ids: [1, 2, 99] })
     expect(mails[0]).toMatchObject({ id: 1, me: ['me@work.example', 'team@work.example'], body: 'bbbbb' })
-    expect(mails[1].body.length).toBeLessThan(30_010)
+    expect(mails[1].body.length).toBeLessThan(30_050)
     expect(mails[2]).toEqual({ id: 99, gone: true })
   })
   it('sent mail, who was heard from, and the addresses', () => {

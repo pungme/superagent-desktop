@@ -45,13 +45,16 @@ function run(argv) {
     return JSON.stringify({ mails: req.ids.map(function (id) {
       var m = mail.inbox.messages.byId(id);
       if (!get(function () { return m.exists(); }, false)) return { id: id, gone: true };
+      // What is left out is said, in the text and beside it.
+      var body = String(get(function () { return m.content(); }, '') || ''), n = 30000;
       return {
         id: id,
         replyTo: clip(get(function () { return m.replyTo(); }, ''), 1000),
         headers: clip(get(function () { return m.allHeaders(); }, ''), 30000),
         me: get(function () { return m.mailbox().account().emailAddresses().map(String); }, []),
         to: get(function () { return m.toRecipients().slice(0, 30).map(function (r) { return String(r.address()); }); }, []),
-        body: ends(get(function () { return m.content(); }, ''), 30000)
+        body: body.length <= n ? body : body.slice(0, n * 2 / 3) + '\n[… ' + (body.length - n) + ' characters left out …]\n' + body.slice(-n / 3),
+        cut: body.length > n || undefined
       };
     }) });
   }

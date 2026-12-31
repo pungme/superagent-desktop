@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { scheduleWords } from '../../../../shared/app-schedule'
 import {
-  besides, GAP, headline, isOpen, needsYou, notReady, replyNote, unprovenNote,
+  besides, GAP, headline, isOpen, needsYou, notRead, notReady, replyNote, unprovenNote,
   type Card, type InboxDid, type InboxState, type QuietKind, type Unanswered
 } from '../../../../shared/inbox'
 import type { UserApp } from '../../../../shared/user-apps'
@@ -98,7 +98,7 @@ function Inside({ app, st, load }: { app: UserApp; st: InboxState; load: () => v
     <>
       {st.lost && (
         <div className="ibx-trouble" role="alert" data-testid="inbox-lost">
-          <p>Your earlier cards could not be opened, so Inbox started without them. Their file is kept on this Mac, and nothing was written over it. Mail itself is not touched.</p>
+          <p>Your earlier cards could not be opened, so Inbox started without them. Their file is kept on this Mac for 45 days, and nothing was written over it. Mail itself is not touched.</p>
           <button className="ibx-quiet" onClick={() => void did(api().lostSeen(app.id))}>
             OK
           </button>
@@ -282,7 +282,7 @@ function Result({ app, st, did, read, error, trouble }: { app: UserApp; st: Inbo
       {trouble}
       {!!done?.left && !st.trouble && (
         <div className="ibx-trouble">
-          <p>{done.left} more {done.left === 1 ? 'mail is' : 'mails are'} not read yet{done.leftAuto ? `, ${done.leftAuto === done.left ? (done.left === 1 ? 'a newsletter or notice' : 'all newsletters and notices') : `at least ${done.leftAuto} of them newsletters and notices`}` : ''}.</p>
+          <p>{notRead(done)}</p>
           <button className="ibx-quiet" onClick={() => read()}>
             Read them too
           </button>

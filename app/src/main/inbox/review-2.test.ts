@@ -15,7 +15,7 @@ let n = 0
 const mail = (sender: string, subject: string, body: string, o: Partial<Mail> = {}): Mail => ({
   id: ++n, from: personOf(sender), subject, at: NOW - 900_000 + n * 1000, answered: false, replyTo: [], me: 'kim@home.example', headers: '', body, ...o
 })
-const says = (o: object = {}): string => JSON.stringify({ kind: 'answer', wants: 'Asks something', proof: '', by: null, asks_secret: false, draft: 'MODEL DRAFT', fact: null, ...o })
+const says = (o: object = {}): string => JSON.stringify({ kind: 'answer', wants: 'Asks something', proof: '', by: null, owed: false, asks_secret: false, draft: 'MODEL DRAFT', fact: null, ...o })
 /** A reader that is wrong: it calls everything nothing. */
 const wrong = (): string => says({ kind: 'nothing', wants: 'Tells you something', draft: '' })
 /** A reader that is right about these mails. */
@@ -70,11 +70,11 @@ describe('major: automatic mail is judged by the reader, not by a list of words'
   it.each([
     'Invoice 48213, 84 €, payable by Friday. Thank you for your purchase in December.',
     'Your invoice is ready. Nothing to pay for March; 84 € for April by Friday.'
-  ])('"paid" words cancel nothing, not even for a reader that is wrong: %s', async (body) => {
+  ])('"paid" words cancel nothing, unless the reader says that nothing is owed: %s', async (body) => {
     for (const from of ['no-reply', 'billing']) {
-      const r = run([mail(`Shop <${from}@shop.example>`, 'Notice', body)], { read: wrong })
+      const r = run([mail(`Shop <${from}@shop.example>`, 'Notice', body)], { read: () => says({ kind: 'nothing', draft: '', owed: undefined }) })
       await r.inbox.read()
-      expect(r.cards().map((c) => c.kind)).toEqual(['todo'])
+      expect(r.cards().map((c) => c.kind)).toEqual(['look'])
     }
   })
   it('automatic mail that could not be judged is said, and is never "nothing to do"', async () => {
@@ -202,7 +202,9 @@ describe('minor 4: a card file that cannot be opened', () => {
     expect(readFileSync(path, 'utf8')).toBe(old)
     key = seal
     f.keep(k)
-    expect(others()).toEqual([old])
+    expect([readFileSync(path, 'utf8'), others()]).toEqual([old, []])
+    // Tried again before anything is moved (third review).
+    expect(f.back(k)).toMatchObject({ quiet: ['OLD'] })
   })
   it('stays: a first start says nothing and leaves nothing aside', () => {
     const f = cardsFile(path, () => seal)

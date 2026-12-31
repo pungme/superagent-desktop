@@ -33,6 +33,8 @@ export interface Kept {
   names: string[]
   /** When a card file could not be opened (cards-file.ts). Until the person has seen it. */
   lost?: number
+  /** Where reading goes on, when that is earlier than the last round's start. */
+  from?: number
 }
 export const EMPTY: Kept = { cards: [], unanswered: [], quiet: [], known: {}, habits: [], style: {}, projects: [], names: [] }
 
@@ -61,6 +63,8 @@ export interface EngineDeps {
   passages: (question: string, words: string[], projects: Kept['projects'], signal: AbortSignal) => Promise<Passage[]>
   load: () => Kept
   keep: (k: Kept) => void
+  /** The earlier cards put together with these, once a file that could not be opened can be (cards-file.ts). */
+  back?: (k: Kept) => Kept | null
   changed: () => void
   language: string
   now?: () => number
@@ -99,6 +103,7 @@ export class Inbox {
   }
 
   view(): Pick<InboxState, 'run' | 'done' | 'trouble' | 'lost' | 'cards' | 'unanswered' | 'quiet' | 'style' | 'projects' | 'busy' | 'addresses'> {
+    this.takeBack()
     this.prune()
     const { cards, unanswered, quiet, style, projects, done, lost } = this.k
     return {
@@ -106,7 +111,16 @@ export class Inbox {
       ...(done ? { done } : {}), ...(lost ? { lost } : {}), ...(this.run ? { run: { ...this.run, now: [...this.run.now] } } : {}), ...(this.trouble ? { trouble: this.trouble } : {})
     }
   }
+  /** Not while something is read or done to a card: what it holds would be another one. */
+  private takeBack(): void {
+    if (this.run || Object.keys(this.busy).length) return
+    const all = this.d.back?.(this.k)
+    if (!all) return
+    this.k = all
+    this.d.keep(this.k)
+  }
   private tell(save = true): void {
+    this.takeBack()
     if (save) this.d.keep(this.k)
     this.d.changed()
   }
@@ -126,7 +140,7 @@ export class Inbox {
     if (this.run) return no('It is reading already.')
     const at = this.now()
     const last = this.k.done && !this.k.done.left && !o.days ? this.k.done.at - 60 * 60_000 : this.k.done?.since
-    const since = o.days ? at - o.days * DAY : Math.min(at, Math.max(last ?? at - FIRST_DAYS * DAY, at - 30 * DAY))
+    const since = o.days ? at - o.days * DAY : Math.min(at, Math.max(Math.min(last ?? at - FIRST_DAYS * DAY, this.k.from ?? at), at - 30 * DAY))
     // Going on where it ended, stopped or at the end of a round, is the same reading: its count goes on too.
     const before = !o.days && this.k.done?.left ? this.k.done.read : 0
     const stopper = (this.stopper = new AbortController())
@@ -158,6 +172,7 @@ export class Inbox {
         this.trouble = { why: 'stopped', text: 'You stopped it.' }
         return OK
       }
+      if (!o.days || since <= (this.k.from ?? since)) delete this.k.from
       this.k.done = { at, since, read: before + run.read, of: before + open.length + beyond, left, ...(rest.auto ? { leftAuto: rest.auto } : {}), ...(o.own ? { own: true as const } : {}) }
       return OK
     } catch (e) {

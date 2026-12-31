@@ -215,6 +215,13 @@ export function headline(cards: Card[]): string {
   if (!people) return other === 1 ? 'One thing to look at' : `${other} things to look at`
   return people === 1 ? 'One person needs you' : `${people} people need you`
 }
+/** "90 more mails are not read yet." Empty when all are: one of them may hold somebody who waits. */
+export function notRead(done?: InboxDone): string {
+  if (!done?.left) return ''
+  const { left, leftAuto } = done
+  const auto = !leftAuto ? '' : leftAuto < left ? `, at least ${leftAuto} of them newsletters and notices` : left === 1 ? ', a newsletter or notice' : ', all newsletters and notices'
+  return `${left} more ${left === 1 ? 'mail is' : 'mails are'} not read yet${auto}.`
+}
 /** What stands between the people in the headline and the number of cards: "And 2 things to look at." Empty when they are the same. */
 export function besides(cards: Card[]): string {
   const answers = needsYou(cards).filter((c) => c.kind === 'answer')

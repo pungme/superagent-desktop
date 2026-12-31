@@ -12,7 +12,7 @@ let id = 0
 const mail = (address: string, subject: string, body: string, o: Partial<Mail> = {}): Mail => ({
   id: ++id, from: { name: address.split('@')[0], address }, subject, body, at: NOW - 1_800_000 + id * 1000, answered: false, replyTo: [], me: 'kim@home.example', headers: '', ...o
 })
-const says = (o: object = {}): string => JSON.stringify({ kind: 'answer', wants: 'Asks something', proof: '', by: null, asks_secret: false, draft: 'Hello,\nyes.', fact: null, ...o })
+const says = (o: object = {}): string => JSON.stringify({ kind: 'answer', wants: 'Asks something', proof: '', by: null, owed: false, asks_secret: false, draft: 'Hello,\nyes.', fact: null, ...o })
 function run(box: Mail[], o: { read?: (prompt: string) => string; sent?: SentMail[] } = {}) {
   const asked: string[] = []
   const sent: OutMail[] = []

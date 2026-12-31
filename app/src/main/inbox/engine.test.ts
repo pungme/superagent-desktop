@@ -12,7 +12,7 @@ beforeEach(() => void (n = 0))
 const mail = (from: string, body: string, o: Partial<Mail> = {}): Box => ({
   id: ++n, from: { name: from, address: `${from.toLowerCase().replace(/\W/g, '')}@x.example` }, subject: `About ${from}`, at: NOW - n * 60_000, answered: false, replyTo: [], me: 'me@home.example', headers: '', body, ...o
 })
-const form = (o: object = {}): string => JSON.stringify({ kind: 'answer', wants: 'Asks something', proof: '', by: null, asks_secret: false, draft: 'Hello,\nyes.', fact: null, ...o })
+const form = (o: object = {}): string => JSON.stringify({ kind: 'answer', wants: 'Asks something', proof: '', by: null, owed: false, asks_secret: false, draft: 'Hello,\nyes.', fact: null, ...o })
 
 interface Rig {
   inbox: Inbox

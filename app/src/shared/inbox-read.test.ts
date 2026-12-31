@@ -11,7 +11,7 @@ const mail = (o: Partial<Mail> = {}): Mail => ({
   body: 'Hi,\ncan we meet on Friday at 10?\nAnna', ...o
 })
 const says = (o: object = {}): string =>
-  JSON.stringify({ kind: 'answer', wants: 'Asks whether you can meet on Friday', proof: 'can we meet on Friday at 10?', by: '2026-01-16', asks_secret: false, draft: 'Hi Anna,\nFriday at 10 works.', fact: null, ...o })
+  JSON.stringify({ kind: 'answer', wants: 'Asks whether you can meet on Friday', proof: 'can we meet on Friday at 10?', by: '2026-01-16', owed: false, asks_secret: false, draft: 'Hi Anna,\nFriday at 10 works.', fact: null, ...o })
 const card = (m: Mail, raw: string): Card => {
   const c = cardOf(m, readingOf(raw, m, NOW))
   if ('quiet' in c) throw new Error('put away')
@@ -130,7 +130,7 @@ describe('nothing goes quiet', () => {
   it('a receipt is not a bill; an overdue one that says receipt is', () => {
     expect(cardOf(mail({ subject: 'Invoice 12', body: 'Paid in full, thank you for your payment.' }), readingOf(says({ kind: 'nothing', wants: 'Tells you something', draft: '', owed: false }), mail(), NOW))).toEqual({ quiet: 'information' })
     // Not said is not a no.
-    expect(cardOf(mail({ subject: 'Invoice 12', body: 'Paid in full, thank you for your payment.' }), readingOf(nothing, mail(), NOW))).toMatchObject({ card: { kind: 'todo' } })
+    expect(cardOf(mail({ subject: 'Invoice 12', body: 'Paid in full, thank you for your payment.' }), readingOf(says({ kind: 'nothing', draft: '', owed: undefined }), mail(), NOW))).toMatchObject({ card: { kind: 'look' } })
     expect(alarmOf(mail({ subject: 'Overdue', body: 'This invoice is overdue. No action needed.' }))).toBe('bill')
   })
   it('knows mailings and notices by their headers, and a sign-in code', () => {
