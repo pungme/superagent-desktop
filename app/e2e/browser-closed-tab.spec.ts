@@ -162,12 +162,13 @@ test('closing a tab ends its page and the downloads that waited there, and says 
 test('a pop-up without a link back shows its page', async () => {
   await js("(window.open('/alone', 'x', 'width=400,height=400,noopener'), 1)")
   await expect.poll(() => pages('alone')).toBe(1)
-  const at = await app.evaluate(({ BrowserWindow, session }, u) => {
+  // Asked again until it holds: the window has its title once its bar has loaded, just after the page exists.
+  const at = () => app.evaluate(({ BrowserWindow, session }, u) => {
     const win = BrowserWindow.getAllWindows().find((w) => w.getParentWindow())!
     const page = (win.contentView.children.at(-1) as Electron.WebContentsView).webContents
     return { own: page.getURL() === u, sameBrowser: page.session === session.fromPartition('persist:browser'), title: win.getTitle() }
   }, siteUrl + 'alone')
-  expect(at).toEqual({ own: true, sameBrowser: true, title: new URL(siteUrl).host })
+  await expect.poll(at).toEqual({ own: true, sameBrowser: true, title: new URL(siteUrl).host })
 })
 
 const strip = () => window.locator('.cbt-tab:visible')

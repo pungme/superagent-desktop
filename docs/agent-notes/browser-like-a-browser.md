@@ -27,6 +27,9 @@ or another page goes; never on a hidden page, which would change the one on scre
 framed, still share it: Electron has no zoom per page. A PDF is zoomed by Chromium's own viewer: the buttons call it (`main/pdf-zoom.ts`),
 the toolbar says Fit and no number (it changes inside the viewer too), and shows no zoom when the viewer does not answer. Test: `e2e/browser-zoom.spec.ts`.
 
+**A narrow toolbar.** The site button stays at every width, so under 300 px forward and ↗ go (`tiny`) and the buttons stand closer: the address had
+33 px left, and none in the smallest window. Real clicks and keys inside a hidden copy: `e2e/browser-guards.spec.ts` (GUARD_SHOTS).
+
 **Bars** (`BrowserBars.tsx`) are in the flow between toolbar and page: nothing can be drawn over a native view.
 
 **Links and tabs.** The person's click on a new-tab link opens a tab beside theirs (`BrowserTabs.tsx`); an agent's click still loads in its page

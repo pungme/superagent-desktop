@@ -1318,7 +1318,7 @@ export function BrowserPane({
     <div className={`browser-pane${mini ? ' mini' : ''}`}>
       <div
         ref={toolbarRef}
-        className={`browser-toolbar ${onCard ? 'on-card' : ''}${docMode ? ' document' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 220 ? ' tiny' : ''}`}
+        className={`browser-toolbar ${onCard ? 'on-card' : ''}${docMode ? ' document' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 300 ? ' tiny' : ''}`}
         style={toolbarStyle}
         data-testid="browser-toolbar"
       >
