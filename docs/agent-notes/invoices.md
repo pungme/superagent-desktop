@@ -1,4 +1,4 @@
-# Get my invoices (the ready app)
+# Get my invoices (a ready agent; people read "agent", the code says app)
 
 "Collect this month's invoices for my accountant." One press, with a month and a folder. It later replaces Bills.
 
@@ -15,6 +15,10 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
 - **The run** (`main/invoice-run.ts`): each press of the person gives a run with only the powers it asked for (`powersOf` in
   `invoices-job.ts`). In memory only; Stop, the end of the turn, `invoices_finish`, a failed start, a changed folder and a
   restart revoke it. Every tool takes a `Grip`: wrap each wait in `g.wait`, and `g.check()` right before a write.
+- **The start** (`registerInvoiceSteps` in `invoices-job.ts`, over `user-app-steps.ts`): `ready` checks and gives the run, `over` takes it back when the
+  start did not happen, `offer` is the month and folder on the button. Months come from `shared/months.ts`.
+- **The month of a press** is the one on the page: a page saves a moment after a change, so `startUserApp` first has it send and written (`savedNow` in
+  `user-app-view.ts`). No answer in 1.5 s: it does not start and says so, rather than draft the month shown before (dd3).
 - **The folder** (`main/invoice-place.ts`): known by inode and birth time, reached through `/.vol/<dev>/<inode>` where the disk
   can, looked at before and after each piece of work (`inPlace`). Changed: `FolderChanged` ends the run, nothing is written.
 - **Files:** only real PDF, picture, XML or CSV by their content; our names; never over a file (`main/invoice-files.ts`).
@@ -77,6 +81,10 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
          same" is kept as `beside <mark>`, "Count it too" as `both` and that pair in `two`. The other month says "Still open in …" (`askedIn`).
       - **Two addresses.** The pair question is asked across addresses too (`mayBeCompany`: a name, its start, or the word of a site), at once, before anyone says
         "This address is theirs". It only asks: what makes one paper take another's place is still `sameCompany`, which two sites never pass (CC1).
+      - **A receipt that names its invoice asks only about that one.** Once an invoice with that number came, `ofAnother` in `askAbout` keeps such a receipt or
+        reminder from being asked about papers with another number: six equal months are 6 questions, not 15. Without a number, or before its invoice is
+        here, it asks as before; when the invoice comes, its receipts are looked at again (dd1).
+      - **The day said last wins** (`Page.dayAt`): an older line is taken up again only when no later word on the day was said (dd2).
       - **One file, one month** (`countOnce`, after every filing and every lost file): of a file's lines the one dated last (`Rec.turn`) speaks for it, the others
         rest beside that one and never beside another paper. A lost file that was dated into the month is fetched again in the same look (`fetchMoved`) (cc2).
       - **Never all aside.** Lines that point at each other in a ring: one counts, an invoice before its receipt (`restsOn`, the page has the same rule) (cc3).

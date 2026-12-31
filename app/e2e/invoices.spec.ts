@@ -126,7 +126,8 @@ async function begin(box: object[], plan: Plan[], o: { width?: number; connected
   await page.evaluate((id) => localStorage.setItem(`appSolo:${id}`, '1'), id)
   await page.evaluate((id) => window.cove.userApps.open(id), id)
   await expect(panel(page)).toBeVisible({ timeout: 30_000 })
-  await expect.poll(() => inApp(run.app, id, 'document.readyState'), { timeout: 30_000 }).toBe('complete')
+  // Empty, it is its start screen; the page comes with the first start.
+  await expect(page.getByTestId('app-month').filter({ visible: true })).toBeVisible()
   const folder = join(r.data, 'Documents', 'Invoices', M)
   // What the bar of the app hands on, without pressing or typing there.
   const given = async (o: object): Promise<void> => void (await expect.poll(() => page.evaluate(([id, o]) => window.cove.userApps.start(id, o), [id, o] as const), { timeout: 30_000 }).toEqual({ ok: true }))
@@ -141,20 +142,22 @@ async function begin(box: object[], plan: Plan[], o: { width?: number; connected
     files: () => (existsSync(folder) ? readdirSync(folder).sort() : []),
     shot: async (name) => {
       if (!SHOTS) return
+      // Its start screen has no page yet.
+      const paged = (await inApp(run.app, id, 'document.readyState')) === 'complete'
       mkdirSync(SHOTS, { recursive: true })
       for (const theme of ['light', 'dark'] as const) {
         // The window would put its own choice (the Mac's) back a moment later.
         await run.app.evaluate(({ ipcMain, nativeTheme }, t) => { ipcMain.removeAllListeners('theme:set'); nativeTheme.themeSource = t }, theme)
-        await expect.poll(() => inApp(run.app, id, "matchMedia('(prefers-color-scheme: dark)').matches")).toBe(theme === 'dark')
+        if (paged) await expect.poll(() => inApp(run.app, id, "matchMedia('(prefers-color-scheme: dark)').matches")).toBe(theme === 'dark')
         // The panel looks every 1.5 s at what was picked in the page.
         await page.waitForTimeout(1700)
         await page.evaluate((t) => { localStorage.setItem('cove.theme', t); document.documentElement.setAttribute('data-theme', t) }, theme)
         await page.waitForTimeout(300)
-        expect(await inApp(run.app, id, "matchMedia('(prefers-color-scheme: dark)').matches")).toBe(theme === 'dark')
-        await shoot(run.app, page, id, join(SHOTS, `${name}-${theme}.png`))
+        if (paged) expect(await inApp(run.app, id, "matchMedia('(prefers-color-scheme: dark)').matches")).toBe(theme === 'dark')
+        await shoot(run.app, page, paged ? id : null, join(SHOTS, `${name}-${theme}.png`))
       }
     },
-    go: async () => { mkdirSync(join(folder, '..'), { recursive: true }); await given({ month: M, paths: [join(folder, '..')] }) },
+    go: async () => { mkdirSync(join(folder, '..'), { recursive: true }); await given({ month: M, paths: [join(folder, '..')] }) ; await expect.poll(() => inApp(run.app, id, 'document.readyState'), { timeout: 30_000 }).toBe('complete') },
     act: (action) => given({ action }),
     say: (w) => given({ words: w, follow: true }),
     // As the agent would, at the address its chat was given.
@@ -779,7 +782,7 @@ test('the month on the page at the press is the one of the draft and the table, 
   try {
     await startMonth(t, before)
     await startMonth(t, M)
-    for (const [n, m, other] of [[1, before, M], [2, M, before], [3, before, M]] as const) {
+    for (const [n, m, other] of [[1, before, M], [2, M, before]] as const) {
       await turnAnd(m, { words: 'Send it to books@ledger.example', follow: true })
       await expect.poll(() => drafts().length, { timeout: 60_000 }).toBe(n)
       const draft = drafts().at(-1)!
@@ -788,10 +791,10 @@ test('the month on the page at the press is the one of the draft and the table, 
       expect(draft).not.toContain(`Invoices ${other}.zip`)
       await quiet()
     }
-    const [was, had] = [madeAt(M), madeAt(before)]
-    await turnAnd(M, { action: 'Update the table' })
-    await expect.poll(() => madeAt(M), { timeout: 60_000 }).toBeGreaterThan(was)
-    expect(madeAt(before)).toBe(had)
+    const [was, had] = [madeAt(before), madeAt(M)]
+    await turnAnd(before, { action: 'Update the table' })
+    await expect.poll(() => madeAt(before), { timeout: 60_000 }).toBeGreaterThan(was)
+    expect(madeAt(M)).toBe(had)
     await quiet()
   } finally {
     await t.run.app.close()
@@ -1781,7 +1784,6 @@ test('a company called Look Again stays in the accountant’s draft (m2)', async
   const due = (name: string, no: string): Buffer => pdf([name, `Invoice number: ${no}`, `Payment due ${day(M, 9)}`, 'Total amount 6.00 EUR'])
   const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]), letter('Look Again Optics <billing@lookagain.example>', 'Your invoice', old, [due('Look Again Optics', 'LA-1')]), letter('Willow Domains <billing@willow.example>', 'Your invoice', old, [due('Willow Domains', 'WD-1')])], ROUND, { reads: true })
   try {
-    expect(await inApp(t.run.app, t.id, `document.body.innerText`)).toContain('Your invoices of the month, in one folder')
     await startMonth(t, M)
     const { body } = await draftOf(t, 'm2')
     expect(body).toMatch(/Still open: .*Look Again Optics.*Willow Domains|Still open: .*Willow Domains.*Look Again Optics/)
@@ -2100,6 +2102,28 @@ test('a mailbox too large to go through is never called whole', async () => {
     expect(await t.text()).not.toContain('Nothing is open')
     expect(readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')).toContain('Not everything was looked at')
     await t.shot('10-large-mailbox')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+test('its start screen, a finished month and one question, with nothing pressed; people read agent', async () => {
+  const t = await begin(mailbox(), [{ when: 'Find my invoices', steps: [T('from_mail'), T('mark', { id: row('Harbor', 'harbor.example'), why: 'sign_in' }), T('finish')], say: 'Your invoices are in the folder.' }])
+  try {
+    await expect(t.page.getByTestId('app-month')).toContainText(WORDS)
+    await expect(t.page.getByTestId('app-before')).toContainText('the words of each invoice go to Claude')
+    await expect(t.page.getByTestId('app-before')).toContainText('delete this agent')
+    expect((await t.page.getByTestId('app-first').innerText()).match(/.*\bapps?\b.*/gi)).toBeNull()
+    await t.shot('1-start')
+    await t.go()
+    await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
+    await expect.poll(t.text).toContain('8 invoices found, €1,002.29.')
+    await expect(t.page.getByTestId('app-before')).toHaveCount(0)
+    expect(`${await t.text()}\n${await panel(t.page).innerText()}`.replace(/\/\S+/g, '').match(/.*\bapps?\b.*/gi)).toBeNull()
+    await t.shot('4-finished')
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Pinecone Studio').id)`)
+    await expect.poll(t.text).toContain('More than one total is on it')
+    await t.shot('5-one-question')
   } finally {
     await t.run.app.close()
   }

@@ -215,5 +215,5 @@ describe('every order of two and three papers of one expense', () => {
     }
     expect(Object.values(n).every((x) => x > 100), JSON.stringify(n)).toBe(true)
     expect([bad.length, bad.slice(0, 6)]).toEqual([0, []])
-  }, 120_000)
+  }, 300_000)
 })

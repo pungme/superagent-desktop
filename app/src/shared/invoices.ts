@@ -382,6 +382,7 @@ export const INVOICES: CatalogApp = {
     uses: ['mail', 'web', 'files'],
     reads: 'Mails about bills in Apple Mail, and the billing pages of the companies that sent them. The words of each bill go to Claude through your own account.',
     start: {
+      title: 'The month’s invoices, ready for your accountant',
       hint: 'The month and the folder',
       button: 'Find my invoices',
       say: 'Find my invoices for this month and put them in this folder:',

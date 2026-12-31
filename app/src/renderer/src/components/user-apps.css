@@ -536,4 +536,4 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-into small { margin-left: 6px; color: var(--text-tertiary); font-size: 12px; }
 .uapp-month .uapp-job { padding: 8px 16px; font-size: 13.5px; }
 /* Said once, before the first start (AppStart.before). */
-.uapp-before { max-width: 74ch; margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.uapp-before { max-width: 74ch; margin: 0 0 22px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }

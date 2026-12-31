@@ -381,7 +381,7 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
         />}
         <Problem s={s} />
         {job.never && <p className="uapp-never">{job.never}</p>}
-        {(!g?.blank || !start.tiles) && (
+        {(!g?.blank || !(start.tiles || start.month)) && (
           <button className="uapp-act" onClick={() => showStart(app.id, 'page')}>
             {g?.blank ? 'Fill it in by hand' : 'Back to what is there'}
           </button>

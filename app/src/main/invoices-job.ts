@@ -589,7 +589,8 @@ function askAbout(id: string, j: Job, mark: string): void {
 }
 function askOne(id: string, j: Job, mark: string, all: { r: Rec; month: string }[], page: Map<string, Page>, asks: (a: Rec, b: Rec) => boolean): void {
   // As they are now: the paper before this one may have changed them.
-  const rows = all.map(({ r, month }) => ({ r: rowsOf(id, month).find((x) => x.id === r.id)!, month }))
+  const now = new Map([...new Set(all.map((x) => x.month))].map((m) => [m, new Map(rowsOf(id, m).map((r) => [r.id, r]))]))
+  const rows = all.map(({ r, month }) => ({ r: now.get(month)!.get(r.id)!, month }))
   for (const { r: me, month } of rows.filter((x) => x.r.mark === mark)) {
     const others = rows.filter(({ r }) => r.mark !== mark)
     const may = others.filter(({ r }) => asks(me, r))
