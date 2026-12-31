@@ -9042,10 +9042,12 @@ export const EasyChat = memo(function EasyChat({
             <div className="incognito-notice" data-testid="incognito-notice">
               <GhostGlyph size={15} />
               <span>
-                <b>Incognito.</b> This chat and its browser are gone when you delete it or quit, and it
-                never shows on your phone. The browser starts signed out. What stays: what your agent
-                makes (files, todos, dates, routines), what you download, and what Codex or
-                Antigravity note themselves. Your agent&rsquo;s provider still receives what you write.
+                <b>Incognito.</b> Superagent keeps its messages in memory only: the chat and its browser
+                are gone when you delete it, quit or update, and cannot be brought back. Your
+                agent&rsquo;s own log goes then too. The chat never shows on your phone, and its browser
+                starts signed out. What stays: what your agent makes (files, todos, dates, routines),
+                what you download, and what Codex or Antigravity note themselves. Your
+                agent&rsquo;s provider still receives what you write.
               </span>
               <button
                 onClick={() => void useStore.getState().removeChat(workspaceId, chatId, true)}

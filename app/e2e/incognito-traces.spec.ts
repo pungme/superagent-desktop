@@ -261,6 +261,12 @@ function plainKept(chat: string, killed = false): void {
   expect(Object.keys(log).length, 'the ordinary chat’s own agent log').toBeGreaterThan(0)
 }
 
+/** Its words are in memory only: not in the two stores, not even while it is open or right after a kill. */
+function notInStores(stage: string): void {
+  const seen = Object.keys(look(stage)).filter((f) => /^data\/(cove\.db|transcripts\.sqlite)/.test(f))
+  expect(seen, stage).toEqual([])
+}
+
 async function ordinaryChat(): Promise<string> {
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:new-chat')))
   await expect(page.locator('.sidebar-chat-row')).toHaveCount(1)
@@ -283,7 +289,7 @@ test('deleted, then quit: nothing of an incognito chat is left, all of an ordina
   test.setTimeout(240_000)
   const plain = await ordinaryChat()
   await incognitoChat()
-  look('open')
+  notInStores('open')
   await page.getByTestId('incognito-notice').getByRole('button', { name: 'Delete now' }).click()
   await expect(page.locator('.sidebar-chat-row.incognito')).toHaveCount(0)
   await page.waitForTimeout(2500)
@@ -317,7 +323,7 @@ test('killed with it open: the next start cleans up, and only that chat', async 
   const gone = new Promise((r) => app.process().once('exit', r))
   app.process().kill('SIGKILL')
   await gone
-  look('killed while open')
+  notInStores('killed while open')
   await launch()
   await page.waitForTimeout(4000)
   const next = left('killed, next start')

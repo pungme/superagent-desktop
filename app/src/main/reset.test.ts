@@ -9,7 +9,7 @@ vi.mock('electron', () => ({
   app: { getPath: () => '/nonexistent' },
   ipcMain: { handle: vi.fn() }
 }))
-vi.mock('./store', () => ({ getDb: () => h.db }))
+vi.mock('./store', () => ({ purgeIncognitoChats: () => 0, clearIncognitoLeftovers: () => undefined, getDb: () => h.db }))
 vi.mock('./transcripts', () => ({ resetTranscripts: vi.fn(async () => undefined) }))
 vi.mock('./agent', () => ({ killAllAgents: vi.fn() }))
 vi.mock('./loops', () => ({ _resetLoopsForTests: vi.fn() }))

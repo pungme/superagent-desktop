@@ -1,4 +1,4 @@
-import { getDb, lastChatEventSeq, onChatsCleared } from './store'
+import { wordsDb, lastChatEventSeq, onChatsCleared } from './store'
 import { runCostFrom } from '../shared/keep-until-done'
 
 const turnCosts = new Map<string, { seq: number; rows: { ts: number; costUsd: number | null }[] }>()
@@ -12,7 +12,7 @@ export function keepRunCost(chatId: string, since: number): number | null {
   // A cleared chat starts its numbers again.
   if (!seen || top < seen.seq) seen = { seq: 0, rows: [] }
   if (top > seen.seq) {
-    const rows = getDb()
+    const rows = wordsDb(chatId)
       .prepare(
         "SELECT ts, json_extract(data, '$.costUsd') AS costUsd FROM chat_events WHERE chatId = ? AND seq > ? AND kind = 'turn_end' ORDER BY seq"
       )

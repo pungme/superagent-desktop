@@ -15,11 +15,15 @@ and nothing of an ordinary chat may go with it. Measured list: `.superagent/inco
 - The browser: each incognito chat has its own profile in memory (`profileFor`, applied in `makePane`, whatever the window
   asked for), so it starts signed out (the person's choice, 2026-12-31). `onIncognitoEnd` closes its pages and empties it.
   Never copy sign-ins into it: a site that rotates its cookie then signs the ordinary browser out (measured).
-- `secure_delete` alone leaves scraps in pages shared with other chats: write over the words first (`blanked`), then delete.
-  transcripts.sqlite can still keep some from page splits (open, TRACES.md); a data copy is rebuilt with VACUUM.
+- **Its words are never written to a file** (the person's choice, 2026-12-31): events, draft, queued messages and saved transcript
+  live in `main/incognito-memory.ts`, a database in memory with the same tables. In store.ts ask `wordsDb(chatId)`, never `db`, for
+  `chat_events`, `drafts` and `queued_sends`; `transcriptRequest` and the two readers in transcripts.ts choose by themselves.
+  A file keeps scraps of deleted rows whatever `secure_delete` says. Its row in cove.db says "Incognito chat"; a name the
+  person gives is in memory (`keepTitle` / `titled`). Queries over all chats do not see its words: that is meant.
+- A data copy is always rewritten (VACUUM on the copy), for scraps that older versions left.
 - It never uses the person's browser (`browserFor`, `switchBrowser`), whatever was picked or set. Say its name to others
   only through `nameForOthers`; notifications ask `isIncognitoSession`, which still knows a session after the delete.
 - Downloads waiting for a yes end with the chat (`onIncognitoEnd` in page-downloads.ts) and are swept at app start.
 - Change the notice (EasyChat `incognito-notice`) whenever what stays changes.
-- Tests: `main/incognito-store.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
+- Tests: `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
   file; COVE_APP_OUT for an old build), `e2e/incognito-browser.spec.ts` (sign-ins), `e2e/incognito-real.spec.ts` (COVE_PERF_DATA, INCOGNITO_SHOTS).

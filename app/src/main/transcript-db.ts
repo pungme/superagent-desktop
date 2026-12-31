@@ -21,7 +21,13 @@ export const TRANSCRIPT_SCHEMA = `
 export class TranscriptDatabase {
   readonly db: Database.Database
   private legacy: Database.Database
-  constructor(path: string, legacyPath: string) {
+  /** Files, or one open database that has the `chats` too (incognito-memory.ts). */
+  constructor(path: string | Database.Database, legacyPath = '') {
+    if (typeof path !== 'string') {
+      this.db = this.legacy = path
+      this.db.exec(TRANSCRIPT_SCHEMA)
+      return
+    }
     // Another program on the files (a backup, a copy) is waited out rather than failing a save.
     this.db = rideOutOtherPrograms(new Database(path, { timeout: 5000 }))
     this.db.pragma('journal_mode = WAL')
@@ -138,4 +144,12 @@ export class TranscriptDatabase {
   pin(id: string, to: { seq?: number; id?: string; on: boolean }): string | null { return this.ensure(id) ? this.marks.pin(id, to, to.on) : null }
   cut(id: string, at: { seq: number; to: number }): { id: string; removed: number } | null { return this.ensure(id) ? this.marks.cut(id, at) : null }
   close(): void { this.db.close(); this.legacy.close() }
+}
+
+/** One request, by its name: from the worker, and from main for what is only in memory. */
+export function runTranscriptOp(store: TranscriptDatabase, op: string, id: string, value: any): unknown {
+  return op === 'load' ? store.load(id) : op === 'loadTail' ? store.loadTail(id, value) : op === 'save' ? store.save(id, value)
+    : op === 'replace' ? store.replace(id, value) : op === 'append' ? store.append(id, value) : op === 'reset' ? store.reset() : op === 'clear' ? store.clear(id)
+    : op === 'forget' ? store.forget(id) : op === 'overwrite' ? store.overwrite()
+    : op === 'pins' ? store.pins(id) : op === 'pin' ? store.pin(id, value) : op === 'cut' ? store.cut(id, value) : undefined
 }

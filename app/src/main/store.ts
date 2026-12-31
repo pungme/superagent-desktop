@@ -63,6 +63,7 @@ import { chatHistoryBus } from './chat-history-bus'
 import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { ensureFavoriteColumns } from './favorites'
+import { dropFromMemory, memoryDb, openInMemory } from './incognito-memory'
 import { forgetAgentSession, forgetPastedPictures, sessionHomes, type SessionHomes } from './incognito'
 import {
   dropSetting,
@@ -135,12 +136,16 @@ export function getDb(): Database.Database {
  * 29 ms of ~60 in prepare). Only for plain .get/.all (no pluck/raw/iterate, which change or hold
  * the statement). Kept per connection, so a re-opened store compiles again.
  */
+/** Where a chat's words are: the file, or for an incognito chat the memory, which nothing of it leaves. */
+export function wordsDb(chatId: string): Database.Database {
+  return isKnownIncognito(chatId) ? memoryDb() : db
+}
 const prepared = new WeakMap<Database.Database, Map<string, Database.Statement>>()
-function stmt(sql: string): Database.Statement {
-  let m = prepared.get(db)
-  if (!m) prepared.set(db, (m = new Map()))
+function stmt(sql: string, on = db): Database.Statement {
+  let m = prepared.get(on)
+  if (!m) prepared.set(on, (m = new Map()))
   let st = m.get(sql)
-  if (!st) m.set(sql, (st = db.prepare(sql)))
+  if (!st) m.set(sql, (st = on.prepare(sql)))
   return st
 }
 
@@ -969,11 +974,12 @@ const tailRead =
   (where: string) =>
   (chatId: string, n: number): ChatEventRow[] =>
     stmt(
-      `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND ${where} ORDER BY seq DESC LIMIT ?`
+      `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND ${where} ORDER BY seq DESC LIMIT ?`,
+      wordsDb(chatId)
     ).all(chatId, n) as ChatEventRow[]
 /** The events before number `before`, newest first, read one by one: stop when there are enough. */
 export function chatEventsBefore(chatId: string, before: number): IterableIterator<ChatEventRow> {
-  return db
+  return wordsDb(chatId)
     .prepare(
       'SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND seq < ? ORDER BY seq DESC'
     )
@@ -1003,7 +1009,7 @@ const tails = new EventTails<ChatEventRow>(
   },
   (chatId) =>
     (
-      stmt('SELECT COALESCE(MAX(seq), 0) AS s FROM chat_events WHERE chatId = ?').get(chatId) as {
+      stmt('SELECT COALESCE(MAX(seq), 0) AS s FROM chat_events WHERE chatId = ?', wordsDb(chatId)).get(chatId) as {
         s: number
       }
     ).s
@@ -1012,7 +1018,8 @@ const tails = new EventTails<ChatEventRow>(
 /** Messages (the person's and the agent's) with a number above `after`, up to `upTo`. */
 export function countWords(chatId: string, after: number, upTo: number): number {
   const r = stmt(
-    `SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ? AND seq > ? AND seq <= ? AND ${WORDS}`
+    `SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ? AND seq > ? AND seq <= ? AND ${WORDS}`,
+    wordsDb(chatId)
   ).get(chatId, after, upTo) as { n: number }
   return r.n
 }
@@ -1044,12 +1051,14 @@ function indexWords(d: Database.Database): void {
 
 /** Append one event; returns its seq. Serialised per chat by the transaction. */
 export function appendChatEvent(chatId: string, kind: string, data: unknown): number {
-  const run = db.transaction((): ChatEventRow => {
+  const words = wordsDb(chatId)
+  const run = words.transaction((): ChatEventRow => {
     const { seq } = stmt(
-      'SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM chat_events WHERE chatId = ?'
+      'SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM chat_events WHERE chatId = ?',
+      words
     ).get(chatId) as { seq: number }
     const row = { chatId, seq, ts: Date.now(), kind, data: JSON.stringify(data) }
-    stmt('INSERT INTO chat_events (chatId, seq, ts, kind, data) VALUES (?, ?, ?, ?, ?)').run(
+    stmt('INSERT INTO chat_events (chatId, seq, ts, kind, data) VALUES (?, ?, ?, ?, ?)', words).run(
       chatId,
       seq,
       row.ts,
@@ -1064,7 +1073,7 @@ export function appendChatEvent(chatId: string, kind: string, data: unknown): nu
 }
 
 export function listChatEvents(chatId: string, afterSeq: number, limit = 500): ChatEventRow[] {
-  return db
+  return wordsDb(chatId)
     .prepare(
       'SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND seq > ? ORDER BY seq LIMIT ?'
     )
@@ -1094,7 +1103,7 @@ export function glanceChatTexts(chatId: string, n: number): ChatEventRow[] {
 export function chatDraft(chatId: string): string {
   return (
     (
-      db.prepare('SELECT text FROM drafts WHERE chatId = ?').get(chatId) as
+      wordsDb(chatId).prepare('SELECT text FROM drafts WHERE chatId = ?').get(chatId) as
         { text: string } | undefined
     )?.text ?? ''
   )
@@ -1103,11 +1112,11 @@ export function chatDraft(chatId: string): string {
 /** Keep (or, when empty, drop) a chat's unsent text. False for a chat that is gone. */
 export function setChatDraft(chatId: string, text: string): boolean {
   if (!text) {
-    db.prepare('DELETE FROM drafts WHERE chatId = ?').run(chatId)
+    wordsDb(chatId).prepare('DELETE FROM drafts WHERE chatId = ?').run(chatId)
     return true
   }
-  if (!db.prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId)) return false
-  db.prepare(
+  if (!wordsDb(chatId).prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId)) return false
+  wordsDb(chatId).prepare(
     `INSERT INTO drafts (chatId, text, updatedAt) VALUES (?, ?, ?)
      ON CONFLICT(chatId) DO UPDATE SET text = excluded.text, updatedAt = excluded.updatedAt`
   ).run(chatId, text, Date.now())
@@ -1117,7 +1126,7 @@ export function setChatDraft(chatId: string, text: string): boolean {
 /** When the event with this number was written, to tell one log from the next. */
 export function chatEventTs(chatId: string, seq: number): number | undefined {
   return (
-    db.prepare('SELECT ts FROM chat_events WHERE chatId = ? AND seq = ?').get(chatId, seq) as
+    wordsDb(chatId).prepare('SELECT ts FROM chat_events WHERE chatId = ? AND seq = ?').get(chatId, seq) as
       { ts: number } | undefined
   )?.ts
 }
@@ -1143,7 +1152,7 @@ function tellCleared(chatIds: string[]): void {
 
 export function chatEventCount(chatId: string): number {
   return (
-    db.prepare('SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ?').get(chatId) as {
+    wordsDb(chatId).prepare('SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ?').get(chatId) as {
       n: number
     }
   ).n
@@ -1151,7 +1160,7 @@ export function chatEventCount(chatId: string): number {
 
 export function lastChatEventSeq(chatId: string): number {
   return (
-    db
+    wordsDb(chatId)
       .prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM chat_events WHERE chatId = ?')
       .get(chatId) as {
       s: number
@@ -1229,7 +1238,7 @@ export function addChatCut(chatId: string, cut: ChatCut): void {
 function sentLog(chatId: string): SentMessage[] {
   // Taken out on purpose: not a lost message to put back.
   const cuts = chatCuts(chatId)
-  const rows = db
+  const rows = wordsDb(chatId)
     .prepare("SELECT seq, ts, data FROM chat_events WHERE chatId=? AND kind='user' ORDER BY seq")
     .all(chatId) as { seq: number; ts: number; data: string }[]
   return rows.flatMap(({ seq, ts, data }) => {
@@ -1251,7 +1260,7 @@ function logAround(chatId: string, seq: number): { before: LogMark[]; after: Log
     })
   const near = (cmp: '<' | '>', dir: 'DESC' | 'ASC'): LogMark[] =>
     marks(
-      db
+      wordsDb(chatId)
         .prepare(
           `SELECT kind, data FROM chat_events WHERE chatId=? AND seq ${cmp} ? AND kind IN ('tool','assistant')
            ORDER BY seq ${dir} LIMIT 4`
@@ -1293,7 +1302,7 @@ export function getChat(chatId: string): ChatRow | undefined {
   const row = stmt(
     'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt, archivedAt FROM chats WHERE id = ?'
   ).get(chatId) as ChatRow | undefined
-  return row ? { ...row, provider: toProvider(row.provider) } : undefined
+  return row ? titled({ ...row, provider: toProvider(row.provider) }) : undefined
 }
 
 /**
@@ -1504,7 +1513,7 @@ export function listAllChats(): ChatRow[] {
         'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt, spaceId, archivedAt FROM chats ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC'
       )
       .all() as ChatRow[]
-  ).map((row) => ({ ...row, provider: toProvider(row.provider) }))
+  ).map((row) => titled({ ...row, provider: toProvider(row.provider) }))
 }
 
 /** Chats that work in an agent copy (`…/.worktrees/<name>`), for the disk sweep. */
@@ -1530,7 +1539,7 @@ export function agentFolderOwners(): {
 export function agentSaidInChat(chatId: string, text: string): boolean {
   const needle = JSON.stringify(text).slice(1, -1)
   if (!needle) return false
-  return !!db
+  return !!wordsDb(chatId)
     .prepare(
       "SELECT 1 FROM chat_events WHERE chatId = ? AND kind = 'assistant' AND instr(data, ?) > 0 LIMIT 1"
     )
@@ -1557,7 +1566,7 @@ export function recentChatTexts(chatId: string, n: number): string[] {
  * Superagent's own notices are skipped. At most 1500 characters; null when nothing was written.
  */
 export function firstUserText(chatId: string): string | null {
-  const rows = db
+  const rows = wordsDb(chatId)
     // Both conditions: the second is what lets SQLite use the index of what was said.
     .prepare(`SELECT data FROM chat_events WHERE chatId = ? AND kind = 'user' AND ${WORDS} ORDER BY seq LIMIT 4`)
     .all(chatId) as { data: string }[]
@@ -1623,6 +1632,8 @@ export function lastChatPreview(chatId: string): string | null {
 export function clearChat(chatId: string): void {
   void transcriptRequest('clear', chatId).catch(console.error)
   const now = Date.now()
+  // An older version's rows of an incognito chat are in the file; its own are in memory.
+  if (isKnownIncognito(chatId)) memoryDb().prepare('DELETE FROM chat_events WHERE chatId = ?').run(chatId)
   db.transaction(() => {
     db.prepare('DELETE FROM chat_events WHERE chatId = ?').run(chatId)
     db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
@@ -1655,6 +1666,7 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
     ).run(now, workspaceId)
   })()
   for (const id of ids) {
+    if (isKnownIncognito(id)) memoryDb().prepare('DELETE FROM chat_events WHERE chatId = ?').run(id)
     void transcriptRequest('clear', id).catch(console.error)
     kvDel(cutsKey(id))
   }
@@ -1805,6 +1817,7 @@ function forgetIncognito(chatId: string): void {
   }
   // Written by a version that still did.
   db.prepare('DELETE FROM kv WHERE instr(key, ?) > 0').run(chatId)
+  dropFromMemory(chatId)
   tails.forget(chatId)
   endIncognito(chatId)
 }
@@ -1954,7 +1967,18 @@ export function setChatSession(
   db.prepare('UPDATE chats SET claudeSessionId = ? WHERE id = ?').run(claudeSessionId, chatId)
 }
 
+/** The name a person gave an incognito chat is kept in memory; its row says 'Incognito chat'. */
+const titleKey = (chatId: string): string => `incognito.title:${chatId}`
+function keepTitle(chatId: string, title: string | null): boolean {
+  return isKnownIncognito(chatId) && keepSetting(titleKey(chatId), title ?? '')
+}
+function titled<T extends { id: string; title: string | null }>(row: T): T {
+  if (!isKnownIncognito(row.id)) return row
+  return { ...row, title: keptSetting(titleKey(row.id)) || row.title }
+}
+
 export function setChatTitle(chatId: string, title: string): void {
+  if (keepTitle(chatId, title)) return
   db.prepare('UPDATE chats SET title = ? WHERE id = ?').run(title, chatId)
 }
 
@@ -2016,6 +2040,7 @@ export function createChat(
     incognito ? 1 : 0,
     spaceForNewChat(spaceId)
   )
+  if (incognito) openInMemory(id)
   return id
 }
 
@@ -2098,7 +2123,7 @@ export function takePendingBranch(chatId: string): boolean {
 /** Hold a message here until the chat's current turn ends, then it is sent. */
 export function addQueuedSend(chatId: string, text: string): string {
   const id = randomUUID()
-  db.prepare('INSERT INTO queued_sends (id, chatId, text, createdAt) VALUES (?, ?, ?, ?)').run(
+  wordsDb(chatId).prepare('INSERT INTO queued_sends (id, chatId, text, createdAt) VALUES (?, ?, ?, ?)').run(
     id,
     chatId,
     text,
@@ -2109,14 +2134,14 @@ export function addQueuedSend(chatId: string, text: string): string {
 
 export function cancelQueuedSend(chatId: string, id: string): boolean {
   return (
-    db.prepare('DELETE FROM queued_sends WHERE id = ? AND chatId = ?').run(id, chatId).changes > 0
+    wordsDb(chatId).prepare('DELETE FROM queued_sends WHERE id = ? AND chatId = ?').run(id, chatId).changes > 0
   )
 }
 
 /** How many messages wait to be sent to this chat after its turn (read only). */
 export function countQueuedSends(chatId: string): number {
   return (
-    db.prepare('SELECT COUNT(*) AS n FROM queued_sends WHERE chatId = ?').get(chatId) as {
+    wordsDb(chatId).prepare('SELECT COUNT(*) AS n FROM queued_sends WHERE chatId = ?').get(chatId) as {
       n: number
     }
   ).n
@@ -2124,7 +2149,7 @@ export function countQueuedSends(chatId: string): number {
 
 /** Every message waiting on this chat, oldest first. Each is deleted once an agent has it (phone-queue.ts). */
 export function listQueuedSends(chatId: string): { id: string; text: string }[] {
-  return db
+  return wordsDb(chatId)
     .prepare('SELECT id, text FROM queued_sends WHERE chatId = ? ORDER BY createdAt ASC, rowid ASC')
     .all(chatId) as { id: string; text: string }[]
 }
@@ -2858,6 +2883,7 @@ function registerStoreIpcTail(): void {
          FROM chats WHERE workspaceId = @ws AND ${VISIBLE_CHATS_WHERE} ORDER BY pinned DESC, position ASC, updatedAt ASC`
       )
       .all({ ws: workspaceId, space: activeSpaceId(), desk: DESKTOP_WORKSPACE_ID })
+      .map((r) => titled(r as ChatRow))
   )
   // Every chat in one query — the sidebar lists conversations for projects that
   // aren't open, so it can't wait for each WorkspaceView to mount.
@@ -2895,6 +2921,7 @@ function registerStoreIpcTail(): void {
          ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC`
       )
       .all({ space: activeSpaceId(), desk: DESKTOP_WORKSPACE_ID })
+      .map((r) => titled(r as ChatRow))
   )
   // The other workspaces' (Spaces') projects and chats, for ⌘K to find and open.
   ipcMain.handle('chat:elsewhere', () => elsewhere(db, activeSpaceId(), DESKTOP_WORKSPACE_ID))
@@ -3041,6 +3068,7 @@ function registerStoreIpcTail(): void {
       const sets: string[] = []
       const vals: (string | number | null)[] = []
       for (const key of ['title', 'claudeSessionId', 'cwd', 'provider'] as const) {
+        if (key === 'title' && key in patch && keepTitle(id, patch.title ?? null)) continue
         if (key in patch) {
           sets.push(`${key} = ?`)
           vals.push(patch[key] ?? null)

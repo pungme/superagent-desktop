@@ -2,7 +2,8 @@ import { resetTranscripts } from './transcripts'
 import { app, ipcMain } from 'electron'
 import { readdirSync, rmSync } from 'fs'
 import { join } from 'path'
-import { getDb } from './store'
+import { clearIncognitoLeftovers, getDb, purgeIncognitoChats } from './store'
+import { sessionHomes } from './incognito'
 import { killAllAgents } from './agent'
 import { _resetLoopsForTests as stopAllLoops } from './loops'
 import { closeExternalBrowsers } from './external-browser'
@@ -42,6 +43,10 @@ export async function wipeAppData(userData = app.getPath('userData')): Promise<v
   stopAllLoops()
   killAllAgents()
   closeExternalBrowsers()
+  // The whole way first: their agents' logs are found through the rows that go below.
+  const homes = sessionHomes(userData)
+  purgeIncognitoChats(homes)
+  clearIncognitoLeftovers(homes)
   const db = getDb()
   const existing = new Set(
     (
