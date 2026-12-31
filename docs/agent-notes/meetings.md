@@ -15,6 +15,9 @@ before any step would run. `main/catalog/meetings.html` stays only as the page o
   change stays, says so and has Try again. What cannot even be saved (a full disk) is said from memory (`stuck`, `view`, `rows`).
 - **When a recording ends, hearing ends first** (`shut`): the call helper, the file, then `over` to the window (microphone) and the
   signs, and only then saving. Stop, a lost window, quitting and the app going to the Trash all go that way; the Trash question says it.
+- **Closed means closed.** After `close()` nothing makes a folder, writes or asks an agent (`open()` throws, the rest does nothing). While it moves
+  to the Trash the engine stays in `leaving`, so a look from the window starts no second one; then `meetingsLeft`, or `meetingsBack` → `reopen()`,
+  the same engine again, which goes on with what was cut off. A new method that writes or asks starts with that check.
 - **A failure is never "heard".** A line that could not be written, or an error from the speech engine, ends that run: a later
   `final` does not count, `heardTo` stays, and Try again goes on after the last line on disk (`from`).
   A `words.jsonl` that is there and cannot be read throws `WordsUnread`: the page says so, and Try again only looks once more.
@@ -38,7 +41,7 @@ before any step would run. `main/catalog/meetings.html` stays only as the page o
   Between accounts of the same company Superagent switches as everywhere; with several, the page names the one that wrote.
 - A renamed or deleted meeting is the person's; deleting takes sound, words, minutes and the old page's copy.
 
-Tests: `main/meetings/engine.test.ts` (crash, dying helper, full disk, order on Stop, call, limit, old data, delete), `onlyours.test.ts` (whom the call helper answers), `shared/meeting-minutes.test.ts`
+Tests: `main/meetings/engine.test.ts` (crash, dying helper, full disk, order on Stop, call, limit, old data, delete), `onlyours.test.ts` (whom the call helper answers), `main/meetings/delete.test.ts` (deleted while busy, looked at or a file chooser open; the Trash refuses), `shared/meeting-minutes.test.ts`
 (invented points, hostile transcript), `real-sound.test.ts` (MEETINGS_HOUR=<wav>, the real speech engine).
 
 Files: shared/meetings.ts (shapes, words), shared/meeting-minutes.ts (the prompt, what is believed), main/meetings/engine.ts (the
