@@ -122,9 +122,12 @@ export function datesIn(line: string): Dated[] {
   return out.sort((a, b) => a.at - b.at)
 }
 const MONTH_NAME = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join('|')
-const DATED = /invoice date|rechnung\b.{0,30}\bvom\b|date of (issue|invoice)|issue date|issued|billing date|receipt date|date paid|paid on|payment date|rechnungsdatum|belegdatum|ausgestellt|date de (la )?facture|date d['’]émission|fecha( de (la )?(factura|emisión))?|data (fattura|di emissione|documento)|factuurdatum|számla kelte|kiállítás|^\W*(date|datum|data)\b/i
+const DATED = /invoice date|date of (issue|invoice)|issue date|issued|billing date|receipt date|date paid|paid on|payment date|rechnungsdatum|belegdatum|ausgestellt|date de (la )?facture|date d['’]émission|fecha( de (la )?(factura|emisión))?|data (fattura|di emissione|documento)|factuurdatum|számla kelte|kiállítás|^\W*(date|datum|data)\b/i
 /** Of those, the ones that say nothing else than when the invoice was made; not when it was paid, and no "Date of order". */
-const DATED_SURE = new RegExp(`${/invoice date|rechnung\b.{0,30}\bvom\b|date of (issue|invoice)|issue date|billing date|receipt date|rechnungsdatum|belegdatum|date de (la )?facture|date d['’]émission|fecha de (la )?(factura|emisión)|data (fattura|di emissione)|factuurdatum|számla kelte/.source}|^\\W*(date|datum|data|fecha|issued|issued on|ausgestellt am)\\s*[:.]?\\s*(?=\\d|(${MONTH_NAME})\\.? \\d|$)`, 'iu')
+const DATED_SURE = new RegExp(`${/invoice date|date of (issue|invoice)|issue date|billing date|receipt date|rechnungsdatum|belegdatum|date de (la )?facture|date d['’]émission|fecha de (la )?(factura|emisión)|data (fattura|di emissione)|factuurdatum|számla kelte/.source}|^\\W*(date|datum|data|fecha|issued|issued on|ausgestellt am)\\s*[:.]?\\s*(?=\\d|(${MONTH_NAME})\\.? \\d|$)`, 'iu')
+/** "Rechnung Nr. 5 vom 28.11.2026", and nothing else on the line. Such a line may also name an older one: it is the paper's own only when no other day but a due one is on it, and it takes nothing back or off. */
+const RECHNUNG_VOM = /^\W*rechnung\s*(?:(?:nr|no|nummer)\b)?[.:#\s]*(?:[\w/.-]*\d[\w/.-]*)?\s*vom\s+\d{1,2}\.\s?(?:\d{1,2}\.|\p{L}+)\s?\d{2,4}\W*$/iu
+const OF_ANOTHER = /storn|gutschrift|abzgl|abzüglich|mahnung|erinnerung|(?<!\p{L})(zu|zur|zum|für|betr\p{L}*)\W*$/imu
 /** What stands for a receipt on its top. */
 const RECEIPT = /^\W*((your|payment|sales|official)\s+)*(receipt|quittung|zahlungsbeleg|zahlungsbestätigung|kassenbon|reçu|recibo|ricevuta|kvitto|kvittering|kwitancja|betaalbewijs)(?!\p{L})/iu
 export const DATED_NOT = /\bdue\b|fällig|zahlbar|échéance|vencimiento|scadenza|verval|period|zeitraum|next|nächste|\blast\b|letzte|previous|pay by|payable|határid|order date|service date|leistungsdatum/i
@@ -242,15 +245,17 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
   }
   const named: Dated[] = []
   const sure = new Set<string>()
+  const vom = lines.filter((l) => RECHNUNG_VOM.test(l))
+  const itsVom = vom.length === 1 && !OF_ANOTHER.test(lines.join('\n')) && lines.every((l) => l === vom[0] || !datesIn(l).length || DATED_NOT.test(l)) ? vom[0] : undefined
   lines.forEach((l, i) => {
-    const m = DATED.exec(l)
+    const m = l === itsVom ? RECHNUNG_VOM.exec(l) : DATED.exec(l)
     if (!m) return
     const here = datesIn(l).filter((d) => d.at >= m.index)
     // "Invoice date 28.11.2026  Due date 12.12.2026" on one line: the first is its own.
     const no = DATED_NOT.exec(l)
     if (no && !(no.index > m.index && here[0] && here[0].at < no.index)) return
     const its = here.length ? here.slice(0, 1) : datesIn(lines[i + 1] ?? '').filter((d) => d.at < 3).slice(0, 1)
-    if (DATED_SURE.test(l)) for (const d of its) sure.add(pick(d).date)
+    if (l === itsVom || DATED_SURE.test(l)) for (const d of its) sure.add(pick(d).date)
     named.push(...its)
   })
   const by = [...new Map(named.map((d) => [pick(d).date, d])).values()]

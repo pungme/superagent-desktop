@@ -53,7 +53,7 @@ export interface MailPass<H extends Head = Head> {
   done: boolean
   marks: Set<string>
   /** What was filed in this pass: the same invoice again, in a reminder, is no second one. */
-  papers: { key: string; facts: Facts }[]
+  papers: { key: string; via: string; facts: Facts }[]
   /** Who sent a paper that was filed, whoever it is booked under. */
   sent: Set<string>
   /** The companies with a paper that counts in another month. */
@@ -188,9 +188,9 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
         facts.amount = -facts.amount
         if (facts.tax !== undefined) facts.tax = -facts.tax
       }
-      // Only its own invoice date puts a paper into another month, or one of the days before into this one; a day it is
-      // due, was ordered or paid does neither.
-      if (of !== p.month || (early && !own)) {
+      // Only its own invoice date puts a paper into another month, or one that was mailed in another month into this one;
+      // a day it is due, was ordered or paid does neither.
+      if (of !== p.month || (!mailed.startsWith(p.month) && !own)) {
         const at = own ? undefined : d.where?.({ ...to, facts, text: paper.text, kind, data, mark, via: who.site })
         if (own) elsewhere.add(of)
         else if (at === p.month) kept = true
@@ -200,9 +200,9 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
       }
       // Looked at again after the wait: two mails with the same paper are read at the same time.
       if (p.marks.has(mark)) { kept = true; continue }
-      if (p.papers.some((x) => x.key === to.key && samePaper(x.facts, facts) === 'same')) { kept = true; if (!p.away.has(to.key)) p.sent.add(key); continue }
+      if (p.papers.some((x) => x.key === to.key && x.via === who.site && samePaper(x.facts, facts) === 'same')) { kept = true; if (!p.away.has(to.key)) p.sent.add(key); continue }
       p.marks.add(mark)
-      p.papers.push({ key: to.key, facts })
+      p.papers.push({ key: to.key, via: who.site, facts })
       if (mail.partly) facts.doubts.push({ of: 'part', say: 'Part of its mail could not be read.' })
       kept = true
       const end = d.found({ ...to, facts, text: paper.text, kind, data, mark, via: who.site, ...(paper.picture ? { picture: paper.picture } : {}) })
@@ -240,6 +240,7 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
   for (const of of elsewhere) quiet(of, `Belongs to ${monthWords(of)}`)
   if (!unread && (kept || elsewhere.size || there.size)) return
   if (!unread && !files && !mayBill(m.subject, m.sender) && isAd(m.subject, text)) return quiet('ad', 'Read as advertising')
+  if (!mailed.startsWith(p.month) && !speaksOf(p.month, `${m.subject}\n${text}`)) open.after = true
   if (!unread && !mailed.startsWith(p.month) && !speaksOf(p.month, `${m.subject}\n${text}`)) {
     const of = [1, 0, -1, -2].map((n) => monthAfter(mailed.slice(0, 7), n)).find((x) => x !== p.month && speaksOf(x, m.subject))
     if (of) return quiet(of, `Belongs to ${monthWords(of)}`)

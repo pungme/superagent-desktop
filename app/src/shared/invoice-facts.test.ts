@@ -120,3 +120,12 @@ it('only its own invoice date is one: any other day is doubted', () => {
   for (const l of ['Invoice date 2026-11-28', 'Invoice date 28.11.2026 Due date 12.12.2026', 'Date: 28 November 2026', 'Date November 28, 2026', 'Issued on 28 November 2026', 'Rechnung Nr. 5 vom 28.11.2026', 'Invoice date 2026-11-28\nDate paid 2026-12-01']) expect([l, day(l)]).toEqual([l, ['2026-11-28', true, '']])
   for (const l of ['Payment due 2026-11-28', 'Date ordered 2026-11-28', 'Date shipped 28 November 2026', 'Datum Bestellung 28.11.2026', 'Date paid 2026-11-28', 'Billing date of your last invoice 2026-11-28', 'Berlin, 28.11.2026']) expect([l, day(l)]).toEqual([l, ['2026-11-28', false, CHECK]])
 })
+
+it('“Rechnung … vom” is its own day only on its own line (U3)', () => {
+  const day = (l: string): [string | undefined, boolean] => { const f = settle(`Northwind\n${l}\nGesamtbetrag 5,00 EUR`, null, '2026-12-06'); return [f.date, !!f.dated] }
+  for (const l of ['Rechnung Nr. 5 vom 28.11.2026', 'Rechnung vom 28. November 2026', 'Rechnung RE-5 vom 28.11.2026\nFällig am 12.12.2026']) expect([l, day(l)]).toEqual([l, ['2026-11-28', true]])
+  for (const l of [
+    'Storno zu Rechnung 77 vom 28.11.2026\nBerlin, 05.12.2026', 'Stornorechnung\nRechnung 77 vom 28.11.2026', 'Gutschrift zur Rechnung 77 vom 28.11.2026', 'Schlussrechnung\nabzgl. Rechnung 76 vom 28.11.2026\nHamburg, den 05.12.2026',
+    'Abzgl.\nRechnung 76 vom 28.11.2026', 'Zahlungserinnerung zu\nRechnung 76 vom 28.11.2026', 'Wir danken für Ihre Zahlung der Rechnung 76 vom 28.11.2026', 'Rechnung 76 vom 28.11.2026 wurde verrechnet', 'Rechnung 76 vom 28.11.2026\nRechnung 90 vom 05.12.2026', 'Rechnung 76 vom 28.11.2026\nHamburg, den 05.12.2026'
+  ]) expect([l, day(l)[1]]).toEqual([l, false])
+})

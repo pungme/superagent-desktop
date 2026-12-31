@@ -21,7 +21,7 @@ import { FolderChanged, inPlace, readIn } from './invoice-place'
 import { openPaper, readPaper, type Ask, type Paper } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, standFor, strangeSite, cutOf, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, standFor, strangeSite, cutOf, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -126,8 +126,8 @@ async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string;
     return (table = csv([
       ['Date', 'Company', 'Invoice number', 'Amount', 'Tax', 'Currency', 'File', 'Note'],
       ...rows.map((k) => (k.state === 'found' ? [k.date ?? '', k.name, k.number ?? '', cash(k.amount), cash(k.tax), k.cur ?? '', p.names[k.rec.id] ?? '', [...k.doubts.map((d) => d.say), ...(p.names[k.rec.id] === k.rec.file ? [] : ['In the folder this file has another name.'])].join(' ')] : ['', k.name, '', '', '', '', '', 'Missing'])),
-      ...resting(id, j.month).map((r) => ['', r.name, '', '', '', '', '', `Not counted: ${r.why}`]),
-      ...openMails(id, j.month).map((m) => ['', m.name, '', '', '', '', '', `Mail of ${dayWords(m.day)}: ${m.why}`]),
+      ...resting(id, j.month).map((r) => [r.facts.date ?? '', r.name, r.facts.number ?? '', '', '', '', '', `Not counted${r.facts.amount === undefined ? '' : ` (${[r.facts.cur, cash(r.facts.amount / 100)].filter(Boolean).join(' ')})`}: ${r.why}`]),
+      ...mailsToSay(id, j.month).map((m) => ['', m.name, '', '', '', '', '', `Mail of ${dayWords(m.day)}: ${m.why}`]),
       ...(cut ? [['', '', '', '', '', '', '', `Not everything was looked at: ${cut}`]] : [])
     ]))
   }
@@ -438,6 +438,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (!fit || (fit !== 'theirs' && others.length)) return no(`That paper is not from ${r.name}, so it was thrown away. Look for theirs, or mark the company with invoices_mark, why yours.`)
     const done = fileInvoice(g, j, { key: r.key, company: r.name, site: r.site, facts, text: paper.text, kind, data: got.data, picture: paper.picture, from: 'site' })
     if (done === 'else') return said(`That expense is counted in another month already, so it is not counted here. Look for the invoice of ${monthWords(j.month)}, or mark this company not_found.`)
+    if (done === 'second') return said('It has the number and sum of one that is here, so it is not counted, and the person is asked. Go on with the next company.')
     return said(done !== 'filed' ? 'That one is here already. Nothing was filed twice.' : `Filed. If this company has another invoice for ${monthWords(j.month)}, download it too; else go on with the next company.`)
   })
 
@@ -486,7 +487,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (!/^[^\s@<>,;]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(to) || (to !== recall('accountant', id) && !theySaid(personsWords(chatId), to))) return no('Only an address the person wrote themselves is used. Ask them for it.')
     if (!known(id, j.month).some((k) => k.state === 'found')) return no('There is no invoice for this month yet, so there is nothing to send.')
     const out = await makeSheet(g, j)
-    const left = leftOf(id, j.month)
+    const left = leftOf(id, j.month, mailsToSay(id, j.month))
     const cut = cutOf(id, j.month)
     tellMails(id, j.month)
     tellMonth(id, 'done', { changed: false, zip: out.zip, sheet: out.sheet, cut: !!cut, left: cut, why: out.zip ? '' : TOO_BIG })

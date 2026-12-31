@@ -5,10 +5,14 @@ import { addressDoubt, isGoBetween, monthWords, nameDoubt, sameCompany, type Sit
  * How every mail that was looked at and every paper ends. This is the one place that says so; the mail step
  * (main/invoice-mail.ts), the filing (main/invoices-job.ts) and the page only ask it.
  *
- * - A paper is filed on a line of the month (`place`), unless it is proven to be one that is here: the same bytes, or
- *   the same company, number, day and sum. One expense counts once, also over the months around: of an invoice and its
- *   receipt (the same number and sum) the invoice counts, in its month, whichever came first or was run first. The other
- *   keeps a line that says so (`beside`), and the person can count it. Anything less sure is filed with a doubt.
+ * One rule: the app settles something by itself only when it is certain. Anything else stays visible, keeps the month
+ * open and asks.
+ *
+ * - Two papers are one expense for certain (`certain`) when they are one file, one invoice sent again (number, sum and
+ *   its own invoice date), or an invoice and its receipt (number and sum), and no address on them is in doubt. Then one
+ *   counts, the invoice before its receipt, also over the months around and whichever was run first.
+ * - Two that only look like one: the line that is here stays as it is, whatever comes, and the other is not counted but
+ *   asked about (`beside`, not `sure`). In one month, the one with a doubt about its address is always the other.
  * - Only a paper's own invoice date is proof of its month (`Facts.dated`). Any other day is doubted.
  * - A mail is open from the start (`endsOf`). It ends when its papers were filed, when a line stands for that very mail,
  *   or when the person settles it. Else it is named, and while one is, no month is called whole.
@@ -42,6 +46,8 @@ export interface OpenMail {
   past?: true
   /** It came in the month after and does not say for which month. */
   late?: string
+  /** It came in the month after and does not say that it is of this one: named on the page, not for the accountant. */
+  after?: true
   /** It keeps nothing open: "Belongs to November 2026". */
   quiet?: string
 }
@@ -130,25 +136,27 @@ export function mailFor(mails: OpenMail[], rows: Held[], key: string, number?: s
 }
 
 // ---------- papers ----------
-export interface Line { id: string; key: string; name: string; site: string; state: RowState; mark?: string; facts?: Facts; mail?: string; via?: string; /** Its file is in the folder. */ here: boolean; /** The person left it out: nobody would see what is said on it. */ out?: boolean; /** Its paper came from an address that is not known for that name. */ strange?: boolean; /** The person checked what is said on it about a second paper. */ heard?: boolean; /** It does not count, because of another line. */ rests?: boolean; /** For one of another month. */ month?: string }
+export interface Line { id: string; key: string; name: string; site: string; state: RowState; mark?: string; facts?: Facts; mail?: string; via?: string; /** Its file is in the folder. */ here: boolean; /** The person left it out. */ out?: boolean; /** Its paper came from an address that is not known for that name. */ strange?: boolean; /** It does not count, because of another line. */ rests?: boolean; /** For one of another month. */ month?: string }
 export interface Coming { key: string; name: string; site: string; facts: Facts; text: string; mark: string; from: 'mail' | 'site' | 'before'; /** The site of the address it was mailed from; '' when there is none. */ via?: string }
 export type Placed =
   | { end: 'had'; by: Line }
-  | { end: 'filed'; /** It does not count, because of that line. `sure`: an invoice and its receipt, or the same paper; else maybe two. */ beside?: { line: Line; sure: boolean }; /** Those that do not count any more, because of this one. */ over: Line[]; old?: Line; /** Its own line, when it may not take the company's. */ key: string; site: string; doubts: Doubt[]; via?: string; strange?: true }
-/** How two papers of one company stand. 'same' is proof; 'like': the same number and sum with another day, as an invoice and its receipt, or the same day and sum without two numbers to tell by; 'maybe': an invoice, and a later receipt of that sum which does not say its number. */
+  | { end: 'filed'; /** It does not count, because of that line. `sure`: they are one expense for certain; else the person is asked. */ beside?: { line: Line; sure: boolean }; /** Those that do not count any more, because of this one. */ over: Line[]; old?: Line; /** Its own line, when it may not take the company's. */ key: string; site: string; doubts: Doubt[]; via?: string; strange?: true }
+/** How two papers of one company stand. 'same': one invoice, sent again; 'like': the same number and sum, or the same day and sum without two numbers to tell by; 'maybe': an invoice, and a later receipt of that sum which does not say its number. */
 export function samePaper(a: Facts, b: Facts): 'same' | 'twin' | 'like' | 'maybe' | null {
   const [m, n] = [plainNumber(a.number), plainNumber(b.number)]
   const sum = a.amount !== undefined && a.amount === b.amount && a.cur === b.cur
   const day = !!a.date && a.date === b.date
   const [paid, bill] = a.receipt ? [a, b] : [b, a]
   const maybe = sum && !!paid.receipt && !bill.receipt && (paid.date ?? '9') >= (bill.date ?? '') ? 'maybe' : null
-  if (m && n) return m !== n ? maybe : !sum ? 'twin' : day ? 'same' : 'like'
+  if (m && n) return m !== n ? maybe : !sum ? 'twin' : day && a.dated && b.dated ? 'same' : 'like'
   return sum && day ? 'like' : maybe
 }
-/** Which of the two counts: the invoice before its receipt, one with its own date before one without, one with its tax; else the earlier. */
-export function goesFirst(a: Facts, b: Facts): boolean {
-  const rank = (f: Facts): number => (f.receipt ? 0 : 4) + (f.dated ? 2 : 0) + (f.tax === undefined ? 0 : 1)
-  return rank(a) !== rank(b) ? rank(a) > rank(b) : (a.date ?? '9') < (b.date ?? '9')
+/** The invoice counts, not its receipt. Between any others the one that is here stays. */
+export const goesFirst = (a: Facts, b: Facts): boolean => !a.receipt && !!b.receipt
+/** An invoice and its receipt: exactly one of them is one, with the number and sum of the other, and not from before it. */
+function isReceiptOf(a: Facts, b: Facts): boolean {
+  const [paid, bill] = a.receipt ? [a, b] : [b, a]
+  return !!paid.receipt && !bill.receipt && !!plainNumber(a.number) && samePaper(a, b) !== 'twin' && plainNumber(a.number) === plainNumber(b.number) && !(paid.date && bill.date && paid.date < bill.date)
 }
 /** On the line of a paper that does not count, about the one that does. `month`: when that is another one. */
 export function besideWords(is: Facts, o: Facts, sure: boolean, month?: string): string {
@@ -170,20 +178,28 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
   const via = x.via ?? back?.via
   const sites = [...known, ...lines.map((r) => ({ name: r.name, site: r.site, before: false }))]
   const address = via === undefined ? undefined : addressDoubt(via, [back?.name ?? x.name, x.name, ...(x.facts.company ? [x.facts.company] : [])], sites)
-  // A paper from an address nobody knows proves nothing about one that comes from another.
-  const compare = (all: Line[]): { r: Line; is: ReturnType<typeof samePaper> }[] => all.filter((r) => r.here && r.facts && !(r.strange && r.via !== via)).map((r) => ({ r, is: r.mark === x.mark ? 'same' : samePaper(r.facts!, x.facts) }))
+  // A paper from an address nobody knows proves nothing about one that comes from another, unless it is that very file.
+  const compare = (all: Line[]): { r: Line; is: ReturnType<typeof samePaper>; certain: boolean }[] =>
+    all
+      .filter((r) => r.here && r.facts && !r.rests && (r.mark === x.mark || !(r.strange && r.via !== via)))
+      .map((r) => {
+        const is = r.mark === x.mark ? 'same' : samePaper(r.facts!, x.facts)
+        return { r, is, certain: r.mark === x.mark || (!(address && r.via !== via) && (is === 'same' || (is === 'like' && isReceiptOf(r.facts!, x.facts)))) }
+      })
+  // Which of the two was read first says nothing: one of this month from such an address makes room for this one, and is asked about.
+  const shaky = (all: Line[]): Line[] => (address ? [] : all.filter((r) => r.here && r.facts && !r.rests && r.strange && r.via !== via && r.mark !== x.mark && /^(same|like)$/.test(samePaper(r.facts, x.facts) ?? '')))
   const near = compare(own)
-  const same = near.find((h) => h.is === 'same')
+  const same = near.find((h) => h.is === 'same' && h.certain)
   if (same) return { end: 'had', by: same.r }
   // A credit note names the invoice it takes back: that is no second one.
-  const far = compare(around.filter((r) => r.key === x.key || sameCompany(r, x))).filter((h) => !(h.is === 'twin' && (h.r.facts!.amount ?? 0) * (x.facts.amount ?? 0) < 0))
-  const how = [...near, ...far].filter((h) => h.is && !h.r.rests)
-  // On a line the person left out or has checked, nobody would see that there is one more: then it counts, with a doubt.
-  const alike = how.filter((h) => (h.is === 'same' || h.is === 'like') && !h.r.out && !h.r.heard)
-  const over = alike.every((h) => goesFirst(x.facts, h.r.facts!)) ? alike.map((h) => h.r) : []
-  const first = over.length ? undefined : alike.sort((a, b) => (goesFirst(a.r.facts!, b.r.facts!) ? -1 : 1))[0]
-  const f = first?.r.facts
-  const beside = first && { line: first.r, sure: first.is === 'same' || (!!plainNumber(f!.number) && !!plainNumber(x.facts.number) && (!!f!.receipt !== !!x.facts.receipt || !f!.dated || !x.facts.dated)) }
+  const theirs = around.filter((r) => r.key === x.key || sameCompany(r, x))
+  const far = compare(theirs).filter((h) => !(h.is === 'twin' && (h.r.facts!.amount ?? 0) * (x.facts.amount ?? 0) < 0))
+  const how = [...near, ...far].filter((h) => h.is)
+  const alike = how.filter((h) => h.is === 'same' || h.is === 'like')
+  const goes = alike.every((h) => h.certain && goesFirst(x.facts, h.r.facts!))
+  const over = goes ? [...alike.map((h) => h.r), ...shaky(own)] : []
+  const first = goes ? undefined : (alike.find((h) => h.certain) ?? alike[0])
+  const beside = first && { line: first.r, sure: first.certain }
   // The line it had, or one that waits for a paper. A line whose own paper has gone waits for that one, not for another,
   // and one of a company that is known by its address does not take a paper from elsewhere: it is still missing.
   const waits = own.filter((r) => r.state !== 'found' && !(address && r.site !== via))
@@ -195,7 +211,7 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
     address,
     // Nobody could read it at all: that doubt says it already.
     x.facts.doubts.some((d) => d.of === 'unread') ? undefined : nameDoubt(x.text, x.facts.company, { name, site: site || x.site }, x.from),
-    ...(beside ? [] : [...new Set(how.filter((h) => !alike.includes(h) && (h.is !== 'maybe' || !h.r.month || Math.abs(monthsTo(h.r.month, x.facts.date)) < 3)).map((h) => twinIn(h.r.month)))].slice(0, 1).map((say) => ({ of: 'second' as const, say })))
+    ...(beside ? [] : [...new Set([...shaky(theirs).map((r) => twinIn(r.month)), ...how.filter((h) => !alike.includes(h) && (h.is !== 'maybe' || !h.r.month || Math.abs(monthsTo(h.r.month, x.facts.date)) < 3)).map((h) => twinIn(h.r.month))])].slice(0, 1).map((say) => ({ of: 'second' as const, say })))
   ].filter((d) => !!d)
   return { end: 'filed', over, ...(beside ? { beside } : {}), ...(old ? { old } : {}), key: old?.key ?? (apart ? `${x.key}@${via || 'unknown'}` : x.key), site, doubts, ...(via === undefined ? {} : { via }), ...(address ? { strange: true as const } : {}) }
 }

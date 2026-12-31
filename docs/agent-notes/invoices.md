@@ -36,16 +36,18 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
   (`refuseDownload`, first in `wirePdfSaveBack`; `wireDownloads` skips a prevented event). A pane let go is ordinary again.
 - **How everything ends** (`shared/invoice-mails.ts`, the one place; do not settle anything elsewhere): every looked-at mail and
   every paper is filed, named as open, or put aside by the person's own press. Settling by itself needs proof; a doubt is named.
-  - `place` (papers, asked by `fileInvoice`, the only way in): "had" only for the same bytes, or one company with the same number, day and
-    sum. Two sites are two companies (`sameCompany`). A line whose own paper has gone waits for that paper, not for another.
-  - **One expense counts once, also across months.** `place` gets the lines of six months before and after (`linesAround`). Same company, number
-    and sum: only one counts, by `goesFirst` (the invoice before its receipt, its own date, its tax, else the earlier day), whichever came or was run
-    first. The other keeps its line and file with `Rec.beside`: page "Not counted" ("Its invoice is in November 2026"), a note in the table, not in the
-    zip or the sum. `restsOn` asks it anew each time: when the counted one is gone, it counts again. "Count it too" (`both`) is the person's.
-    When the better paper comes later, `stepBack` changes the other month: `changed` (its table is old), its company may be missing again.
+  - **One rule for two papers that look alike: certain, or ask** (`place`, asked by `fileInvoice`, the only way in; no special case per
+    finding). Certain = the same bytes; the same number, sum and own invoice date (sent again); or number and sum with exactly one of them a
+    receipt. Never with an address in doubt. Then one counts, the invoice before its receipt (`goesFirst`), also over the six months around
+    (`linesAround`). Any other pair with one number and sum: the line that is here stays as it is, the new one is not counted and asked about
+    (`beside.sure` false: "Count it too" / "It is the same"), the month is not whole, and the agent and the draft say so. In one month the
+    paper with an address doubt is always the one that is asked about, whichever was read first; another month never changes because of it.
     Same number with another sum, or a receipt of that sum with no invoice number ('maybe'): both count, with a doubt.
+  - `restsOn` asks it anew each time: when the counted one is gone, the other counts again; left out by the person, it is asked about.
+    `stepBack` changes the other month, and so does `putRow` when a line another month leans on goes or returns: `changed`, its table is old.
   - **The month of a paper** is proven only by its own invoice date (`Facts.dated`). Any other day (due, ordered, paid) has the doubt "Check the day"
-    when filed. From the days before the month such a paper is never filed, but named. Unless it is here already (`monthOf`).
+    when filed. Mailed in another month, before or after, such a paper is never filed, but named (`OpenMail.after`: not for the accountant, never
+    Missing). "Rechnung … vom" is its own date only as a whole line, with no other day but due ones and no Storno, Gutschrift or abzgl. Unless it is here already (`monthOf`).
   - `endsOf` (mails): open until filed; until a line stands for that very mail (`Rec.mail`, set by `standFor`; a left-out line keeps only the
     mail it had); or
     until the person settles it ("I have it" / "Not an invoice"). Named on the page, in the table and the draft; while one is, no month is whole.
