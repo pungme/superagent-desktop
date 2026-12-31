@@ -3,7 +3,7 @@
  * writes that store, and a page can be changed after the person's yes: the line above the app and the Apps page go by
  * this for all that was measured (`sure`), and by the store for the rest. No pictures, no words of the agent.
  */
-import { kvGet, kvSet } from './store'
+import { kvDel, kvGet, kvSet } from './store'
 import type { Put } from './user-app-hand'
 
 type Row = Record<string, unknown>
@@ -96,4 +96,12 @@ export function noteShip(appId: string, put: Put, have: () => string[]): void {
   } catch {
     // Kept until Superagent is quit, then.
   }
+}
+/**
+ * With the app goes what was kept of its checks. Not with "Remove this check": all main sees of that is a store without the
+ * check, and a changed page can write such a one itself, or put its own button under the person's pointer.
+ */
+export function forgetShip(appId: string): void {
+  cache.delete(appId)
+  kvDel(keyOf(appId))
 }

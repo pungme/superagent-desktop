@@ -23,6 +23,7 @@ export interface ShipResult {
   /** The button that stands out. */
   next: string
 }
+const REMOVED = 'The newest check was removed'
 /**
  * Of the newest check, whichever one the person looks at on the page: an older result above the app would read as the one
  * that just came (sixth review).
@@ -36,10 +37,13 @@ export function shipResult(lists: Lists, came: { put: Record<string, unknown> }[
     return [...rows.values()]
   }, record)
   const c = all('checks').at(-1)
-  if (!c) return undefined
+  // The newest one that began is not in the app any more: an older result alone would read as the newest.
+  const newest = Object.keys(record?.checks ?? {}).at(-1)
+  const gone = !!newest && !all('checks').some((x) => x.id === newest)
+  if (!c) return gone ? { text: REMOVED, over: true, id: newest, next: 'Check it again' } : undefined
   const mine = (list: string): Row[] => all(list).filter((x) => x.check === c.id)
   const v = verdictOf(c, mine('screens'), mine('problems'), mine('skipped'))
-  return { text: lineOf(v, c), over: !!c.ended, id: String(c.id), next: nextOf(v, !!mine('notes').length), ...(c.ended && typeof c.over === 'number' ? { at: c.over } : {}) }
+  return { text: gone ? `${REMOVED}. The last one kept: ${lineOf(v, c)}` : lineOf(v, c), over: !!c.ended, id: String(c.id), next: nextOf(v, !!mine('notes').length), ...(c.ended && typeof c.over === 'number' ? { at: c.over } : {}) }
 }
 
 /** What it is on, by the tool alone: never what it reads there, nor its own words for it. */

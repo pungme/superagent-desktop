@@ -579,7 +579,8 @@ function flush(appId: string): boolean {
   while (all.length && give(appId, all[0])) all.shift()
   return !all.length
 }
-const note = (appId: string, what: Put): void => noteShip(appId, what, () => entries(appId, 'checks').map((c) => String(c.id)))
+/** Of an app that was deleted meanwhile nothing is noted any more. */
+const note = (appId: string, what: Put): void => void (userApp(appId) && noteShip(appId, what, () => entries(appId, 'checks').map((c) => String(c.id))))
 function put(appId: string, what: Put, say?: string): boolean {
   note(appId, what)
   if (flush(appId) && give(appId, what, say)) return true

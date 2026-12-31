@@ -63,8 +63,7 @@ export interface Ledger {
   things: Map<string, Entry>
   /** `tab`: the press brought up what it is called: "Notes" the heading "Notes". "Next" is another button on every step. */
   /** `as`: the element it was when it was first pressed: drawn anew by its own press it is still one thing. */
-  /** `hit`: a press of its own, and not what the page made of the button after one. */
-  tried: (Target & { tab: boolean; as?: string; hit?: true })[]
+  tried: (Target & { tab: boolean; as?: string })[]
   /** Buttons that were grey when they were seen. */
   grey: Map<string, Entry>
   /** Pages that still said they were loading after the wait, by page and state. */
@@ -82,8 +81,11 @@ export interface Ledger {
   faults: Fault[]
   /** Said already, by kind and what. */
   met: Set<string>
-  /** Buttons whose press brings up something else beside the same button, and nobody has come to its end, by where they stand. */
-  later: Map<string, string>
+  /**
+   * Buttons that were pressed, by where they stand. `up`: the other words a press brought up beside the same button, and
+   * the element it was then. `done`: the words beside which it was pressed. `counts`: the last press only counted a step on.
+   */
+  later: Map<string, { words: string; up: Map<string, string | undefined>; done: Set<string>; counts: boolean }>
 }
 export const newLedger = (): Ledger => ({ things: new Map(), tried: [], grey: new Map(), loading: new Map(), low: new Set(), docs: new Map(), opened: new Set(), unread: new Set(), blind: new Map(), more: new Map(), faults: [], met: new Set(), later: new Map() })
 
@@ -123,11 +125,17 @@ export function sawPage(l: Ledger, s: Shown): void {
 }
 /** The words beside it only count on, or a list there grew or shrank. */
 const kin = (a: string, b: string): boolean => digits(a) === digits(b) || (!!a && !!b && (a.includes(b) || b.includes(a)))
+const STEP = 'steps?|pages?|part|question|screen|slide|schritt|seite|teil|frage|folie|étape|partie|écran|paso|página|pagina|parte|pregunta|pantalla|passo|domanda|passaggio|schermata|tela|stap|vraag|scherm'
 /**
  * Words beside a button that count steps, without their numbers: "Step 1 of 3", "Page 2/5", or "1 / 3" with nothing
  * else but the way back. "1 of 3 done", "Rated 4/5" and "Open until 31/12" count something else.
  */
-const STEPS = /(?<!\p{L})(steps?|pages?|part|question|schritt|seite|teil|frage|étape|partie|paso|página|pagina|parte|pregunta|passo|domanda|passaggio|stap|vraag) ?# ?(of|\/|von|de|sur|di|van) ?#(?! ?\/)|^((back|previous|zurück|retour|atrás|indietro|terug|[‹«←<]) ?)?# ?\/ ?#$/iu
+const STEPS = new RegExp(`(?<!\\p{L})(${STEP}) ?# ?(of|/|von|de|sur|di|van) ?#(?! ?/)|^((back|previous|zurück|retour|atrás|indietro|terug|[‹«←<]) ?)?# ?/ ?#$`, 'iu')
+/** Beside a button that goes on, two numbers alone count steps too, "1 of 3" or "(1/3) Your name": but not a date or a rating. */
+const ON = /(?<!\p{L})(next|continue|proceed|weiter|nächste[rs]?|suivante?|continuer|siguiente|continuar|avanti|continua|próxim[ao]|seguinte|volgende|verder)(?!\p{L})/iu
+const PAIR = /(?<!(rated|rating|until|till|bis) ?|\/ ?)# ?(of|\/|von|de|sur|di|van) ?#(?! ?(\/|stars?|★|sterne))/iu
+const counted = (t: Target, by: string): boolean => STEPS.test(by) || (ON.test(t.words) && PAIR.test(by))
+const placeOf = (t: Pick<Target, 'page' | 'sig' | 'kind' | 'words' | 'n'>): string => [t.page, t.sig, t.kind, counts(t.words), t.n].join('\n')
 /** It was pressed, sent or filled in, there and in that state. */
 export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   const say = t.words.toLowerCase()
@@ -135,7 +143,7 @@ export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   const as = l.tried.find((x) => x.el && x.el === t.el)?.as ?? t.el
   // Pressed before, as another element: what its press brings up again and again ("Next" of a calendar) was tried enough.
   const twice = l.tried.some((x) => x.as !== as && x.sig === t.sig && same(x, t))
-  l.tried.push({ ...t, tab, as, hit: true })
+  l.tried.push({ ...t, tab, as })
   // "Likes 1" that says "Likes 2" after its own press is the button that was pressed.
   const now = after?.page === t.page && !after.things.some((x) => same({ ...x, page: t.page, sig: t.sig }, t)) ? after.things.find((x) => x.kind === t.kind && x.n === t.n && digits(x.words) === digits(t.words)) : undefined
   if (now) l.tried.push({ ...t, words: now.words, sig: after!.sig, tab, as })
@@ -145,13 +153,16 @@ export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   // Drawn anew by its own press: the button that was pressed. Beside other words it may be the one of the next step.
   const anew = !now && after?.page === t.page && after.sig === t.sig ? after.things.find((x) => same({ ...x, page: t.page, sig: t.sig }, t) && x.el !== t.el) : undefined
   const akin = kin(t.by ?? '', anew?.by ?? '')
-  // The words are back beside which it was pressed already: a switch, light and dark and light.
-  const back = !!anew && l.tried.some((x) => x.hit && x.sig === t.sig && same(x, t) && (x.by ?? '') === (anew.by ?? ''))
   if (anew && (twice || akin)) l.tried.push({ ...t, el: anew.el, by: anew.by, tab, as })
   // What the next press would bring up nobody has seen: a step that is broken there reads as none.
-  const place = [t.page, t.sig, t.kind, counts(t.words), t.n].join('\n')
-  if (anew && (akin ? STEPS.test(anew.by ?? '') : twice && !back)) l.later.set(place, t.words)
-  else if (after) l.later.delete(place)
+  const place = placeOf(t)
+  const s = l.later.get(place) ?? { words: t.words, up: new Map(), done: new Set(), counts: false }
+  l.later.set(place, s)
+  s.done.add(t.by ?? '')
+  // The words beside it may have changed since its step came up: it is that button all the same.
+  for (const [by, el] of s.up) if (el && el === t.el) s.done.add(by)
+  if (anew && !akin) s.up.set(anew.by ?? '', anew.el)
+  if (after) s.counts = !!anew && akin && counted(t, anew.by ?? '')
 }
 /** Fields that hold something else than before the tool: the tool filled them in. */
 export function wasFilled(l: Ledger, before: Shown | undefined, after: Shown | undefined): void {
@@ -234,7 +245,8 @@ export function restOf(l: Ledger): Rest {
     fields: names('field'),
     forms: names('form'),
     rows: names('row'),
-    later: [...new Set(l.later.values())],
+    // Open as long as anything a press brought up was not pressed beside as well: starting over ends nothing. A step that stands among the buttons already is not named twice.
+    later: [...new Set([...l.later].filter(([at, s]) => (s.counts || [...s.up.keys()].some((by) => !s.done.has(by))) && !left.some((e) => placeOf(e) === at)).map(([, s]) => s.words))],
     clicks: sorted(left.filter(clicked)),
     grey: sorted(grey),
     loading: [...new Set(l.loading.values())],

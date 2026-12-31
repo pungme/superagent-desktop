@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { begin, panel } from './_app-start'
@@ -90,8 +91,21 @@ for (const theme of THEMES)
       await nav(t, 0)
       await inApp(t.run.app, t.id, "[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Remove this check').click()")
       await expect(panel(t.page)).toContainText('1 thing to fix first')
+      // Not as if that were the newest one still.
+      await expect(panel(t.page)).toContainText('The newest check was removed. The last one kept: 1 thing to fix first')
       expect(await line(t)).not.toContain('No problems found')
-      await t.snap('blog-removed')
+      expect(await t.text()).toContain('stay in its own settings also after “Remove this check”. They go when you delete this app.')
+      await t.snap('newest-removed')
+      await inApp(t.run.app, t.id, "[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Remove this check').click()")
+      await expect(panel(t.page)).toContainText('The newest check was removed')
+      await expect(panel(t.page)).not.toContainText('The last one kept')
+      await t.snap('all-removed')
+      // With the app goes what Superagent kept of its checks. Nothing of this test goes to the Trash of this Mac.
+      const kv = (): string => execFileSync('/usr/bin/sqlite3', ['-cmd', '.timeout 5000', join(t.r.data, 'cove.db'), "select key from kv where key like 'ship%'"], { encoding: 'utf8' }).trim()
+      expect(kv()).toContain(`shipKept.${t.id}`)
+      await t.run.app.evaluate(({ dialog, shell }) => Object.assign(dialog, { showMessageBox: async () => ({ response: 0 }) }) && Object.assign(shell, { trashItem: async () => undefined }))
+      expect(await t.page.evaluate((id) => window.cove.userApps.delete(id), t.id)).toBe(true)
+      expect(kv()).toBe('')
     }, theme)
   })
 
@@ -138,6 +152,29 @@ test('a third step that nobody came to is named', async () => {
     await t.snap('later-steps')
   })
 })
+
+for (const theme of THEMES)
+  test(`a broken last step stays named, started over or by its numbers, ${theme}`, async () => {
+    test.setTimeout(200_000)
+    const wizard = (names: string[]): string => `<h1>Sign up</h1><div id=a></div><script>let n=0;const T=${JSON.stringify(names)};function d(){a.innerHTML='<p>'+T[n]+'</p><button onclick="n++;n<T.length?d():nothere()">Next</button>'}d()</script>`
+    for (const [shot, names, presses] of [
+      ['wizard-started-over', ['Your name', 'Your address', 'Your card'], [2, 1]],
+      ['one-of-three', ['1 of 3', '2 of 3', '3 of 3'], [1]]
+    ] as const) {
+      const s = await serve((u): Reply => (u === '/' ? html(wizard([...names])) : plain(u)))
+      await checking([s], s.url, async (t) => {
+        await t.use('ship_look', { check: t.check, url: s.url })
+        for (const times of presses) {
+          await t.use('browser_navigate', { url: s.url })
+          for (let i = 0; i < times; i++) expect(await t.use('browser_click', { text: 'Next' })).toContain('clicked')
+        }
+        await end(t)
+        await expect(panel(t.page)).toContainText('No problem in what I opened, 1 thing not checked')
+        await expect.poll(() => t.text()).toContain('Later steps behind: “Next”')
+        await t.snap(shot)
+      }, theme)
+    }
+  })
 
 test('a full app gives no good result', async () => {
   test.setTimeout(170_000)

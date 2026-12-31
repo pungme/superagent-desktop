@@ -208,3 +208,50 @@ it('one press is one thing, also when the button is drawn anew', async () => {
   }
   expect(new Set(l.tried.map((t) => t.as)).size).toBe(1)
 })
+/** One button, drawn anew beside other words with each press, and one that starts over. */
+const steps = (t: string[], b = 'Next'): string => `<h1>Desk</h1><div id=a></div><script>let n=0;const T=${JSON.stringify(t)};function d(){a.innerHTML=n<T.length?'<p>'+T[n]+'</p><button id=s onclick=n++,d()>${b}</button>':'<p>All right</p>'}d()</script><button id=r onclick=n=0,d()>Again</button>`
+const NAMES = ['Your name', 'Your address', 'Your card']
+it('a step that nobody came to stays named when it is started over, until it was pressed there', async () => {
+  const [s, r] = ['#s', '#r']
+  for (const [html, sel, named] of [
+    [steps(NAMES), [s, s, r, s], true],
+    [steps(NAMES), [s, s, r, s, s], true],
+    [steps(NAMES), [s, s, r, s, s, s], false],
+    // Walked to the end, then begun again: every step was pressed.
+    [steps(NAMES), [s, s, s, r, s], false],
+    // Pictures that go round: seen once is not enough, all the way round is.
+    [steps(['Tea', 'Cake', 'Tea', 'Coffee']), [s, s, s], true],
+    [steps(['Tea', 'Cake', 'Tea', 'Cake']), [s, s, s], false]
+  ] as const) expect(await after(html, r, ...sel), `${html} ${sel}`).toEqual(named ? { later: ['Next'] } : {})
+  // The page is loaded again: other elements, the same steps.
+  const l = newLedger()
+  for (const times of [2, 1]) {
+    const p = await open(steps(NAMES))
+    sawPage(l, await p.see())
+    for (let i = 0; i < times; i++) {
+      const t = await p.at('#s')
+      await p.js("document.querySelector('#s').click()")
+      const now = await p.see()
+      sawPage(l, now)
+      wasTried(l, t, now)
+    }
+  }
+  expect(restOf(l).later).toEqual(['Next'])
+})
+it('numbers count steps beside a button that goes on, and nothing else does', async () => {
+  const two = (f: (n: number) => string): string[] => [1, 2, 3].map(f)
+  const steppy = [(n: number) => `${n} of 3`, (n: number) => `Screen ${n} of 3`, (n: number) => `Slide ${n} of 3`, (n: number) => `${n} of 3 steps`, (n: number) => `${n}/3 Your name`, (n: number) => `(${n}/3)`, (n: number) => `Your name (${n}/3)`]
+  for (const f of steppy)
+    for (const b of ['Next', 'Continue', 'Weiter', 'Save and continue', 'Next step']) expect(await after(steps(two(f), b), '#r', '#s'), `${f(1)} ${b}`).toEqual({ later: [b] })
+  expect(await after(steps(two(steppy[0])), '#r', '#s', '#s', '#s')).toEqual({})
+  for (const [f, b] of [
+    [(n: number) => `${n} of 3 done`, 'Tick one'],
+    [(n: number) => `${n} of 3`, 'Like'],
+    [(n: number) => `Rated ${n}/5`, 'Like'],
+    [(n: number) => `Rated ${n}/5`, 'Next'],
+    [(n: number) => `${n}/5 stars`, 'Next'],
+    [(n: number) => `Open until ${n}/12`, 'Continue'],
+    [(n: number) => `Today is ${n}/12/2026`, 'Next'],
+    [(n: number) => `${n}0 of 40`, 'Load more']
+  ] as const) expect(await after(steps(two(f), b), '#r', '#s'), `${f(1)} ${b}`).toEqual({})
+})

@@ -84,7 +84,7 @@ import { onlyClaude } from './ship-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
 import { givenJob, keptIn, startApp, startState } from './user-app-start'
-import { shipRecord } from './ship-record'
+import { forgetShip, shipRecord } from './ship-record'
 import { shipResult, shipStep, shipWords } from './ship-result'
 import { SHIP_CHECK_ID } from '../shared/ship-check'
 import { changesThisWeek } from './project-pulse'
@@ -410,6 +410,10 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   forgetMac(id)
   dropOwnTime(getDb(), id)
   kvDel(`appJob:${id}`)
+  if (a.catalogId === SHIP_CHECK_ID) {
+    forgetShip(id)
+    kvDel(`shipCheck.${a.chatId}`)
+  }
   broadcastToWindows('routines:changed')
   if (getChat(a.chatId)) {
     // The conversation is kept, archived; its folder is gone, so it works from the Chats folder.

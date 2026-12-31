@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
-vi.mock('./store', () => ({ kvGet: () => undefined, kvSet: () => undefined }))
-import { noted, sure, type ShipRecord } from './ship-record'
+const kv = vi.hoisted(() => new Map<string, string>())
+vi.mock('./store', () => ({ kvGet: (k: string) => kv.get(k) ?? null, kvSet: (k: string, v: string) => void kv.set(k, v), kvDel: (k: string) => void kv.delete(k) }))
+import { forgetShip, noted, noteShip, shipRecord, sure, type ShipRecord } from './ship-record'
 import { shipResult } from './ship-result'
 
 const A = 'c-aaaaaaaa'
@@ -40,14 +41,28 @@ it('a check the person removed is gone, and the order is the one they began in',
   const r = noted(full(), { checks: [begin(B)] }, () => [])
   const b = begin(B)
   expect(shipResult(lists({ checks: [b, row] }), [], r)).toMatchObject({ id: B })
-  expect(shipResult(lists({ checks: [row] }), [], r)).toMatchObject({ id: A, text: TRUE })
-  expect(shipResult(lists({ checks: [] }), [], r)).toBeUndefined()
+  // The older one alone would read as the newest.
+  expect(shipResult(lists({ checks: [row], ...put }), [], r)).toMatchObject({ id: A, text: `The newest check was removed. The last one kept: ${TRUE}` })
+  expect(shipResult(lists({ checks: [{ ...row, id: 'c-cccccccc' }] }), [], r)).toEqual({ text: 'The newest check was removed', over: true, id: B, next: 'Check it again' })
+  expect(shipResult(lists({ checks: [] }), [], r)?.text).toBe('The newest check was removed')
+  // It waits for the page still, or an older one was removed: nothing to say.
+  expect(shipResult(lists({ checks: [row] }), [{ put: { checks: [b] } }], r)?.text).toBe('No verdict yet')
+  expect(shipResult(lists({ checks: [b] }), [], r)?.text).toBe('No verdict yet')
+  // Put back, it has the result it had.
+  expect(line({ checks: [row] })).toBe(TRUE)
+})
+it('with the app goes what was kept of its checks', () => {
+  for (const id of ['one', 'two']) noteShip(id, { checks: [begin(A)] } as never, () => [])
+  noteShip('one', put as never, () => [])
+  expect(kv.get('shipKept.one')).toContain('Orders does not open')
+  forgetShip('one')
+  expect([shipRecord('one'), [...kv.keys()]]).toEqual([undefined, ['shipKept.two']])
 })
 it('checks from before there was a record read as they did', () => {
   const old = { ...row, id: 'c-00000000' }
   const s = [{ id: 's', check: old.id, name: 'x', state: 'fine' }]
-  expect(line({ checks: [old], screens: s }, undefined)).toBe('No problems found')
-  expect(line({ checks: [old], screens: s })).toBe('No problems found')
+  expect(shipResult(lists({ checks: [old], screens: s }))?.text).toBe('No problems found')
+  expect(line({ checks: [old], screens: s })).toBe('The newest check was removed. The last one kept: No problems found')
   expect(line({ checks: [old, row], screens: s })).toBe(TRUE)
   const many = Array.from({ length: 25 }, (_, i) => `c-${String(i).padStart(8, '0')}`).reduce((r: ShipRecord | undefined, id) => noted(r, { checks: [begin(id)] }, () => []), undefined)!
   expect([Object.keys(many.checks).length, many.old.length]).toEqual([20, 5])

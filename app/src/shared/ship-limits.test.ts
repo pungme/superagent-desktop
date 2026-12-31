@@ -144,6 +144,7 @@ it('after the end, what it found is not made smaller', () => {
   const bug = { title: 'x', weight: 'stops', seen: 2 }
   for (const [l, was, x, no] of [
     ['problems', bug, { weight: 'small' }, true], ['problems', bug, { seen: 1 }, true], ['problems', bug, { seen: 'none' }, true], ['problems', bug, { weight: 'small', seen: 9 }, true],
+    ['problems', { title: 'x', weight: 'stops' }, { seen: 0 }, true], ['problems', { title: 'x', weight: 'stops' }, { seen: 1 }, false],
     ['problems', bug, { ...bug, seen: 3 }, false], ['problems', { ...bug, weight: 'small', seen: 1 }, bug, false],
     ['skipped', { what: 'Payment' }, { what: 'Log out' }, true], ['skipped', { what: 'Payment' }, { what: 'Payment', why: 'x' }, false],
     ['screens', { name: 'A', state: 'unopened' }, { state: 'fine' }, true], ['screens', { name: 'A', state: 'trying' }, { state: 'fine' }, true], ['screens', { name: 'A', state: 'unopened' }, { name: 'B' }, true], ['screens', { name: 'A', state: 'fine' }, { state: 'problem' }, false]
@@ -154,7 +155,7 @@ it('after the end, what it found is not made smaller', () => {
   }
   const done = { checks: [{ id: C, over: 5 }] }
   expect(handIn({ problems: [{ id: 'new', ...bug }] }, { ...done, problems: [] })).toHaveProperty('problems')
-  expect(handIn({ checks: [{ id: C, failed: ' ' }] }, done)).toMatch(/not made smaller/)
+  for (const failed of [' ', 0, false]) expect(handIn({ checks: [{ id: C, failed }] }, done)).toMatch(/not made smaller/)
 })
 it('words that would turn what stands beside them are straightened', () => {
   expect(handIn({ skipped: [{ id: 'a', what: 'Pay\u202ement\u0007', why: 'x' }] })).toEqual({ skipped: [{ id: `${C}-a-a`, check: C, what: 'Pay ment ', why: 'x' }] })

@@ -203,7 +203,7 @@ export function shipHandIn(put: Row, at: HandInAt): { put: Record<string, Row[]>
         // What kind it is decides what a verdict needs: only an unknown one is the agent's to name, and "live" is an address the person gave.
         if ('kind' in x && x.kind !== kind && (kind !== 'other' || x.kind === 'live')) return { no: `This is a check of kind "${kind}", and stays one.` }
         // Over is over: a check that is not would show no gaps.
-        if (at.checks.some((c) => c.id === check && c.over) && 'failed' in x && !String(x.failed ?? '').trim()) return { no: OVER }
+        if (at.checks.some((c) => c.id === check && c.over) && 'failed' in x && !String(x.failed || '').trim()) return { no: OVER }
         if ('ended' in x && x.ended !== true) return { no: '"ended" is true, or is left out.' }
         out[list].push(said)
         continue
@@ -234,8 +234,9 @@ function smaller(list: string, id: string, x: Row, at: HandInAt): boolean {
   if (!at.checks.some((c) => c.id === at.check && c.over)) return false
   const old = (at[list as 'problems' | 'screens' | 'skipped'] ?? []).find((e) => e.id === id)
   if (!old) return false
+  // A finding without a count was seen once: so the result reads it.
   // What the page would leave out as unreadable changes nothing; here it is refused with the rest.
-  const less = (k: string): boolean => k in x && !(Number(x[k]) >= Number(old[k] ?? 0))
+  const less = (k: string): boolean => k in x && !(Number(x[k]) >= Number(old[k] ?? 1))
   if (list === 'problems') return ('weight' in x && x.weight !== 'stops' && x.weight !== old.weight) || less('seen')
   // Two gaps of one name count as one, and a gap named like something left alone on purpose counts as none.
   if (list === 'skipped') return 'what' in x && x.what !== old.what
