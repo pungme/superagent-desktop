@@ -184,6 +184,22 @@ describe('a go given by answering an ask block counts for the send guard', () =>
   })
 })
 
+describe('"dont do it yourself" is said to the Conductor', () => {
+  const brief = 'Build the invoice export and its totals.'
+  it.each([['a new agent', undefined], ['an agent that has work', 'wk']])('and does not reach %s', (_, target) => {
+    h.said = ['dont do it yourself']
+    const r = guardDelegation('main', brief, target, target ? '#254' : '')
+    expect(r).toMatchObject({ ok: true, text: brief })
+    expect(r.ok && r.leftOut).toBeFalsy()
+  })
+  it('while other words of the same turn do', () => {
+    h.said = ['add the totals per month', 'dont do it yourself']
+    const r = guardDelegation('main', brief)
+    expect(r.ok && r.text).toContain('> add the totals per month')
+    expect(r.ok && r.text).not.toContain('yourself')
+  })
+})
+
 describe('delegating never smuggles in state changes the person did not ask for', () => {
   it('refuses a brief that moves a ticket when the person only asked for a status', () => {
     h.said = ['status of 231']

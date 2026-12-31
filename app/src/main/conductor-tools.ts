@@ -3955,6 +3955,7 @@ export function watchConductor(
       {
         const t = data.text ?? ''
         const person = (data as { source?: string }).source !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(t)
+        if (person) mainTurnOver(chatId) // new words, a new count
         if (person && mainOrderOpen(t, personLines.get(chatId) ?? [], Date.now())) pressedTurn.add(chatId)
         else pressedTurn.delete(chatId)
       }

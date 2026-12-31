@@ -15,8 +15,11 @@ const MAX_LATE = 300
 
 const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 
-/** Words with no content of their own: a bare yes/ok/go carries nothing to quote. */
-const BARE = /^(?:yes+|yep|yeah|ok(?:ay)?|go|go ahead|do it|sure|alright|thanks?|please|continue|no|nope)[\s.!?]*$/i
+import { onlyHandsOver } from './who-builds'
+
+/** Words with nothing for an agent: a bare yes/ok/go, and "dont do it yourself", which is said to the Conductor. */
+const BARE = { test: (m: string): boolean => BARE_WORD.test(m) || onlyHandsOver(m) }
+const BARE_WORD = /^(?:yes+|yep|yeah|ok(?:ay)?|go|go ahead|do it|sure|alright|thanks?|please|continue|no|nope)[\s.!?]*$/i
 
 /**
  * Is this message about the brief? 2026-12-25: the person asked the Conductor "What use so much cpu

@@ -260,7 +260,7 @@ export function relayOnlyNote(
   }
   if (SETTLED_WORDS.test(said)) return ''
   return (
-    'YOU ONLY RELAYED: that turn answered an agent that stopped or stalled and ended with no step taken (nothing sent, answered, closed, reviewed or started) and no ask for something that is the person\'s. You act on their goal, you do not forward status. Now: read what it waits for, then do the next step yourself (tell it to carry on with the person\'s own words, ' +
+    'YOU ONLY RELAYED: that turn answered an agent that stopped or stalled and ended with no step taken (nothing sent, answered, closed, reviewed or started) and no ask for something that is the person\'s. You act on their goal, you do not forward status. Now: read what it waits for, then take the next step now (tell it to carry on with the person\'s own words, ' +
     (selfAnswer ? 'answer its question from their saved decisions, ' : '') +
     'restart or close it, route the fix) and report ONE line of what you did. Only ' +
     (selfAnswer ? '' : 'a question the agent asks them, ') +

@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events'
 import { getChatIdBySession, getDb } from './store'
 import { conductorOfMain } from './conductor-store'
 import { REMIND_AT, editReminder, editedFile } from '../shared/who-builds'
@@ -7,6 +8,11 @@ const edits = new Map<string, string[]>()
 
 export function mainTurnOver(chatId: string): void {
   edits.delete(chatId)
+}
+
+/** A Stop ends the process and no `turn_end` comes: the count ends with it. */
+export function watchMainEdits(agentBus: EventEmitter): void {
+  agentBus.on('exit', ({ chatId }: { chatId?: string }) => chatId && mainTurnOver(chatId))
 }
 
 /**

@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { conductorPrompt, judgementPrompt } from './conductor'
 import { MAIN_ORDER_NOTE, delegatedOnlyNote, mainOrderOpen, unseenStateNote } from './act-now'
 import { cantNote } from './do-it-yourself'
+import { toolingNote } from './tooling-stuck'
+import { relayOnlyNote } from './boss-gate'
+import { mainContinueMessage } from './keep-until-done'
 import { HELD_SPAWN_RULE, startHeldHint } from './held-spawn'
+import { withPersonWords } from './person-words'
 import { weakRefusal } from './route-match'
 import { GLOBAL_SCOPE, rulesSection } from './conductor-rules'
-import { HAND_OVER_NOTE, WHO_BUILDS_RULE, editReminder, editedFile, handOverIn } from './who-builds'
+import { HAND_OVER_NOTE, WHO_BUILDS_RULE, editReminder, editedFile, handOverIn, onlyHandsOver } from './who-builds'
 
 const said = "I told #240 to push the fix. I'll come back to you when it reports."
 
@@ -34,10 +38,13 @@ describe('a Conductor builds nothing itself', () => {
     ['an order onto main', MAIN_ORDER_NOTE],
     ['told an agent and waited', delegatedOnlyNote(said, [], true)],
     ['not live yet', unseenStateNote("It isn't live yet.", [])],
-    ['an agent that cannot', cantNote(["I can't do that."])]
+    ['an agent that cannot', cantNote(["I can't do that."])],
+    ['an agent stuck on a tool', toolingNote('zsh: command not found: gh')],
+    ['only relayed', relayOnlyNote('It waits for something.', [], true)],
+    ['until done', mainContinueMessage('left', 1)]
   ])('no text tells it to do the work itself: %s', (_, t) => {
     expect(t).not.toBe('')
-    expect(t).not.toMatch(/\b(?:do|run|build|fix) (?:it|(?:the|that|this) (?:\w+ )?(?:step|push|fix|job|work)) yourself\b/i)
+    expect(t).not.toMatch(/\b(?:do|run|take|build|fix) (?:it|(?:the|that|this) (?:\w+ ){0,2}(?:step|push|fix|job|work)) yourself\b/i)
   })
   it('landing a finished commit stays its own job, repairing it does not', () => {
     expect(MAIN_ORDER_NOTE).toContain('land its finished commit')
@@ -51,17 +58,40 @@ describe('a Conductor builds nothing itself', () => {
 describe('"dont do it yourself"', () => {
   it.each([
     'dont do it yourself', "don't do it yourself!", 'do not build this yourself', 'stop doing everything yourself',
-    'why are you building it yourself?', 'let an agent do it', 'give it to an agent', 'never fix things yourself'
+    'why are you building it yourself?', 'let an agent do it', 'give it to an agent', 'never fix things yourself',
+    "why don't you let an agent do it?", 'why dont u give it to an agent', 'ok let agents do it', 'let #840 do it', 'let WD-431 fix it',
+    'use an agent for this', 'you should not do it yourself', "you shouldn't build that yourself", 'the header is broken dont do it yourself',
+    'stop. let an agent do it', 'have another agent fix it', 'i said let an agent do it'
   ])('hands over: %s', (t) => expect(handOverIn(t)).toBe(true))
   it.each([
     'do it yourself', "why don't you do it yourself?", "don't ask me, do it yourself", 'dont ask me do it yourself',
     'Do this yourself, no agent', 'did you let an agent fix it?', "don't merge yet", '> dont do it yourself\nok, go on',
-    '[Superagent] dont do it yourself'
+    '[Superagent] dont do it yourself',
+    "don't let an agent do it", 'dont let an agent do it, do it yourself', 'do it yourself, dont give it to an agent', 'do not give it to an agent',
+    'never let agents do it', 'stop, no need to let an agent do it', 'please dont use an agent for this', "why don't you do it, not an agent",
+    'dont do that do it yourself', 'add a button that says let an agent do it', 'add a button that says dont do it yourself',
+    'the text "dont do it yourself" is too long', 'change “let an agent do it” to “start”', 'let #840 finish first', 'send this to the agent'
   ])('does not: %s', (t) => expect(handOverIn(t)).toBe(false))
   it('is no push on an earlier order to merge', () => {
     const earlier = [{ text: 'just merge directly to main!!!!', at: 0 }]
     expect(mainOrderOpen('fix it now', earlier, 1000)).toBe(true)
     expect(mainOrderOpen('dont do it yourself', earlier, 1000)).toBe(false)
+    expect(mainOrderOpen('you should not do it yourself', earlier, 1000)).toBe(false)
+    expect(mainOrderOpen('merge directly to main, dont give it to an agent', [], 1000)).toBe(true)
+  })
+  it.each([
+    ['dont do it yourself', true], ['ok, dont do it yourself!! let an agent do it please', true], ["don't build the login page yourself", true],
+    ['use an agent for this', true], ['dont do it yourself, and make the header blue', false], ['let an agent fix the header', false],
+    ['let an agent build it and test it on the phone', false], ['do it yourself', false], ["don't let an agent do it", false]
+  ])('says only that: %s = %s', (t, only) => expect(onlyHandsOver(t)).toBe(only))
+  it('is never an order to the agent that gets the work, and the words around it are', () => {
+    const brief = 'Build the invoice export and its totals.'
+    for (const to of [{}, { agent: '#254' }]) {
+      expect(withPersonWords(brief, ['dont do it yourself'], to)).toBe(brief)
+      expect(withPersonWords(brief, ['add totals per month', 'stop doing it yourself'], to)).not.toMatch(/yourself|PRIORITY/)
+      expect(withPersonWords(brief, ['add totals per month', 'stop doing it yourself'], to)).toContain('> add totals per month')
+      expect(withPersonWords(brief, ['let an agent fix the header'], to)).toContain('> let an agent fix the header')
+    }
   })
   it('the note: this turn, where the changes are, never twice', () => {
     expect(HAND_OVER_NOTE).toMatch(/in THIS turn/)
@@ -81,7 +111,7 @@ describe('the reminder after several edits', () => {
     const t = editReminder(['/p/a.ts', '/p/a.ts', '/p/b.ts'])
     expect(t).toContain('3 file edits')
     expect(t).toContain('(/p/a.ts, /p/b.ts)')
-    expect(t).toMatch(/one small edit you may do, finish it/)
+    expect(t).toMatch(/If your person's rules allow one small edit and this is still it, finish it/)
     expect(t).toMatch(/do not send it twice/)
   })
 })

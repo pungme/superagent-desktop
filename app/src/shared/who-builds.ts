@@ -13,20 +13,50 @@ export const WHO_BUILDS_RULE =
   'statistics, a build, a test run, a long search) goes in the same turn to its agent or a new one; say in one line who has it. ' +
   'If it turns out bigger halfway, stop and hand over what you have, with where the changes are. A spawn held or refused: say so, never build it yourself.'
 
-/** "dont do it yourself", "stop building this yourself", "let an agent do it", "give it to an agent". */
-const HAND_OVER =
-  /(?:(?<!\bwhy )\b(?:don['’]?t|do not|stop|never)|\bwhy (?:are|do|did) (?:you|u))\s+(?:(?:you|u|ever|just|go|keep|start|try to|need to|have to)\s+){0,2}(?:do|doing|build|building|fix|fixing|make|making|code|coding|write|writing|edit|editing)\b[^.,;?!\n]{0,30}\b(?:yourself|urself|your self)\b|\b(?:(?:let|have|get)\s+(?:an|another)|let\s+(?:the|your|one of (?:the|your)))\s+agents?\s+(?:to\s+)?(?:do|build|fix|make|handle)\b|\b(?:give|hand|send|pass)\s+(?:it|this|that)\s+(?:over\s+)?to\s+an\s+agent\b/i
-/** "did you let an agent fix it?" asks, it orders nothing. */
-const ASKS = /^(?:did|have|has|is|are|was|were)\b/i
+/** What may stand in front of an order to hand over; anything else ("dont …", "add a button that says …") is no such order. */
+const LEAD =
+  "^(?:(?:ok|okay|no|so|then|just|now|please|pls|hey|better|instead|i said|(?:can|could) (?:you|u)|(?:you|u) (?:should|must)|why (?:don['’]?t|not|do not)(?: (?:you|u|we))?)\\s+)*"
+const DO = '(?:do|build|fix|make|handle)\\b'
+const ID = '(?:#\\d+|[a-z]{2,6}-\\d+)'
+const TO_AGENT = new RegExp(
+  `${LEAD}(?:` +
+    // "let an agent do it", "have another agent fix the header", "let agents do it", "let #840 do it"
+    `(?:let|have|get)\\s+(?:(?:an|another|a new)\\s+agent|agents|${ID})\\s+(?:to\\s+)?${DO}|` +
+    `let\\s+(?:the|your|one of (?:the|your))\\s+agents?\\s+${DO}|` +
+    '(?:give|hand|send|pass)\\s+(?:it|this|that)\\s+(?:over\\s+)?to\\s+(?:an|another|a new)\\s+agent\\b|' +
+    'use\\s+(?:an\\s+agent|another agent|a new agent|agents)\\b)',
+  'i'
+)
+/** "dont do it yourself", "stop building the page yourself", "you should not do it yourself", "why are you doing it yourself". */
+const NOT_YOU =
+  /(?:(?<!\b(?:why|says?|saying|reads|called|labell?ed) )\b(?:don['’]?t|do not|stop|never|should(?:n['’]?t| not)|must(?:n['’]?t| not))|\bwhy (?:are|do|did) (?:you|u))\s+(?:(?:you|u|ever|just|go|keep|start|try to|need to|have to)\s+){0,2}(?:do|doing|build|building|fix|fixing|make|making|code|coding|write|writing|edit|editing)\b(?:(?!\b(?:do|build|fix|make|but|just)\b).){0,30}\b(?:yourself|urself|your self)\b/i
+/** What is left of a message that orders nothing else. */
+const NOTHING_ELSE = /^(?:\s|[^\p{L}\p{N}]|\b(?:ok|okay|no|so|then|just|now|please|pls|hey|man|again|it|this|that|for|instead|i said)\b)*$/iu
+
+/** The person's own words, clause by clause: quoted lines and quoted phrases are somebody else's, or a text to write. */
+const clauses = (message: string): string[] =>
+  message
+    .split('\n')
+    .filter((l) => !/^\s*>/.test(l))
+    .join('\n')
+    .replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, ' "" ')
+    .split(/[.,;?!\n]+|\s(?:and|but)\s/i)
+    .map((c) => c.trim())
+    .filter(Boolean)
+
+const own = (t: string): boolean => !!t.trim() && t.length <= 400 && !/^\s*\[(?:Superagent|Conductor)\]/.test(t)
 
 /** Does the person tell the Conductor to hand the work over? */
 export function handOverIn(message: string): boolean {
-  const t = message
-    .split('\n')
-    .filter((l) => !/^\s*>/.test(l)) // a quoted line is not their new words
-    .join('\n')
-    .trim()
-  return !!t && t.length <= 400 && !/^\[(?:Superagent|Conductor)\]/.test(t) && !ASKS.test(t) && HAND_OVER.test(t)
+  return own(message) && clauses(message).some((c) => TO_AGENT.test(c) || NOT_YOU.test(c))
+}
+
+/**
+ * Does it say that and nothing else? Then it is for the Conductor alone: "dont do it yourself" above an
+ * agent's brief would tell the agent not to do its work (shared/person-words.ts).
+ */
+export function onlyHandsOver(message: string): boolean {
+  return handOverIn(message) && clauses(message).every((c) => NOTHING_ELSE.test(c.replace(TO_AGENT, ' ').replace(NOT_YOU, ' ')))
 }
 
 export const HAND_OVER_NOTE =
@@ -52,7 +82,7 @@ export function editReminder(files: string[]): string {
   const list = [...new Set(files)]
   return (
     `[Superagent] ${files.length} file edits by you in this turn (${list.slice(0, 5).join(', ')}${list.length > 5 ? ` +${list.length - 5} more` : ''}). ` +
-    'If this is still the one small edit you may do, finish it. If it is more, it belongs to an agent: stop here and hand it over now, ' +
+    "If your person's rules allow one small edit and this is still it, finish it. If not, it belongs to an agent: stop here and hand it over now, " +
     'to the agent that owns it or a new one, with what is done, what is left and where these changes are. If an agent has it already, do not send it twice. ' +
     'Do not mention this note to the person.'
   )
