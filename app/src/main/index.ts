@@ -181,7 +181,10 @@ import {
   conductorTurnPrefix,
   afterCompact,
   compactingBegan,
+  backToRead,
+  compactingGaveUp,
   forgetSentState,
+  stateRead,
   setGeneratingProbe,
   setBackgroundProbe,
   setCleanupProbes,
@@ -252,6 +255,7 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { registerMeetings } from './meetings'
 import { registerInbox } from './inbox'
 import { catchAppFiles } from './user-app-share'
 
@@ -791,10 +795,13 @@ app.whenReady().then(async () => {
       if (chatId) afterCompact(chatId, pre, post)
     }
   )
-  // Its last state block is gone, or was never read: the next one goes whole (shared/conductor-state-block.ts).
+  // What of the state block its conversation still holds decides how much the next one says (conductor-tools.ts).
   agentBus.on('compacting', ({ chatId }: { chatId?: string }) => chatId && compactingBegan(chatId))
-  for (const gone of ['started', 'unread'])
-    agentBus.on(gone, ({ chatId }: { chatId?: string }) => chatId && forgetSentState(chatId))
+  agentBus.on('compacting-ends', ({ chatId }: { chatId?: string }) => chatId && compactingGaveUp(chatId))
+  agentBus.on('all-read', ({ chatId }: { chatId?: string }) => chatId && stateRead(chatId))
+  agentBus.on('unread', ({ chatId }: { chatId?: string }) => chatId && backToRead(chatId))
+  agentBus.on('started', ({ chatId, resume }: { chatId?: string; resume?: string }) => chatId && backToRead(chatId, resume ?? null))
+  agentBus.on('resume-lost', ({ chatId }: { chatId?: string }) => chatId && forgetSentState(chatId))
   // In the log, so every phone shows it; the window has its own line with the seconds (WaitingLine).
   agentBus.on('waits-for-room', ({ chatId, text }: { chatId: string; text: string }) => {
     void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text }))
@@ -982,6 +989,7 @@ app.whenReady().then(async () => {
   registerConnectorsIpc()
   registerDrafts()
   registerUserApps()
+  registerMeetings(() => (appWindow && !appWindow.isDestroyed() ? appWindow : null))
   registerInbox()
   void watchScreenshots()
   registerFilesIpc()
@@ -1080,7 +1088,7 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
+    const { startSimHandoff, simHoldLines, waitsForSim, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
       await import('./sim-handoff')
     startSimHandoff(agentBus)
     // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
@@ -1110,6 +1118,7 @@ app.whenReady().then(async () => {
       held: () => reclaim?.held() ?? [],
       simsHeldAll: () => bootedByChat(),
       simHoldLines,
+      waitsForSim,
       freeSim: freeSimulatorOf,
       processes: processesFor,
       stop: (list, pids) => stopListed(list, pids),
@@ -1161,7 +1170,7 @@ app.whenReady().then(async () => {
             : "They'll be added to the project as one change. The chat closes.") +
         (stays ? ` ${stays} Everything changed there is added, whichever chat did it.` : '')
     })
-    if (response === 0) win.webContents.send('chat:merge-worktree', p)
+    if (response === 0) win.webContents.send('chat:merge-worktree', { ...p, told: !!stays })
   }
   const listNames = (names: string[]): string =>
     names.length <= 2

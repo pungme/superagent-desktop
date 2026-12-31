@@ -148,6 +148,10 @@ export function afterRelease(udid: string): void {
   if (!calls) void pumpLine()
 }
 
+/** In line for any simulator, or one is promised to it: it is woken when it can go on. */
+export const waitsForSim = (chatId: string): boolean =>
+  queue.udids().some((u) => queue.of(u).some((e) => e.chatId === chatId)) || [...promised.values()].some((p) => p.chatId === chatId)
+
 /** Waiting makes no sense any more: closed, finished, gone, or stopped by the person. */
 function outOfLine(chatId: string): boolean {
   if (!getChat(chatId)) return true

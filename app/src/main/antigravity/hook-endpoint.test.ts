@@ -86,6 +86,15 @@ describe('the Antigravity tool hook endpoint', () => {
     expect(JSON.parse(await run('bypassPermissions'))).toEqual({ decision: 'allow' })
   })
 
+  it('answers a command that takes the screen with the headless way, on full access too', async () => {
+    const run = (CommandLine: string) =>
+      ask('bypassPermissions', { name: 'run_command', args: { CommandLine } })
+    const no = await run('open build/Notes.app')
+    expect(no.decision).toBe('deny')
+    expect(String(no.reason)).toContain('agents work headless')
+    expect(await run('SUPERAGENT_ON_SCREEN=1 open build/Notes.app')).toEqual({ decision: 'allow' })
+  })
+
   it('never wedges the agent on a payload it cannot read', async () => {
     const res = await fetch(`${base}/AgyPreToolUse?mode=plan`, {
       method: 'POST',

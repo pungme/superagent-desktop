@@ -60,6 +60,8 @@ export interface FollowCard {
   answer?: number
   /** Its review named no finding: Superagent starts the one more review itself. */
   nothingListed?: boolean
+  /** It found no problem; only a run is missing. */
+  untested?: boolean
   /** It was a check of main itself: the reviewer's own card, without an author. */
   ofMain?: boolean
 }
@@ -120,7 +122,7 @@ const name = (c: FollowCard): string => `${c.ticket != null ? `#${c.ticket} ` : 
 /** One message for all cards of a project that have news. */
 export function followText(cards: FollowCard[]): string {
   const list = (kind: FollowKind): FollowCard[] => cards.filter((c) => c.kind === kind)
-  const line = (c: FollowCard): string => `- review #${c.review} of ${c.ofMain ? 'main, ' : ''}${name(c)}${c.landed ? ', on main' : c.kind === 'unsent' || c.kind === 'orphan' ? '' : ', on its branch'}`
+  const line = (c: FollowCard): string => `- review #${c.review} of ${c.ofMain ? 'main, ' : ''}${name(c)}${c.untested ? ', no problem found, but one run is missing' : ''}${c.landed ? ', on main' : c.kind === 'unsent' || c.kind === 'orphan' ? '' : ', on its branch'}`
   const check = list('check')
   const again = list('rereview')
   const unsent = list('unsent')

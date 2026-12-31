@@ -9,6 +9,10 @@
  * meant well is pointed at the tools.
  */
 
+const HEARS = 'listens to what this Mac plays'
+/** Core Audio's process tap, by the names it goes by in Swift, Objective-C and C. */
+const HEAR_API = /\b(AudioHardwareCreateProcessTap|CATapDescription|kAudioAggregateDeviceTapListKey)\b/
+
 const WAYS: [pattern: RegExp, what: string][] = [
   // Superagent's own helper, by name or path.
   [/(^|[\s;&|(`'"/])cuse(["'`\s;&|)]|$)/, 'runs the computer-use helper directly'],
@@ -39,6 +43,10 @@ const WAYS: [pattern: RegExp, what: string][] = [
     /\b(CGDisplayCreateImage|CGWindowListCreateImage|SCScreenshotManager|ImageGrab\.grab|mss\(\))/,
     "photographs the user's screen"
   ],
+  // What the Mac plays (the others in a call). Meetings' helper refuses everyone but Superagent itself;
+  // this says why. A name in a command is all this sees: a program built elsewhere is not stopped here.
+  [/(^|[\s;&|(`'"/])callsound(["'`\s;&|)]|$)/, HEARS],
+  [HEAR_API, HEARS],
   // The clipboard, which the tools ask about each time it is read.
   [/(^|[\s;&|(`'"/])pbpaste(["'`\s;&|)]|$)/, "reads the user's clipboard"],
   // Granting itself the permissions, or resetting them.
@@ -50,6 +58,11 @@ const WAYS: [pattern: RegExp, what: string][] = [
 export function computerShellVerdict(command: string): string | null {
   const hit = WAYS.find(([pattern]) => pattern.test(command))
   if (!hit) return null
+  if (hit[1] === HEARS)
+    return (
+      `Blocked by Superagent: this command ${HEARS}. Only the person starts that, with Record in Meetings, and it ` +
+      'is always shown. Do not look for another way: say what you wanted to do and let the user decide.'
+    )
   return (
     `Blocked by Superagent: this command ${hit[1]}. The mouse, the keyboard and the screen are only ` +
     'reached through the computer_* tools, where the user is asked first and can stop it; if those ' +
@@ -89,6 +102,7 @@ const IN_A_FILE: [pattern: RegExp, what: string][] = [
     /\b(CGDisplayCreateImage|CGWindowListCreateImage|SCScreenshotManager|SCStream|ImageGrab\.grab)\b|(^|[\s;&|(`'"/])screencapture\s/,
     "photograph the user's screen"
   ],
+  [HEAR_API, 'listen to what this Mac plays'],
   [/\btccutil\b|TCC\.db/, "change this Mac's privacy permissions"]
 ]
 

@@ -131,6 +131,15 @@ function pruneSnapshots(): void {
   }
 }
 
+/** Something the person deleted for good may be in one. */
+export function dropSnapshots(dir = join(app.getPath('userData'), 'diagnostics')): void {
+  try {
+    for (const f of readdirSync(dir)) if (f.endsWith('.heapsnapshot')) unlinkSync(join(dir, f))
+  } catch {
+    /* no diagnostics folder: nothing to remove */
+  }
+}
+
 let started = false
 
 export function startMemoryWatch(): void {
