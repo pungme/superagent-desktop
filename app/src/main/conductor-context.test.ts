@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /** What survives compaction: decisions in the state block, and the pictures the person sent. */
-const h = vi.hoisted(() => ({ db: null as unknown, said: [] as (string | { text: string; source?: string; replyTo?: { role: string; text: string } })[] }))
+const h = vi.hoisted(() => ({ db: null as unknown, said: [] as (string | { kind?: string; text: string; source?: string; replyTo?: { role: string; text: string } })[] }))
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 const git = vi.hoisted(() => ({
   facts: { branch: 'b', unmerged: 2, files: ['a.ts'] } as {
@@ -39,7 +39,7 @@ vi.mock('./store', () => ({
   openCards: () => []
 }))
 
-const { conductorTurnPrefix, remindOfPromises, guardDelegation, considerLanding, RULES_REMINDER, workerProtocol, registerWorkerTools } =
+const { conductorTurnPrefix, remindOfPromises, guardDelegation, noteRelayed, considerLanding, RULES_REMINDER, workerProtocol, registerWorkerTools } =
   await import('./conductor-tools')
 const { noteAttachments } = await import('./attachment-log')
 const { enableConductor, remember, connectChat } = await import('./conductor-store')
@@ -228,6 +228,68 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(r.ok && r.text.split('\n')[0]).toMatch(/^PRIORITY CHANGE from the person: "PRIORITY, drop the log analysis/)
     expect(r.ok && r.text).toContain('> PRIORITY, drop the log analysis')
     expect(r.ok && r.hidden).toContain('Acceptance check (required before you report success)')
+  })
+
+  // 2026-12-31, 11:44 to 11:54 in the superagent Conductor: the pick is stored bare, as it answered the newest message.
+  const ask720 = {
+    kind: 'assistant',
+    text:
+      'Those fixes are only on their branches, not on main.\n\n```ask\n' +
+      JSON.stringify({
+        question: '#720 Silent replies and repeated "Got it": merge the fix into main? This does not release anything.',
+        multiple: false,
+        agent: 720,
+        options: [{ label: 'Merge into main' }, { label: 'Not yet', hint: 'It stays on its branch' }]
+      }) +
+      '\n```'
+  }
+  const watch = "#818's look is in: pass with notes. Fix X1 to X3 on your own branch, merge origin/main into it. Nothing goes onto main, no release."
+  it('a pick on one agent’s question is no order for the others (#720 to #796 and #841)', () => {
+    h.said = [ask720, 'Merge into main']
+    const other = guardDelegation('main', watch, 'watch-1', '#796 #796')
+    expect(other.ok && other.text).not.toContain('their words win')
+    expect(other.ok && other.text).toContain('> Merge into main\n> (This was said to #720, not to you)')
+    const plain = guardDelegation('main', 'Fix X1 to X3 of the Watch guard on your own branch.', 'watch-3', '#796 #796')
+    expect(plain.ok && plain.hidden).not.toContain('Acceptance check')
+    const fresh = guardDelegation('main', 'ROLE: reviewer. Read the diff of the fix. Merge nothing into main.')
+    expect(fresh.ok && fresh.text).toBe('ROLE: reviewer. Read the diff of the fix. Merge nothing into main.')
+    expect(fresh.ok && fresh.leftOut).toContain('"Merge into main"')
+    const own = guardDelegation('main', 'You have the go: join main.', 'silent-1', '#720 #720')
+    expect(own.ok && own.text).toContain('their words win:')
+  })
+
+  it('nor is it a go for the Conductor to have another agent merge', () => {
+    h.said = [ask720, 'Merge into main']
+    const text = 'The review passed. Merge your branch into main.'
+    for (const r of [guardDelegation('main', text, 'watch-4', '#796 #796'), guardDelegation('main', text)]) {
+      expect(r.ok).toBe(false)
+      expect(!r.ok && r.why).toContain("answered #720's question and is a go for #720 only")
+    }
+    expect(guardDelegation('main', text, 'silent-2', '#720 #720').ok).toBe(true)
+    h.said = [ask720, 'Merge into main', 'and merge the watch app as well']
+    expect(guardDelegation('main', text, 'watch-4', '#796 #796').ok).toBe(true)
+  })
+
+  it('a release agent does the step for the agent the go was for; naming it widens nothing', () => {
+    h.said = [ask720, 'Merge into main']
+    for (const ref of [['hand-1', '#745 #745'], []] as const) {
+      expect(guardDelegation('main', 'The person gave the go for #720: merge it into main.', ...ref).ok).toBe(true)
+      expect(guardDelegation('main', '#720 is on main now. Merge your branch into main.', ...ref).ok).toBe(false)
+    }
+  })
+  it('words relayed to two agents are a go for both', () => {
+    h.said = [{ text: 'merge it', ts: 1 } as never]
+    for (const agent of ['#756', '#819']) noteRelayed('main', { quote: 'merge it', agent, question: `${agent}: merge?`, at: Date.now() })
+    const text = 'Merge your branch into main.'
+    for (const n of ['#756', '#819']) expect(guardDelegation('main', text, `r${n}`, `${n} ${n}`).ok).toBe(true)
+    expect(guardDelegation('main', text, 'r-900', '#900 #900').ok).toBe(false)
+  })
+
+  it('words relayed as an agent’s answer stay that agent’s', () => {
+    h.said = [{ text: 'the second one', ts: 1 } as never]
+    noteRelayed('main', { quote: 'the second one', agent: '#720', question: 'Which spacing?', at: Date.now() })
+    const r = guardDelegation('main', 'Set the header spacing.', 'watch-2', '#796')
+    expect(r.ok && r.text).toContain('> the second one\n> (This was said to #720, not to you)')
   })
 
   it('a merge answered about another agent brings no release instructions (#236 and #254, 2026-12-22)', () => {
