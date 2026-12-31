@@ -1,3 +1,4 @@
+import { scrubSeenLogins } from './seen-logins'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
@@ -180,6 +181,7 @@ const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
   browser_upload_file: (a) => a.paths
 }
 function scrubOutputs(server: McpServer, chatId: string | null): void {
+  const scrub = (t: string): string => scrubSeenLogins(scrubForAgent(t))
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
@@ -196,12 +198,12 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
           noteActing(chatId, String(args[0]), h, () => handler(...h))
         )) as typeof out
       } catch (e) {
-        if (e instanceof Error) e.message = scrubForAgent(e.message)
+        if (e instanceof Error) e.message = scrub(e.message)
         throw e
       }
       if (out && Array.isArray(out.content))
         for (const c of out.content)
-          if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
+          if (c.type === 'text' && typeof c.text === 'string') c.text = scrub(c.text)
       return out
     }
     return register(...args.slice(0, -1), wrapped)

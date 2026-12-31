@@ -67,4 +67,30 @@ describe('addresses saved with a name and password, before we took them out', ()
     expect(inFiles()).toBe(false)
     db.close()
   })
+
+  it('and from a search for such a login: only the login, in the address, the title and the tabs', () => {
+    const { db } = store()
+    const q = encodeURIComponent(`u:${PASS}@localhost:80/x`)
+    const search = `https://www.google.com/search?q=${q}`
+    const add = db.prepare('INSERT INTO history VALUES (?, ?, 4, 40)')
+    add.run(search, `u:${PASS}@localhost:80/x - Google Search`)
+    add.run(`https://www.google.com/sorry/index?continue=${encodeURIComponent(search)}`, 'Sorry')
+    add.run('https://www.google.com/search?q=%40me', '@me - Google Search')
+    db.prepare('INSERT INTO kv VALUES (?, ?)').run('paneUrl:w::c', search)
+    db.prepare('INSERT INTO kv VALUES (?, ?)').run('browserTabs:w::c', JSON.stringify([{ id: 'a', initialUrl: search }]))
+    db.prepare('INSERT INTO workspaces VALUES (?, ?)').run('w', search)
+    expect(stripStoredPasswords(db)).toBe(5)
+    const all = ['history', 'kv', 'workspaces'].flatMap((t) => db.prepare(`SELECT * FROM ${t}`).all())
+    expect(all).toHaveLength(6)
+    expect(JSON.stringify(all)).not.toContain(PASS)
+    expect(all).toContainEqual({
+      url: 'https://www.google.com/search?q=localhost%3A80%2Fx',
+      title: 'localhost:80/x - Google Search',
+      visitCount: 4,
+      lastVisit: 40
+    })
+    expect(all).toContainEqual({ url: 'https://www.google.com/search?q=%40me', title: '@me - Google Search', visitCount: 4, lastVisit: 40 })
+    expect(stripStoredPasswords(db)).toBe(0)
+    db.close()
+  })
 })

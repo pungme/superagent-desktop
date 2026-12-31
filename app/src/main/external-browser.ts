@@ -1,3 +1,4 @@
+import { rememberLogin } from './seen-logins'
 import { bareAddress, bareText } from '../shared/bare-address'
 import {
   CLOUDFLARE_COOKIE,
@@ -335,6 +336,10 @@ export class BrowserConnection {
   closed = false
   /** Every tab open in this browser, in the order they were opened (see watchTabs). */
   readonly tabs = new Map<string, { title: string; url: string }>()
+  /** Tabs we opened. Only these are ever cleared: in the person's own, Back is theirs. */
+  readonly ours = new Set<string>()
+  /** Tabs that had an address with a login in them since they were last cleared. */
+  readonly withLogin = new Set<string>()
   /** A tab has been open at some point: with none left, the user closed the last window. */
   hadTabs = false
   /** Superagent closed the last tab itself (closeExternalTab): empty is then expected. */
@@ -834,6 +839,7 @@ async function openBehind(conn: BrowserConnection): Promise<string> {
     background: true,
     ...(windows ? {} : { newWindow: true })
   })
+  conn.ours.add(targetId)
   return targetId
 }
 
@@ -855,6 +861,8 @@ function watchTabs(id: BrowserId, conn: BrowserConnection): void {
   conn.on((method, params) => {
     if (method === 'Target.targetDestroyed') {
       conn.tabs.delete(String(params.targetId))
+      conn.ours.delete(String(params.targetId))
+      conn.withLogin.delete(String(params.targetId))
       stuckTabs.delete(String(params.targetId))
       refused.delete(String(params.targetId))
       return
@@ -868,6 +876,7 @@ function watchTabs(id: BrowserId, conn: BrowserConnection): void {
       watchEmbeddedCheck(id, conn, info.parentFrameId)
     if (!info?.targetId || info.type !== 'page') return
     const url = info.url ?? ''
+    if (rememberLogin(url)) conn.withLogin.add(info.targetId)
     // The browser's own pages (DevTools, extension pages) aren't tabs to offer.
     if (/^(devtools|chrome-extension):/.test(url)) conn.tabs.delete(info.targetId)
     else {
@@ -1255,7 +1264,89 @@ export class ExternalPage {
     private conn: BrowserConnection
   ) {}
 
+  /**
+   * Load an address as typed. A name and password in it are kept out of the page, which would read them back
+   * (document.URL, navigation.entries(), the browser's own error page): they answer its site's question instead.
+   */
   async loadURL(url: string): Promise<void> {
+    const bare = bareAddress(url)
+    const done = rememberLogin(url) ? await this.answerOnce(url) : null
+    try {
+      await this.go(bare)
+    } finally {
+      await done?.()
+    }
+  }
+
+  /** Until the returned function is called: this login for the page's own site, once. Never a proxy, never a frame. */
+  private async answerOnce(url: string): Promise<() => Promise<void>> {
+    const { origin, username, password } = new URL(url)
+    const plain = (s: string): string => {
+      try {
+        return decodeURIComponent(s)
+      } catch {
+        return s
+      }
+    }
+    let login: { username: string; password: string } | null = {
+      username: plain(username),
+      password: plain(password)
+    }
+    const off = this.session.on((method, params) => {
+      if (method !== 'Fetch.requestPaused' && method !== 'Fetch.authRequired') return
+      const p = params as {
+        requestId: string
+        frameId?: string
+        request: { url: string }
+        authChallenge?: { source?: string }
+      }
+      const page = p.frameId === this.targetId
+      const here = URL.canParse(p.request.url) && new URL(p.request.url).origin === origin
+      // Sent on to another site: nothing after that is what it was typed for.
+      if (page && !here) login = null
+      const send = (method: string, more: object = {}): void =>
+        void this.session.send(method, { requestId: p.requestId, ...more }).catch(() => undefined)
+      if (method === 'Fetch.requestPaused') return send('Fetch.continueRequest')
+      const answer = page && p.authChallenge?.source !== 'Proxy' ? login : null
+      if (answer) login = null
+      // Default: the browser asks the person itself.
+      send('Fetch.continueWithAuth', {
+        authChallengeResponse: answer
+          ? { response: 'ProvideCredentials', ...answer }
+          : { response: 'Default' }
+      })
+    })
+    await this.session.send('Fetch.enable', {
+      patterns: [{ urlPattern: '*', resourceType: 'Document' }],
+      handleAuthRequests: true
+    })
+    return async () => {
+      login = null
+      await this.session.send('Fetch.disable').catch(() => undefined)
+      off()
+    }
+  }
+
+  /**
+   * Before an agent's step: a tab of ours that had an address with a login in it (a link, or typed there by
+   * hand) starts afresh on the page it is on, without what came before. Never a tab the person opened.
+   */
+  async shedLogin(): Promise<void> {
+    const { ours, withLogin, tabs } = this.conn
+    if (!ours.has(this.targetId) || !withLogin.delete(this.targetId)) return
+    const at = tabs.get(this.targetId)?.url ?? ''
+    try {
+      // By way of an empty page: the next one is told of the addresses beside it when it opens.
+      await this.go('about:blank')
+      await this.session.send('Page.resetNavigationHistory')
+      if (/^https?:/.test(at)) await this.loadURL(at)
+      await this.session.send('Page.resetNavigationHistory')
+    } catch {
+      // The page did not open again: the agent is told by its own step.
+    }
+  }
+
+  private async go(url: string): Promise<void> {
     const loaded = new Promise<void>((resolve) => {
       const off = this.session.on((method) => {
         if (method === 'Page.loadEventFired') {
@@ -1386,6 +1477,11 @@ async function attach(
     // the person in a browser without remote control (watchTabs), not hidden.
   ])
   const page = new ExternalPage(id, session, targetId, conn)
+  // What the tab went through before we followed it.
+  const past = await session
+    .send<{ entries?: { url: string }[] }>('Page.getNavigationHistory')
+    .catch(() => null)
+  for (const e of past?.entries ?? []) if (rememberLogin(e.url)) conn.withLogin.add(targetId)
   pages.set(paneId, page)
   for (const l of pageListeners) l(paneId, page)
   return page
@@ -1394,7 +1490,10 @@ async function attach(
 /** The pane's tab in its external browser, opened on first use. */
 export async function externalPage(paneId: string, id: BrowserId): Promise<ExternalPage> {
   const have = existingExternalPage(paneId)
-  if (have && have.browser === id) return have
+  if (have && have.browser === id) {
+    await have.shedLogin()
+    return have
+  }
   const conn = await ensureRunning(id)
   // The browser opens with one blank tab: use that before opening another.
   const ours = new Set([...pages.values()].map((p) => p.targetId))
@@ -1405,6 +1504,8 @@ export async function externalPage(paneId: string, id: BrowserId): Promise<Exter
     (t) => t.type === 'page' && t.url === 'about:blank' && !t.attached && !ours.has(t.targetId)
   )
   const targetId = blank?.targetId ?? (await openBehind(conn))
+  // The blank tab it started with is ours from here on: there is nothing in it to go back to.
+  conn.ours.add(targetId)
   return attach(paneId, id, conn, targetId)
 }
 

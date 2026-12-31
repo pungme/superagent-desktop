@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron'
+import { rememberLogin } from './seen-logins'
 import { bareAddress } from '../shared/bare-address'
 
 /**
@@ -9,10 +10,11 @@ import { bareAddress } from '../shared/bare-address'
  */
 interface Typed {
   origin: string
-  /** The page being opened: only its question is answered, not a frame's or a picture's. */
-  at: string
-  /** Its load has begun, so what ends from now on may be it. */
-  begun: boolean
+  /**
+   * The page being opened, as the browser spells it (`|` becomes `%7C`), from when its load begins: only its question
+   * is answered, not a frame's or a picture's.
+   */
+  at: string | null
   name: string
   password: string
 }
@@ -63,8 +65,9 @@ function wire(wc: WebContents): void {
   wc.on('did-start-navigation', (_e, url, inPlace, main) => {
     const t = typed.get(wc)
     if (!t || !main || inPlace) return
-    if (noHash(url) === t.at) t.begun = true
-    else typed.delete(wc)
+    // The first to begin is the one asked for, right after it was typed; the next is another page.
+    if (t.at === null && originOf(url) === t.origin) t.at = noHash(url)
+    else if (noHash(url) !== t.at) typed.delete(wc)
   })
   wc.on('did-redirect-navigation', (_e, url, _inPlace, main) => {
     const t = typed.get(wc)
@@ -74,7 +77,7 @@ function wire(wc: WebContents): void {
     else typed.delete(wc)
   })
   wc.on('did-navigate', () => {
-    if (typed.get(wc)?.begun) typed.delete(wc)
+    if (typed.get(wc)?.at) typed.delete(wc)
   })
   wc.on('did-fail-load', (_e, code, _d, url, main) => {
     // -3 on another address: the load before this one, stopped by it.
@@ -84,7 +87,7 @@ function wire(wc: WebContents): void {
   // A download, or an empty answer: no page comes, and nothing else says so.
   wc.on('did-stop-loading', () => {
     const t = typed.get(wc)
-    if (!t?.begun) return
+    if (!t?.at) return
     setTimeout(() => {
       if (typed.get(wc) === t && (wc.isDestroyed() || !wc.isLoadingMainFrame())) typed.delete(wc)
     }, STOPPED_MS)
@@ -94,6 +97,7 @@ function wire(wc: WebContents): void {
 /** Load an address as typed: signs in with the name and password in it, keeps neither. */
 export function loadAddress(wc: WebContents, url: string): Promise<void> {
   const bare = bareAddress(url)
+  rememberLogin(url)
   typed.delete(wc)
   if (bare !== url) {
     const u = URL.canParse(url) ? new URL(url) : null
@@ -101,8 +105,7 @@ export function loadAddress(wc: WebContents, url: string): Promise<void> {
       wire(wc)
       typed.set(wc, {
         origin: u.origin,
-        at: noHash(new URL(bare).href),
-        begun: false,
+        at: null,
         name: decoded(u.username),
         password: decoded(u.password)
       })

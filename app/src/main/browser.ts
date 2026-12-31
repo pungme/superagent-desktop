@@ -55,7 +55,8 @@ import {
 } from './site-permissions'
 import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
 import { loadAddress } from './typed-login'
-import { bareAddress, bareLog, bareText, loggedAddress } from '../shared/bare-address'
+import { rememberLogin } from './seen-logins'
+import { bareAddress, bareLog, bareSearch, bareText, loggedAddress } from '../shared/bare-address'
 import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
@@ -163,6 +164,7 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   if (wc.isDestroyed()) return
   const empty = emptyPanes.has(id)
   const errUrl = errorUrlByPane.get(id)
+  rememberLogin(errUrl ?? wc.getURL())
   const state: BrowserPaneState = {
     // Never the name and password an address was typed with: this goes to the window, which saves it,
     // to the phone and to the agents' tab list.
@@ -628,7 +630,7 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
       )
     } else if (params.selectionText) {
       sep()
-      const query = params.selectionText.trim().slice(0, 60)
+      const query = bareSearch(params.selectionText.trim()).slice(0, 60)
       template.push(
         { label: 'Copy', click: () => wc.copy() },
         {

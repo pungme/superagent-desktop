@@ -80,7 +80,9 @@ describe('an address typed with a name and password', () => {
     const p = open(TYPED)
     p.emit('did-fail-load', {}, -3, '', 'http://before.test/', true)
     p.emit('did-stop-loading')
+    vi.advanceTimersByTime(1000)
     p.begins()
+    p.loading = true
     p.emit('did-stop-loading')
     vi.advanceTimersByTime(1000)
     expect(p.asks(PAGE)).not.toBeNull()
@@ -89,5 +91,10 @@ describe('an address typed with a name and password', () => {
     const p = open(TYPED)
     void loadAddress(p as unknown as WebContents, PAGE)
     expect(p.asks(PAGE)).toBeNull()
+  })
+  it('is used however the browser spells the page', () => {
+    const p = open('http://made-up:pw@site.test/a|b^c')
+    p.begins('http://site.test/a%7Cb%5Ec')
+    expect(p.asks('http://site.test/a%7Cb%5Ec')).not.toBeNull()
   })
 })
