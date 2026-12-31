@@ -1,7 +1,7 @@
 import { app, clipboard, ipcMain, shell } from 'electron'
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -20,6 +20,7 @@ import {
   hoursOfKey,
   onHoursChanged
 } from './key-hour'
+import { replaceable } from './key-place'
 import { sameStamp, stampOf, standingFor, wideHash, type Stamp } from './key-always'
 import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
@@ -48,6 +49,7 @@ import {
   templateProblem,
   tidyValue,
   useNote,
+  shortUse,
   usePreview,
   valueProblem,
   visible,
@@ -189,7 +191,11 @@ function announce(a: KeyAsk, again = false): void {
 }
 
 function close(a: KeyAsk, outcome: Outcome | null): void {
-  broadcastToWindows('guardrail:resolved', { requestId: a.id })
+  broadcastToWindows('guardrail:resolved', {
+    requestId: a.id,
+    // Taken away with its chat: nobody answered.
+    ...(outcome ? { outcome: outcome.saved.length ? 'approved' : 'denied', by: 'desktop' } : {})
+  })
   hookBus.emit('approval-end', {
     requestId: a.id,
     outcome: outcome?.saved.length ? 'approved' : 'denied',
@@ -677,19 +683,30 @@ export function registerKeyTools(
         const now = standsFor()
         return 'no' in standing || (!('no' in now) && now.hash === standing.hash)
       }
+      const loose = found.some((c) => replaceable(c.path))
       // The kind this card offers: pinned wherever that can be told, and never both.
       const wide = 'no' in standing
       const mark = wide ? wideHash(found, uses, cwd) : standing.hash
+      const kind = wide ? 'wide' : standing.script ? 'script' : 'program'
+      const offered = vault().guarded()
       const card = {
-        note: useNote(uses, script || !!cwd || files),
+        note: useNote(uses, script || !!cwd || files, loose),
         says,
-        ...(vault().guarded()
-          ? { always: alwaysNote(wide ? 'wide' : standing.script ? 'script' : 'program') }
+        ...(offered
+          ? { always: alwaysNote(kind) }
           : {
               noAlways:
                 'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
             }),
-        hour: HOUR_NOTE
+        hour: HOUR_NOTE,
+        short: shortUse(uses, found, cwd, {
+          home: homedir(),
+          project: getWorkspacePath(ctx.workspaceId) ?? '',
+          code: script || !!cwd || files,
+          loose,
+          hour: true,
+          ...(offered ? { always: kind } : {})
+        })
       }
       // The words of the command and nothing of its code, as a wide Always, but for this conversation.
       const hourOf = { chatId: ctx.chatId, keys: ids, mark: wideHash(found, uses, cwd) }

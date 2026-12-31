@@ -12,7 +12,7 @@ import { INBOX_CALLS, INBOX_EVENT, type InboxApi } from '../shared/inbox'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
-import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
+import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta, ShortUse } from '../shared/keys'
 import type { RemoteEnv, ProbeResult as RemoteProbe } from '../shared/remote-env'
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { TermTab } from '../shared/terminal'
@@ -416,7 +416,17 @@ export interface GuardrailAsk {
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
-  card?: { note: string; says: string; always?: string; noAlways?: string; hour?: string; once?: string }
+  card?: {
+    note: string
+    says: string
+    always?: string
+    noAlways?: string
+    hour?: string
+    short?: ShortUse
+    once?: string
+  }
+  /** After this nobody can answer it. */
+  expiresAt?: number
 }
 
 export interface BoardCard {
@@ -448,6 +458,13 @@ export interface CalendarEvent {
   color: string | null
   createdAt: number
   updatedAt: number
+}
+
+/** How a held request ended; none of it for one whose time ran out. */
+export interface GuardrailEnd {
+  outcome?: 'approved' | 'denied'
+  by?: 'desktop' | 'ios'
+  how?: 'always' | 'hour' | 'turn' | 'auto'
 }
 
 export interface ConductorState {
@@ -937,7 +954,7 @@ export interface CoveApi {
   keysRemove: (id: string) => Promise<boolean>
   keysDisallow: (id: string, allowedId: string) => Promise<boolean>
   /** "Allow for 1 hour" on a key's card; `shown` is the text it drew. */
-  keysAllowHour: (requestId: string, shown: string) => Promise<boolean>
+  keysAllowHour: (requestId: string, shown: string) => Promise<'ok' | 'gone' | 'no'>
   keysEndHour: (hourId: string) => Promise<boolean>
   onKeysChanged: (cb: () => void) => () => void
   /** "Save this login?" after the person signed in by hand in a chat's browser. */
@@ -2072,6 +2089,8 @@ export interface CoveApi {
   buildsGet: (workspaceId: string) => Promise<BuildsPage | null>
   onBuildsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>
+  /** What waits for the person in this Conductor, for the one card (shared/decisions.ts). */
+  conductorDecisions: (workspaceId: string) => Promise<import('../shared/decisions').DecisionFeed | null>
   /** The person's Conductor rules (shared/conductor-rules.ts): global + a project's, or all with none. */
   conductorRules: (
     workspaceId?: string
@@ -2435,9 +2454,18 @@ export interface CoveApi {
   /** A tool is gated pending the user's approval (browse-then-execute guard). */
   onGuardrailAsk: (cb: (a: GuardrailAsk) => void) => () => void
   /** A pending gate was resolved elsewhere (e.g. timed out) — dismiss its prompt. */
-  onGuardrailResolved: (cb: (requestId: string) => void) => () => void
+  /** Every request that waits now, whole: for a window that was loaded anew. */
+  guardrailPending: () => Promise<GuardrailAsk[]>
+  onGuardrailResolved: (cb: (requestId: string, end?: GuardrailEnd) => void) => () => void
   /** Answer a gate: approve/deny, and whether to trust the rest of this turn. */
   guardrailResolve: (requestId: string, approve: boolean, trustRest: boolean) => void
+  /** Answer the use of a key: `shown` is the card's own text, and a yes counts for nothing else. */
+  keyUseAnswer: (
+    requestId: string,
+    shown: string,
+    yes: boolean,
+    always: boolean
+  ) => Promise<'ok' | 'gone' | 'no'>
   onFocusWorkspace: (cb: (workspaceId: string) => void) => () => void
   /** Superagent's own version (package.json / bundle), not Claude Code's. */
   appVersion: () => Promise<string>
@@ -3344,6 +3372,7 @@ const cove: CoveApi = {
   buildsGet: (ws) => ipcRenderer.invoke('builds:get', ws),
   onBuildsChanged: (cb) => subscribe('builds:changed', (p) => cb(p as { workspaceId: string })),
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
+  conductorDecisions: (ws) => ipcRenderer.invoke('conductor:decisions', ws),
   conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
   conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),
   conductorSelfAnswerGet: (ws) => ipcRenderer.invoke('conductor:self-answer-get', ws),
@@ -3496,10 +3525,13 @@ const cove: CoveApi = {
   companionSetKeepAwake: (always) => ipcRenderer.send('companion:set-keep-awake', always),
   companionSetDirect: (on) => ipcRenderer.send('companion:set-direct', on),
   onGuardrailAsk: (cb) => subscribe('guardrail:ask', (a) => cb(a as GuardrailAsk)),
+  guardrailPending: () => ipcRenderer.invoke('guardrail:pending'),
   onGuardrailResolved: (cb) =>
-    subscribe('guardrail:resolved', (r) => cb((r as { requestId: string }).requestId)),
+    subscribe('guardrail:resolved', (r) => cb((r as { requestId: string }).requestId, r as GuardrailEnd)),
   guardrailResolve: (requestId, approve, trustRest) =>
     ipcRenderer.send('guardrail:resolve', requestId, approve, trustRest),
+  keyUseAnswer: (requestId, shown, yes, always) =>
+    ipcRenderer.invoke('keys:use-answer', requestId, shown, yes, always),
   onFocusWorkspace: (cb) => subscribe('hook:focus-workspace', (id) => cb(id as string)),
   appVersion: () => ipcRenderer.invoke('app:version'),
   updateCheck: () => ipcRenderer.invoke('update:check'),

@@ -533,6 +533,11 @@ export interface WireMachine {
    * frame (hello cap 'mac-asks', all that are open), `macAsk.open {kind: 'close' | 'delete', workspaceId,
    * chatId}` answering `{ask?, text?}` (neither: done), `macAsk.answer {id, button, ids?}` the same.
    * `conductor.session` with 'close' stays as it was: an agent that holds work is refused.
+   * 18 = `conductor.get {workspaceId, decisions: 1}` adds `decisions: {v: 1, open: [...]}` (2026-12-30,
+   * shared/decisions.ts phoneFeed): everything that waits for the person in that project, in order, each with a
+   * stable `id`: every open request of an agent (a session carries only its newest) and the Conductor's own
+   * (`main: true`). Answered by the same routes as before: `approval.answer`, `approval.secure`, `asks.answer`.
+   * A phone that finds no `decisions`, or a `v` it does not know, goes by the sessions.
    */
   conductor?: number
 }

@@ -108,7 +108,11 @@ test('real data: a pasted kubeconfig is used by kubectl and seen by nobody', asy
   const ws = sql(`SELECT id FROM workspaces WHERE name = '${PROJECT}' AND conductorChatId IS NOT NULL`)
   const main = sql(`SELECT conductorChatId FROM workspaces WHERE id = '${ws}'`)
   const worker = sql(`SELECT id FROM chats WHERE conductorParentId = '${main}' ORDER BY ticketNumber DESC LIMIT 1`)
-  sql(`UPDATE chats SET conductorClosedAt = NULL WHERE id = '${worker}'`)
+  // A finished agent is closed again by itself, and its card goes with it.
+  sql(`UPDATE chats SET conductorClosedAt = NULL, conductorState = 'waiting' WHERE id = '${worker}'`)
+  // A question the real day left open would stand before the key in the Conductor's card.
+  sql(`DELETE FROM chat_events WHERE (data LIKE '%\`\`\`ask%' OR data LIKE '%agent_status%') AND chatId IN (SELECT id FROM chats WHERE conductorParentId IS NOT NULL
+       UNION SELECT conductorChatId FROM workspaces WHERE conductorChatId IS NOT NULL)`)
   sql(
     `UPDATE kv SET value = (SELECT COALESCE(spaceId, 'default') FROM workspaces WHERE id = '${ws}') WHERE key = 'space.active'`
   )
@@ -219,7 +223,10 @@ current-context: prod
       },
       [ws, chat] as const
     )
-  const tool = async (chat: string, name: string, args: object = {}, tries = 5): Promise<string> => {
+  // The app asks the system who calls, for 5 s at most; on a crowded Mac that runs out and it refuses,
+  // before anything is done.
+  const UNKNOWN_CALLER = "only this chat's own agent"
+  const tool = async (chat: string, name: string, args: object = {}, again = 8): Promise<string> => {
     const k = await app.evaluate(
       (_e, [w, c]) =>
         (globalThis as unknown as { __mcpToken: (w: string, c: string) => string }).__mcpToken(w, c),
@@ -245,11 +252,10 @@ current-context: prod
     const t = await res.text()
     agentRead.push(t)
     const m = JSON.parse(t.startsWith('{') ? t : t.split('\n').find((l) => l.startsWith('data: '))!.slice(6))
-    const said: string = m.error
+    const said = m.error
       ? `ERROR: ${m.error.message}`
       : m.result.content.map((c: { text?: string }) => c.text ?? '').join('\n')
-    // Who calls is looked up with a time limit: on a Mac at its limit nobody is found, and the answer is no.
-    return tries > 1 && said.startsWith('Not done: keys answer only') ? tool(chat, name, args, tries - 1) : said
+    return again && said.includes(UNKNOWN_CALLER) ? tool(chat, name, args, again - 1) : said
   }
   const shoot = async (name: string, sel?: string): Promise<void> => {
     if (!OUT) return
@@ -360,6 +366,8 @@ current-context: prod
     })
     await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
     await expect(page.locator('[data-testid="key-use-always"]:visible')).toBeVisible()
+    await expect(page.locator('[data-testid="key-use-always-short"]:visible')).toContainText('even when its code or files change')
+    await page.locator('[data-testid="key-use-more"]:visible').click()
     await expect(page.locator('[data-testid="key-use-always-note"]:visible')).toContainText('even when its code or files change')
     await shoot('11-kubeconfig-from-disk-card', '[data-testid="key-use"]:visible')
     await page.locator('[data-testid="key-use-deny"]:visible').click()
@@ -401,6 +409,8 @@ current-context: prod
         commands: [['/usr/bin/python3', '-I', chatPy, n]]
       })
     const use = page.locator('[data-testid="key-use"]:visible')
+    /** The card changed its size: its buttons take a yes once they stood still for half a second. */
+    const settle = (): Promise<void> => page.waitForTimeout(800)
     const first = round('1')
     await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toBeVisible()
@@ -417,18 +427,22 @@ current-context: prod
           return b.bottom <= el.getBoundingClientRect().bottom && b.height > 0
         }, id)
       ).toBe(true)
-    // How far it goes and how to take it back are read without scrolling, to the last word.
+    // The warning and how far an Always goes are read without scrolling and without a click.
     expect(
       await use.evaluate((el) => {
-        const n = el.querySelector('[data-testid="key-use-always-note"]')!
         const c = el.getBoundingClientRect()
-        const b = n.getBoundingClientRect()
         const up = el.querySelector('.easy-guard-actions')!.getBoundingClientRect()
-        return b.top >= c.top && b.bottom <= up.top + 1 && n.scrollHeight <= n.clientHeight + 1 && el.scrollHeight <= el.clientHeight + 1
+        return ['key-use-warn', 'key-use-always-short'].every((t) => {
+          const b = el.querySelector(`[data-testid="${t}"]`)!.getBoundingClientRect()
+          return b.top >= c.top && b.bottom <= up.top + 1
+        }) && el.scrollHeight <= el.clientHeight + 1
       })
     ).toBe(true)
+    await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('Take it back in Settings')
+    await use.getByTestId('key-use-more').click()
     await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await settle()
     await use.getByTestId('key-use-always').click()
     expect(await first).toContain('round 1 done')
     expect(await round('1')).toContain('round 1 done')
@@ -452,8 +466,11 @@ current-context: prod
     }).catch(() => '')
     await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toBeVisible()
+    await expect(use.getByTestId('key-use-always-short')).toContainText('even when its code or files change')
+    await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('even when its code or files change')
     await shoot('9-npm-run'); await shoot('9-npm-run-card', '[data-testid="key-use"]:visible')
+    await settle()
     await use.getByTestId('key-use-always').click()
     await npm
 
@@ -472,9 +489,12 @@ current-context: prod
       })
     const pic = liz()
     await expect(use).toBeVisible({ timeout: 60_000 })
+    await expect(use.getByTestId('key-use-always-short')).toContainText('Only the script’s folder is checked')
+    await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('code in the script’s folder changes')
     await shoot('12-picture')
     await shoot('12-picture-card', '[data-testid="key-use"]:visible')
+    await settle()
     await use.getByTestId('key-use-always').click()
     expect(await pic).toContain('harness ran true')
     expect(await liz()).toContain('harness ran true')
@@ -485,13 +505,31 @@ current-context: prod
     edit('edit one')
     const hour = liz()
     await expect(use).toBeVisible({ timeout: 60_000 })
-    await expect(use.getByTestId('key-use-hour-note')).toContainText('in this conversation only')
+    await expect(use.getByTestId('key-use-hour-short')).toContainText('only in this conversation, even when its code or files change')
+    await expect(use.getByTestId('key-use-hour')).toBeEnabled()
     await shoot('13-hour')
     await shoot('13-hour-card', '[data-testid="key-use"]:visible')
+    await use.getByTestId('key-use-more').click()
+    await expect(use.getByTestId('key-use-hour-note')).toContainText('in this conversation only')
+    await shoot('13-hour-details-card', '[data-testid="key-use"]:visible')
+    await use.getByTestId('key-use-more').click()
     await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
     await shoot('13-hour-narrow', '[data-testid="key-use"]:visible')
+    // How far each yes goes, and every button, without scrolling or a click.
+    expect(
+      await use.evaluate((el) => {
+        const c = el.getBoundingClientRect()
+        const up = el.querySelector('.easy-guard-actions')!.getBoundingClientRect()
+        const at = (t: string): DOMRect => el.querySelector(`[data-testid="${t}"]`)!.getBoundingClientRect()
+        return (
+          ['key-use-warn', 'key-use-always-short', 'key-use-hour-short'].every((t) => at(t).top >= c.top && at(t).bottom <= up.top + 1) &&
+          ['key-use-deny', 'key-use-always', 'key-use-hour', 'key-use-once'].every((t) => at(t).height > 0 && at(t).bottom <= c.bottom)
+        )
+      })
+    ).toBe(true)
     expect(await use.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await settle()
     await use.getByTestId('key-use-hour').click()
     expect(await hour).toContain('edit one true')
     await expect(page.locator('[data-testid="key-use"]')).toHaveCount(0)
@@ -508,8 +546,11 @@ current-context: prod
     })
     await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toBeVisible()
+    await expect(use.getByTestId('key-use-always-short')).toContainText('even when its code or files change')
+    await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('even when its code or files change')
     await shoot('9-itself-a-script-card', '[data-testid="key-use"]:visible')
+    await settle()
     await use.getByTestId('key-use-once').click()
     expect(await wrapper).toContain('deployed')
 
@@ -521,12 +562,15 @@ current-context: prod
     })
     await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toBeVisible()
+    await expect(use.getByTestId('key-use-always-short')).toContainText('even when its code or files change')
+    await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('even when its code or files change')
     await shoot('10-launcher')
     await shoot('10-launcher-card', '[data-testid="key-use"]:visible')
     await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
     await shoot('10-launcher-narrow', '[data-testid="key-use"]:visible')
     await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await settle()
     await use.getByTestId('key-use-once').click()
     expect(await launched).toContain('changed 1')
 
@@ -595,6 +639,7 @@ current-context: prod
     await expect.poll(() => show(plain), { timeout: 60_000 }).toBe(true)
     const again = round('1')
     await expect(use).toBeVisible({ timeout: 60_000 })
+    await settle()
     await use.getByTestId('key-use-hour').click()
     expect(await again).toContain('changed 1')
     // Archived and brought back within the hour: it is over.
@@ -622,7 +667,16 @@ current-context: prod
       reason: 'To see which releases are live.',
       keys: [{ name: 'Release token' }]
     }).catch(() => {})
-    await expect(card().filter({ hasText: 'Release token' })).toHaveCount(1, { timeout: 60_000 })
+    // The Conductor's own box stands in its card of decisions, in line with the agent's.
+    const release = async (): Promise<void> => {
+      const strip = page.locator('[data-testid="conductor-escalations"]:visible')
+      await expect.poll(() => show(main), { timeout: 60_000 }).toBe(true)
+      await expect(strip).toContainText(/2 need your decision|of 2/, { timeout: 60_000 })
+      if (await strip.getByTestId('decision-start').count()) await strip.getByTestId('decision-start').click()
+      if (!(await card().filter({ hasText: 'Release token' }).count())) await strip.getByTestId('decision-later').click()
+      await expect(card().filter({ hasText: 'Release token' })).toHaveCount(1, { timeout: 60_000 })
+    }
+    await release()
 
     // 6. Closed with both open: after a restart they are open again.
     // Killed, not closed, while a script holds a key in a temporary file: the file goes at once.
@@ -655,8 +709,7 @@ current-context: prod
       .toBe(false)
     await app.close().catch(() => undefined)
     ;({ app, page } = await launch())
-    await expect.poll(() => show(main), { timeout: 60_000 }).toBe(true)
-    await expect(card().filter({ hasText: 'Release token' })).toBeVisible({ timeout: 30_000 })
+    await release()
     expect((await page.evaluate(() => window.cove.keysPending())).length).toBe(2)
 
     // 7. The key is nowhere an agent, the phone or a report could read it.

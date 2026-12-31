@@ -5,6 +5,7 @@
  * list all close). No Electron here: everything it looks at is handed in, so it is unit-tested.
  */
 import type { ChoiceSpec } from '../shared/ask-block'
+import { IN_DECISION_CARD } from '../shared/decisions'
 import {
   askSig,
   mayAnswer,
@@ -76,7 +77,7 @@ export type Outcome = { ok: true; line: string; label: string } | { ok: false; r
 
 /** Why self mode is refused while the person's switch is off. */
 export const SELF_OFF =
-  "the person has not let the Conductor answer questions for them (Settings → Conductor, off). Relay the question to them as an ```ask block; only their own answer goes to the agent."
+  `the person has not let the Conductor answer questions for them (Settings → Conductor, off). The question ${IN_DECISION_CARD}; only their own answer goes to the agent.`
 
 const no = (refused: string): Outcome => ({ ok: false, refused: `Not answered: ${refused}` })
 

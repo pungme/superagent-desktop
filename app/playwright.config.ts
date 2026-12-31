@@ -2,6 +2,10 @@ import { defineConfig } from '@playwright/test'
 import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { keepRunningAppOut } from './src/test/own-app'
+
+// Run by an agent, this process holds the addresses of the person's running app: no spec may reach it.
+keepRunningAppOut(process.env)
 
 // Run without disturbing whoever is at the Mac: the app under test stays
 // hidden (no window, Dock icon, notifications or focus) and external browsers

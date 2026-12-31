@@ -124,14 +124,18 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
     await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
-    await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByTestId('conductor-session')).toHaveCount(15, { timeout: 15_000 })
-    // What it is about before Approve: the plain line (nvm setup skipped), the script below it,
-    // folded to two lines with Show all.
-    const appr = page.getByTestId('conductor-approval')
+    // Hidden panes stay mounted: the panel on screen is the one meant.
+    await expect(page.locator('[data-testid="conductor-panel"]:visible')).toHaveCount(1, { timeout: 15_000 })
+    await expect(page.locator('[data-testid="conductor-session"]:visible')).toHaveCount(15, { timeout: 15_000 })
+    // What it is about before Approve, in the one card of decisions: the plain line (nvm setup
+    // skipped), its command a click away, folded to two lines with Show all.
+    const appr = page.locator('[data-testid="conductor-escalations"]:visible')
     await expect(appr.getByTestId('approval-line')).toHaveText(
-      'Wants to run a Python script and 1 more'
+      'wants to run a Python script and 1 more'
     )
+    // A card that just came takes no press for a moment.
+    await page.waitForTimeout(900)
+    await appr.getByTestId('approval-show-command').click()
     await expect(appr.getByTestId('approval-command')).toContainText('python3')
     await expect(appr.getByTestId('approval-careful')).toHaveCount(0)
     await appr.getByTestId('approval-show-all').click()
@@ -139,7 +143,7 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     await expect(appr.getByTestId('approval-command')).toContainText('npm run typecheck')
     await expect(page.locator('.cd-peek, .cr-line').first()).not.toContainText('**')
     await expect(page.locator('.cr-line', { hasText: '![' })).toHaveCount(0)
-    const dup = page.locator('.cr', { hasText: 'Prefix covered' })
+    const dup = page.locator('.cr:visible', { hasText: 'Prefix covered' })
     await expect(dup).toHaveCount(1)
     expect(
       (await dup.innerText()).split('Prefix covered. Now the e2e spec').length - 1,
@@ -147,9 +151,9 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     ).toBe(1)
     // The ticket id is in the meta line, not in front of the title; every row has its topic icon.
     await expect(page.locator('.cr-title', { hasText: /^WD-/ })).toHaveCount(0)
-    await expect(page.locator('.cr-when', { hasText: 'WD-' }).first()).toBeVisible()
-    await expect(page.locator('.cr .cr-icon').first()).toBeVisible()
-    await expect(page.locator('.cd-search')).toBeVisible()
+    await expect(page.locator('.cr-when:visible', { hasText: 'WD-' }).first()).toBeVisible()
+    await expect(page.locator('.cr .cr-icon:visible').first()).toBeVisible()
+    await expect(page.locator('.cd-search:visible')).toBeVisible()
     await page.waitForTimeout(600)
     // Real render, production build, both themes: rows, buttons, tiles, pills and the search box are
     // styled, not Chromium defaults.
@@ -162,10 +166,10 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
       await page.screenshot({ path: join(process.env.SHOT, 'many-full.png') })
     }
     // Closed is folded until opened.
-    await page.getByTestId('conductor-filter-closed').click()
-    await expect(page.getByTestId('conductor-session')).toHaveCount(2)
-    await page.getByTestId('conductor-filter-active').click()
-    await expect(page.getByTestId('conductor-session')).toHaveCount(15)
+    await page.locator('[data-testid="conductor-filter-closed"]:visible').click()
+    await expect(page.locator('[data-testid="conductor-session"]:visible')).toHaveCount(2)
+    await page.locator('[data-testid="conductor-filter-active"]:visible').click()
+    await expect(page.locator('[data-testid="conductor-session"]:visible')).toHaveCount(15)
     // To-dos, then the browser: the view takes the desk, the Conductor chat stays beside it and the
     // agents move to a compact column of the same cards on the right: view | chat | agents.
     const order = async (view: string): Promise<void> => {
@@ -182,22 +186,22 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     }
     await page.getByRole('button', { name: 'Todo' }).click()
     await page.waitForTimeout(500)
-    await expect(page.locator('.cd-tree.compact')).toBeVisible()
-    await expect(page.getByTestId('conductor-session')).toHaveCount(15)
-    await expect(page.getByTestId('conductor-mainhead')).toBeVisible()
+    await expect(page.locator('.cd-tree.compact:visible')).toBeVisible()
+    await expect(page.locator('[data-testid="conductor-session"]:visible')).toHaveCount(15)
+    await expect(page.locator('[data-testid="conductor-mainhead"]:visible')).toBeVisible()
     await expectConductorStyled(page, 'compact column beside To-dos', { mini: true })
     await order('.split-side.desk')
     if (process.env.SHOT) await page.screenshot({ path: join(process.env.SHOT, 'many-mini.png') })
     await page.getByRole('button', { name: 'Todo' }).click()
     await page.getByRole('button', { name: 'Browser' }).click()
-    await expect(page.getByTestId('conductor-compact')).toBeVisible()
-    await expect(page.getByTestId('conductor-session')).toHaveCount(15)
+    await expect(page.locator('[data-testid="conductor-compact"]:visible')).toBeVisible()
+    await expect(page.locator('[data-testid="conductor-session"]:visible')).toHaveCount(15)
     await expect(page.locator('.cd-rail, .cd-dot')).toHaveCount(0)
     await order('.split-side.desk')
     // A card opens that agent in the column.
-    await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+    await page.locator('[data-testid="conductor-session"]:visible').first().locator('.cr-open').click()
     await expect(
-      page.getByTestId('conductor-compact').getByTestId('conductor-inspector')
+      page.locator('[data-testid="conductor-compact"]:visible').getByTestId('conductor-inspector')
     ).toBeVisible()
   } finally {
     await app.close()

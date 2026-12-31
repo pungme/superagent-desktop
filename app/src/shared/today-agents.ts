@@ -89,10 +89,11 @@ export function buildToday(conductors: TodayConductor[], now: number): TodayAgen
   return out
 }
 
-/** The line under a Needs-you agent's title: its question, its permission, or its sign-in. */
+/** The line under a Needs-you agent's title: its permission, its question, or its sign-in. */
 export function attentionLine(s: ConductorSession): string {
-  if (s.ask?.question) return s.ask.question
+  // The permission first, as in the card its Decide opens: the question is asked after it.
   if (s.approval) return s.approval.line || s.approval.preview.split('\n')[0]
+  if (s.ask?.question) return s.ask.question
   if (s.signIn) return `${s.signIn.who}'s sign-in expired`
   return s.summary || s.stateWhy || ''
 }
@@ -103,17 +104,16 @@ export function standingLine(s: ConductorSession): string {
 }
 
 /** How many agents each project has in this list (for the Conductors strip). */
-export function perProject(list: TodayAgent[]): Map<string, number> {
+export function perProject(list: readonly { workspaceId: string }[]): Map<string, number> {
   const m = new Map<string, number>()
   for (const a of list) m.set(a.workspaceId, (m.get(a.workspaceId) ?? 0) + 1)
   return m
 }
 
-/** "2 need you · 3 to check · 5 working · 4 landed", only the parts that are not zero. */
-export function todayHeadline(t: TodayAgents): string {
+/** "2 need you · 3 to check · 5 working · 4 landed", only the parts that are not zero. `needs`: every row under Needs you. */
+export function todayHeadline(t: TodayAgents, needs = t.needsYou.length): string {
   const parts: string[] = []
-  if (t.needsYou.length)
-    parts.push(`${t.needsYou.length} ${t.needsYou.length === 1 ? 'needs' : 'need'} you`)
+  if (needs) parts.push(`${needs} ${needs === 1 ? 'needs' : 'need'} you`)
   if (t.ready.length) parts.push(`${t.ready.length} to check`)
   if (t.working) parts.push(`${t.working} working`)
   if (t.waiting) parts.push(`${t.waiting} waiting`)

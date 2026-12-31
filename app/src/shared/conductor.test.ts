@@ -177,7 +177,7 @@ describe('titles: name the work only', () => {
 })
 
 describe('asking: clickable choices, never a prose question', () => {
-  it('tells Main the ask block format, the rename lesson, and how to relay a worker question', () => {
+  it('tells Main the ask block format, the rename lesson, and to leave a worker question to the card', () => {
     for (const mode of ['confirm', 'auto'] as const) {
       const p = conductorPrompt(mode)
       expect(p).toContain('never ask in prose the person has to type an answer to')
@@ -188,8 +188,9 @@ describe('asking: clickable choices, never a prose question', () => {
       expect(p).toContain('"multiple": true when several can apply')
       expect(p).toContain('I can rename it … if you like')
       expect(p).toContain('MOFF Screener')
-      // Relayed with the worker's own options: no "Other" (the person can always type their own answer).
-      expect(p).toContain('exactly its own options, none added')
+      // An agent's question stands in the one decision card: Main never asks it a second time.
+      expect(p).toContain('exactly its own options')
+      expect(p).toContain('So never repeat it: no ask block of your own for it')
       expect(p).not.toContain('"Other"')
     }
   })

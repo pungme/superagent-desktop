@@ -1,7 +1,8 @@
+import { decisions } from './decisions-store'
 import { cmdKey, ctrlKey } from './platform'
 import { useEffect, useRef } from 'react'
 import { useStore } from '../state'
-import { openAgentFull, openConductor } from './open-conductor'
+import { openConductor } from './open-conductor'
 import { digitOf, stepIn } from '../../../shared/shortcut-sheet'
 import { moveBy, numberedTargets } from '../../../shared/conductor-order'
 import { caretAtEnd, cmdOnly, isComposer, isEditable, overlayOpen, plain, shown } from './keyboard'
@@ -15,6 +16,12 @@ import { caretAtEnd, cmdOnly, isComposer, isEditable, overlayOpen, plain, shown 
 
 /** localStorage: the Conductor's agents column is hidden (⌃⌘A). Read by ChatDesk. */
 export const AGENTS_HIDDEN = 'cove.agentsHidden'
+
+/** On window: open the quick search, as ⌘K does. Any search icon sends it. */
+export const OPEN_SEARCH = 'cove:open-search'
+
+/** On the narrow agents list's search icon: open that list's own box in place (⌘F). */
+export const FIND_AGENTS = 'cove:find-agents'
 
 /** The projects in the sidebar's order (browser tabs are not projects). */
 export function projectIds(): string[] {
@@ -95,7 +102,7 @@ function focusQuestion(group: Element): boolean {
   if (!first) return false
   first.focus({ preventScroll: true })
   first.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  const box = group.closest('.cr-question, .easy-choices') ?? group
+  const box = group.closest('.easy-choices') ?? group
   box.classList.remove('kbd-flash')
   void (box as HTMLElement).offsetWidth
   box.classList.add('kbd-flash')
@@ -104,27 +111,19 @@ function focusQuestion(group: Element): boolean {
 }
 
 /**
- * ⌘⇧I: the newest question waiting on you. On the Conductor's list that is the first agent card
- * that asks (Needs you is the list's top group); one whose question is not drawn on its card is
- * opened, which lands on its request. Elsewhere, the open question in the chat on screen.
+ * ⌘⇧I: what waits on you. In a Conductor that is the card above its message box (DecisionCard.tsx): it opens
+ * and takes the keyboard. Elsewhere, the open question in the chat on screen.
  */
 export function findQuestion(): boolean {
-  const panel = [...document.querySelectorAll('[data-testid="conductor-panel"]')].find(shown)
-  if (panel) {
-    const live = panel.querySelector('.cd-view:not(.cd-out)') ?? panel
-    const card = [...live.querySelectorAll('[data-testid="conductor-card-ask"]')].find(shown)
-    if (card && focusQuestion(card)) return true
-    const row = [
-      ...live.querySelectorAll<HTMLElement>(
-        '[data-testid="conductor-session"][data-state="needs-you"]'
-      )
-    ].find(shown)
-    const chat = row?.dataset.chat
-    const ws = useStore.getState().activeWorkspaceId
-    if (chat && ws) {
-      void openAgentFull(ws, chat)
-      return true
-    }
+  const ws = useStore.getState().activeWorkspaceId
+  const card = [...document.querySelectorAll<HTMLElement>('[data-testid="conductor-escalations"]')].find(shown)
+  if (card && ws) {
+    if (card.querySelector('[data-testid="decision-start"]')) decisions.start(ws)
+    requestAnimationFrame(() => {
+      const now = [...document.querySelectorAll<HTMLElement>('[data-testid="conductor-escalations"]')].find(shown)
+      if (now && !focusQuestion(now)) now.focus({ preventScroll: true })
+    })
+    return true
   }
   const asks = [...document.querySelectorAll('.workspace-view .easy-choices')].filter(
     (g) => shown(g) && g.querySelector(OPTION)
@@ -162,10 +161,11 @@ export function find(openPalette: () => void): void {
     search.select()
     return
   }
-  // A narrow agents list shows the search as an icon: open it (it takes the focus itself).
+  // A narrow agents list has no box until it is asked for: open it (it takes the focus itself).
+  // Not a click: clicking the icon opens the quick search.
   const opener = [...document.querySelectorAll<HTMLButtonElement>('.cd-search-open')].find(shown)
   if (opener) {
-    opener.click()
+    opener.dispatchEvent(new CustomEvent(FIND_AGENTS))
     return
   }
   openPalette()
@@ -244,12 +244,12 @@ export function useAppShortcuts(opts: {
   )
 
   useEffect(() => {
-    // A question with the keyboard on it: 1–9 pick that option, Esc is "Not now" (on an agent's
-    // card) or back to the message box (in a chat). Caught first, so nothing else reads the digit.
+    // A question with the keyboard on it: 1–9 pick that option, Esc goes back to the message
+    // box. Caught first, so nothing else reads the digit.
     const onCapture = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing) return
       // A picture of the question open in the viewer (focus stays on its tile): Esc closes the
-      // viewer, never "Not now", and a digit picks nothing.
+      // viewer, and a digit picks nothing.
       if (overlayOpen()) return
       const a = document.activeElement
       const group = a instanceof HTMLElement ? a.closest('.easy-choices') : null
@@ -268,11 +268,7 @@ export function useAppShortcuts(opts: {
       if (e.key === 'Escape' && plain(e)) {
         e.preventDefault()
         e.stopPropagation()
-        const dismiss = group
-          .closest('.cr-question')
-          ?.querySelector<HTMLElement>('[data-testid="conductor-ask-dismiss"]')
-        if (dismiss) dismiss.click()
-        else window.dispatchEvent(new CustomEvent('cove:command-focus-composer'))
+        window.dispatchEvent(new CustomEvent('cove:command-focus-composer'))
       }
     }
     const onKey = (e: KeyboardEvent): void => {
