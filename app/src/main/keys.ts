@@ -14,6 +14,7 @@ import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
 import { sameStamp, stampOf, standingFor, wideHash, type Stamp } from './key-always'
 import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
+import { isKnownIncognito } from './incognito-ids'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
 import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
 import { callerAllowed, npmCodexChild } from './peer-pid'
@@ -669,14 +670,21 @@ export function registerKeyTools(
       const card = {
         note: useNote(uses, script || !!cwd || files),
         says,
-        ...(vault().guarded()
-          ? { always: alwaysNote(wide ? 'wide' : standing.script ? 'script' : 'program') }
-          : {
+        ...(isKnownIncognito(ctx.chatId)
+          ? {
               noAlways:
-                'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
-            })
+                'Always allow is off in an incognito chat: it would keep this command after the chat.'
+            }
+          : vault().guarded()
+            ? { always: alwaysNote(wide ? 'wide' : standing.script ? 'script' : 'program') }
+            : {
+                noAlways:
+                  'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
+              })
       }
       const always = (): boolean => {
+        // It would write the command down, and an incognito chat leaves nothing: this yes is for once.
+        if (isKnownIncognito(ctx.chatId)) return false
         const what = createHash('sha256').update(preview).digest('hex')
         try {
           // Settings shows all of it, as the card did: two commands that differ at the end look different.

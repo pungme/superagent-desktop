@@ -67,6 +67,8 @@ test('an incognito chat takes nothing of the ordinary ones with it, on real data
     join(data, 'cove.db'),
     `update chats set provider='claude', cwd=case when cwd is null then null else '${proj}' end;
      update workspaces set path='${proj}';
+     -- A new chat starts on the agent used last, which may be one without a stand-in here.
+     delete from kv where key in ('cove.provider', 'cove.model');
      update chats set keepUntilDone = 0; delete from kv where key = 'restartResume.running' or key like 'conductor.wait:%' or key = 'sim.line';
      delete from conductor_watches; delete from routines; delete from queued_sends;`
   )

@@ -262,6 +262,31 @@ describe('Always allow', () => {
     nowhere()
   })
 
+  it('an incognito chat keeps no Always: it would write its command down; one given before still counts', async () => {
+    ;(await import('./incognito-ids')).noteIncognito('c1')
+    const a = await agent()
+    await keep(a)
+    const allowed = async (): Promise<unknown[]> => (await ipc<Kept>('keys:list'))[0].allowed ?? []
+    const r = a.call('run_with_key', PLAIN)
+    // Also when the window answers Always all the same.
+    const g = (await answer(true, true)) as unknown as { card: { always?: string; noAlways?: string } }
+    expect(g.card.always).toBeUndefined()
+    expect(g.card.noAlways).toContain('incognito')
+    expect(await r).toContain('ended with 7')
+    expect(await allowed()).toEqual([])
+    expect(await asks(a.call('run_with_key', PLAIN))).toBe(true)
+
+    // The same command in an ordinary chat of the project: kept as always, and then it counts here too.
+    h.pid = 88
+    const c2 = (await agent('c2')).call('run_with_key', PLAIN)
+    const o = (await answer(true, true)) as unknown as { card: { always?: string } }
+    expect(o.card.always).toContain('this exact command')
+    expect(await c2).toContain('ended with 7')
+    expect(await allowed()).toHaveLength(1)
+    h.pid = 77
+    expect(await a.call('run_with_key', PLAIN)).toContain('ended with 7')
+  })
+
   it('a script: asks again when it or the code beside it changes, not for what it writes', async () => {
     const a = await agent()
     await keep(a, TOKEN)
