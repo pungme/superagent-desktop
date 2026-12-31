@@ -38,3 +38,5 @@ The person, 2026-12-30: "these things, its always feel double that we ask 2 plac
   loads its list first; an archived project comes back
   (ask main, never the tree: `parked` holds archived projects too, so the chat opened empty about every third time). A project's chip counts the Conductor's own request too.
 - While a Decide waits for the list, a lone card of another chat does not open by itself (`want`, 10 s).
+- A request with `card.once` (Inbox, before a mail goes) stands on Today whole, by its name, never folded, as on its own
+  card. Open on a chat of no project goes to the Chats page. Tests `today-asks-inbox.test.ts`, `e2e/inbox.spec.ts`.

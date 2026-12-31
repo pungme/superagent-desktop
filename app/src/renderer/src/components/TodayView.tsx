@@ -210,16 +210,12 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   }, [visible, load])
 
   /** Put the project's (or the loose chat's) workspace on screen first, when it is another one. */
-  const reveal = async (workspaceId: string, spaceId?: string): Promise<boolean> => {
-    if (workspaceId !== LOOSE) {
-      await revealWorkspace(workspaceId)
-      return false
-    }
+  const reveal = async (workspaceId: string, spaceId?: string): Promise<void> => {
+    if (workspaceId !== LOOSE) return revealWorkspace(workspaceId)
     const st = useStore.getState()
-    if (!spaceId || !st.space || spaceId === st.space) return false
+    if (!spaceId || !st.space || spaceId === st.space) return
     await st.switchSpace(spaceId).catch(() => undefined)
     await useStore.getState().refresh()
-    return true
   }
   const open = async (
     workspaceId: string,
@@ -231,13 +227,14 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
     // Main knows which it is (`parked` holds archived projects too) and leaves one that is not archived alone.
     if (archived && workspaceId !== LOOSE && (await window.cove.projectArchive(workspaceId, false)).ok)
       await useStore.getState().refresh()
-    const switchedChats = (await reveal(workspaceId, spaceId)) || (archived && workspaceId === LOOSE)
+    await reveal(workspaceId, spaceId)
     // Its list may not have been read yet, and an archived one is on none that was.
     if (archived) await useStore.getState().loadChats(workspaceId)
     setOverlay(null)
-    setActive(workspaceId)
     selectChat(workspaceId, chatId)
-    if (switchedChats) window.dispatchEvent(new CustomEvent('cove:open-chats'))
+    // A chat of no project (an agent's of its own, such as Inbox, too) is shown on the Chats page.
+    if (workspaceId === LOOSE) return void window.dispatchEvent(new CustomEvent('cove:open-chats'))
+    setActive(workspaceId)
   }
 
   // --- calendar --------------------------------------------------------------

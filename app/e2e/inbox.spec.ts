@@ -308,6 +308,20 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(whole).toContainText('please put it on Lamp Studio.')
       expect(await whole.evaluate((e) => e.scrollHeight - e.clientHeight), 'the whole mail is open').toBeLessThanOrEqual(1)
       await shot(page, '21-send-asks', theme)
+      // The same question on Today: whole there too, and nothing to fold it or to widen the yes.
+      await page.locator('.sidebar-dash-row', { hasText: 'Today' }).click()
+      const row = page.getByTestId('today-ask')
+      await expect(row).toContainText('Inbox wants to send an email to anna.berg@gmail.example', { timeout: 10_000 })
+      await expect(row).toContainText('You pressed Send in Inbox')
+      await expect(row.getByRole('button', { name: 'Allow' })).toBeVisible()
+      await expect(row.getByRole('button', { name: /turn|Show|Hide/ })).toHaveCount(0)
+      const mail = row.getByTestId('approval-command')
+      await expect(mail).toContainText('please put it on Lamp Studio.')
+      expect(await mail.evaluate((e) => e.scrollHeight - e.clientHeight), 'the whole mail is open on Today').toBeLessThanOrEqual(1)
+      await shot2(page, '21b-send-asks-today', theme)
+      // Open leads back to it, where it still waits.
+      await row.getByRole('button', { name: 'Open' }).click()
+      await expect(ask).toContainText('You pressed Send in Inbox', { timeout: 10_000 })
       await ask.getByRole('button', { name: /^Deny/ }).click()
       await expect(page.getByText('Not sent. The draft is still here.')).toBeVisible()
       // Only the person changes it, and then the question says that instead.
