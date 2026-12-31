@@ -7,7 +7,7 @@
 import { queryWords, wordsScore } from './agent-fuzzy'
 import { WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
-import { isMinorOpen, isReplaced, reviewedLabel, reviewOutcome } from './review-words'
+import { isMinorOpen, isReplaced, isUntested, reviewedLabel, reviewOutcome } from './review-words'
 import type { ChoiceSpec } from './ask-block'
 import { askRef } from './ask-link'
 import { STATE_WORD, waitPhrase, withoutWaitKind, type AgentState } from './conductor-state'
@@ -1184,6 +1184,7 @@ export function reviewFailed(s: Pick<ConductorSession, 'status' | 'state' | 'sta
 
 /** The colour class of its pill or dot: the state's own, plus the red of a review with problems or the grey of one that is neither (replaced, or minor points still open). */
 export function stateTone(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): string {
+  if (groupOf(s) === 'done' && isUntested(s.stateWhy)) return 'done rv-untested'
   if (groupOf(s) === 'done' && (isReplaced(s.stateWhy) || isMinorOpen(s.stateWhy))) return 'done rv-replaced'
   return reviewFailed(s) ? `${groupOf(s)} rv-problems` : groupOf(s)
 }

@@ -302,11 +302,15 @@
    review chip's red, never Done's green. The agent itself is still Done (it sits in that group). */
 :root {
   --review-replaced: #9a9a9f;
+  --review-untested: #5b7fa6;
+  --review-untested-text: #44688f;
   --review-problems: #d1453b;
   --review-problems-text: #bb3a30;
 }
 [data-theme='dark'] {
   --review-replaced: #85858c;
+  --review-untested: #8fb0d3;
+  --review-untested-text: #a9c4e0;
   --review-problems: #e5645a;
   --review-problems-text: #f08a82;
 }
@@ -335,6 +339,27 @@
 }
 .oa-pill.done.rv-replaced {
   --sc: var(--review-replaced);
+}
+/* No problem found, one run still missing (2026-12-31): calm, and not a pass's green. A hollow dot: not done yet. */
+.cr-dot.rv-untested,
+.of-tip-step.rv-untested i {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--review-untested);
+}
+/* On a wire: opaque inside and with the gap around it, like the other hollow dots (conductor-wires.css). */
+.cd-list .cd-tree.cards .cr-dot.rv-untested {
+  background: var(--bg-content);
+  opacity: 1;
+  box-shadow:
+    inset 0 0 0 1.5px var(--review-untested),
+    0 0 0 2px var(--bg-content);
+}
+.cd-pill.rv-untested {
+  background: color-mix(in srgb, var(--review-untested) 14%, transparent);
+  color: var(--review-untested-text);
+}
+.oa-pill.done.rv-untested {
+  --sc: var(--review-untested);
 }
 .cr-outcome b {
   font-weight: 500;
