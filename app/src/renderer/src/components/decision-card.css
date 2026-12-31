@@ -578,6 +578,16 @@ button.dec-n:hover,
   width: calc(100% - 2 * var(--cr-x));
   margin: -2px var(--cr-x) 9px;
 }
+.cd-tree.cards.compact .cr-decide {
+  width: calc(100% - 20px);
+  margin: -2px 9px 8px 11px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-decide + .cr-failed {
+  margin: -5px var(--cr-x) 9px;
+}
+.cd-tree.cards.compact .cr-decide + .cr-failed {
+  margin: -4px 9px 8px 11px;
+}
 @media (prefers-reduced-motion: reduce) {
   .dec,
   .dec-pane,

@@ -244,6 +244,15 @@ test('agents search: reachable at every width of the narrow list', async () => {
         await expect(menu).toHaveValue(f)
         await headerWhole(compact, `col${w} ${f}`)
         if (f !== 'needs') continue
+        // The question and its Decide stand inside the card, in line with its text.
+        const rooms = await compact.locator('.cr-decide:visible').evaluateAll((els) =>
+          els.map((el) => {
+            const [r, c] = [el, el.closest('.cr')!].map((x) => x.getBoundingClientRect())
+            return Math.min(r.left - c.left, c.right - r.right, c.bottom - r.bottom)
+          })
+        )
+        expect(rooms.length).toBeGreaterThan(0)
+        expect(Math.min(...rooms), `room around Decide at col${w}`).toBeGreaterThanOrEqual(6)
         for (const t of ['light', 'dark']) {
           await theme(page, t)
           await compact.screenshot({ path: join(OUT!, `${TAG}-col${w}-needs-${t}.png`) })
