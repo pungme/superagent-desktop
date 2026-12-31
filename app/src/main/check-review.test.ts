@@ -400,11 +400,11 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
     const why = 'Read every use of the name in this file and ran the import: it is the same one everywhere, so nothing is confusing here'
     const settle = async (sha: string): Promise<void> =>
       void expect(await say(other, sha, [major(sha), blocker(sha), { n: 3, result: 'not_a_problem', file: 'a.txt', quote: 'name of the row', evidence: why }])).toMatch(/^Recorded/)
-    /** A minute later: the look at git runs beside the list, so give it time, also when nothing should change. */
+    /** A minute later: the look at git runs beside the list, so wait until it is over, also when nothing should change. */
     const chipLater = async (): Promise<string | null> => {
       vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
       await card(author)
-      await new Promise((r) => setTimeout(r, 1_500))
+      await tools.landingLooksOver()
       return reviewChip((await card(author)).review)
     }
     const mainMoves = (file: string, text = 'somebody else\n'): void => {
