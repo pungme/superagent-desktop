@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monday report</title>
+<!-- The week on one sheet of paper, to send as it is. Every line and number knows where it comes from. -->
+<style>
+/* shared.css */
+:root { color-scheme: light dark; --bg: light-dark(#e3e8f2, #10131c); --card: light-dark(#fff, #1b2030); --ink: light-dark(#141a2b, #eef1fa); --dim: light-dark(#59617a, #a4adc6); --line: light-dark(#141a2b22, #eef1fa26); --act: light-dark(#1d4ed8, #9db8ff); --on: light-dark(#fff, #10131c); --stuck: light-dark(#b4341a, #ff9a80); --bad: #c4381c }
+body { background: var(--bg); font: 500 16px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif }
+main { max-width: 860px; margin: 0 auto; padding: 22px 16px 70px }
+@media (min-width: 700px) { main { padding: 34px 36px 80px } }
+.top { display: flex; align-items: center; gap: 4px; margin: 0 0 14px; color: var(--dim); font-weight: 600; font-size: 14.5px } .top button { width: 34px; height: 34px; border-radius: 9px; font-size: 19px } .top button:hover:not(:disabled) { background: var(--line) } .top button:disabled { opacity: .3; cursor: default }
+.sheet { background: var(--card); border-radius: 6px; padding: clamp(24px, 6.5vw, 62px); box-shadow: 0 1px 2px #0a103014, 0 18px 44px -18px #0a103040 }
+h1 { margin: 0; font-size: clamp(29px, 5.6vw, 47px); line-height: 1.1; font-weight: 760; letter-spacing: -.032em; text-wrap: balance }
+.date { margin: 0 0 14px; color: var(--act); font-weight: 680; font-size: 15px }
+.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 20px 30px; margin: 34px 0 0; padding: 0 }
+.numbers button { display: block; width: 100%; text-align: left; border-radius: 8px } .numbers b { display: block; font-size: clamp(42px, 8.4vw, 66px); line-height: 1; font-weight: 720; letter-spacing: -.045em; color: var(--act); font-variant-numeric: tabular-nums } .numbers span { display: block; margin-top: 8px; font-weight: 640 } .numbers small, .how { color: var(--dim); font-size: 14px; font-weight: 500 }
+.how { margin: 16px 0 0; padding: 11px 15px; border-radius: 10px; background: var(--bg); color: var(--ink) }
+section { margin-top: 34px } h2 { margin: 0 0 4px; font-size: 19px; font-weight: 720; letter-spacing: -.01em } .stuck h2 { color: var(--stuck) }
+ul { list-style: none; margin: 0; padding: 0 } li { display: flex; align-items: baseline; gap: 14px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 17px; line-height: 1.42 } li:last-child { border: 0 } li [contenteditable] { flex: 1; min-width: 0 }
+.src { flex: none; max-width: 38%; padding: 2px 0; color: var(--dim); font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .src:hover, .src[aria-pressed=true] { color: var(--act); text-decoration: underline; text-underline-offset: 3px }
+.numbers [aria-pressed=true] span { text-decoration: underline; text-decoration-color: var(--act); text-underline-offset: 4px }
+[contenteditable] { border-radius: 4px } [contenteditable]:hover { background: color-mix(in srgb, var(--act), #0000 92%) } [contenteditable]:focus { outline: 2px solid var(--act); outline-offset: 5px; background: none }
+.from { margin-top: 38px; padding-top: 16px; border-top: 2px solid var(--ink); font-size: 14.5px } .from li { padding: 4px 0; border: 0; font-size: 14.5px; gap: 8px } .from b { font-weight: 660 } .from span { color: var(--dim) } .from .not b, .from .not span { color: var(--stuck) }
+.from li::before { content: "✓"; color: var(--act); font-weight: 700 } .from .wait::before { content: "·"; color: var(--dim) } .from .not::before { content: "!"; color: var(--stuck) }
+.none { margin: 6px 0 0; color: var(--dim); font-size: 17px }
+/* On paper: the sheet alone, in ink on white. */
+@media print { :root { color-scheme: light } body, .sheet { background: #fff } main { max-width: none; padding: 0 } .sheet { box-shadow: none; padding: 0 } #came, .top, .byhand, .how, #toast { display: none !important } li, .numbers div { break-inside: avoid } .numbers [aria-pressed=true] span, .src[aria-pressed=true] { text-decoration: none; color: inherit } @page { margin: 18mm } }
+</style>
+</head>
+<body>
+<main>
+  <div id="came"></div>
+  <div class="top"><button type="button" id="before" aria-label="Report before">‹</button><button type="button" id="after" aria-label="Report after">›</button><span id="when"></span></div>
+  <article class="sheet" id="page"></article>
+  <div id="hand"></div>
+</main>
+<script>
+// One report for each week. lines: { report, kind, text, value, before, source, where, how }. `picked`: the line whose source Superagent offers to open, above the app.
+const LISTS = {
+  reports: { agent: { line: 'line' }, needs: ['line'], id: (v) => (isDay(v) ? monday(v) : ''), idIs: 'its id is not a day of that week, like 2026-01-26' },
+  sources: { agent: { report: 'day', name: 'line', where: 'line', note: 'line', read: 'yes' }, needs: ['report', 'name', 'where'] },
+  lines: { agent: { report: 'day', kind: ['number', 'done', 'stuck', 'next'], text: 'line', value: 'line', before: 'line', source: 'line', where: 'line', how: 'line' }, needs: ['report', 'kind', 'text', 'where'], ok: (e) => (e.kind === 'number' && !e.value ? 'a number needs its value' : '') }
+}
+/* shared.js */
+const KINDS = { done: 'Done', stuck: 'Stuck', next: 'Next' }
+const weeks = () => DB.reports.map((r) => r.id).sort()
+let week = weeks().at(-1) || monday(today())
+const of = (list) => DB[list].filter((x) => monday(x.report) === week)
+const picked = () => superagent.data.get('picked', '')
+const pick = (id) => { superagent.data.set('picked', picked() === id ? '' : id); redraw() }
+
+// Everything on the sheet can be written over where it stands.
+function editable(e, key, label, get, set, list) {
+  e.textContent = get(); e.dataset.key = key; e.contentEditable = 'plaintext-only'; e.spellcheck = true; e.setAttribute('role', 'textbox'); e.setAttribute('aria-label', label)
+  e.onblur = () => { if (drawing) return; const v = e.innerText.replace(/\s+/g, ' ').trim(); if (v !== get()) { set(v); save(list) } }
+  e.onkeydown = (k) => { if (k.key === 'Escape') { e.textContent = get(); e.blur() } if (k.key === 'Enter' && !k.shiftKey) { k.preventDefault(); e.blur() } }
+  return e
+}
+/** Emptied, it goes, with Undo. */
+function away(x) { const at = DB.lines.indexOf(x); DB.lines.splice(at, 1); save('lines'); setTimeout(redraw); toast('Removed: ' + x.text, () => { DB.lines.splice(at, 0, x); save('lines'); redraw() }) }
+
+function draw() {
+  const r = DB.reports.find((x) => x.id === week), lines = of('lines'), sources = of('sources'), all = weeks(), page = $('page')
+  $('came').replaceChildren(came(redraw))
+  $('before').disabled = !all.some((w) => w < week); $('after').disabled = !all.some((w) => w > week)
+  document.querySelector('.top').hidden = all.length < 2; $('when').textContent = plural(all.length, 'report')
+  const parts = [el('p', 'date', new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' }).formatRange(dayOf(week), dayOf(shift(week, 6))))]
+  if (r) parts.push(editable(el('h1'), 'r' + r.id, 'The week in one sentence', () => r.line, (v) => { if (v) r.line = v; else redraw() }, 'reports'))
+  else parts.push(el('h1', '', 'No report for this week yet'))
+  const numbers = lines.filter((x) => x.kind === 'number')
+  if (numbers.length) parts.push(el('div', 'numbers', ...numbers.map((x) => {
+    const b = el('button', '', el('b', '', x.value), el('span', '', x.text), x.before ? el('small', '', 'The week before: ' + x.before) : '')
+    b.type = 'button'; b.dataset.key = 'n' + x.id; b.setAttribute('aria-pressed', picked() === x.id); b.onclick = () => pick(x.id); return el('div', '', b)
+  })))
+  const on = lines.find((x) => x.id === picked())
+  if (on?.kind === 'number') {
+    const b = button('link', 'Change', 'Change: ' + on.text, () => edit('lines', 'Number', on, [['value', 'Number', 'line', true], ['text', 'What it counts', 'line', true], ['before', 'The week before', 'line']]))
+    b.dataset.key = 'c' + on.id; parts.push(el('p', 'how', on.how ? 'How it was counted: ' + on.how + ' ' : '', b))
+  }
+  for (const k in KINDS) {
+    const list = lines.filter((x) => x.kind === k)
+    if (!list.length) continue
+    parts.push(el('section', k, el('h2', '', KINDS[k]), el('ul', '', ...list.map((x) => {
+      const from = DB.sources.find((s) => s.id === x.source), b = button('src', from?.name || 'Source', 'Where this comes from: ' + x.text, () => pick(x.id))
+      b.dataset.key = 's' + x.id; b.setAttribute('aria-pressed', picked() === x.id)
+      return el('li', '', editable(el('span'), 'l' + x.id, KINDS[k], () => x.text, (v) => { if (v) x.text = v; else away(x) }, 'lines'), x.where ? b : '')
+    }))))
+  }
+  if (r && !lines.length) parts.push(el('p', 'none', 'The lines come in here, source by source.'))
+  if (sources.length) parts.push(el('div', 'from', el('b', '', 'Written from'), el('ul', '', ...sources.map((s) => el('li', s.read === true ? '' : s.read === false ? 'not' : 'wait', el('b', '', s.name), el('span', '', s.read === false ? 'Not read' + (s.note ? ': ' + s.note : '') : s.note || (s.read ? '' : 'Not read yet')))))))
+  page.replaceChildren(...parts)
+}
+const redraw = again(draw)
+const add = el('div', '')
+for (const k in KINDS) add.append(handAdd('Add to ' + KINDS[k], 'lines', { done: 'What got done?', stuck: 'What is stuck, and on whom?', next: 'What comes next?' }[k], (text) => {
+  if (!DB.reports.some((r) => r.id === week)) { DB.reports.push({ id: week, line: 'My week' }); save('reports') }
+  return { report: week, kind: k, text, where: '', source: '' }
+}))
+;[...add.querySelectorAll('input')].forEach((i, n) => (i.dataset.key = 'hand-' + n))
+$('hand').append(add)
+const step = (n) => { const all = weeks(), w = n < 0 ? all.filter((x) => x < week).at(-1) : all.find((x) => x > week); if (w) { keepHalf(); week = w; redraw(); scrollTo(0, 0) } }
+$('before').onclick = () => step(-1); $('after').onclick = () => step(1)
+redraw()
+/** Only the very line being written over waits. */
+function hold(list, x) { const k = typing(); return (list === 'reports' && k === 'r' + monday(x.id || '')) ? 'line' : list === 'lines' && k === 'l' + x.id ? 'text' : '' }
+function onCame(rec, busy) { const id = [...rec.added, ...rec.before].find(([list]) => list === 'reports')?.[1]; if (id && !busy) week = id }
+</script>
+</body>
+</html>

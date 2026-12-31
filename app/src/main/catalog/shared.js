@@ -93,8 +93,51 @@ function fit() {
 }
 addEventListener('resize', fit)
 
-/** What to say in the chat: pressing a sentence marks it, to be copied. */
-const ask = (...lines) => { const e = el('div', 'ask', 'Say in the chat:', ...lines.map((l) => el('q', '', l))); e.hidden = !AGENT; return e }
+/** A day inside a sentence. */
+const low = (d) => show(d).replace(/^(Today|Yesterday|Tomorrow)$/, (w) => w.toLowerCase())
+/** Doing it by hand: the agent does the filling, so this is there and folded away. Made once, so it stays open and keeps what is half typed. */
+const byHand = (label, ...kids) => el('details', 'byhand', el('summary', '', label), ...kids)
+/** One field to add an entry by hand; `make` gives the entry, or nothing. */
+function handAdd(label, list, hint, make) {
+  const i = el('input'), f = el('form', 'hand', i, el('button', 'btn', 'Add'))
+  i.maxLength = 400; i.placeholder = hint; i.setAttribute('aria-label', label); i.dataset.key = 'hand-' + list
+  f.onsubmit = (e) => { e.preventDefault(); const x = i.value.trim() && make(i.value.trim()); if (!x) return i.focus(); DB[list].push({ id: uid(), ...x }); save(list); i.value = ''; redraw(); i.focus() }
+  return byHand(label, f)
+}
+/** Change or remove any entry, with Undo. `with` are the lists whose entries go with it, by the field that names it. */
+function edit(list, title, x, fields, also = {}) {
+  sheet(title, x, fields, (v) => { Object.assign(x, v); save(list); redraw() }, () => {
+    const was = { [list]: DB[list] }
+    DB[list] = DB[list].filter((y) => y !== x)
+    for (const [l, k] of Object.entries(also)) { was[l] = DB[l]; DB[l] = DB[l].filter((y) => y[k] !== x.id) }
+    const now = Object.fromEntries(Object.keys(was).map((l) => [l, DB[l]]))
+    save(...Object.keys(was)); redraw()
+    // What came in since stays.
+    toast('Removed: ' + (x.name || x.title || x.text), () => { for (const l in was) DB[l] = [...was[l], ...DB[l].filter((y) => !now[l].includes(y) && !was[l].includes(y))]; save(...Object.keys(was)); redraw() })
+  })
+}
+/** What the agent reads for this app, as buttons. */
+const reads = (list, words, title, fields, also) => (DB[list].length ? el('div', 'reads', words, ...DB[list].map((x) => { const b = button('', x.name, 'Change ' + x.name, () => edit(list, title, x, fields, also)); b.dataset.key = list + x.id; return b })) : '')
+/**
+ * What the person put away: seen, done. It holds for the words (`keys`) it was pressed for, so what the agent
+ * changes since comes back, and taking that hand-in out again puts it away again.
+ */
+function putAway(list, flag, keys) {
+  const as = (x) => JSON.stringify(keys.map((k) => x[k] ?? '')), of = flag + 'For'
+  for (const x of DB[list]) if (x[flag] && x[of] === undefined) x[of] = as(x)
+  return {
+    is: (x) => !!x[flag] && x[of] === as(x),
+    /** The answer takes it back. */
+    set: (x, v = true) => { const was = [x[flag], x[of]]; x[flag] = v; x[of] = as(x); save(list); redraw(); return () => { [x[flag], x[of]] = was; save(list); redraw() } },
+    clear: (x) => { delete x[flag]; delete x[of]; save(list); redraw() }
+  }
+}
+/** A long list is cut only with a button that shows the rest. */
+const unfolded = new Set()
+const upTo = (key, list, n) => (unfolded.has(key) ? list : list.slice(0, n))
+const showRest = (key, list, n) => { if (list.length <= n || unfolded.has(key)) return ''; const b = button('link', `Show ${list.length - n} more`, '', () => { unfolded.add(key); redraw() }); b.dataset.key = 'rest-' + key; return el('p', 'rest', b) }
+/** "~/work/shop/" is called shop; an address is called by its site. */
+const nameOf = (where) => (/^(https?:\/\/|www\.)/i.test(where) || !/[\\/]/.test(where) ? where.replace(/^(https?:\/\/)?(www\.)?/i, '').replace(/\/$/, '') : where.replace(/[\\/]+$/, '').split(/[\\/]/).pop()) || where
 
 let undo = null, toastTimer
 function toast(text, back) {
@@ -192,6 +235,8 @@ function putIn(put) {
     if (!Object.keys(v).length) { out.push(`${name}: nothing in it to use`); continue }
     const e = old ? { ...old, ...v } : { ...L.fresh?.(), ...v, id }, why = L.ok?.(e)
     if (why) { out.push(`${name}: ${why}`); continue }
+    const unknown = Object.keys(raw).filter((k) => k !== 'id' && !(k in L.agent) && !(k in (L.once ?? {})))
+    if (unknown.length) odd.push(`${name}: ${unknown.map((k) => k.slice(0, 40)).slice(0, 8).join(', ')} left out, not something you can set here`)
     if (bad.length) odd.push(`${name} came in, but without ${bad.join(', ')} (not readable)`)
     if (old) { rec.before.push([list, id, Object.fromEntries(Object.keys(v).map((k) => [k, old[k] ?? null])), v]); Object.assign(old, v) }
     else { DB[list].push(e); rec.added.push([list, id]) }
@@ -279,7 +324,8 @@ function keep(b, waiting, aside) {
   let say = CHECK.line(b.say) || plural(rec.added.length + rec.before.length, 'thing') + ' came in'
   if (out.length) say += `. ${plural(out.length, 'entry', 'entries')} left out: something was missing`
   try {
-    if (some) { save(); superagent.data.set('came', [...cameIn(), { say, ...rec }].slice(-30)) }
+    // What the person typed themselves needs no note that their agent did it.
+    if (some) { save(); if (!b.mine) superagent.data.set('came', [...cameIn(), { say, ...rec }].slice(-30)) }
     superagent.data.set('aside', waits ? [...aside, { id: String(b.id), say: some ? 'the text you were typing in' : b.say, put: held }] : aside)
     const all = [...new Set([...taken(), String(b.id)])]
     superagent.data.set('taken', all.filter((x, i) => waiting.includes(x) || i >= all.length - 80))
@@ -333,13 +379,13 @@ async function trial(b) {
   return { took: rec.added.length + rec.before.length, out: [...out, ...odd] }
 }
 addEventListener('sa-files', (e) => { e.preventDefault(); keys = e.detail === true; arrive() })
-addEventListener('error', (e) => { if (/app is full/.test(e.message)) toast('This app is full (5 MB), so that was not kept. Remove something first.') })
+addEventListener('error', (e) => { if (/app is full/.test(e.message)) toast('This page is full (5 MB), so that was not kept. Remove something first.') })
 arrive()
 
 /** Marks what came in last, until the person has said OK. */
 const isNew = (e) => cameIn().some((c) => c.added.some(([, id]) => id === e.id))
 function came(redraw) {
-  if (full) { const e = el('div', 'came', el('span', '', 'Your agent’s work does not fit: this app is full (5 MB). Remove something, then press Try again.'), button('', 'Try again', '', () => arrive())); e.setAttribute('role', 'status'); return e }
+  if (full) { const e = el('div', 'came', el('span', '', 'Your agent’s work does not fit: this page is full (5 MB). Remove something, then press Try again.'), button('', 'Try again', '', () => arrive())); e.setAttribute('role', 'status'); return e }
   const all = cameIn(), last = all.at(-1)
   if (!last) return ''
   const e = el('div', 'came', el('span', '', 'From your agent: ' + last.say + (all.length > 1 ? ` (and ${all.length - 1} before)` : '') + (asides().length ? '. One waits while you type there' : '')), button('', 'Undo', 'Take out: ' + last.say, undoCame), button('', 'OK', '', () => { superagent.data.remove('came'); redraw() }))

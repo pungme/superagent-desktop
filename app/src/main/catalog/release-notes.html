@@ -38,10 +38,10 @@ nav button:hover { color: var(--ink) } nav button[aria-pressed=true] { backgroun
 .part li button { flex: none; width: 26px; height: 24px; border-radius: 6px; color: var(--dim); opacity: 0 } .part li:hover button, .part li button:focus-visible { opacity: 1 } .part li button:hover { background: var(--line); color: var(--ink) }
 .add { display: flex; gap: 6px; margin-top: 20px; padding: 5px 5px 5px 14px; border-radius: 11px; box-shadow: inset 0 0 0 1.5px var(--line) } .add:focus-within { box-shadow: inset 0 0 0 2px var(--go) } .add input { flex: 1; min-width: 0; height: 38px; border: 0; background: none; font-size: 15.5px } .add input:focus-visible { outline: 0 } .add input:placeholder-shown ~ .btn { display: none }
 .kinds { display: flex; gap: 5px; margin-top: 8px } .kinds button { height: 28px; padding: 0 11px; border-radius: 7px; font-size: 13.5px; font-weight: 650; color: var(--dim) } .kinds button[aria-checked=true] { background: var(--p); color: var(--mark) }
-.foot { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line) } .foot .ask { flex: 1 1 260px }
+.foot { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line) }
 
 .start { max-width: 640px } .start h1 { margin: 0 0 12px; font: 700 clamp(38px, 10vw, 66px)/1 var(--mono); letter-spacing: -.07em } .start p { margin: 0 0 20px; font-size: 17px; color: var(--dim); max-width: 32em; text-wrap: pretty }
-.start .add { background: var(--card); margin: 0 0 10px } .start .add input { font-family: var(--mono); font-size: 14.5px } .start small { color: var(--dim); font-size: 13.5px }
+.start .add { background: var(--card); margin: 0 0 10px } .start .add input { font-family: var(--mono); font-size: 14.5px } .start small { display: block; margin-top: 14px; color: var(--dim); font-size: 13.5px }
 </style>
 </head>
 <body>
@@ -89,6 +89,8 @@ noting.onsubmit = (e) => {
 const kinds = el('div', 'kinds'); kinds.setAttribute('role', 'radiogroup'); kinds.setAttribute('aria-label', 'Kind')
 for (const k in KINDS) { const b = button(k, KINDS[k], '', () => { kind = k; redraw(); line.focus() }); b.setAttribute('role', 'radio'); b.dataset.kind = k; kinds.append(b) }
 
+const byLine = byHand('Add a line by hand', noting, kinds), byFolder = byHand('Name the folder by hand', pointing)
+
 const change = (p) => sheet('Project', p, [['name', 'Name', 'line', true], ['folder', 'Folder', 'line']], (v) => { Object.assign(p, v); save('projects'); redraw() },
   () => { const its = DB.releases.filter((r) => r.project === p.id); DB.projects = DB.projects.filter((x) => x !== p); DB.releases = DB.releases.filter((r) => r.project !== p.id); save(); turn(null); toast(p.name + ' and its notes removed', () => { DB.projects.push(p); DB.releases.push(...its); save(); turn(p.id) }) })
 const about = (r) => sheet('Release', r, [['version', 'Version', 'line', true], ['date', 'Out since (empty: not yet)', 'day']], (v) => { Object.assign(r, v); save('releases'); redraw() },
@@ -112,7 +114,7 @@ function notes(r) {
   const state = el('div', 'state', out ? 'Out since ' + show(r.date) : 'Not out yet', button('link', 'Edit', 'Edit version and day', () => about(r)))
   if (!out) state.append(button('link', 'It’s out', '', () => { r.date = today(); save('releases'); redraw(); toast(r.version + ' is out', () => { r.date = ''; save('releases'); redraw() }) }))
   v.after(state)
-  s.append(words, noting, kinds, el('div', 'foot', out ? ask('Write the notes for what changed since ' + r.version) : ask('Add what changed since'), lines(r) ? button('btn plain', 'Select it all', '', () => select(r)) : ''))
+  s.append(words, el('div', 'foot', lines(r) ? button('btn plain', 'Select it all', '', () => select(r)) : ''), byLine)
   return s
 }
 
@@ -125,12 +127,14 @@ function draw() {
   nav.replaceChildren(...DB.projects.map((x) => { const b = button('', x.name, '', () => (x === p && !adding ? change(x) : turn(x.id))); b.setAttribute('aria-pressed', x === p && !adding); if (x === p && !adding) b.title = 'Name and folder'; b.dataset.key = 'p' + x.id; return b }),
     button('plus', '+ Project', 'Add a project', () => { adding = !adding; redraw(); if (adding) folder.focus() }))
   if (!p || adding) {
-    page.replaceChildren(el('div', 'start', el('h1', '', p ? 'Another one' : 'What’s new?'), el('p', '', AGENT ? 'Say where a project is, then ask your agent. It reads what changed there since the last release, and writes it down for the people who use it.' : 'Add a project, then write down what changes from release to release.'), pointing, el('small', '', AGENT ? 'It only reads there. It changes, tags and publishes nothing.' : 'A name is enough.')))
+    page.replaceChildren(el('div', 'start', el('h1', '', p ? 'Another one' : 'What’s new?'), el('p', '', AGENT ? 'Choose your project’s folder above. What changed there since the last release is read from its history, and written down for the people who use it.' : 'Add a project, then write down what changes from release to release.'), '', el('small', '', AGENT ? 'It only reads there. It changes, tags and publishes nothing.' : 'A name is enough.'), byFolder))
+    byFolder.open ||= !AGENT || adding
     return
   }
   const list = releases(), r = list.find((x) => x.id === shown) || list[0]
   if (!r) {
-    page.replaceChildren(el('div', 'start', el('h1', '', 'Nothing written yet'), el('p', '', AGENT ? 'Ask your agent for the first notes, or add a line yourself.' : 'Add the first line.'), ask('Write release notes for ' + p.name), el('div', '', noting, kinds)))
+    page.replaceChildren(el('div', 'start', el('h1', '', 'Nothing written yet'), el('p', '', AGENT ? 'The first notes come here. You can add a line yourself too.' : 'Add the first line.'), byLine))
+    byLine.open ||= !AGENT
     return
   }
   const track = el('ul', 'track', ...list.map((x) => {

@@ -34,7 +34,7 @@ for (const theme of ['light','dark']) test(`received app stays Claude in menu an
   await expect(pill).toContainText('Claude')
   expect(await page.evaluate(async id=>(await window.cove.chatListAll()).find(c=>c.id===id)?.provider,a.chatId)).toBe('claude')
   expect(await page.evaluate(()=>localStorage.getItem('cove.provider'))).toBe('codex')
-  await expect(composer).toHaveAttribute('placeholder',/Change this app/)
+  await expect(composer).toHaveAttribute('placeholder',/Change this agent/)
   // Its page may not be open yet, and then nothing is written (25 of 32 runs): wait until it is.
   await expect.poll(async()=>{
    const said=await inApp(app,a.id,`superagent.data.set('retained',42); superagent.data.get('retained')`)
@@ -53,10 +53,10 @@ for (const theme of ['light','dark']) test(`received app stays Claude in menu an
   await expect(pill).toContainText('Claude')
   // What its agent may do is fixed, and said as it is: never the person's own mode.
   const said=page.locator('[data-testid="chat-settings-button"]:visible')
-  await expect(said).toContainText('Only this app')
+  await expect(said).toContainText('Only this agent')
   await expect(said).not.toContainText('Full access')
   await said.click()
-  await expect(page.getByTestId('setting-mode')).toContainText('Somebody else made this app')
+  await expect(page.getByTestId('setting-mode')).toContainText('Somebody else made this agent')
   await expect(page.getByTestId('setting-mode').getByRole('button')).toHaveCount(0)
   await expect(page.getByTestId('setting-browser')).toHaveCount(0)
   await expect(page.getByTestId('chat-settings-panel')).not.toContainText('Full access')

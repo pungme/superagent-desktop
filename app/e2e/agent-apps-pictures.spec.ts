@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import DATA from './_catalog-data.cjs'
-import { inApp, rig, shoot } from './_user-apps'
+import { inApp, openPage, rig, shoot } from './_user-apps'
 
 /**
  * Pictures of the Apps page and of apps at work, with made-up entries and a stand-in agent.
@@ -45,9 +45,19 @@ for (const theme of ['light', 'dark'] as const)
       await expect(page.getByTestId('apps-page')).toBeVisible()
       await page.waitForTimeout(700)
       await shoot(app, page, null, at('1-page-new'))
-      await page.locator('[data-app="weekly-report"] .appsp-open').click()
+      // The whole page in one picture: as tall as what is in it.
+      const tall = await page.locator('.appsp-scroll').evaluate((e) => e.scrollHeight - e.clientHeight)
+      if (tall > 0) {
+        const was = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+        await page.setViewportSize({ width: was.width, height: was.height + tall })
+        await page.waitForTimeout(700)
+        await page.screenshot({ path: at('0-whole-page') })
+        await page.setViewportSize(was)
+        await page.waitForTimeout(400)
+      }
+      await page.locator('[data-app="monday-report"] .appsp-open').click()
       await page.waitForTimeout(700)
-      await shoot(app, page, null, at('2-about-weekly-report'))
+      await shoot(app, page, null, at('2-about-monday-report'))
       await page.getByTestId('make-own').click()
       await page.waitForTimeout(500)
       await shoot(app, page, null, at('3-create'))
@@ -55,9 +65,9 @@ for (const theme of ['light', 'dark'] as const)
 
       for (const [c, job] of JOBS) {
         const { id } = (await page.evaluate((c) => window.cove.userApps.addOurs(c), c))!
-        await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 20_000 }).toBe('complete')
         await page.waitForTimeout(900)
-        await shoot(app, page, id, at(`4-${c}-first`))
+        await shoot(app, page, null, at(`4-${c}-first`))
+        await openPage(app, page, id)
         const entries = JSON.stringify((DATA as Record<string, object>)[c])
         await inApp(app, id, `(()=>{for(const [k,v] of Object.entries(${entries}))superagent.data.set(k,v)})()`)
         await page.waitForTimeout(900)

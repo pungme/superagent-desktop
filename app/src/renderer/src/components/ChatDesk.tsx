@@ -6,7 +6,7 @@ import { buildsShown, type BuildsPage } from '../../../shared/builds'
 import { AppTile } from './AppTile'
 import { AppActions, AppBar, AppPane } from './AppPane'
 import { AppAgentStrip } from './AppAgent'
-import { appOfChat, useUserApps, showApps, changeApp } from '../lib/user-apps'
+import { appFills as onFirstScreen, appOfChat, useUserApps, showApps, changeApp } from '../lib/user-apps'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { ArchivedChip } from './ArchivedChip'
 import { AutoAllowChip } from './AutoAllow'
@@ -245,6 +245,7 @@ export const ChatDesk = memo(function ChatDesk({
   // The conversation of an app the person had made: the app is its desk, always.
   const uapp = useUserApps((s) => (plain && !dock ? appOfChat(s.apps, chatId) : undefined))
   const stripApps = useStripApps()
+  const appShows = useUserApps((s) => s.shows)
   const allApps = useUserApps((s) => s.apps)
   const [stripAppId, setStripAppId] = useState<string | null>(null)
   const stripApp = allApps.find((a) => a.id === stripAppId)
@@ -570,7 +571,7 @@ export const ChatDesk = memo(function ChatDesk({
   const surface = conductorView ? (
     cdPanel
   ) : uapp ? (
-    <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
+    !onFirstScreen(uapp, appShows) && <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
   ) : stripApp ? (
     <div className="strip-app-surface">
       <div className="strip-app-head">
@@ -586,11 +587,12 @@ export const ChatDesk = memo(function ChatDesk({
         >
           Change
         </button>
-        <button aria-label="Close app" onClick={() => setStripAppId(null)}>
+        <button aria-label="Close agent" onClick={() => setStripAppId(null)}>
           ✕
         </button>
       </div>
-      <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />
+      {agentOf(stripApp) && <AppAgentStrip app={stripApp} />}
+      {!onFirstScreen(stripApp, appShows) && <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />}
     </div>
   ) : termOpen && !bigPage && !besideIs('term') ? (
     termEl
@@ -647,19 +649,14 @@ export const ChatDesk = memo(function ChatDesk({
     const frame = requestAnimationFrame(() => {
       next = requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent('cove:command-focus-composer'))
-        const { job } = useUserApps.getState()
-        if (job)
-          window.dispatchEvent(
-            new CustomEvent('cove:insert-reference', { detail: { workspaceId: ws.id, text: job, ifEmpty: true } })
-          )
-        useUserApps.setState({ changing: null, job: null })
+        useUserApps.setState({ changing: null })
       })
     })
     return () => {
       cancelAnimationFrame(frame)
       cancelAnimationFrame(next)
     }
-  }, [changingApp, uapp?.id, visible, focused, ws.id])
+  }, [changingApp, uapp?.id, visible, focused])
   // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
   // app, with nothing of the app over it, until that is answered.
   const [chatAsks, setChatAsks] = useState(false)
@@ -960,7 +957,7 @@ export const ChatDesk = memo(function ChatDesk({
         },
         ...move,
         {
-          label: stripApps.builtins.includes(id) ? 'Remove from Your apps' : 'Keep in the bar',
+          label: stripApps.builtins.includes(id) ? 'Remove from the bar' : 'Keep in the bar',
           run: () => setAppAdded(id, !stripApps.builtins.includes(id), true)
         }
       ])
@@ -1665,7 +1662,7 @@ export const ChatDesk = memo(function ChatDesk({
             onPointerDown={(e) => chatId && onGripPointerDown(e, { ws: ws.id, chat: chatId })}
           >
             <span className="tile-chat">{activeChat?.title || 'New chat'}</span>
-            <span className="tile-project">{uapp ? 'App' : ws.name}</span>
+            <span className="tile-project">{uapp ? 'Your agent' : ws.name}</span>
           </span>
           {/* Holding ⌘: which key goes here. */}
           <span className="tile-hint" aria-hidden="true">
@@ -2043,7 +2040,7 @@ export const ChatDesk = memo(function ChatDesk({
                           e.preventDefault()
                           showLocalMenu(e.clientX, e.clientY, [
                             ...moveItems(e),
-                            { label: 'Remove from Your apps', run: () => setAppAdded(a.id, false) }
+                            { label: 'Remove from Your agents', run: () => setAppAdded(a.id, false) }
                           ])
                         }}
                       >
@@ -2084,8 +2081,8 @@ export const ChatDesk = memo(function ChatDesk({
               viewButton(boardPicked)}
             <button
               className="toolbar-btn toolbar-icon"
-              aria-label="Add apps"
-              title="Add apps"
+              aria-label="Add agents and tools"
+              title="Add agents and tools"
               onClick={showApps}
             >
               +
@@ -2173,7 +2170,7 @@ export const ChatDesk = memo(function ChatDesk({
                     onChange={setChatPx}
                   />
                 )}
-                {(surface || deskKept) && (
+                {(surface || uapp || deskKept) && (
                   <div
                     className="desk-card"
                     style={
@@ -2358,7 +2355,7 @@ export const ChatDesk = memo(function ChatDesk({
                   slotKey={inSplit ? 'tile' : 'desk'}
                   floating={floating}
                   conductorMain={isMain}
-                  hint={uapp ? (doneByAgent(uapp) ? 'Ask your agent…' : 'Change this app…') : undefined}
+                  hint={uapp ? (doneByAgent(uapp) ? 'Ask your agent…' : 'Change this agent…') : undefined}
                   hintShort={uapp && doneByAgent(uapp) ? 'Ask…' : 'Edit…'}
                   asks={uapp && doneByAgent(uapp) ? (agentOf(uapp)?.does[0] ?? true) : undefined}
                   working={uapp?.working}
