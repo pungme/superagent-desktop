@@ -10,6 +10,7 @@
  * files, test output) is removed. Only when it truly cannot tell does the agent stay open, and the
  * person gets one plain yes/no through Main, never a list of files to judge.
  */
+import { MISSING_RUN_ASK } from './conductor-review'
 
 /** What became of an agent's folder before an automatic close. */
 export type CloseVerdict =
@@ -257,7 +258,7 @@ export function openFindingsNext(name: string, author: string): string {
 
 /** The same when it found no problem and a run is missing. Never a question for the person. */
 export function untestedNext(name: string, missing: string, ticket: number | null): string {
-  return `Not closed: ${name} found no problem and could not test this: ${missing} Its card says "not tested yet" and goes by itself once a new review has done that. Next: conductor_review with rereview_of: ${ticket ?? 'its number'}, asking for exactly that run. Do not ask the person and do not call this again for it.`
+  return `Not closed: ${name} found no problem and could not test this: ${missing} Its card says "not tested yet" and goes by itself once a new review has done that. Next: conductor_review with rereview_of: ${ticket ?? 'its number'}, ${MISSING_RUN_ASK}. Do not ask the person and do not call this again for it.`
 }
 
 /** What Main does about a review somebody checked that still has open points. Never a question for the person. */

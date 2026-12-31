@@ -393,7 +393,9 @@ import {
   type ReviewInfo,
   clearedReview,
   reviewNote,
-  missingRunBrief
+  missingRunBrief,
+  MISSING_RUN_ASK,
+  reportForNext
 } from '../shared/conductor-review'
 import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewedLabel, reviewOutcome, askInBrief, untestedWhy } from '../shared/review-words'
 import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, squeeze, latestChecks, type FindingCheck, type ReviewCheck, listsNothing, passLeaves, UNSAID, unverifiedIn, untestedIn, untestedGap, runName } from '../shared/review-check'
@@ -5086,7 +5088,7 @@ async function reviewRecord(r: FailedReview): Promise<{ record: ReviewCheck } | 
     if (untested)
       return {
         nothingListed: true,
-        why: `${name} found no problem, so there is nothing to check off. Its card says "not tested yet" until the missing run was really done, and nobody's word settles it: only a new review can. What it could not check: ${untested.words} Next: ${again}, asking for exactly that run. If it passes, the card settles by itself.`
+        why: `${name} found no problem, so there is nothing to check off. Its card says "not tested yet" until the missing run was really done, and nobody's word settles it: only a new review can. What it could not check: ${untested.words} Next: ${again}, ${MISSING_RUN_ASK}. If it passes, the card settles by itself.`
       }
     if (last && last.verdictAt === verdict.ts) record = last
     else {
@@ -5223,7 +5225,7 @@ export async function reviewAgain(ws: string, c: FollowCard): Promise<boolean> {
         ? `${missingRunBrief(c.review, untested, same)} `
         : `This is the one re-review of #${c.review}, which failed this work without naming a finding. ${missing ? `It could not check: ${missing}\nTry exactly that first.` : 'Find out first what it was missing.'} ` +
           'Give your own verdict on the work as it is now. A pass needs every criterion checked by you: what you cannot check goes on the NOT VERIFIED line, and then it is no pass. ') +
-      `Its report:\n${report.text.trim().slice(0, 4000)}`,
+      `Its report:\n${untested ? reportForNext(report.text) : report.text.trim().slice(0, 4000)}`,
     rereviewOf: c.review
   })
   if (out.ok) setAutoReview(c.chatId, { silent: autoReviewOf(c.chatId).silent, chatId: out.chatId })

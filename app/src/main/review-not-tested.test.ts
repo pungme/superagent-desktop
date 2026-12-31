@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { h, tools, git, commit, db, said, finished, closed, sweepTwice } from '../test/close-paths-project'
-import { reviewChip, reviewNote, reviewerBrief } from '../shared/conductor-review'
+import { reviewChip, reviewNote, reviewerBrief, verdictMessage } from '../shared/conductor-review'
 import { sentBackLine, stateLabel, stateTone, type ConductorSession } from '../shared/conductor'
 import type { FollowCard } from '../shared/review-followup'
 
@@ -20,6 +20,8 @@ const OLD = [
   `Checks passed: 24 offline cases.\n\nVERDICT: fail\nSUMMARY: The web flows passed, including offline exits. No supported defect was found, but required native runtime verification remains incomplete.\nNOT VERIFIED: ${MISSING}\nFINDINGS: none\n\nDONE (agent_status)`,
   `Initial browser run: 60 passed, 3 failed, 1 skipped; all 6 focused reruns passed.\n\nVERDICT: fail\nSUMMARY: Build, typecheck and 900 unit tests passed. I read the later logs and completed cleanup without changing code.\nNOT VERIFIED: Native name-save recovery when the real operation never answers; the existing test bypasses it with a synthetic error, and all phone simulators were assigned elsewhere.\nFINDINGS: none`
 ]
+/** The next reviewer: the missing part, then the whole report, then a verdict of its own on everything. */
+const WHOLE = /Do that part first\. Then read its whole report below.*check every problem it describes anywhere.*your own verdict on ALL of the work/s
 const looked = 'Read the function and ran its test: the call runs again now'
 
 let nth = 0
@@ -176,11 +178,11 @@ describe('a review that found nothing and could not do one run', { timeout: 90_0
       report(OLD[1])
     })
 
-    it('is started without waiting for the author, asks for that run only, and its pass settles the card', async () => {
+    it('is started without waiting for the author, asks for that run first, and its pass settles the card', async () => {
       const again = await start()
       const brief = h.sent.find((x) => x.chatId === again)!.text
       expect(brief).toContain(`It could not check: ${MISSING}`)
-      expect(brief).toContain('do exactly that part')
+      expect(brief).toMatch(WHOLE)
       expect(stateLabel(card(review)), 'visible until it is done').toBe('Not tested yet: iPhone run')
       await verdict('VERDICT: pass\nSUMMARY: The iPhone run passed.\nNOT VERIFIED: none\nFINDINGS: none')
       expect(reviewChip(card(author).review)).toBe('verified')
@@ -200,7 +202,38 @@ describe('a review that found nothing and could not do one run', { timeout: 90_0
       writeFileSync(join(wt('author'), 'a.ts'), 'const total = one + two\n')
       commit(wt('author'), 'more')
       const again = await start()
-      expect(h.sent.find((x) => x.chatId === again)!.text).toContain('The work has changed since')
+      const brief = h.sent.find((x) => x.chatId === again)!.text
+      expect(brief).toContain('The work has changed since')
+      expect(brief).toMatch(WHOLE)
+    })
+    it.each([
+      ['before its verdict', 0],
+      ['far down a long report', 9000]
+    ])('a problem it only tells of in its text (%s) is put before the next reviewer, who judges all of the work', async (_n, before) => {
+      const told = 'I saved with a full disk: the draft is gone, and the Save button is broken.'
+      report(`${'Checked one more page, fine.\n'.repeat(before / 29)}${told}\n\nVERDICT: fail\nSUMMARY: The pages were read.\nNOT VERIFIED: iPhone run: no simulator was free\nFINDINGS: none`)
+      const again = await start()
+      const brief = h.sent.find((x) => x.chatId === again)!.text
+      expect(brief).toMatch(WHOLE)
+      expect(brief).toContain(told)
+      expect(brief).toContain('NOT VERIFIED: iPhone run: no simulator was free')
+      expect(brief).not.toMatch(/found no problem|exactly that part|counts? what #\d+ checked as checked/)
+      expect(reviewChip(card(author).review), 'no pass before that verdict').not.toBe('verified')
+      await verdict('VERDICT: fail\nSUMMARY: The iPhone run passed, but the draft is lost.\nNOT VERIFIED: none\nFINDINGS:\n[blocker] a.ts:1 a full disk loses the draft — ran it — keep it until saved')
+      expect(reviewChip(card(author).review)).toBe('needs fixes')
+    })
+    it('a report too long to hand over whole says what is left out, and keeps its end', async () => {
+      report(`${'Checked one more page, fine.\n'.repeat(1500)}${OLD[1]}`)
+      const again = await start()
+      const brief = h.sent.find((x) => x.chatId === again)!.text
+      expect(brief).toMatch(/\d+ characters of it are left out here/)
+      expect(brief).toContain('No supported defect was found')
+    })
+    it('started by hand, it is asked for the same', async () => {
+      const whole = /that run first, then .*verdict on all of the work/
+      expect((await main.get('conductor_close_session')!({ ticket: no(review) })).content[0].text).toMatch(whole)
+      expect((await check({ review: no(review) })).content[0].text).toMatch(whole)
+      expect(verdictMessage({ title: 'x', ticket: 1, target: 'branch', verdict: 'fail', summary: '', round: 1, authorAlive: true, untested: 'iPhone run', review: 2 } as never)).toMatch(whole)
     })
   })
 
@@ -342,7 +375,7 @@ describe('a project that is a folder of several repositories', { timeout: 90_000
     git(api, 'checkout', '-q', '-b', 'side', sha.base)
     writeFileSync(join(api, 'other.ts'), 'something else\n')
     commit(api, 'side')
-    await verdict(`${REPORT(sha.work)}\n\nAlso looked at ${head(api).slice(0, 10)}.`)
+    await verdict(`${REPORT(sha.work)}\n\nAlso looked at ${head(api)}.`)
     const out = await check({ review: no(review), revision: sha.fix, findings: [fixed()] })
     expect(out.content[0].text).toMatch(/not known.*conductor_send_to_session to #/s)
   })

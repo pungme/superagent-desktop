@@ -273,13 +273,28 @@ export const NIT_CAP = 5
 export const WAIT_FOR_DEVICE_RULE =
   'A busy simulator is no reason to end the review: ask for it, do the rest meanwhile, and end your turn WITHOUT a VERDICT line while you are in line; Superagent wakes you when it is yours.'
 
-/** For the review that only has to do the run an earlier one could not. */
+/**
+ * For the review after one that listed nothing and lacked a run. It never takes that one's word for the rest: a report
+ * can tell of a problem outside its findings list, and this one's pass settles the card.
+ */
 export const missingRunBrief = (review: number, words: string, sameCommit: boolean): string =>
-  `Review #${review} found no problem in this work, and is no pass. It could not check: ${words}\n` +
-  (sameCommit
-    ? `The work has not changed since, so do exactly that part, and count what #${review} checked as checked (its report is below): NOT VERIFIED names only what is still untested after you. `
-    : 'The work has changed since: do that part first, then check the rest as briefed. ') +
-  'A problem you find on the way is a finding like any other, and makes it a fail.'
+  `Review #${review} listed no finding for this work, and is no pass. It could not check: ${words}\n` +
+  `The work has ${sameCommit ? 'not ' : ''}changed since. Do that part first. Then read its whole report below, every line and not only its findings list, ` +
+  'and check every problem it describes anywhere against the work yourself. Then give your own verdict on ALL of the work: ' +
+  `a pass needs every criterion checked by you, nothing counts as checked because #${review} says so, and what you cannot check goes on the NOT VERIFIED line. ` +
+  'A problem that is still there goes in FINDINGS like any other.'
+
+/** What the Conductor asks for when it starts that review by hand. */
+export const MISSING_RUN_ASK = 'asking for that run first, then every problem the earlier report describes anywhere, and a verdict on all of the work'
+
+const REPORT_MAX = 20_000
+/** An earlier report for the next reviewer: whole, or its start and its end with what is missing said. */
+export function reportForNext(report: string): string {
+  const t = report.trim()
+  if (t.length <= REPORT_MAX) return t
+  const half = REPORT_MAX / 2
+  return `${t.slice(0, half)}\n[… ${t.length - REPORT_MAX} characters of it are left out here: they may name a problem too, so look at the work as if nobody had …]\n${t.slice(-half)}`
+}
 
 export const REVIEW_SCOPE_RULE =
   `WHAT TO REPORT. Blockers and majors (wrong behaviour, data loss, security, broken flows, a change to tests the author is judged by): report every one. ` +
@@ -402,7 +417,7 @@ export function verdictMessage(i: VerdictRouteInput): string {
       'This is not a fail: send nothing to the author and do not call it a problem. It is not a pass either: do not propose landing it, and never call that part tested. ' +
       (i.startsItself
         ? 'Superagent starts one more review for the missing run by itself; do not start another. '
-        : `Get that run done: conductor_review ${i.target === 'main' ? "with target 'main' and " : 'for that agent with '}rereview_of: ${i.review ?? "the review's number"}, asking for exactly what is missing. `) +
+        : `Get that run done: conductor_review ${i.target === 'main' ? "with target 'main' and " : 'for that agent with '}rereview_of: ${i.review ?? "the review's number"}, ${MISSING_RUN_ASK}. `) +
       'The card says "not tested yet" and settles by itself when that review passes. Tell the person at most one line.'
     )
   const head = `[Superagent] The reviewer's verdict on ${who(i.title, i.ticket)}${i.target === 'main' ? ' (the combined result on main)' : ''}: ${i.verdict.replace(/-/g, ' ').toUpperCase()}.\n${i.summary}\n\n`
