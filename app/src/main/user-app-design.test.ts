@@ -17,6 +17,7 @@ vi.mock('electron', () => ({
   dialog: {}
 }))
 vi.mock('./user-app-view', () => ({
+  hasAside: () => false,
   appUnsaved: () => false,
   onAppUnsaved: () => undefined,
   onAppSaved: () => undefined,

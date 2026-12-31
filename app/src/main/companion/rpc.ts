@@ -169,6 +169,7 @@ import { loopCommand, loopFor, setUnattendedSend } from '../loops'
 import { pushChats } from './index'
 import { SPACES_METHODS, handleSpacesRpc } from './spaces-rpc'
 import { agentsRpc } from './agents-rpc'
+import { appsRpc } from './apps-rpc'
 import { buildsRpc } from './builds-rpc'
 import { historyRpc } from './history-rpc'
 import { listsRpc } from './lists-rpc'
@@ -215,7 +216,8 @@ const PACKAGES: ((
   panelsRpc,
   macSettingsRpc,
   buildsRpc,
-  workActivityRpc
+  workActivityRpc,
+  appsRpc
 ]
 
 const fail = (code: RpcErrorCode, message: string): RpcResult => ({

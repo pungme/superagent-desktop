@@ -21,7 +21,7 @@ vi.mock('electron', () => ({
   // Classes: deleting also tells Meetings, whose imports look at the windows' own methods.
   BrowserWindow: class { static getAllWindows = () => [] }, BaseWindow: class {}, Notification: class {}, dialog: {}, net: { isOnline: () => true }
 }))
-vi.mock('../user-app-view', () => ({ appUnsaved: () => false, onAppUnsaved: () => undefined, onAppSaved: () => undefined, setUserAppsRoot: () => undefined, flushAllAppData: () => undefined, reloadApp: () => undefined, forgetApp: () => undefined }))
+vi.mock('../user-app-view', () => ({ hasAside: () => false, appUnsaved: () => false, onAppUnsaved: () => undefined, onAppSaved: () => undefined, setUserAppsRoot: () => undefined, flushAllAppData: () => undefined, reloadApp: () => undefined, forgetApp: () => undefined }))
 vi.mock('../user-app-own', () => ({ dropOwnTime: () => undefined, ownTime: () => null, setAppJob: () => undefined, setInboxJob: () => undefined }))
 vi.mock('../util', () => ({ broadcastToWindows: (_c: string, p: { requestId?: string; preview?: string }) => void (p?.requestId && p.preview && h.cards.push(p as never)) }))
 vi.mock('../accounts', () => ({ setStaysOnAgent: () => undefined }))

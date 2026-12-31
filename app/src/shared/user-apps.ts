@@ -79,6 +79,8 @@ export interface UserApp {
   own?: AppOwnTime
   /** It asks to use this Mac (shared/user-app-mac.ts). Only one the person's own agent made. */
   mac?: MacState
+  /** A page here changed entries the phone had changed too: what it had is kept beside them (readAside). */
+  aside?: boolean
 }
 
 /** One of these at most, or none before its first job. */

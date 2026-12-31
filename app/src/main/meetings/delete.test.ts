@@ -26,7 +26,7 @@ vi.mock('electron', () => ({
 vi.mock('./sign', () => ({ signOn: () => undefined, signOff: () => undefined }))
 vi.mock('./agent', () => ({ askBare: (_a: string, p: string, signal: AbortSignal) => (h.asked.push(p), h.ask(p, signal)) }))
 vi.mock('../mic', () => ({ micAccess: async () => 'granted' }))
-vi.mock('../user-app-view', () => ({ appUnsaved: () => false, onAppUnsaved: () => undefined, onAppSaved: () => undefined, setUserAppsRoot: () => undefined, flushAllAppData: () => undefined, reloadApp: () => undefined, forgetApp: () => undefined }))
+vi.mock('../user-app-view', () => ({ hasAside: () => false, appUnsaved: () => false, onAppUnsaved: () => undefined, onAppSaved: () => undefined, setUserAppsRoot: () => undefined, flushAllAppData: () => undefined, reloadApp: () => undefined, forgetApp: () => undefined }))
 vi.mock('../user-app-own', () => ({ dropOwnTime: () => undefined, ownTime: () => null, setAppJob: () => undefined, setInboxJob: () => undefined }))
 vi.mock('../util', () => ({ broadcastToWindows: () => undefined }))
 vi.mock('../accounts', () => ({ setStaysOnAgent: () => undefined }))

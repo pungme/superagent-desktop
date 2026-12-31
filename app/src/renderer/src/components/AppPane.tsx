@@ -163,6 +163,15 @@ export function AppActions({
           Not saved yet
         </span>
       )}
+      {app.aside && (
+        <button
+          className="uapp-act"
+          title="Your phone changed the same entries, and the phone's were kept. See or copy what this Mac had."
+          onClick={() => void window.cove.userApps.aside(app.id)}
+        >
+          Older entries
+        </button>
+      )}
       {page && <button
         className="uapp-act"
         disabled={app.undo === 0 || working}
