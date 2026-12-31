@@ -151,3 +151,8 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   whatever shows nothing, looks like a space or reorders text. Codex's commands are cut at 20,000 characters, and say so.
 - `shared/fixtures/companion/secure-answer.json` holds both apps to the same bytes. Tests: `secure-answer.test.ts`,
   `companion/secure-approvals.test.ts` (replay, other phone, changed command, expired, answered at the Mac, old app), `hook-wait.test.ts`.
+
+## Superagent's own key (2026-12-31)
+
+The App Store Connect key of the Builds page is in the vault's `own` list, not in `keys` (builds.md). Settings lists and deletes it; no agent tool sees it.
+Its text is hidden in what agents read, like the others. An app from before drops `own` at its next save: the person connects again.

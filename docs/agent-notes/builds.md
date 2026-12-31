@@ -26,5 +26,21 @@ for a release stays a question in the chat. Agents read the same page with `app_
   one by one at those not looked at for 8 min, so a project that starts or stops shipping is noticed), `builds.get` gives it. iOS: `BuildsView`, `Connection+Builds.swift`; entered from the
   project's hold menu and the chat's ⋯ menu, beside Contacts. Its words are a copy of `dayWord` / `leftWord` / `waitingWord`: change both.
 
-Tests: `main/builds.test.ts` (real repositories, a stand-in `gh`), `e2e/builds-real.spec.ts` (COVE_PERF_DATA, BUILDS_REPOS,
+## Status of each build (2026-12-31, "cant we show status here as well?")
+
+- **Without a key** a row says what GitHub knows: Built, Failed, Released (`rowStatus`). Never more than "Built" for TestFlight.
+- **With an App Store Connect key** (role Developer: the smallest with read access to Xcode Cloud, developer.apple.com/help/account/access/roles)
+  the row has version, number and status at Apple. `shared/apple-builds.ts` words (states from Apple's OpenAPI file 4.6.1; an unknown one is
+  quoted), `main/app-store-connect.ts` reads, `withApple` in builds.ts puts it on the rows (`Build.apple`, `BuildsPage.apple`, both optional: the
+  phone gets them, iOS does not draw them yet). `Build.state` stays GitHub's.
+- **Matching**: Xcode Cloud run's `sourceCommit` = the row's commit, in the product whose repository is this one. Else the number in the commit
+  title, only when exactly one build of the app has it. Else "Built, not found at Apple". Never by day or order.
+- **No whole answer, no change**: the last statuses stay and the page says from when. Any part unanswered counts as no answer.
+- **The key** (`main/apple-key.ts`): the .p8 is read in main (dialog or a dropped path), the window gets its name only. Kept in keys.vault under `own`,
+  apart from `keys`: ask_for_key's tools cannot list, name or use it. GET only, one host, no redirect, and a token per request that lives two
+  minutes and names that one GET in its `scope`. Shared between projects on request (Apple gives a .p8 out once); the last project deletes it.
+- Never tried with a real key: if Apple refuses a good one, look at `scope` in `tokenFor` first.
+
+Tests: `shared/apple-builds.test.ts`, `main/app-store-connect.test.ts`, `main/apple-key.test.ts`, `e2e/builds-status-real.spec.ts` (COVE_PERF_DATA, STATUS_SHOTS).
+Older tests: `main/builds.test.ts` (real repositories, a stand-in `gh`), `e2e/builds-real.spec.ts` (COVE_PERF_DATA, BUILDS_REPOS,
 BUILDS_SHOTS: real and made-up projects, running, failed, many, narrow, offline, half answered, none).

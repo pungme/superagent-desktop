@@ -50,6 +50,7 @@ import {
   type KeyAskView,
   type KeyCheck,
   type KeyItemView,
+  type KeyMeta,
   type KeyUse
 } from '../shared/keys'
 
@@ -79,6 +80,38 @@ function vault(): KeyVault {
 let fileForms: string[] = []
 
 const changed = (): void => broadcastToWindows('keys:changed', null)
+
+/**
+ * The part of the vault with the keys Superagent uses itself (apple-key.ts): no tool below reaches it.
+ * null while the Keychain key is not there.
+ */
+export function ownKeys(): Pick<
+  KeyVault,
+  'ownFor' | 'ownList' | 'putOwn' | 'shareOwn' | 'dropOwnFor'
+> | null {
+  return vault().ready() ? vault() : null
+}
+export const ownKeysChanged = changed
+let ownGone: (workspaceIds: string[]) => void = () => undefined
+/** Told when one is deleted in Settings. */
+export function onOwnKeyDeleted(fn: (workspaceIds: string[]) => void): void {
+  ownGone = fn
+}
+
+/** The own ones as Settings lists them, without a value. */
+const ownMeta = (): KeyMeta[] =>
+  vault()
+    .ownList()
+    .map((k) => ({
+      id: k.id,
+      name: `App Store Connect ${k.keyId}`,
+      workspaceId: k.workspaceIds[0],
+      shape: 'PEM key',
+      createdAt: k.createdAt,
+      updatedAt: k.createdAt,
+      useCount: 0,
+      own: k.workspaceIds
+    }))
 
 // --- The box ----------------------------------------------------------------
 
@@ -349,7 +382,7 @@ function clearPasted(values: string[]): void {
 }
 
 /** The file it was chosen from, when the person asked and it still holds exactly this key. */
-async function toTrash(paths: string[], values: string[]): Promise<void> {
+export async function toTrash(paths: string[], values: string[]): Promise<void> {
   for (const p of paths.slice(0, KEYS_PER_ASK)) {
     try {
       if (typeof p !== 'string' || !isAbsolute(p) || statSync(p).size > 1024 * 1024) continue
@@ -869,9 +902,11 @@ export function registerKeyIpc(): void {
   })
   handle('keys:answer', (id: string, a: KeyAnswer) => answerKeyAsk(id, a))
   handle('keys:cancel', (id: string) => cancelKeyAsk(id))
-  handle('keys:list', () => (vault().ready() ? vault().list() : []))
+  handle('keys:list', () => (vault().ready() ? [...vault().list(), ...ownMeta()] : []))
   handle('keys:remove', (id: string) => {
-    const ok = vault().remove(id)
+    const projects = vault().removeOwn(id)
+    if (projects.length) ownGone(projects)
+    const ok = projects.length > 0 || vault().remove(id)
     dropGrants(id)
     changed()
     return ok

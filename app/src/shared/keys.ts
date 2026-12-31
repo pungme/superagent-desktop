@@ -86,6 +86,8 @@ export interface KeyMeta {
   useCount: number
   /** Commands the person said "Always allow" to. `wide`: also when the code behind them changes. */
   allowed?: { id: string; label: string; wide?: true }[]
+  /** Superagent's own (the App Store Connect key of the Builds page): no agent can use it. The projects. */
+  own?: string[]
 }
 
 export const KEY_MAX = 256 * 1024

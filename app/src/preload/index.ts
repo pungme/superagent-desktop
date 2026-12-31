@@ -1,4 +1,10 @@
 import type { BuildsPage } from '../shared/builds'
+import type {
+  AppleConnectInput,
+  AppleConnectResult,
+  AppleKeyOffer,
+  AppleP8Result
+} from '../shared/apple-key'
 import type { PermissionAnswer, PermissionCard } from '../main/site-permissions'
 import type { DownloadAct } from '../main/page-downloads'
 import type { DownloadRow } from '../shared/page-downloads'
@@ -2091,6 +2097,14 @@ export interface CoveApi {
   /** What the project's Builds page shows (shared/builds.ts); null before the first look ended. */
   buildsGet: (workspaceId: string) => Promise<BuildsPage | null>
   onBuildsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
+  /** The Builds page's App Store Connect key (main/apple-key.ts). The file is read in main; its text never comes here. */
+  appleChooseKey: () => Promise<AppleP8Result | null>
+  appleTakeKey: (path: string) => Promise<AppleP8Result>
+  appleLetGo: () => Promise<void>
+  appleConnect: (input: AppleConnectInput) => Promise<AppleConnectResult>
+  appleOffers: (workspaceId: string) => Promise<AppleKeyOffer[]>
+  appleShare: (workspaceId: string, id: string) => Promise<AppleConnectResult>
+  appleDisconnect: (workspaceId: string) => Promise<boolean>
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>
   /** What waits for the person in this Conductor, for the one card (shared/decisions.ts). */
   conductorDecisions: (workspaceId: string) => Promise<import('../shared/decisions').DecisionFeed | null>
@@ -3372,6 +3386,13 @@ const cove: CoveApi = {
   contactsRemoveField: (ws, key) => ipcRenderer.invoke('contacts:remove-field', ws, key),
   onContactsChanged: (cb) => subscribe('contacts:changed', (p) => cb(p as { workspaceId: string })),
   buildsGet: (ws) => ipcRenderer.invoke('builds:get', ws),
+  appleChooseKey: () => ipcRenderer.invoke('apple:choose'),
+  appleTakeKey: (path) => ipcRenderer.invoke('apple:take', path),
+  appleLetGo: () => ipcRenderer.invoke('apple:let-go'),
+  appleConnect: (input) => ipcRenderer.invoke('apple:connect', input),
+  appleOffers: (ws) => ipcRenderer.invoke('apple:offers', ws),
+  appleShare: (ws, id) => ipcRenderer.invoke('apple:share', ws, id),
+  appleDisconnect: (ws) => ipcRenderer.invoke('apple:disconnect', ws),
   onBuildsChanged: (cb) => subscribe('builds:changed', (p) => cb(p as { workspaceId: string })),
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
   conductorDecisions: (ws) => ipcRenderer.invoke('conductor:decisions', ws),

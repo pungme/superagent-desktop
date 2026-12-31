@@ -1,16 +1,21 @@
 import { useEffect, useState } from 'react'
 import {
   CHANNEL_WORD,
+  NO_APP_WORD,
+  appleRepos,
+  appleWord,
   buildLink,
   dayWord,
   leftWord,
-  stateWord,
+  rowName,
+  rowStatus,
   uncheckedWord,
   waitingWord,
   type Build,
   type BuildsPage,
   type RepoBuilds
 } from '../../../shared/builds'
+import { AppleConnect, AppleFoot } from './AppleConnect'
 import './builds.css'
 
 /**
@@ -21,18 +26,38 @@ import './builds.css'
 
 const SHORT = 5
 
-export function BuildsPanel({ page }: { page: BuildsPage }): React.JSX.Element {
+export function BuildsPanel({
+  page,
+  workspaceId
+}: {
+  page: BuildsPage
+  workspaceId: string
+}): React.JSX.Element {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 20_000)
     return () => clearInterval(t)
   }, [])
+  const apple = appleWord(page, now)
+  const [firstApple] = appleRepos(page)
   return (
-    <div className="bx" data-testid="builds-panel">
+    <div className={`bx ${page.apple ? 'apple' : ''}`} data-testid="builds-panel">
       {!page.checked && <p className="bx-stale">{uncheckedWord(page, now)}</p>}
+      {apple && (
+        <p className="bx-stale" data-testid="apple-problem">
+          {apple}
+        </p>
+      )}
       {page.repos.map((r) => (
-        <Repo key={r.repo} r={r} checked={page.checked} now={now} />
+        <Repo key={r.repo} r={r} checked={page.checked} now={now}>
+          {!page.apple && r === firstApple && (
+            <AppleConnect key={workspaceId} workspaceId={workspaceId} />
+          )}
+        </Repo>
       ))}
+      {page.apple && (
+        <AppleFoot key={workspaceId} workspaceId={workspaceId} link={page.apple} now={now} />
+      )}
     </div>
   )
 }
@@ -42,17 +67,19 @@ function Sha({ sha }: { sha: string }): React.JSX.Element {
 }
 
 function Row({ b, label, now }: { b: Build; label: string; now: number }): React.JSX.Element {
+  const status = rowStatus(b)
   const inside = (
     <>
       <span className="bx-channel">{label}</span>
       <span className="bx-name" title={b.note}>
-        {b.title}
+        <b>{rowName(b)}</b>
         {b.note && <span className="bx-note">{b.note}</span>}
       </span>
-      <span className={`bx-when ${b.state === 'failed' ? 'bad' : ''}`}>
-        <span className={`bx-state ${b.state}`}>{stateWord(b)} </span>
-        {dayWord(b.at, now)}
+      <span className={`bx-status ${status.tone}`} title={b.apple?.detail} data-testid="build-status">
+        <i />
+        <span>{status.word}</span>
       </span>
+      <span className="bx-when">{dayWord(b.at, now)}</span>
       <Sha sha={b.sha} />
     </>
   )
@@ -69,11 +96,14 @@ function Row({ b, label, now }: { b: Build; label: string; now: number }): React
 function Repo({
   r,
   checked,
-  now
+  now,
+  children
 }: {
   r: RepoBuilds
   checked: boolean
   now: number
+  /** Under its newest builds. */
+  children?: React.ReactNode
 }): React.JSX.Element {
   const [all, setAll] = useState(false)
   const [past, setPast] = useState(false)
@@ -91,6 +121,8 @@ function Repo({
       {r.out.map((b) => (
         <Row key={b.id} b={b} label={CHANNEL_WORD[b.channel]} now={now} />
       ))}
+      {r.noApp && <p className="bx-label">{NO_APP_WORD}</p>}
+      {children}
 
       {r.running && (
         <div className="bx-run" data-testid="builds-running">

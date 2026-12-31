@@ -7,6 +7,7 @@ import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
 import { setSelfWindow } from './self-guard'
 import { registerContactsIpc } from './contacts'
+import { registerAppleKeyIpc } from './apple-key'
 import { registerBuildsIpc } from './builds'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
 import { openInSystemBrowser, registerLinkIpc } from './links'
@@ -917,6 +918,7 @@ app.whenReady().then(async () => {
   })
   registerContactsIpc()
   registerBuildsIpc()
+  registerAppleKeyIpc()
   registerCtxMenuIpc()
   registerLinkIpc()
   registerEnvironmentIpc()

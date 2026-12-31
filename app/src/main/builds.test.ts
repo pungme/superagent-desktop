@@ -21,10 +21,11 @@ vi.mock('./util', () => ({
   broadcastToWindows: (_c: string, p: { workspaceId: string }) => told.push(p.workspaceId)
 }))
 
-import { buildsNow, buildsOf, lookAtBuilds, projectsWithBuilds, readProject } from './builds'
+import { appleKeyChanged, buildsNow, buildsOf, lookAtBuilds, projectsWithBuilds, readProject, setAppleKeySource, withApple } from './builds'
 import { buildsRpc } from './companion/builds-rpc'
 import { resetTestflightBuilds } from './testflight-builds'
-import { buildsShown, buildsText, leftWord, repoBuilds, waitingWord } from '../shared/builds'
+import { generateKeyPairSync } from 'crypto'
+import { appleWord, buildsShown, buildsText, leftWord, repoBuilds, rowStatus, waitingWord } from '../shared/builds'
 
 const NOW = Date.UTC(2026, 11, 28, 12)
 const dirs: string[] = []
@@ -597,5 +598,121 @@ describe('the phone hears of a change', () => {
     github(starts, { permission: 'READ' })
     projectsWithBuilds()
     await vi.waitFor(() => expect(projectsWithBuilds()).toEqual({ ids: [], looking: false }))
+  })
+})
+
+describe('where a build stands at Apple', () => {
+  const pem = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
+  const key = { keyId: 'MADEUP1234', pem }
+  let external = 'IN_BETA_TESTING'
+  let status = 200
+  let calls = 0
+  /** App Store Connect with one app of this repository: build 231, made from `sha`. */
+  const apple = (sha: string, name = 'ios'): void => {
+    calls = 0
+    vi.stubGlobal('fetch', async (u: URL) => {
+      calls++
+      const one = (type: string, attributes: object, relationships = {}): object => ({ type, id: 'x', attributes, relationships })
+      const to = (type: string): object => ({ data: { type, id: 'x' } })
+      const p = new URL(u).pathname
+      const body = p.endsWith('/ciProducts')
+        ? { data: [one('ciProducts', {}, { primaryRepositories: { data: [{ type: 'scmRepositories', id: 'x' }] } })], included: [one('scmRepositories', { ownerName: 'someone', repositoryName: name })] }
+        : p.endsWith('/buildRuns')
+          ? { data: [one('ciBuildRuns', { sourceCommit: { commitSha: sha }, executionProgress: 'COMPLETE' }, { builds: { data: [{ type: 'builds', id: 'x' }] } })] }
+          : { data: [one('builds', { version: '231', processingState: 'VALID' }, { preReleaseVersion: to('preReleaseVersions'), buildBetaDetail: to('buildBetaDetails') })],
+              included: [one('preReleaseVersions', { version: '1.0.7', platform: 'IOS' }), one('buildBetaDetails', { externalBuildState: external })] }
+      return new Response(JSON.stringify(body), { status })
+    })
+  }
+  afterEach(() => { vi.unstubAllGlobals(); external = 'IN_BETA_TESTING'; status = 200 })
+  const two = async (): Promise<{ d: string; a: string; b: string; page: Awaited<ReturnType<typeof readProject>> }> => {
+    const d = repo('ios', { 'project.yml': 'name: App\n' })
+    const a = commit(d, 'Bigger buttons')
+    const b = commit(d, 'Dark icons')
+    const done = { status: 'COMPLETED', conclusion: 'SUCCESS' }
+    github(d, { archives: { [a]: done, [b]: done } })
+    return { d, a, b, page: await readProject(d, null, NOW) }
+  }
+
+  it('without a key: "Built" at most, Apple is never asked, and an agent hears who can connect one', async () => {
+    const { d, page, b } = await two()
+    apple(b)
+    const p = await withApple(page, null, d, null, NOW)
+    expect(calls).toBe(0)
+    expect(p.repos[0].past.map((x) => rowStatus(x).word)).toEqual(['Built', 'Built'])
+    expect(p.apple).toBeUndefined()
+    expect(buildsText(p, 'P', NOW)).toContain('Only the person can connect one')
+  })
+  it('with a key: version, number and status on the newest and the earlier row; one it cannot match says so', async () => {
+    const { d, page, a } = await two()
+    apple(a)
+    const p = await withApple(page, null, d, key, NOW)
+    expect(p.repos[0].past.map((x) => [x.apple?.name, rowStatus(x).word])).toEqual([
+      [undefined, 'Built, not found at Apple'],
+      ['1.0.7 (231)', 'With external testers']
+    ])
+    expect(p.repos[0].past.map((x) => x.state)).toEqual(['built', 'built']) // what an older phone reads
+    const text = buildsText(p, 'P', NOW)
+    expect(text).toContain('Built, not found at Apple')
+    expect(text).toContain('Earlier: 1.0.7 (231)')
+    expect(JSON.stringify(p)).not.toContain('MADEUP')
+  })
+  it('Apple silent: the last status stays with its age; back again: the new one', async () => {
+    const { d, page, b } = await two()
+    apple(b)
+    const first = await withApple(page, null, d, key, NOW)
+    status = 503
+    const later = NOW + 3_600_000
+    const silent = await withApple(page, first, d, key, later)
+    expect(rowStatus(silent.repos[0].out[0]).word).toBe('With external testers')
+    expect(silent.apple).toEqual({ at: later, ok: false, problem: 'silent', checkedAt: NOW })
+    expect(appleWord(silent, later)).toContain('Statuses are from today')
+    status = 200
+    external = 'BETA_REJECTED'
+    const back = await withApple(page, silent, d, key, later + 1)
+    expect(rowStatus(back.repos[0].out[0])).toMatchObject({ word: 'Refused for external testers', tone: 'bad' })
+    expect(appleWord(back, later)).toBeNull()
+  })
+  it('is not asked again within two minutes, unless there is a build it has not heard of', async () => {
+    const { d, a, page, b } = await two()
+    apple(b)
+    const first = await withApple(page, null, d, key, NOW)
+    const n = calls
+    await withApple(page, first, d, key, NOW + 60_000)
+    expect(calls).toBe(n)
+    const c = commit(d, 'Newer')
+    const done = { status: 'COMPLETED', conclusion: 'SUCCESS' }
+    github(d, { archives: { [a]: done, [b]: done, [c]: done } })
+    await withApple(await readProject(d, null, NOW), first, d, key, NOW + 60_000)
+    expect(calls).toBeGreaterThan(n)
+  })
+  it('the key gone: nothing of what it said is left. The Keychain gone: the last status, and why', async () => {
+    const { d, page, b } = await two()
+    apple(b)
+    const first = await withApple(page, null, d, key, NOW)
+    expect(JSON.stringify(await withApple(first, first, d, null, NOW))).not.toContain('"apple"')
+    expect((await withApple(page, first, d, 'locked', NOW + 9e6)).apple).toMatchObject({ ok: false, problem: 'locked' })
+    expect((await withApple(page, null, d, 'locked', NOW)).apple).toBeUndefined()
+  })
+  it('disconnected: the window is told at once, though nothing else changed', async () => {
+    const { d, b } = await two()
+    apple(b)
+    paths.set('gone', d)
+    setAppleKeySource(() => key)
+    expect((await lookAtBuilds('gone'))?.apple?.ok).toBe(true)
+    setAppleKeySource(() => null)
+    told.length = 0
+    expect((await appleKeyChanged('gone'))?.apple).toBeUndefined()
+    expect(told).toContain('gone')
+    expect(kv.get('builds.gone')).not.toContain('1.0.7')
+    paths.delete('gone')
+  })
+  it('an app Apple does not know: said once for the repository, its rows stay "Built"', async () => {
+    const { d, page, b } = await two()
+    apple(b, 'another')
+    const p = await withApple(page, null, d, key, NOW)
+    expect(p.repos[0].noApp).toBe(true)
+    expect(rowStatus(p.repos[0].out[0]).word).toBe('Built')
+    expect(buildsText(p, 'P', NOW)).toContain('can’t be matched')
   })
 })
