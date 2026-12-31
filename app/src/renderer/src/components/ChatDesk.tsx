@@ -6,6 +6,8 @@ import { buildsShown, type BuildsPage } from '../../../shared/builds'
 import { AppTile } from './AppTile'
 import { AppActions, AppBar, AppPane } from './AppPane'
 import { AppAgentStrip } from './AppAgent'
+import { MeetingsView } from './meetings/MeetingsView'
+import { isMeetingsApp } from '../../../shared/meetings'
 import { appFills as onFirstScreen, appOfChat, useUserApps, showApps, changeApp } from '../lib/user-apps'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { ArchivedChip } from './ArchivedChip'
@@ -268,7 +270,9 @@ export const ChatDesk = memo(function ChatDesk({
       changeApp(stripApp.id)
     }
   }, [stripAppAsk, stripApp, visible])
-  const appChatOff = useUserApps((s) => !!uapp && !!s.solo[uapp.id])
+  // Ours, drawn by the window itself: nothing to change in a chat, so its chat stays away.
+  const meets = !!uapp && isMeetingsApp(uapp)
+  const appChatOff = useUserApps((s) => !!uapp && (meets || !!s.solo[uapp.id]))
   const filesOpen = useStore((s) => s.filesOpen[deskKey] ?? savedDesk.filesOpen)
   // A text file open in the in-app viewer takes the content pane over the browser.
   // undefined = untouched this run (fall back to what was open last run);
@@ -571,7 +575,7 @@ export const ChatDesk = memo(function ChatDesk({
   const surface = conductorView ? (
     cdPanel
   ) : uapp ? (
-    !onFirstScreen(uapp, appShows) && <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
+    meets ? <MeetingsView key={uapp.id} app={uapp} visible={paneVisible} /> : !onFirstScreen(uapp, appShows) && <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
   ) : stripApp ? (
     <div className="strip-app-surface">
       <div className="strip-app-head">
@@ -579,20 +583,28 @@ export const ChatDesk = memo(function ChatDesk({
         {stripApps.removed.includes(stripApp.id) && (
           <button onClick={() => setAppAdded(stripApp.id, true)}>Keep in the bar</button>
         )}
-        <button
-          onClick={() => {
-            setStripAppId(null)
-            changeApp(stripApp.id)
-          }}
-        >
-          Change
-        </button>
+        {!isMeetingsApp(stripApp) && (
+          <button
+            onClick={() => {
+              setStripAppId(null)
+              changeApp(stripApp.id)
+            }}
+          >
+            Change
+          </button>
+        )}
         <button aria-label="Close agent" onClick={() => setStripAppId(null)}>
           ✕
         </button>
       </div>
-      {agentOf(stripApp) && <AppAgentStrip app={stripApp} />}
-      {!onFirstScreen(stripApp, appShows) && <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />}
+      {isMeetingsApp(stripApp) ? (
+        <div className="mt-strip"><MeetingsView app={stripApp} visible={paneVisible} /></div>
+      ) : (
+        <>
+          {agentOf(stripApp) && <AppAgentStrip app={stripApp} />}
+          {!onFirstScreen(stripApp, appShows) && <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />}
+        </>
+      )}
     </div>
   ) : termOpen && !bigPage && !besideIs('term') ? (
     termEl
@@ -660,7 +672,7 @@ export const ChatDesk = memo(function ChatDesk({
   // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
   // app, with nothing of the app over it, until that is answered.
   const [chatAsks, setChatAsks] = useState(false)
-  const appFills = !!uapp && miniWanted && !tileChat && !chatAsks
+  const appFills = !!uapp && ((miniWanted && !tileChat && !chatAsks) || meets)
   const mini = miniWanted && paneOpen && !appFills
   const [miniShows, setMiniShows] = useState<'surface' | 'sim'>('sim')
 
@@ -1671,7 +1683,7 @@ export const ChatDesk = memo(function ChatDesk({
           <span className="tile-tools">
             {/* The chat's own ⋯ menu lands here (EasyChat, through a portal). */}
             <span className="toolbar-chat-slot" data-chat-slot={chatId ?? ws.id} />
-            {uapp ? (
+            {meets ? null : uapp ? (
               <AppActions
                 app={uapp}
                 chat={miniWanted ? { on: tileChat, set: setTileChat } : undefined}
@@ -2187,7 +2199,7 @@ export const ChatDesk = memo(function ChatDesk({
                     {cdPanel && (
                       <Activity mode={conductorView ? 'visible' : 'hidden'}>{cdPanel}</Activity>
                     )}
-                    {!conductorView && uapp?.agent && <AppAgentStrip app={uapp} />}
+                    {!conductorView && uapp?.agent && !meets && <AppAgentStrip app={uapp} />}
                     {!conductorView && surface}
                   </div>
                 )}

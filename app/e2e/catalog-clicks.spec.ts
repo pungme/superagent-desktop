@@ -326,38 +326,8 @@ test('Weekly report by hand: notes, a headline written over while a report comes
   })
 })
 
-// New notes and new questions go in the box above the app, which starts the agent (app-start.spec.ts): here they come from it.
-test('Meetings by hand: notes, marking words, ticking off, entries coming in while typing', async () => {
-  await use('meetings', async (h) => {
-    await h.hand('your notes', { meetings: [{ title: 'Budget call', notes: 'Hanna wants two parts\nTom sends the quote' }] })
-    await expect.poll(() => h.kept('meetings')).toMatchObject([{ title: 'Budget call', notes: 'Hanna wants two parts\nTom sends the quote' }])
-    const meeting = String(h.kept('meetings')[0].id)
-    await h.drag(one('.notes'), 'Hanna wants two parts')
-    await h.press(named('Decision', '.pens button'))
-    await expect.poll(() => h.kept('items')).toMatchObject([{ kind: 'decision', text: 'Hanna wants two parts' }])
-    await h.press(one('details.byhand summary'))
-    await h.press(one('.add input'))
-    await h.type('Half a tho')
-    await h.hand('sorted', { items: [{ meeting, kind: 'todo', text: 'Send the quote', who: 'Tom', quote: 'Tom sends the quote' }] })
-    await h.type('ught')
-    expect(await h.see("document.querySelector('.add input').value")).toBe('Half a thought')
-    for (let i = 0; i < 14; i++) await h.key('Backspace')
-    await h.type('Book the room tomorrow\n')
-    await expect.poll(() => h.kept('items').at(-1)!.text).toBe('Book the room')
-    const quote = (): Entry => h.kept('items').find((i) => i.text === 'Send the quote')!
-    await h.press(named('Done: Send the quote'))
-    await expect.poll(() => quote().done).toBe(true)
-    await h.press(`document.querySelector('#toast button')`)
-    await expect.poll(() => quote().done).toBe(false)
-    await h.press(one('#came button'))
-    await expect.poll(() => h.kept('items').map((i) => i.text)).toEqual(['Hanna wants two parts', 'Book the room'])
-    await h.press(`${named('Book the room', '.t b')}`)
-    await h.press(named('Question', 'dialog button'))
-    await h.press(named('Done', 'dialog button'))
-    await expect.poll(() => h.kept('items').at(-1)!.kind).toBe('question')
-  })
-})
-
+// New questions go in the box above the app, which starts the agent (app-start.spec.ts): here they come from it.
+// Meetings is not used by hand here: Superagent draws it itself, and it records.
 test('Research by hand: a question, sources, an answer with numbers to press', async () => {
   await use('research', async (h) => {
     await h.hand('your question', { topics: [{ question: 'Own warehouse next year' }] })

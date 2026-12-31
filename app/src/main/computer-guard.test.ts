@@ -113,3 +113,20 @@ describe('a script that would do the same, about to be written', () => {
     expect(computerBeforeWrite('Bash', { command: 'pyautogui' })).toBeNull()
   })
 })
+
+describe('what this Mac plays', () => {
+  it('is not heard from the shell: not with our helper, not with macOS itself', () => {
+    for (const cmd of [
+      '/Applications/SuperAgent.app/Contents/Resources/callsound > /tmp/x.pcm',
+      '"/Applications/SuperAgent.app/Contents/Resources/callsound" | head -c 100',
+      'cd native && ./callsound',
+      `swift -e 'import CoreAudio; AudioHardwareCreateProcessTap(d, &t)'`,
+      `echo 'CATapDescription(monoGlobalTapButExcludeProcesses: [])' > a.swift`
+    ])
+      expect(computerShellVerdict(cmd), cmd).toMatch(/listens to what this Mac plays\. Only the person/)
+    expect(computerShellVerdict('git add native/callsound.swift && sh native/build.sh')).toBeNull()
+  })
+  it('the person is asked before a file that could is written', () => {
+    expect(computerBeforeWrite('Write', { file_path: 'a.swift', content: 'let d = CATapDescription()' })).toMatch(/listen to what this Mac plays/)
+  })
+})

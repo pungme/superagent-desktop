@@ -107,3 +107,11 @@ if command -v swiftc >/dev/null 2>&1; then
     -o focusctx focusctx.swift 2>/dev/null && echo "focusctx: built" \
     || echo "focusctx: not built, dictate anywhere is unavailable"
 fi
+
+# The others in a call (callsound.swift): what the Mac plays, for a meeting the person records (macOS
+# 14.2+). Optional: without it Meetings hears the microphone only, and says so.
+if command -v swiftc >/dev/null 2>&1; then
+  swiftc -O -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
+    -o callsound callsound.swift onlyours.swift 2>/dev/null && echo "callsound: built" \
+    || echo "callsound: not built, Meetings hears the microphone only"
+fi

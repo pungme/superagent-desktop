@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { agentOf } from '../../../shared/app-catalog'
 import { isInboxApp } from '../../../shared/inbox'
+import { isMeetingsApp } from '../../../shared/meetings'
 import { DAYS, OWN_JOB_CHANGED, parseSchedule, scheduleWords } from '../../../shared/app-schedule'
 import type { UserApp } from '../../../shared/user-apps'
 import { appFills, changeApp, closeOwnTime, setOwnTime, useUserApps } from '../lib/user-apps'
@@ -24,6 +25,7 @@ export function agentLine(a: UserApp, now: number): { kind: 'now' | 'needs' | 'l
   const g = a.agent
   if (g?.needs) return { kind: 'needs', text: g.needs === 'permission' ? 'Asks for your permission' : 'Asks you something' }
   if (a.working) return { kind: 'now', text: a.empty ? 'Building it for you' : (g?.now ?? 'Working on it') }
+  if (isMeetingsApp(a)) return { kind: 'ready', text: 'Records when you press Record' }
   if (isInboxApp(a)) return { kind: 'ready', text: a.own?.on ? `Reads by itself: ${scheduleWords(a.own.when)}` : 'Reads your mail when you press it' }
   if (g?.stopped) return { kind: 'stopped', text: 'Stopped before it answered', when: agoWords(g.stopped, now) }
   if (g?.last) return { kind: 'last', text: g.last.text, when: agoWords(g.last.at, now) }
