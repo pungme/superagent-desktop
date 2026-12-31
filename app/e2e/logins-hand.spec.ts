@@ -1151,7 +1151,7 @@ const leaks = (from: number): string[] =>
 const closePopups = (): Promise<void> =>
   app.evaluate(({ BrowserWindow }) => {
     for (const w of BrowserWindow.getAllWindows())
-      if (w.webContents.getURL() === 'about:blank') w.close()
+      if (w.webContents.getURL().includes('Pop-up')) w.close() // our bar (popup-window.ts)
   })
 
 for (const path of ['/show', '/show-nostore', '/show-script', '/show-spa', '/holds-show'])
