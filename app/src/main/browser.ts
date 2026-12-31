@@ -225,6 +225,7 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
       ...state,
       // Only for the address bar, so the person sees where they really are; nothing keeps it.
       ...(by === null ? {} : { bar: `${originOf(at) ?? ''}/` }),
+      asks: shutsAgentsOut(wc),
       favicon: empty ? undefined : faviconByPane.get(id)
     })
   }

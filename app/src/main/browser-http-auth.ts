@@ -210,7 +210,7 @@ export function watchHttpAuth(
   window: BrowserWindow,
   kind: 'pane' | 'popup' | 'twin' = 'pane',
   initialUrl?: string,
-  /** This page was shut to agents, or opened to them again. */
+  /** This page was shut to agents, or opened to them again; or it began or stopped asking the person. */
   changed: () => void = () => {},
   /** It starts closed, by a sign-in to this site: a tab a closed page opened, one that slept, a copy of a closed page. */
   closed: string | null = null
@@ -255,7 +255,8 @@ export function watchHttpAuth(
     /** Challenges answered with a password since this page began; true: the browser forgot it since. */
     signed = new Map<string, boolean>()
   let signedAny = false
-  let said = by
+  const shutNow = (): string => `${by}|${queue.length > 0}`
+  let said = shutNow()
   /** Whatever says so (a request, a redirect, a load, another page): it closes, and where it is does too. */
   const shut = (site: string, ...at: string[]): void => {
     if (by === null) {
@@ -265,8 +266,8 @@ export function watchHttpAuth(
     for (const url of at) if (/^https?:/i.test(url)) closeAddress(paneId, url, by)
   }
   const sync = (): void => {
-    if (said !== by) {
-      said = by
+    if (said !== shutNow()) {
+      said = shutNow()
       // After what is under way here is finished.
       setImmediate(() => {
         if (!stopped && !wc.isDestroyed()) changed()

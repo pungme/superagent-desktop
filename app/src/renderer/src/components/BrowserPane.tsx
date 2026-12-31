@@ -20,8 +20,10 @@ interface BrowserPaneProps {
   partition: string
   initialUrl?: string
   visible?: boolean
-  /** Code projects can dismiss the pane; a browser project *is* the pane. */
+  /** A code project's own page; a browser project *is* the pane. */
   closable?: boolean
+  /** Code projects can dismiss the pane: its ✕, on whichever tab is on screen. */
+  onClosePane?: () => void
   /**
    * Something is on top of this pane that the pane itself cannot know about —
    * on the desktop, a window stacked over the browser's. A native view paints
@@ -166,6 +168,7 @@ export function BrowserPane({
   initialUrl,
   visible = true,
   closable = false,
+  onClosePane,
   fill = false,
   occluded = false,
   forceFill = false,
@@ -201,7 +204,6 @@ export function BrowserPane({
   // This pane's own agent only (lib/pane-cover.ts), not any chat of the project.
   const browsing = useStore((s) => browsingHere(s.browsingPaneId, paneId))
   const stopBrowsing = useStore((s) => s.stopBrowsing)
-  const toggleBrowser = useStore((s) => s.toggleBrowser)
   const hostRef = useRef<HTMLDivElement>(null)
   // The toolbar's own width: in a narrow pane (the Conductor's agents column leaves the page
   // ~240px) the less-used controls step aside so ✕ never spills over the chat beside it.
@@ -1496,15 +1498,12 @@ export function BrowserPane({
             ✂
           </button>
         )}
-        {closable && (
+        {onClosePane && (
           <button
             // The close for the middle pane, on the pane itself — where a close
             // belongs. Set apart from the nav buttons so it reads as the way out.
             className="browser-nav-btn browser-close-btn"
-            onClick={() => {
-              window.cove.browserPaneClosed(paneId)
-              toggleBrowser(workspaceId, true)
-            }}
+            onClick={onClosePane}
             title="Close this preview pane"
           >
             ✕

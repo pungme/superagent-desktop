@@ -120,6 +120,11 @@ faked: the person signs in in a Brave without the agent.
   own ✕ does the same for all of the chat's tabs (`browser:pane-closed`, V2); opened again, the pane asks the site anew.
   Hiding the browser with its button in the strip, or going to another chat, keeps the page and the pause: the
   computer-use refusal names the page and says a hidden one counts.
+- **Closed tabs wait** (Y1): a tab that shut agents out is saved with `asks` (`browserTabs:<base>`). When the pane or the app
+  opens again it keeps its site's name in the strip but loads nothing, so asks nothing and pauses nobody, until the person
+  goes to it (`waiting` in BrowserTabs.tsx). `browser:state` carries `asks`; `changed()` fires when asking begins or ends too.
+- The pane's ✕ is on whichever tab is on screen (`onClosePane`, Y2), not only on the first, which may be closed.
+- A built-in pane with no page answers no script: `driver()` waits a second for one, then says `NO_PAGE` (Y3), not a time-out.
 - Addresses are compared by `addressKey` (`shared/bare-address.ts`) everywhere: without a name and password, `|` as `%7C`.
 - **A load that ends without a page** (S3: a download, an empty answer, stopped) puts things back as they were, unless the
   page itself used the sign-in meanwhile, its pop-ups and phone-sized copy too (`undo`). An error page is a page and stays closed.

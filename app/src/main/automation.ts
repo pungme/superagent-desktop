@@ -634,6 +634,15 @@ async function untilSignedIn(paneId: string, opts: Quiet = {}): Promise<void> {
     await new Promise((r) => setTimeout(r, 500))
 }
 
+const NO_PAGE =
+  'No page is open in this tab of the browser: it is new, or the person closed the page. browser_navigate opens one; browser_tabs lists the others.'
+
+/** Looking in one document of several failed: on to the next, unless there is no page to look in at all. */
+function notHere(e: Error): null {
+  if (e.message === NO_PAGE) throw e
+  return null
+}
+
 /** The page this pane's tools act on: its tab in the project's external browser, or the pane. */
 async function driver(paneId: string, opts: Quiet = {}): Promise<PageDriver> {
   const page = await driverInner(paneId, opts)
@@ -641,14 +650,28 @@ async function driver(paneId: string, opts: Quiet = {}): Promise<PageDriver> {
   // Every use checks again: a call that began before a sign-in sealed the page
   // (a wait_for loop, a slow script) stops at its next step.
   const check = (): void => assertNotSealed(paneId, opts)
+  const contents = externalBrowserForPane(paneId) ? null : getPaneWebContents(paneId)
+  const empty = (): boolean => !!contents && !contents.isDestroyed() && !contents.getURL() && !contents.isLoading()
+  // A pane that never had a page answers no script: it would only time out. A new one gets its page in a moment.
+  const somePage = async (): Promise<void> => {
+    if (!empty()) return
+    await pollUntil(() => !empty(), 1000)
+    check()
+    if (empty()) throw new Error(NO_PAGE)
+  }
   return {
     loadURL: (url) => (check(), page.loadURL(url)),
     getURL: () => (check(), page.getURL()),
-    executeJavaScript: (expression) => (check(), page.executeJavaScript(expression)),
-    sendCommand: <T>(method: string, params?: Record<string, unknown>) => (
-      check(),
-      page.sendCommand<T>(method, params)
-    )
+    executeJavaScript: async (expression) => {
+      check()
+      await somePage()
+      return page.executeJavaScript(expression)
+    },
+    sendCommand: async <T>(method: string, params?: Record<string, unknown>) => {
+      check()
+      await somePage()
+      return page.sendCommand<T>(method, params)
+    }
   }
 }
 
@@ -1126,7 +1149,7 @@ async function locate(
     if (pos) return pos
   } else if (target.text) {
     for (const root of rootsOf(paneId, page)) {
-      const pos = await within(root, { text: target.text }).catch(() => null)
+      const pos = await within(root, { text: target.text }).catch(notHere)
       if (pos) return pos
     }
   }
@@ -1316,9 +1339,10 @@ export async function selectOption(
       : rootsOf(paneId, page).map((root) => ({ root, t: { text: target.text } }))
   let last: Record<string, unknown> = { error: 'not found' }
   for (const { root, t } of tries) {
-    const res = (await withTimeout(root.exec(selectJs(t, options)), 8000, 'select').catch(
-      () => null
-    )) as Record<string, unknown> | null
+    const res = (await withTimeout(root.exec(selectJs(t, options)), 8000, 'select').catch(notHere)) as Record<
+      string,
+      unknown
+    > | null
     if (!res) continue
     if (Array.isArray(res.selected))
       return withDialogs(paneId, `selected ${(res.selected as string[]).join(', ')}`)

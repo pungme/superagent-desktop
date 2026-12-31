@@ -145,6 +145,8 @@ export interface BrowserState {
   favicon?: string // data: URI of the current page's favicon, if loaded
   /** Agents are shut out: a site opened with a browser sign-in, or a page that came from one. `url` is that site. */
   closed?: 'site' | 'page'
+  /** It shuts agents out: signed in to, or asking for it. Loaded again, it would ask again (BrowserTabs). */
+  asks?: boolean
   /** Where a closed page really is, for the address bar only: never saved. */
   bar?: string
 }

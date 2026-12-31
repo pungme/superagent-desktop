@@ -24,7 +24,10 @@ let base = '',
   project = '',
   mcp = '',
   ws = '',
-  chat = ''
+  chat = '',
+  hits: string[] = [],
+  /** The site asks for a sign-in on its front page too, where a tab of it comes back. */
+  frontLocked = false
 
 const type = async (address: string): Promise<void> => {
   const bar = window.locator('.browser-address:visible')
@@ -107,11 +110,31 @@ async function shot(name: string): Promise<void> {
   }
 }
 
+/** Electron now and then crashes while it quits; macOS then holds the next start behind its "reopen windows?" question. */
+const NO_REOPEN = ['-ApplePersistenceIgnoreState', 'YES']
+
+async function launch(urlFile: string): Promise<void> {
+  app = await electron.launch({
+    args: [join(__dirname, '../out/main/index.js'), OFFLINE, ...NO_KEYCHAIN, ...NO_REOPEN],
+    env: {
+      ...process.env,
+      ...fake.env,
+      COVE_USER_DATA: data,
+      COVE_E2E_PROJECT: project,
+      COVE_E2E_MCP_URL_FILE: urlFile,
+      COVE_E2E_QUIET: '1',
+      NODE_ENV: 'production'
+    }
+  })
+}
+
 test.describe.configure({ timeout: 40_000 })
 test.beforeEach(async () => {
   fake = standIn()
+  frontLocked = false
   site = createServer((q, r) => {
     const path = q.url?.split('?')[0]
+    hits.push(q.url ?? '')
     const html = { 'content-type': 'text/html', 'cache-control': 'no-store' }
     if (path === '/file' || path === '/never') {
       if (q.headers.authorization !== HEADER) {
@@ -122,7 +145,7 @@ test.beforeEach(async () => {
       r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="report.bin"' })
       return void r.end('made-up')
     }
-    if (path === '/hop' || path === '/links' || path === '/in-host') {
+    if ((frontLocked && path === '/') || path === '/hop' || path === '/links' || path === '/in-host') {
       if (q.headers.authorization !== HEADER) {
         r.writeHead(401, { 'WWW-Authenticate': 'Basic realm="r"' })
         return void r.end('no')
@@ -147,18 +170,7 @@ test.beforeEach(async () => {
   project = mkdtempSync(join(tmpdir(), 'auth-window-project-'))
   writeFileSync(join(project, 'README.md'), '# Local authentication test\n')
   const urlFile = join(data, 'mcp-url.txt')
-  app = await electron.launch({
-    args: [join(__dirname, '../out/main/index.js'), OFFLINE, ...NO_KEYCHAIN],
-    env: {
-      ...process.env,
-      ...fake.env,
-      COVE_USER_DATA: data,
-      COVE_E2E_PROJECT: project,
-      COVE_E2E_MCP_URL_FILE: urlFile,
-      COVE_E2E_QUIET: '1',
-      NODE_ENV: 'production'
-    }
-  })
+  await launch(urlFile)
   window = await app.firstWindow()
   await window.waitForLoadState('domcontentloaded')
   await window.evaluate(() => {
@@ -195,7 +207,8 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await app?.close()
   site?.close()
-  fake?.remove()
+  // An agent's program the app started may still be writing in its made-up home.
+  await expect(() => fake?.remove()).toPass({ timeout: 15_000 })
   for (const d of [data, project]) if (d) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 })
 
@@ -376,13 +389,98 @@ for (const stage of ['signed in', 'still asking'])
     await cross.click()
     await expect.poll(() => pagesAt('/links')).toBe(0)
     await expect.poll(() => !!promptPage()).toBe(false)
-    expect(await tool('browser_read_page')).not.toContain(SHUT)
+    // Y3: nothing is open, and that is said at once.
+    for (const [name, args] of [['browser_read_page', {}], ['browser_evaluate', { expression: '1' }], ['browser_screenshot', {}], ['browser_click', { text: 'x' }], ['browser_hover', { text: 'x' }], ['browser_type', { text: 'x' }], ['browser_scroll', { direction: 'down' }], ['browser_select_option', { text: 'x', options: ['y'] }], ['browser_wait_for', { text: 'x', timeoutMs: 3000 }]] as const) {
+      const from = Date.now()
+      expect(await tool(name, args), name).toContain('No page is open in this tab')
+      expect(Date.now() - from, name).toBeLessThan(4000)
+    }
     // The agent goes on, and the person gets the pane back.
     expect(await tool('browser_navigate', { url: `${elsewhere}/landing?agent` })).not.toContain(SHUT)
     await expect.poll(shown).toBe(`${elsewhere}/landing?agent`)
     expect(await tool('browser_read_page')).toContain('/landing?agent')
     expect(await history()).not.toContain('/links')
   })
+
+const cross = () => window.locator('.browser-close-btn:visible')
+const tab = (label: string) => window.locator('.cbt-tab:visible', { hasText: label })
+const newTab = (): Promise<void> => window.locator('button[aria-label="New tab"]:visible').first().click()
+const openPane = (): Promise<void> => window.click('.toolbar-btn[data-tab="browser"]:visible')
+
+test('Y1: the pane opened again, or the app started again, asks for no sign-in until its tab is chosen', async () => {
+  test.setTimeout(90_000)
+  frontLocked = true
+  await go(`${elsewhere}/landing?first`)
+  await newTab()
+  await type(base + '/links?signed')
+  await signIn()
+  await expect.poll(shown).toBe(base + '/links?signed')
+  await newTab()
+  await type(base + '/hop?asking')
+  // Signed in already: the browser answers for this one by itself, so it is closed to agents as well.
+  await expect.poll(() => hits.some((u) => u === '/hop?asking')).toBe(true)
+  await expect(window.locator('.cbt-tab:visible')).toHaveCount(3)
+  await window.waitForTimeout(800)
+  await cross().click()
+  await expect(cross()).toHaveCount(0)
+  const quiet = async (): Promise<void> => {
+    await expect.poll(shown).toBe(`${elsewhere}/landing?first`)
+    await window.waitForTimeout(1500)
+    expect(hits.filter((u) => u !== '/landing?first' && u !== '/favicon.ico')).toEqual([])
+    expect(!!promptPage()).toBe(false)
+    expect(await tool('browser_read_page')).toContain('/landing?first')
+    // Each still says whose it is, to the person and to the agent.
+    await expect(tab('127.0.0.1')).toHaveCount(2)
+    expect(await tool('browser_tabs')).toContain('127.0.0.1')
+  }
+  hits = []
+  await openPane()
+  await quiet()
+  await shot('opened-again')
+  // Saved like that, too: the app started again.
+  await window.waitForTimeout(1200)
+  await app.close()
+  hits = []
+  const urlFile = join(data, 'mcp-url-2.txt')
+  await launch(urlFile)
+  window = await app.firstWindow()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  await expect.poll(() => existsSync(urlFile)).toBe(true)
+  mcp = readFileSync(urlFile, 'utf8')
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0]
+    w.setContentSize(1500, 900)
+    w.isFocused = () => true
+  })
+  await window.click('.sidebar-item:has-text("e2e-project")')
+  if (!(await cross().count())) await openPane().catch(() => undefined)
+  await quiet()
+  // The person goes there: asked, in sight.
+  await tab('127.0.0.1').first().click()
+  await expect.poll(() => !!promptPage()).toBe(true)
+  expect(await tool('browser_read_page')).toContain('waiting for a browser sign-in')
+  await signIn()
+  await expect(window.locator('.browser-bar[role="status"]:visible')).toContainText('Agents can’t see this site')
+})
+
+test('Y2: the pane has its ✕ on whichever tab is left, and it frees the agent', async () => {
+  await go(`${elsewhere}/landing?first`)
+  await newTab()
+  await expect(cross()).toHaveCount(1)
+  await type(base + '/links')
+  await signIn()
+  await expect.poll(shown).toBe(base + '/links')
+  await window.locator('.cbt-tab:visible').first().getByRole('button', { name: 'Close tab' }).click()
+  await expect(window.locator('.cbt-tab:visible')).toHaveCount(1)
+  await expect.poll(shown).toBe(base + '/links')
+  expect(await tool('browser_read_page')).toContain(SHUT)
+  await shot('last-tab')
+  await cross().click()
+  await expect(cross()).toHaveCount(0)
+  await expect.poll(() => pagesAt('/links')).toBe(0)
+  expect(await tool('browser_navigate', { url: `${elsewhere}/landing?agent` })).toContain('/landing?agent')
+  expect(await tool('browser_read_page')).toContain('/landing?agent')
+})
 
 /** Every way a page can read an address beside its own. */
 const NEIGHBOURS = `JSON.stringify({
