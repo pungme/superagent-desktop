@@ -50,6 +50,13 @@ const LANGS = /^(?:python[\d.]*|node|bun|deno|tsx|ts-node|ruby|perl|php|osascrip
 const WRAPPERS = set('sudo doas env nohup time command builtin exec caffeinate nice timeout gtimeout xargs stdbuf setsid arch watch parallel unbuffer script busybox ionice chronic')
 const RUNNERS = set('npx bunx pnpx uvx')
 const AGENTS = set('claude codex agy antigravity gemini cursor-agent aider opencode goose amp copilot qwen crush droid')
+/** Programs that run another one, after this word of theirs. */
+const EXEC: Record<string, RegExp> = {
+  bundle: /^exec$/, poetry: /^run$/, uv: /^run$/, pipenv: /^run$/, pdm: /^run$/, rye: /^run$/, hatch: /^run$/, conda: /^run$/, mamba: /^run$/, pixi: /^run$/,
+  rbenv: /^exec$/, pyenv: /^exec$/, nodenv: /^exec$/, asdf: /^exec$/, direnv: /^exec$/, mise: /^(?:exec|x)$/, dotenvx: /^run$/, doppler: /^run$/, op: /^run$/, infisical: /^run$/, 'aws-vault': /^exec$/
+}
+/** Programs that run a named task of the project; the name is all that is looked at. */
+const TASKS = set('turbo nx lerna rake rails mise gulp grunt')
 /** The package an `npx` starts, by the name its command has. */
 const PACKAGES: Record<string, string> = { '@openai/codex': 'codex', '@anthropic-ai/claude-code': 'claude', '@google/gemini-cli': 'gemini', '@changesets/cli': 'changeset' }
 /** Shell set-up files: functions, and nothing that does anything. */
@@ -104,6 +111,20 @@ const TOOLS: Record<string, { ship?: RegExp; del?: RegExp; bare?: boolean }> = {
   pod: { ship: /^push$/, del: /^delete$/ },
   twine: { ship: /^upload$/ },
   poetry: { ship: /^publish$/ },
+  uv: { ship: /^publish$/ },
+  hatch: { ship: /^publish$/ },
+  flit: { ship: /^publish$/ },
+  pdm: { ship: /^publish$/ },
+  mvn: { ship: /^(?:deploy|release:\S+|deploy:\S+)$/ },
+  dotnet: { ship: /^push$/ },
+  'gh-pages': { ship: /./, bare: true },
+  expo: { ship: /^publish$/ },
+  amplify: { ship: /^(?:publish|push)$/, del: /^delete$/ },
+  cdktf: { ship: /^deploy$/, del: /^destroy$/ },
+  sst: { ship: /^deploy$/, del: /^remove$/ },
+  skaffold: { ship: /^(?:run|deploy)$/, del: /^delete$/ },
+  prisma: { ship: /^deploy$/, del: /^reset$/ },
+  supabase: { ship: /^(?:push|deploy)$/, del: /^(?:reset|delete)$/ },
   fastlane: { ship: /^(?!action|actions|init|env|list|lanes|test|tests|scan|match|snapshot|-)/ },
   xcrun: { ship: /^(?:altool|iTMSTransporter|notarytool)$/, del: /^(?:delete|erase)$/ },
   glab: { ship: /^(?:release|run|trigger|retry|play)$/, del: /^delete$/ },
@@ -250,6 +271,9 @@ function value(w: ShellWord, st: State): string {
 }
 /** `$(pwd)` and the ways a script finds its own folder. */
 function where(raw: string, st: State): string {
+  // The branch by its name, when nothing earlier in the command switched it.
+  if (/^git\s+(?:branch\s+--show-current|rev-parse\s+--abbrev-ref\s+(?:HEAD|@)|symbolic-ref\s+(?:--short\s+|-q\s+)+HEAD)(?:\s+2>\s*\/dev\/null)?$/.test(raw.trim()))
+    return st.on !== null || unknown(st.dir) || st.vars.has('GIT_DIR') ? UNKNOWN : (st.env.branch(st.dir) ?? UNKNOWN)
   const own = /^(?:cd\s+)?"?(?:\$\()?dirname\s+(?:--\s+)?"?\$(?:0|\{?BASH_SOURCE(?:\[0\])?\}?)"?\)?(\/[\w./-]*)?"?(?:\s*(?:&&|;)\s*pwd(?:\s+-P)?)?$/.exec(raw.trim())
   if (own && st.script) return normalize(join(dirname(st.script), own[1] ?? ''))
   return raw.trim() === 'pwd' && !unknown(st.dir) ? st.dir : UNKNOWN
@@ -369,6 +393,17 @@ function run(w: string[], input: string[], st: State): WatchAct | null {
   if (cmd === 'command' && /^-\w*[vV]/.test(args[0] ?? '')) return null
   if (WRAPPERS.has(cmd)) return wrapped(cmd === 'xargs' && args.length ? [...args, '{}'] : args, input, st)
   if (RUNNERS.has(cmd)) return wrapped(args.map((a) => PACKAGES[a.replace(/(?<=.)@.*$/, '')] ?? a), input, st)
+  if (Object.hasOwn(EXEC, cmd)) {
+    const i = args.findIndex((a) => EXEC[cmd].test(a))
+    // `direnv exec <folder> …`, `aws-vault exec <profile> …`
+    if (i >= 0) return behind(args.slice(i + (cmd === 'direnv' || cmd === 'aws-vault' ? 2 : 1)), input, st)
+  }
+  if (cmd === 'dotenv' || cmd === 'screen') return behind(args, input, st)
+  if (cmd === 'flock') {
+    const rest = args.slice(args.findIndex((a) => !/^(?:-|\d+(?:\.\d+)?$)/.test(a)) + 1)
+    return /^-\w*c$/.test(rest[0] ?? '') ? shell(rest[1] ?? '', st) : behind(rest, input, st)
+  }
+  if (cmd === 'tmux') return tmux(args, input, st)
   if (AGENTS.has(cmd)) return agent(args) ? AGENT : null
   if (cmd === 'at' || cmd === 'batch') return LATER
   if (cmd === 'crontab') return args.includes('-l') ? null : LATER
@@ -431,38 +466,94 @@ function run(w: string[], input: string[], st: State): WatchAct | null {
     const act = packages(args, input, st)
     if (act) return act
   }
+  if (TASKS.has(cmd)) {
+    const act = tasks(cmd, args)
+    if (act) return kept(act, st)
+  }
   if (cmd === 'make' || cmd === 'gmake' || cmd === 'just' || cmd === 'task') return make(cmd, args, st)
   const tool = Object.hasOwn(TOOLS, cmd) ? TOOLS[cmd] : undefined
   if (tool && args[args.length - 1] !== '--help') {
-    const plain = args.filter((a) => !a.startsWith('-') || /^--(?:prod|prebuilt|delete)$|^-d$/.test(a))
     if (cmd === 'aws' && args.includes('--dryrun')) return null
-    const nested = /^(?:compose|image|container|volume|network|system|builder)$/
-    if (unknown(plain[0]) || ((/^(?:aws|gcloud|az|glab)$/.test(cmd) || (cmd === 'docker' && nested.test(plain[0] ?? ''))) && unknown(plain[1]))) return UNREAD
-    if (plain[1] === 'list') return null
-    // Up to a bucket, not down from one.
-    if (cmd === 'aws' && plain[0] === 's3' && /^(?:cp|mv|sync)$/.test(plain[1] ?? '') && !plain.includes('--delete')) return /^s3:/.test(plain[3] ?? '') || unknown(plain[3]) ? SHIP : null
     if (cmd === 'electron-builder') return args.some((a, i) => /^(?:-p|--publish)(?:=|$)/.test(a) && !/never/.test(a + (args[i + 1] ?? ''))) ? SHIP : null
-    if (cmd === 'glab' && plain.includes('merge')) return MERGE
-    if (tool.del && plain.some((a) => tool.del!.test(a))) return kept(DELETE, st)
-    // Its own command is one of its first words; what follows are names ("kubectl get deploy apply").
-    if (tool.ship && (plain.slice(0, cmd === 'xcrun' ? 1 : 3).some((a) => tool.ship!.test(a)) || plain.includes('--prod'))) return SHIP
-    if (tool.bare && !plain.length && !args.some((a) => /^(?:--version|-v|--help|-h)$/.test(a))) return SHIP
+    const act = first(readings(args), (plain) => verb(cmd, tool, plain, args, st))
+    if (act) return act
   }
   // `docker exec c sh -c "…"`, `kubectl exec p -- rm x`.
   const inner = args.findIndex((a, i) => SHELLS.has(basename(a)) && /^-\w*c$/.test(args[i + 1] ?? ''))
   if (inner >= 0) return shell(args[inner + 2] ?? '', st)
   const dash = args.indexOf('--')
-  if (dash >= 0 && /^(?:docker|podman|kubectl|op|dotenv|doppler)$/.test(cmd)) return run(args.slice(dash + 1), input, st)
+  if (dash >= 0 && /^(?:docker|podman|kubectl|op|dotenv|dotenvx|doppler|mise)$/.test(cmd)) return run(args.slice(dash + 1), input, st)
   // A program by its path is a script it may be possible to read.
   const bin = /(?:^|\/)node_modules\/\.bin\/([^/]+)$/.exec(w[0])
   if (bin) return run([bin[1], ...args], input, st)
-  if (cmd === 'gradlew' || cmd === 'mvnw') return args.some((a) => SHIP_NAME.test(a) || /publish|upload/i.test(a)) ? SHIP : null
+  if (cmd === 'gradlew' || cmd === 'mvnw' || cmd === 'gradle') return args.some((a) => SHIP_NAME.test(a) || /publish|upload/i.test(a)) ? SHIP : null
+  if (!tool && SHIP_NAME.test(cmd) && !/\.(?:test|spec)\./.test(cmd)) return SHIP
   if (INSTALLED.test(w[0])) return null
   if (w[0].includes('/') || /\.(?:sh|bash|zsh|command|py|js|mjs|ts|rb|pl)$/.test(w[0])) return script(w[0], st, null)
   return null
 }
 
-const first = <T,>(of: string[], look: (t: string) => T | null): T | null => {
+/** Flags that say as much as a command of its own. */
+const LOUD = /^--(?:prod|prebuilt|delete)$|^-d$/
+/**
+ * A tool's words, read twice: with and without the word after each option, since only the tool knows
+ * which options take one ("aws --profile prod lambda …", "aws --debug lambda …").
+ */
+function readings(args: string[]): string[][] {
+  const word = (a: string): boolean => !a.startsWith('-') || LOUD.test(a)
+  const valued = (a: string | undefined): boolean => !!a && /^-(?!-$)/.test(a) && !a.includes('=') && !LOUD.test(a)
+  return [args.filter(word), args.filter((a, i) => LOUD.test(a) || (word(a) && !valued(args[i - 1])))]
+}
+/** What one of `TOOLS` does, by one reading of its words. */
+function verb(cmd: string, tool: (typeof TOOLS)[string], plain: string[], args: string[], st: State): WatchAct | null {
+  const nested = /^(?:compose|image|container|volume|network|system|builder|buildx|stack)$/
+  if (unknown(plain[0]) || ((/^(?:aws|gcloud|az|glab)$/.test(cmd) || (cmd === 'docker' && nested.test(plain[0] ?? ''))) && unknown(plain[1]))) return UNREAD
+  if (plain[1] === 'list') return null
+  // Up to a bucket, not down from one.
+  if (cmd === 'aws' && plain[0] === 's3' && /^(?:cp|mv|sync)$/.test(plain[1] ?? '') && !plain.includes('--delete')) return /^s3:/.test(plain[3] ?? '') || unknown(plain[3]) ? SHIP : null
+  if (cmd === 'docker' || cmd === 'podman') {
+    if (plain.slice(0, 3).some((a) => /^(?:build|bake)$/.test(a)) && args.some((a) => /^--push(?:=true)?$|\btype=registry\b|\bpush=true\b/.test(a))) return SHIP
+    if (plain[0] === 'stack' && plain[1] === 'deploy') return SHIP
+  }
+  if (cmd === 'glab' && plain.includes('merge')) return MERGE
+  if (tool.del && plain.some((a) => tool.del!.test(a))) return kept(DELETE, st)
+  // Its own command is one of its first words; what follows are names ("kubectl get deploy apply").
+  if (tool.ship && (plain.slice(0, cmd === 'xcrun' ? 1 : 3).some((a) => tool.ship!.test(a)) || plain.includes('--prod'))) return SHIP
+  if (tool.bare && !plain.length && !args.some((a) => /^(?:--version|-v|--help|-h)$/.test(a))) return SHIP
+  return null
+}
+/** `turbo run deploy`, `nx run app:deploy`, `rake release`: by the task's name. */
+function tasks(cmd: string, args: string[]): WatchAct | null {
+  const [loose_, tight] = readings(args).map((r) => r.filter((a) => !/^(?:run|r|run-many|affected|exec)$/.test(a)))
+  const given = args.flatMap((a, i) => /^(?:-t|--targets?|--tasks?)(?:=(.*))?$/.exec(a)?.slice(1).flatMap((v) => (v ?? args[i + 1] ?? '').split(',')) ?? [])
+  const names = [...(cmd === 'turbo' ? tight : tight.slice(0, 1)), ...loose_.slice(0, 1), ...given]
+  return first(names, (n) => (unknown(n) ? UNREAD : SHIP_NAME.test(n) ? SHIP : DELETE_NAME.test(n) ? DELETE : null))
+}
+/** The command behind `bundle exec`, `uv run --with a`, `screen -dmS x`: a word after an option may be its value or the command. */
+function behind(args: string[], input: string[], st: State): WatchAct | null {
+  let hidden = false
+  let act: WatchAct | null = null
+  for (let i = 0; i < args.length; i++) {
+    if (/^-|^\w+=|^\d+(?:\.\d+)*[smhd]?$/.test(args[i])) continue
+    const w = args.slice(i)
+    act = /\s/.test(w[0]) ? shell(w.join(' '), st) : run(w, input, st)
+    if ((act && act !== UNREAD) || !/^-(?!-$)/.test(args[i - 1] ?? '') || args[i - 1].includes('=')) break
+    hidden ||= unknown(args[i])
+  }
+  return act ?? (hidden ? UNREAD : null)
+}
+/** What tmux is given to run or to type. */
+function tmux(args: string[], input: string[], st: State): WatchAct | null {
+  const parts: string[][] = [[]]
+  for (const a of args) if (a === ';') parts.push([]); else parts[parts.length - 1].push(a)
+  return first(parts, (p) => {
+    const i = p.findIndex((a) => /^(?:new|new-session|neww|new-window|splitw|split-window|respawn-\w+|send|send-keys|run|run-shell|popup|display-popup)$/.test(a))
+    // Names, places and sizes, not a command.
+    return i < 0 ? null : behind(p.slice(i + 1).filter((a, k, all) => !/^-[a-zA-Z]*[tsncFexyl]$/.test(a) && !/^-[a-zA-Z]*[tsncFexy]$/.test(all[k - 1] ?? '')), input, st)
+  })
+}
+
+const first = <T, S = string>(of: S[], look: (t: S) => T | null): T | null => {
   for (const t of of) {
     const got = look(t)
     if (got) return got
@@ -559,6 +650,13 @@ function packages(args: string[], input: string[], st: State): WatchAct | null {
   }
   const sub = rest[0]
   if (!sub) return null
+  // `yarn workspace app …`, `yarn workspaces foreach -A run …`: yarn once more, in another folder.
+  if (sub === 'workspace' || sub === 'workspaces') {
+    const from = sub === 'workspace' ? args.indexOf(rest[1]) + 1 : args.findIndex((a) => /^(?:run|npm|exec|dlx|node)$/.test(a))
+    if (from < 1 || !rest[1]) return null
+    here.dir = sub === 'workspace' ? packageDir(rest[1], st) : UNKNOWN
+    return run(['yarn', ...args.slice(from)], input, here) ?? (unknown(here.dir) && !/^(?:npm|add|remove|why|info|pack|version)$/.test(args[from] ?? '') ? UNREAD : null)
+  }
   if (/^(?:exec|x|dlx)$/.test(sub)) return wrapped(args.slice(args.indexOf(sub) + 1).filter((a) => a !== '--'), input, here)
   if (/^(?:run|run-script)$/.test(sub)) return target(rest[1], here)
   if (/^(?:test|t|tst|start|stop|restart)$/.test(sub)) return target(sub.startsWith('t') ? 'test' : sub, here)
@@ -570,6 +668,20 @@ function packages(args: string[], input: string[], st: State): WatchAct | null {
   if (unknown(sub)) return UNREAD
   // `yarn build`, `pnpm vitest run`: a script of the project, or a program in it.
   return typeof scriptsOf(here)?.[sub] === 'string' || SHIP_NAME.test(sub) ? target(sub, here) : args[0].startsWith('-') && unknown(here.dir) ? UNREAD : run(args.slice(args.indexOf(sub)), input, here)
+}
+
+/** A package's folder by its name, in the usual places; only when the package there says it is the one. */
+function packageDir(name: string, st: State): string {
+  const short = name.replace(/^@[^/]*\//, '')
+  for (const d of [name, `packages/${short}`, `apps/${short}`, short]) {
+    const dir = at(d, st)
+    try {
+      if ((JSON.parse(file(join(dir, 'package.json'), st)?.text ?? 'null') as { name?: string } | null)?.name === name) return dir
+    } catch {
+      // not a package it can read
+    }
+  }
+  return UNKNOWN
 }
 
 function make(cmd: string, args: string[], st: State): WatchAct | null {
@@ -679,15 +791,29 @@ function git(args: string[], st: State): WatchAct | null {
     case 'checkout':
     case 'switch': {
       const to = rest.find((a) => a === '-' || !a.startsWith('-'))
+      if (has(/^(?:-f|--force|--discard-changes)$/)) return kept(DELETE, st) ?? null
       // Files, not a branch: what was changed in them is gone.
-      if (sub === 'checkout' && (rest.includes('--') || to === '.')) return kept(DELETE, st)
+      if (sub === 'checkout' && (rest.includes('--') || to === '.' || (!has(/^(?:-[bBt]|--orphan|--track.*)$/) && (plain.length > 1 || (!!to && dir === st.dir && !!file(to, st)))))) return kept(DELETE, st)
       if (to && dir === st.dir) st.on = to === '-' ? UNKNOWN : to
       return null
     }
     case 'restore':
       return kept(has(/^(?:--staged|-S)$/) && !has(/^(?:--worktree|-W)$/) ? null : DELETE, st)
-    case 'rebase':
+    case 'submodule': {
+      const each = rest.indexOf('foreach')
+      if (each < 0) return null
+      const w = rest.slice(each + 1).filter((a, k, all) => !(/^--?(?:recursive|quiet|q)$/.test(a) && all.slice(0, k).every((b) => b.startsWith('-'))))
+      // In each of their folders: which branch is checked out there is not known.
+      const there: State = { ...st, dir: UNKNOWN, on: null }
+      return w.length > 1 ? run(w, [], there) : shell(w[0] ?? '', there)
+    }
+    case 'bisect':
+      return rest[0] === 'run' ? run(rest.slice(1), [], st) : null
+    case 'rebase': {
+      const act = first(rest.flatMap((a, k) => (/^(?:-\w*x|--exec)$/.test(a) ? [rest[k + 1] ?? ''] : a.startsWith('--exec=') ? [a.slice(7)] : [])), (c) => shell(c, { ...st, dir }))
+      if (act) return act
       return !has(/^--(?:abort|quit|continue|skip)$/) && plain.length && !MAIN.test(plain[0].replace(/^origin\//, '')) && onMain() ? MERGE : null
+    }
     case 'cherry-pick':
     case 'am':
       return plain.length && onMain() ? MERGE : null

@@ -1,3 +1,4 @@
+import { WATCH_CARD_LINE } from './watch-message'
 import { describe, expect, it } from 'vitest'
 import { UPLOAD_TOOL, describeApproval, describeShell, shortPath } from './approval-words'
 
@@ -195,6 +196,31 @@ describe('a shell command that spells another request', () => {
     expect(w.line).toBe('Wants to upload “holiday.jpg” to drive.google.com')
     expect(w.command).toBe('/proj/holiday.jpg')
     expect(w.risk).toBe('publishes')
+  })
+})
+
+describe('what asks in work an Apple Watch message started', () => {
+  const own = (t: string, p: string): string => describeApproval(p, `mcp__cove-browser__${t}`).line
+  it("says Superagent's own steps as what they are, not as a command", () => {
+    expect(own('delete_routine', 'Delete the routine: look at the page')).toBe('Wants to delete the routine: look at the page')
+    expect(own('create_routine', 'Every 60 minutes: look at the page')).toBe('Wants to set up a routine, every 60 minutes: look at the page')
+    expect(own('app_routine', 'Run now: look at the page')).toBe('Wants to run a routine now: look at the page')
+    expect(own('app_routine', 'Turn on: look at the page')).toBe('Wants to turn on a routine: look at the page')
+    expect(own('app_routine_edit', 'Change the routine to: look twice')).toBe('Wants to change the routine to: look twice')
+    expect(own('conductor_merge_session', 'Merge #12 Footer into the main branch')).toBe('Wants to merge #12 Footer into the main branch')
+    expect(own('conductor_merge_session', 'Throw away the changes of #12 Footer')).toBe('Wants to throw away the changes of #12 Footer')
+    expect(describeApproval('Delete the routine: x', 'mcp__cove-browser__delete_routine')).toMatchObject({ command: 'Delete the routine: x', risk: 'deletes' })
+  })
+  it('a shell command that spells one is still a command', () => {
+    expect(describeApproval('Delete the routine: x', 'Bash').line).toMatch(/^Wants to run: /)
+  })
+  it("another program's tool is named, and the card's own line changes no words", () => {
+    const tool = 'mcp__github__merge_pull_request'
+    expect(describeApproval(WATCH_CARD_LINE + tool, tool).line).toBe('Wants to use merge pull request')
+    for (const c of ['git push origin main', 'npm test && npm publish', 'rm -rf build']) {
+      const plain = describeApproval(c, 'Bash')
+      expect(describeApproval(WATCH_CARD_LINE + c, 'Bash')).toEqual({ ...plain, command: WATCH_CARD_LINE + c })
+    }
   })
 })
 

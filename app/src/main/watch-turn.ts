@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import { homedir } from 'os'
 import { dirname, isAbsolute, join, resolve } from 'path'
 import { conductorOfWorker } from './conductor-store'
+export { WATCH_CARD_LINE } from '../shared/watch-message'
 import { getDb, kvGet, kvSet } from './store'
 import { UNREAD, watchActIn, type ActEnv, type WatchAct } from './watch-acts'
 
@@ -55,7 +56,8 @@ export function noteSend(
 ): void {
   const s = state()
   const on = (): void => {
-    s.turns[chatId] = Date.now()
+    // The first time stays: a script written since then is still one of this work's own.
+    s.turns[chatId] ??= Date.now()
     save()
   }
   const off = (): void => {
@@ -163,8 +165,6 @@ export const watchWhy = (act: WatchAct): string =>
   act === UNREAD
     ? 'A message from your Apple Watch started this work, and Superagent cannot tell what this command does. A Watch message is never a go to release, merge or delete, so it asks you here.'
     : `A message from your Apple Watch started this work, and it ${act}. A Watch message is never a go for that, so it asks you here, each time.`
-/** In front of a command on its card, so it is there on every screen that shows one. */
-export const WATCH_CARD_LINE = '# Started from your Apple Watch: this needs your yes here.\n'
 export const WATCH_DENY_REASON =
   'Blocked by Superagent: an Apple Watch message started this turn, which is never a go for a release, deploy, merge, ' +
   'push to a main branch, deletion, routine, another agent or a command that cannot be checked, and the person did not approve this one. Do not retry it or do it another way. ' +

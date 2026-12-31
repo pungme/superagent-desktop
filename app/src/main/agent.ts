@@ -1849,7 +1849,8 @@ export function sendToAgent(
   if (session.chatId)
     noteSend(session.chatId, {
       watch: carriesWatchMessage(text),
-      person: personTyped && !origin.notifyOwner && !isLoopRound(text),
+      // A bare /compact asks for nothing.
+      person: personTyped && !origin.notifyOwner && !isLoopRound(text) && !isBareCompact(text),
       conductor: origin.via === 'conductor',
       running: turnRunning
     })

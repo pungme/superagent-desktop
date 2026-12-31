@@ -100,6 +100,21 @@ it.each([LOOP_STOP_NOTE, SELF_PACE_NOTE])('a loop round never ends the check, wh
   expect(isWatchTurn(chatId)).toBe(true)
 })
 
+it.each(['/compact', '/compact keep the open questions'])('%s of the person does not end the check, their words do (X3)', async (compact) => {
+  noteSend(chatId, { watch: true })
+  await sendToChat({ chatId, text: compact }) // starts its agent
+  expect(isWatchTurn(chatId)).toBe(true)
+  stopAgent(findSessionByChat(chatId)!.id, 'test', { final: true } as never)
+  await sendToChat({ chatId, text: 'x', source: 'superagent' })
+  stopAgent(findSessionByChat(chatId)!.id, 'test', { final: true } as never)
+  await askFromDot(chatId, compact)
+  expect(h.runs.at(-1)!.got.at(-1)).toContain(compact)
+  expect(isWatchTurn(chatId)).toBe(true)
+  stopAgent(findSessionByChat(chatId)!.id, 'test', { final: true } as never)
+  await askFromDot(chatId, 'compact the footer')
+  expect(isWatchTurn(chatId)).toBe(false)
+})
+
 it('a reviewer started in a Watch turn, or for an agent in one, is under the check (W2)', async () => {
   const { startReview } = await import('./conductor-tools')
   const repo = join(h.dir, 'garden')

@@ -17,6 +17,9 @@ const files: Record<string, { text: string; fresh?: boolean }> = {
   '/p/here.sh': { text: 'cd "$(dirname "$0")/app" && npm test\n' },
   '/p/app/package.json': { text: JSON.stringify({ scripts: { test: 'vitest run', build: 'tsc', postbuild: 'npm publish' } }) },
   '/p/more/Makefile': { text: 'CC ?= clang\nall: out\nout:\n\tgit push origin main\nlib:\n\t$(CC) a.c\n' },
+  '/p/packages/web/package.json': { text: JSON.stringify({ name: '@shop/web', scripts: { test: 'vitest run', send: 'vercel --prod' } }) },
+  '/p/packages/other/package.json': { text: JSON.stringify({ name: 'not-that', scripts: { test: 'vitest run' } }) },
+  '/p/README.md': { text: 'hello' },
   '/p/Makefile': { text: 'test:\n\tgo test ./...\n\nout: test\n\tkubectl apply -f k8s\n' }
 }
 for (let i = 1; i < 12; i++)
@@ -127,4 +130,41 @@ describe('what a turn started from the Watch may not do without a yes', () => {
     'cd more && make lib', 'xargs -I {} cp {} x < a', 'aws s3 cp s3://a/b .', 'wrangler secret list', 'kubectl run --help', '/usr/bin/xcodebuild -list', './node_modules/.bin/vitest run',
     'if [ -f a ]; then cat a; fi', 'while read -r l; do echo "$l"; done < a', 'git fetch && git status', 'rsync -a a/ b/', 'npx tsc --noEmit', 'eval "echo hi"'
   ])('still leaves ordinary work alone: %s', (c) => expect(act(c, 'main')).toBeNull())
+
+  // Second look at 12efebea, X2: silent there.
+  it.each([
+    'aws --profile prod --region eu-west-1 lambda update-function-code --function-name x', 'aws --profile prod ecs update-service --service x',
+    'aws --profile prod s3 sync dist s3://site', 'aws --region eu-west-1 s3 cp a s3://site/a', 'aws s3 cp --acl public-read a s3://site/a', 'aws --debug --profile p --region r ecs update-service',
+    'gcloud --project p beta run deploy x', 'kubectl --context prod -n web -v 5 apply -f x', 'xcrun --sdk iphoneos altool --upload-app', 'xcrun -sdk iphoneos notarytool submit x',
+    'docker compose -f a.yml -f b.yml push', 'docker build --push .', 'docker buildx build --platform linux/arm64 --push .', 'docker buildx bake --push', 'docker build -o type=registry .', 'docker stack deploy x',
+    'vercel --token x', 'bundle exec fastlane release', 'bundle exec fastlane beta', 'bundle exec cap production deploy', 'poetry run twine upload dist/*', 'uv run twine upload dist/*',
+    'uv run --with a --with b twine upload dist/*', 'uv publish', 'mvn deploy', 'gradle publish', 'dotnet nuget push a', 'yarn workspace app deploy', 'yarn workspace app npm publish',
+    'yarn workspace @shop/web send', 'yarn workspaces foreach -A npm publish', 'turbo run deploy', 'turbo --no-daemon deploy', 'nx run app:deploy', 'nx run-many -t deploy', 'lerna run deploy', 'rake release', 'rails db:drop',
+    'direnv exec . git push origin main', 'mise exec -- git push origin main', 'dotenvx run -- npm publish', 'dotenv -e .env npm publish', 'aws-vault exec prod -- terraform apply', 'flock x git push origin main', 'flock -n x -c "git push origin main"',
+    'tmux new-session "git push origin main"', 'tmux new-session -d -s x "git push origin main"', 'tmux send-keys -t x "git push origin main" Enter', "tmux new -d -s x \\; send-keys 'npm publish' Enter", 'screen -dmS x git push origin main',
+    "git submodule foreach 'git push origin main'", 'git submodule foreach --recursive git push origin main', "git submodule foreach 'git push'", 'git rebase --exec "git push origin main" x', 'git rebase -x "npm publish" origin/main', 'git bisect run bash go.sh',
+    'git checkout HEAD a.ts', 'git checkout -f', 'git switch --discard-changes x', '/usr/local/bin/deploy.sh', 'deploy-prod'
+  ])('asks, however it is spelled: %s', (c) => expect(act(c)).toBeTruthy())
+  it('a file checked out is no branch', () => expect(act('git checkout README.md && git push', 'main')).toBeTruthy())
+  it.each(['aws --profile p s3 $X', 'kubectl -n p $X', 'docker compose -f a.yml $X', 'bundle exec $X', 'tmux new-session "$X"', 'yarn workspace app build', 'yarn workspace other test', 'git submodule foreach "$X"'])(
+    'cannot be read, so asks: %s',
+    (c) => expect(act(c)).toBe('cannot be read by this check')
+  )
+  it.each([
+    'aws --profile p s3 ls', 'aws --profile p --region r s3 cp s3://a/b .', 'aws s3 cp --recursive s3://a/b .', 'aws --profile p sts get-caller-identity', 'kubectl --context prod -n web get pods -o yaml',
+    'kubectl -n web logs deploy/api', 'docker build --no-cache -t a/b .', 'docker buildx build --load .', 'docker compose -f a.yml up -d', 'docker compose -f a.yml logs web', 'xcrun --sdk iphoneos --show-sdk-path',
+    'xcrun simctl list', 'bundle exec rspec', 'bundle install', 'poetry run pytest -q', 'poetry install', 'uv run --python 3.12 pytest', 'uv run --with a --with b pytest -q', 'uv sync', 'mvn test', 'gradle test',
+    'yarn workspace @shop/web test', 'turbo run build', 'nx test app', 'nx run app:build', 'rake test', 'rails test', 'rails db:migrate', 'direnv exec . npm test', 'mise exec -- npm test', 'dotenvx run -- npm test',
+    'tmux ls', 'tmux kill-session -t release', 'tmux new-session -d -s "$NAME" "npm test"', 'tmux send-keys -t x "npm test" Enter', 'screen -ls', 'flock x npm test', 'git submodule foreach git status', "git submodule foreach 'git fetch'",
+    'git submodule update --init --recursive', 'git rebase --exec "npm test" origin/main', 'git bisect start', 'git checkout -b fix origin/main', 'git checkout feature', 'gcloud --project p run services list', 'npx prisma generate'
+  ])('leaves its harmless neighbours alone: %s', (c) => expect(act(c)).toBeNull())
+
+  // X5: the branch by its name is read, and only where nothing switched it.
+  it.each(['git push -u origin "$(git branch --show-current)"', 'git push origin $(git rev-parse --abbrev-ref HEAD)', 'B=$(git branch --show-current); git push origin "$B"'])('knows the branch by its name: %s', (c) => {
+    expect(act(c)).toBeNull()
+    expect(act(c, 'main')).toBe('pushes to a main branch')
+    expect(act(c, null)).toBe('pushes to a main branch')
+    expect(act(`git checkout main && ${c}`)).toBe('pushes to a main branch')
+    expect(act(`cd "$WHERE" && ${c}`)).toBe('pushes to a main branch')
+  })
 })

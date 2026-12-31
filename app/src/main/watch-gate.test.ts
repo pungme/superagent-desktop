@@ -19,7 +19,7 @@ vi.mock('./store', () => ({
 import { hookBus, resolveGate, startHookServer } from './hooks'
 import { isTainted, markTainted } from './guardrail'
 import { WATCH_MESSAGE_PREFIX } from '../shared/watch-message'
-import { forgetWatchTurnsForTests, noteSend } from './watch-turn'
+import { forgetWatchTurnsForTests, noteSend, orderFromMain } from './watch-turn'
 
 type Card = { requestId: string; preview: string; kind: string; why?: string }
 const cards: Card[] = []
@@ -84,6 +84,19 @@ describe('in a turn an Apple Watch message started', () => {
     utimesSync(join(h.cwd, 'old.sh'), 1, 1)
     expect(await claude('bash new.sh')).toContain('deny')
     expect(cards).toHaveLength(1)
+  })
+  it('a second Watch message does not make the scripts of the first one old (X1)', async () => {
+    writeFileSync(join(h.cwd, 'tidy.sh'), 'rm -rf build\n')
+    await new Promise((r) => setTimeout(r, 30))
+    noteSend('chat', { watch: true })
+    expect(await claude('bash tidy.sh')).toContain('deny')
+    orderFromMain('chat', 'chat') // a second brief
+    noteSend('chat', { conductor: true })
+    expect(await claude('bash tidy.sh')).toContain('deny')
+    // The person's own words end it, and the next Watch message begins anew.
+    noteSend('chat', { person: true })
+    noteSend('chat', { watch: true })
+    expect(await claude('bash tidy.sh')).toBe('')
   })
   it("asks for another program's tool that merges", async () => {
     expect(await claude('', 'mcp__github__merge_pull_request')).toContain('deny')

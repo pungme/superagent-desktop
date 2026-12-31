@@ -7,3 +7,5 @@ export const WATCH_MESSAGE_PREFIX =
 export const isWatchMessage = (text: string): boolean => text.startsWith(WATCH_MESSAGE_PREFIX)
 /** A prompt with one in it, whatever it was folded with. */
 export const carriesWatchMessage = (text: string): boolean => text.includes(WATCH_MESSAGE_PREFIX.trim())
+/** In front of a command on its approval card, so it is there on every screen that shows one. */
+export const WATCH_CARD_LINE = '# Started from your Apple Watch: this needs your yes here.\n'
