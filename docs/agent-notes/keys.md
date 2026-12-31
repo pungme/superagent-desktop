@@ -43,7 +43,7 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   their open cards (`dropSecureAsks`), as deleting does; every such question goes, a login's or a mail's too.
 - **Inline code** (`inlineCode`, `SWITCHES` in shared/keys.ts) is read switch by switch: attached (`-cimport os`), behind a switch with a
   value (`NODE_TAKES` is node 22.23's own list), `perl -M…;code`, tsx / ts-node `-e`, `npx -c` and `npx tsx -e`, `data:` scripts. It is a
-  nudge to use a file, not a wall: `npm exec -c`, `uv run python -c` and unknown programs still get a card, which shows all of the code.
+  nudge to use a file, not a wall (`-r` loads a file in node, ruby and bun, and is code in php; names with a version count, `perl5.34`): `npm exec -c`, `uv run python -c` and unknown programs still get a card, which shows all of the code.
 - **TypeScript** (`loaderOf`): node with ONE `--import` / `--require` of the loader file of an installed tsx or ts-node, given as a path. Its
   real path has to be `…/node_modules/<package>/<known file>` and the whole package counts (`whole`). `--import` is read as an address:
   `%`, `?`, `#`, `//` are not taken. All other forms are wide. A tsconfig above the script's folder is a setting, not checked.

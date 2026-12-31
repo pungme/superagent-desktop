@@ -244,7 +244,7 @@ const REFUSED = new Set(
   ).split(' ')
 )
 const INTERPRETER =
-  /^(python|python\d[\d.]*|pypy\d*|node|nodejs|deno|bun|ruby|perl|php|lua|swift|tclsh|rscript|java|go)$/
+  /^((python|pypy|node|nodejs|ruby|perl|php|lua|tclsh)[\d.]*|deno|bun|swift|rscript|java|go)$/
 const RUNNER =
   /^(git|npm|npx|pnpm|yarn|bunx|make|gmake|just|rake|gradle|gradlew|mvn|cargo|uv|uvx|poetry|pipx|pip\d*|tsx|ts-node|task|docker|docker-compose|podman)$/
 /** Tools that load code or settings from the folder they run in (terraform's *.tf, a chart, a playbook). */
@@ -287,31 +287,48 @@ const NODE_TAKES = new RegExp(
 /**
  * Beside INLINE: `code`, how else a language takes code in a switch (attached: `-cimport os`), and `takes`, the
  * switches whose next word is a value and not the script. `only`: its `-r` or `-c` mean something else, so not INLINE.
+ * `r`: what its `-r` does instead of taking code: loads the file named next, or stands alone. `first`: a first word
+ * without a dot or slash is the script too, but for these.
  */
-const SWITCHES: { name: RegExp; code?: RegExp; takes?: RegExp; only?: true }[] = [
+const SWITCHES: {
+  name: RegExp
+  code?: RegExp
+  takes?: RegExp
+  only?: true
+  r?: 'loads' | 'alone'
+  first?: RegExp
+}[] = [
   { name: /^(python|pypy)[\d.]*$/, code: /^-[^-cmWX]*c/, takes: /^-[^-cmWX]*[WX]$/ },
   {
     name: /^perl[\d.]*$/,
     // `-MPOSIX`, `-MList::Util=sum` and `-M'POSIX qw(floor)'` name a module; anything more is run as code.
-    code: /^-[^-mMIxFDiV:]*([eE]|[mM](?!-?[\w:.]+(=.*| +[\d.]+| +qw\([\w\s:]*\))?$))/s,
+    code: /^-[^-mMIxFDiV:]*([eE]|[mM](?!-?[\w:.]+(=.*| +[\d.]+| +qw(\([\w\s:]*\)|\/[\w\s:]*\/))?$))/s,
     takes: /^-[^-CmMIxFDiV:]*I$/
   },
   // Not `-E…`: that is ruby's text encoding.
-  { name: /^ruby[\d.]*$/, code: /^-[^-CEFiIrxX:]*e/, takes: /^-[^-CEFiIrxX:]*[CIX]$/ },
-  { name: /^(node|nodejs)$/, takes: NODE_TAKES },
-  { name: /^deno$/, takes: /^--(import-map|config|lock|cert|location|env-file)$/ },
-  { name: /^bun$/, takes: /^(-d|-l|--(cwd|config|env-file|define|conditions|tsconfig-override))$/ },
+  { name: /^ruby[\d.]*$/, code: /^-[^-CEFiIrxX:]*e/, takes: /^-[^-CEFiIrxX:]*[CIXr]$/, r: 'loads' },
+  { name: /^php[\d.]*$/, code: /^-r/ },
+  { name: /^lua[\d.]*$/, code: /^-e/ },
+  { name: /^(node|nodejs)[\d.]*$/, takes: NODE_TAKES, r: 'loads', first: /^(inspect|debug)$/ },
+  { name: /^deno$/, takes: /^--(import-map|config|lock|cert|location|env-file)$/, r: 'alone' },
+  {
+    name: /^bun$/,
+    takes: /^(-d|-l|--(cwd|config|env-file|define|conditions|tsconfig-override))$/,
+    r: 'loads'
+  },
   {
     name: /^tsx$/,
     code: /^(-e|-p|-pe|--(eval|print)(=.*)?)$/s,
     takes: new RegExp(`${NODE_TAKES.source}|^--tsconfig$`),
-    only: true
+    only: true,
+    first: /^(watch|inspect|debug)$/
   },
   {
     name: /^ts-node(-esm|-script|-transpile-only|-cwd)?$/,
     code: /^(-[a-zA-Z]*e|-p|--(eval|print)(=.*)?)$/s,
     takes: /^(-[POCI]|--(project|compiler-options|compiler|ignore|ignore-diagnostics|cwd|script-mode))$/,
-    only: true
+    only: true,
+    first: /^$/
   }
 ]
 
@@ -321,7 +338,7 @@ function inlineCode(argv: string[]): boolean {
   if (base === 'npx') return npxCode(argv)
   const own = SWITCHES.find((x) => x.name.test(base))
   if (!own?.only && !INTERPRETER.test(base)) return false
-  // No switch before the next word could own it: with node that word is the script, whatever it is called.
+  // No switch before the next word could own it: with `first` that word is the script, whatever it is called.
   let free = true
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i]
@@ -329,17 +346,17 @@ function inlineCode(argv: string[]): boolean {
     const flag = a.startsWith('--') ? a.replace(/_/g, '-') : a
     if (isDataUrl(a) || own?.code?.test(flag)) return true
     if (a.startsWith('-')) {
-      if (!own?.only && INLINE.test(flag)) return true
-      free = LOADS.test(flag) || !!own?.takes?.test(flag)
+      if (!own?.only && INLINE.test(flag) && !(own?.r && flag === '-r')) return true
+      const loads = LOADS.test(flag) && !(own?.r === 'alone' && flag === '-r')
+      free = loads || !!own?.takes?.test(flag)
       // A value that looks like a switch is looked at as one.
       if (free && argv[i + 1] !== undefined && !argv[i + 1].startsWith('-')) {
         i++
-        if (LOADS.test(flag) && isDataUrl(argv[i])) return true
+        if (loads && isDataUrl(argv[i])) return true
       }
       continue
     }
-    if (/[/.]/.test(a) || (free && /^node(js)?$/.test(base) && !/^(inspect|debug)$/.test(a)))
-      return false
+    if (/[/.]/.test(a) || (free && own?.first && !own.first.test(a))) return false
     if (!own?.only && INLINE.test(a)) return true
     free = false
   }

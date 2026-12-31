@@ -52,7 +52,7 @@ interface Open {
 }
 
 const open = new Map<string, Open>()
-const grants = new Map<string, { until: number; refs: string[] }>()
+const grants = new Map<string, { until: number; refs: string[]; workspaceId: string }>()
 /** Questions nobody answered in time, by the request id their card had. */
 const lapsed = new Map<string, { q: Question; until: number }>()
 
@@ -90,7 +90,12 @@ function raise(q: Question): Open {
       if (hour) q.onHour?.()
       const kept = hour || (a === 'always' && !!q.onAlways?.())
       // A kept Always answers the next call by itself. A spare yes beside it would outlive taking it back.
-      if (a !== 'deny' && !kept) grants.set(key, { until: Date.now() + GRANT_MS, refs: q.refs ?? [] })
+      if (a !== 'deny' && !kept)
+        grants.set(key, {
+          until: Date.now() + GRANT_MS,
+          refs: q.refs ?? [],
+          workspaceId: q.workspaceId
+        })
       const text =
         a === 'deny'
           ? `The person said no to ${q.about}. Do not ask again for this; carry on without it or ask them what to do.`
@@ -163,6 +168,7 @@ export function dropSecureAsks(chatOrWorkspace: string): void {
     open.delete(keyOf(o.q))
     o.ctl.abort()
   }
-  for (const k of [...grants.keys()]) if (k.startsWith(`${chatOrWorkspace}\n`)) grants.delete(k)
+  for (const [k, g] of [...grants])
+    if (g.workspaceId === chatOrWorkspace || k.startsWith(`${chatOrWorkspace}\n`)) grants.delete(k)
   for (const [id, l] of lapsed) if (of(l.q)) lapsed.delete(id)
 }

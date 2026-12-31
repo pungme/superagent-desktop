@@ -78,3 +78,39 @@ it('archived, its project archived, or closed: the open card goes, and nobody el
   }
   expect(other.ended()).toBeNull()
 })
+
+it('an unused late “Allow once” goes with its project too, and nobody else’s', async () => {
+  const ws = store.createWorkspace(store.createGroup('g2'), 'p2', h.dir)
+  /** Says yes after the call had ended; the next same call then runs without a card, if the yes is still there. */
+  const late = async (chatId: string, workspaceId: string): Promise<() => Promise<string>> => {
+    let yes: (a: 'once') => void = () => undefined
+    let cards = 0
+    const ask = (wait: number): Promise<string> =>
+      askSecure(
+        {
+          chatId,
+          workspaceId,
+          mark: 'late',
+          about: 'x',
+          thenCall: 'x',
+          open: () => {
+            cards++
+            return new Promise((f) => (yes = f))
+          }
+        },
+        new AbortController().signal,
+        wait
+      )
+    expect(await ask(5)).toBe('waiting')
+    yes('once')
+    await settle()
+    expect(cards).toBe(1)
+    return () => ask(5)
+  }
+  const id = store.createChat(ws)
+  const mine = await late(id, ws)
+  const other = await late('elsewhere', 'other-project')
+  store.archiveProject(ws, true)
+  expect(await mine()).toBe('waiting')
+  expect(await other()).toBe('once')
+})

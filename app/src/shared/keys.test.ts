@@ -126,7 +126,31 @@ describe('commands that get a key', () => {
       // The script itself.
       ['deno', 'run', 'data:text/javascript,code'],
       ['deno', 'run', '--import-map', './m.json', 'data:text/javascript,code'],
-      ['bun', 'data:text/javascript,code']
+      ['bun', 'data:text/javascript,code'],
+      // The same programs under a name with a version.
+      ['/usr/bin/perl5.34', '-eprint 1'],
+      ['/usr/bin/perl5.34'],
+      ['ruby2.6', '-e', 'code'],
+      ['node22', '--import', './x.mjs', '-e', 'code'],
+      ['php8.2', '-r', 'code'],
+      ['php', '-rcode'],
+      ['lua5.4', '-ecode'],
+      // -r loads a file in these: what comes behind it is still looked at.
+      ['node', '-r', 'dotenv/config', '-e', 'code'],
+      ['node', '-r', 'dotenv', '-pe', 'code'],
+      ['node', '-r', 'data:text/javascript,code', 'x.js'],
+      ['ruby', '-r', 'json', '-e', 'code'],
+      ['ruby', '-wr', './x.rb', '-e', 'code'],
+      ['bun', '-r', './a.ts', '-e', 'code'],
+      ['deno', 'run', '-r', 'data:text/javascript,code'],
+      ['deno', '-r', 'eval', 'code'],
+      ['php', '-r', 'code', 'x.php'],
+      ['tsx', 'watch', '-e', 'code'],
+      ['tsx', '--no-warnings', 'script', '-e', 'code'],
+      ['ts-node', '-T', 'script', '-e', 'code'],
+      ['perl', '-MPOSIX qw/floor/;print(7)', 'x.pl'],
+      ['perl', '-MPOSIX qw/floor/,print(7)', 'x.pl'],
+      ['perl', '-MPOSIX "@{[print 7]}"', 'x.pl']
     ])
       expect(refusedCommand(c), c.join(' ')).toBeTruthy()
     for (const c of [
@@ -161,6 +185,17 @@ describe('commands that get a key', () => {
       ['npx', 'tsx', 'run.ts', '-e', 'prod'],
       ['npx', '@scope/tool', '-e', 'prod'],
       ['npm', 'run', 'x', '--', '-e', 'prod'],
+      ['node', '-r', 'dotenv/config', 'x.js'],
+      ['node', '-r', 'dotenv/config', 'deploy', '-e', 'prod'],
+      ['node', '-r', './a.cjs', '-r', './b.cjs', './x.js', '-e', 'prod'],
+      ['ruby', '-r', 'json', './x.rb', '-e', 'prod'],
+      ['bun', '-r', './a.ts', 'x.ts', '-e', 'prod'],
+      ['deno', 'run', '-r', './x.ts', '-e', 'prod'],
+      ['tsx', 'script', '-e', 'prod'],
+      ['ts-node', 'script', '-e', 'prod'],
+      ['npx', 'tsx', 'script', '-e', 'prod'],
+      ['perl', '-MPOSIX qw/floor ceil/', 'x.pl'],
+      ['/usr/bin/perl5.34', 'x.pl', '-e', 'prod'],
       ['gh', 'auth', 'login'],
       ['git', 'push']
     ])
@@ -169,6 +204,7 @@ describe('commands that get a key', () => {
   it('knows code an agent may have written', () => {
     expect(runsScript(['npm', 'run', 'x'], '/opt/homebrew/bin/npm', ['/p'])).toBe(true)
     expect(runsScript(['./deploy'], '/p/deploy', ['/p'])).toBe(true)
+    expect(runsScript(['perl5.34', 'x.pl'], '/usr/bin/perl5.34', ['/p'])).toBe(true)
     expect(runsScript(['kubectl'], '/opt/homebrew/bin/kubectl', ['/p'])).toBe(false)
   })
   it('puts paths where the marks are and leaves everything else', () => {
