@@ -21036,6 +21036,10 @@ body.cd-resizing * {
   gap: 8px;
   margin: 4px 0 8px;
 }
+/* In the Conductor's list: the search box's and the cards' edges, clear of the spine. */
+.split-main.conductor .cd-list.cards .cc-notices {
+  margin: 8px 8px 8px var(--gut);
+}
 .cc-card {
   padding: 10px 12px;
   border-radius: 10px;
