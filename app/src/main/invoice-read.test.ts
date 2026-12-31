@@ -4,10 +4,15 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { kindOf } from './invoice-files'
-import { again, openPaper, readerFence, readPaper, WARM, xmlWords } from './invoice-read'
+import { again, openPaper as opened, readerFence, readPaper, WARM, xmlWords, type Paper } from './invoice-read'
 import { bill, pdf } from './__fixtures__/invoices/make'
 
 const mac = process.platform === 'darwin'
+const openPaper = async (...a: Parameters<typeof opened>): Promise<Paper | null> => {
+  const p = await opened(...a)
+  if (p === 'failed') throw new Error('The reader gave up')
+  return p
+}
 const nobody = async (): Promise<null> => null
 const NORTH = { company: 'Northwind Cloud', number: 'NW-2026-118', date: '2026-12-03', net: '20.00', tax: '4.00', total: '24.00', cur: 'EUR' }
 
@@ -79,14 +84,24 @@ it('a reader that gives up says nothing about the paper: it is asked again, and 
   const empty = { paper: { text: '', pages: 1, scan: true } }
   const asked = async (...said: Awaited<ReturnType<Parameters<typeof again>[0]>>[]): Promise<[unknown, number, number]> => {
     let n = 0, warm = 0
-    return [(await again(async () => said[n++], async () => void warm++))?.text ?? null, n, warm]
+    const p = await again(async () => said[n++], async () => void warm++)
+    return [p === 'failed' ? p : (p?.text ?? null), n, warm]
   }
   expect(await asked(good)).toEqual(['Northwind', 1, 0])
   expect(await asked('failed', good)).toEqual(['Northwind', 2, 1])
   expect(await asked({ ...empty, failed: true }, { ...empty, failed: true }, good)).toEqual(['Northwind', 3, 2])
   expect(await asked(empty, empty)).toEqual(['', 2, 1])
-  expect(await asked('failed', 'failed', 'failed', 'failed')).toEqual([null, 4, 3])
+  expect(await asked('failed', 'failed', 'failed', 'failed')).toEqual(['failed', 4, 3])
+  // Read, but by a reader that failed: that is no empty paper.
+  expect(await asked({ ...empty, failed: true }, { ...empty, failed: true }, { ...empty, failed: true }, { ...empty, failed: true })).toEqual(['failed', 4, 3])
   expect(await asked(null)).toEqual([null, 1, 0])
+})
+
+it('one paper has one time limit, with the reader made ready in between (r2)', async () => {
+  const began = Date.now()
+  const slow = (ms: number): Promise<'failed'> => new Promise((r) => setTimeout(() => r('failed'), Math.min(ms, 60)))
+  expect(await again(slow, () => new Promise(() => {}), undefined, 100)).toBe('failed')
+  expect(Date.now() - began).toBeLessThan(1000)
 })
 
 it('a paper that was not read to its end says so (R6)', async () => {

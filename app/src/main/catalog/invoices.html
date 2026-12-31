@@ -45,10 +45,10 @@ li .view { padding: 14px 10px 22px; max-width: 420px } @media (min-width: 900px)
 </main>
 <script>
 // Superagent fills it from the papers themselves; the agent cannot. invoices: { id, month, name, state, settled, date, amount, cur, tax, number, file, where, picture, from, note, doubts, about }; about[i] is the field doubts[i] is about.
-// The person's: mine = the fields they corrected, seen = the doubts they checked, out = left out, said = the paper mine and seen are about: another paper on the same line starts anew. mails: { id, month, name, day, subject, why, open }, those that gave no invoice; ok = 'have' or 'not' is the person's. months: { id: '2026-12', folder, at, phase, zip, sheet, draft, aside: files the person saved that were left as they are, and why }. `picked` and `month` are read by Superagent.
+// The person's: mine = the fields they corrected, seen = the doubts they checked, out = left out (outFor: the paper that was there then), said = the paper mine and seen are about: another paper on the same line starts anew. mails: { id, month, name, day, subject, why, open }, those that gave no invoice; ok = 'have' or 'not' is the person's. months: { id: '2026-12', folder, at, phase, zip, sheet, draft, aside: files the person saved that were left as they are, and why, quiet: mails of another month or without an invoice }. `picked` and `month` are read by Superagent.
 const LISTS = {
   invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', paper: 'line', date: 'day or none', amount: 'number or none', cur: 'currency or none', tax: 'number or none', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines', about: 'lines' }, needs: ['month', 'name', 'state'] },
-  months: { agent: { folder: 'line', at: 'number', phase: ['mail', 'sites', 'done', 'stopped'], cut: 'yes', left: 'line', why: 'line', zip: 'line', sheet: 'line', draft: 'line', aside: 'lines' }, needs: ['at', 'phase'] },
+  months: { agent: { folder: 'line', at: 'number', phase: ['mail', 'sites', 'done', 'stopped'], cut: 'yes', left: 'line', why: 'line', zip: 'line', sheet: 'line', draft: 'line', aside: 'lines', quiet: 'lines' }, needs: ['at', 'phase'] },
   mails: { agent: { month: 'line', name: 'line', day: 'day or none', subject: 'line', why: 'line', open: 'yes' }, needs: ['month', 'name'] }
 }
 /* shared.js */
@@ -91,7 +91,9 @@ const says = (x) => { if (x.said !== x.paper) { x.mine = []; x.seen = []; x.said
 const odds = (x) => (x.doubts || []).map((say, i) => ({ say, of: x.about?.[i] || '' })).filter((d) => !d.of || !(about(x).mine?.includes(d.of) || about(x).seen?.includes(d.of)))
 const checked = (x, of) => { says(x); x.seen = [...new Set([...(x.seen || []), of])]; stale(x.month); save(); redraw() }
 const stale = (m) => { const e = DB.months.find((y) => y.id === m); if (e?.sheet) e.old = e.at }
-const leaveOut = (x, on = true) => { x.out = on; stale(x.month); if (on) superagent.data.set('picked', ''); save(); redraw(); if (on) toast(x.name + ' is left out', () => leaveOut(x, false)) }
+/** Left out is the line as it was: a paper that came since is a new one. */
+const isOut = (x) => x.out && (x.outFor || '') === (x.paper || '')
+const leaveOut = (x, on = true) => { x.out = on; x.outFor = x.paper || ''; stale(x.month); if (on) superagent.data.set('picked', ''); save(); redraw(); if (on) toast(x.name + ' is left out', () => leaveOut(x, false)) }
 
 /** A mail that gave no invoice, settled by the person: that very mail and no other, until they take it back. */
 const settleMail = (m, ok) => { if (ok) m.ok = ok; else delete m.ok; stale(m.month); save(); redraw(); if (ok) toast(m.name + (ok === 'have' ? ': you have it' : ': not an invoice'), () => settleMail(m)) }
@@ -126,7 +128,7 @@ function draw() {
   const all = [...DB.months].sort((a, b) => b.id.localeCompare(a.id)), m = all.find((x) => x.id === superagent.data.get('month', '')) || all[0]
   if (!m) return empty()
   if (all.length > 1) $('months').append(...all.slice(0, 12).map((x) => { const b = button('', monthName(x.id, x.id.slice(0, 4) !== m.id.slice(0, 4)), '', () => { superagent.data.set('month', x.id); superagent.data.set('picked', ''); redraw() }); b.setAttribute('aria-current', x.id === m.id); b.dataset.key = 'm' + x.id; return b }))
-  const rows = DB.invoices.filter((x) => x.month === m.id), on = rows.filter((x) => !x.out), out = rows.filter((x) => x.out)
+  const rows = DB.invoices.filter((x) => x.month === m.id), on = rows.filter((x) => !isOut(x)), out = rows.filter(isOut)
   const have = on.filter((x) => x.state === 'found').sort((a, b) => (a.date || '9').localeCompare(b.date || '9')), gone = on.filter((x) => x.state !== 'found').sort((a, b) => 'fetching needs missing stop'.indexOf(a.state) - 'fetching needs missing stop'.indexOf(b.state))
   // A phase left by a Mac that went off is not work going on.
   const phase = m.phase !== 'done' && Date.now() - m.at > 3 * 36e5 ? 'stopped' : m.phase, busy = phase === 'mail' || phase === 'sites'
@@ -140,10 +142,12 @@ function draw() {
   const ofMonth = DB.mails.filter((x) => x.month === m.id && x.open).sort((a, b) => (a.day || '').localeCompare(b.day || '')), mails = phase === 'mail' ? [] : ofMonth.filter((x) => !x.ok), done = ofMonth.filter((x) => x.ok)
   const mailPart = [mails.length ? el('section', 'gone mails', el('h2', 'hot', (mails.length === 1 ? 'A mail' : 'Mails') + ' without an invoice for ' + monthName(m.id)), el('ul', '', ...mails.map(mailLine))) : '', done.length ? el('section', '', el('p', 'reads', 'Mails you settled', ...done.map((x) => { const b = button('', x.name + ', ' + shortDay(x.day), 'Show again: ' + x.name + ', ' + shortDay(x.day), () => settleMail(x)); b.dataset.key = 's' + x.id; return b }))) : ''].filter(Boolean)
   const saved = m.aside?.length && !busy ? el('section', 'aside', el('h2', '', 'Saved by you, not counted'), ...m.aside.map((x) => el('p', '', x))) : ''
+  // Looked at and no invoice of this month: nothing waits for it.
+  const quiet = m.quiet?.length && phase !== 'mail' ? el('section', 'aside quiet', ...m.quiet.map((x) => el('p', '', x))) : ''
   if (!on.length) {
-    $('list').append(...mailPart, saved)
+    $('list').append(...mailPart, saved, quiet)
     $('sum').textContent = phase === 'mail' ? 'Looking through your mail' : phase === 'stopped' ? 'Stopped before anything was found' : 'No invoices found'
-    $('more').textContent = phase === 'mail' ? 'Each one shows up here as it is read.' : phase === 'stopped' ? m.why || 'Nothing was changed. Start it again above.' : left ? 'Not everything was looked at. ' + left : mails.length ? 'These mails speak of an invoice, but none was found in them.' : 'No mail in Apple Mail came with an invoice for this month, and nobody who bills you regularly was missing one. If they come to another address, add that account in Mail. Or name a company and its site above, like: Northwind, northwind.example'
+    $('more').textContent = phase === 'mail' ? 'Each one shows up here as it is read.' : phase === 'stopped' ? m.why || 'Nothing was changed. Start it again above.' : left ? 'Not everything was looked at. ' + left : mails.length ? 'These mails speak of an invoice, but none was found in them.' : 'Only mails whose subject or sender speaks of an invoice are opened. None came with one for this month, and nobody who bills you regularly was missing one. If they come to another address, add that account in Mail. Or name a company and its site above, like: Northwind, northwind.example'
     return
   }
   $('sum').append(phase === 'mail' ? plural(have.length, 'invoice') + ' so far' : gone.length ? `${have.length} of ${on.length} invoices` : left || mails.length || have.some((x) => odds(x).some((d) => d.of === 'name')) ? plural(have.length, 'invoice') + ' found' : have.length === 1 ? 'The one invoice is here' : `All ${have.length} invoices are here`, cash ? ', ' + cash : '', odd ? el('em', '', `. ${odd} to check`) : '')
@@ -156,8 +160,9 @@ function draw() {
   $('list').append(saved)
   $('list').append(...mailPart)
   if (out.length) $('list').append(el('section', '', el('p', 'reads', 'Left out', ...out.map((x) => { const b = button('', x.name, 'Take back in: ' + x.name, () => leaveOut(x, false)); b.dataset.key = 'o' + x.id; return b }))))
+  $('list').append(quiet)
   if (shown) { $('two').className = 'two open'; $('two').append(view(shown)) }
-  if (have.length) $('foot').append(el('p', '', 'In ', el('b', '', m.folder || 'your folder')), m.sheet && phase === 'done' ? el('p', '', m.old === m.at ? 'You changed something since the table was made. Press Update the table above.' : m.zip ? `With the table ${m.sheet} and everything together in ${m.zip}.` : `With the table ${m.sheet}.`) : '', m.draft ? el('p', '', `A draft to ${m.draft} is in Mail. You send it.`) : '', el('p', '', 'Claude read the words of these invoices, through your own account. The files are only in this folder.'))
+  if (have.length) $('foot').append(el('p', '', 'In ', el('b', '', m.folder || 'your folder')), m.sheet && phase === 'done' ? el('p', '', m.old === m.at ? 'You changed something since the table was made. Press Update the table above.' : m.zip ? `With the table ${m.sheet} and everything together in ${m.zip}.` : `With the table ${m.sheet}.`) : '', m.draft ? el('p', '', `A draft to ${m.draft} is in Mail. You send it.`) : '', el('p', '', 'Only mails whose subject or sender speaks of an invoice are opened.'), el('p', '', 'Claude read the words of these invoices, through your own account. The files are only in this folder.'))
 }
 const redraw = again(draw)
 redraw()

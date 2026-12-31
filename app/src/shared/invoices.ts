@@ -3,6 +3,7 @@
  * main/invoices.ts, what stands on an invoice in shared/invoice-facts.ts. Notes: docs/agent-notes/invoices.md.
  */
 import type { CatalogApp } from './app-catalog'
+import { NAMED } from './invoice-facts'
 
 export const INVOICES_ID = 'invoices'
 
@@ -54,10 +55,11 @@ const slug = (s: string): string => s.normalize('NFKD').replace(/\p{M}/gu, '').t
 /** One company, however its mails are signed. */
 export const keyOf = (site: string, name: string): string => (isGoBetween(site) || !site ? `~${slug(name) || 'unknown'}` : site)
 
-const BILL = /\b(e-?invoices?|invoice[sd]?|receipts?|billing statement|payment (received|confirmation)|your (bill|statement|order receipt)|bill (is|for)|rechnung(en)?|\w*rechnung|quittung|beleg|zahlungsbestätigung|factures?|reçus?|facturas?|recibos?|fatture?|fattura|ricevut[ae]|facturen|factuur|számla|számlája|faktur[ay]?|faktura|kvitto|kvittering)\b/iu
+/** Beside the names of an invoice itself (`NAMED`). */
+const BILL = /\b(billing statement|payment (received|confirmation)|your (bill|statement|order receipt)|bill (is|for)|zahlungsbestätigung|számlája)\b/iu
 const NOT_BILL = /\b(newsletter|webinar|how to|tips|template|invoice(s)? (software|app|template)|your invoice to|you sent an invoice|reminder to send|survey|unsubscribe|quote|angebot|offer|proposal)\b/i
 const BILLER = /\b(billing|invoices?|invoicing|rechnung(en)?|buchhaltung|receipts?|facturation|facturacion|fatture|faktura|szamla|accounts?|accounting|finance|payments?|orders?|service|support|info|office|kontakt|contact|hello|team|noreply|no-reply|donotreply|do-not-reply|notifications?)[\w.+-]*@/i
-const speaks = (subject: string, sender: string): boolean => BILL.test(subject) || /\b(billing|invoices?|rechnung(en)?|receipts?|facturation|facturacion|szamla|accounts?receivable)[\w.-]*@/i.test(sender)
+const speaks = (subject: string, sender: string): boolean => NAMED.test(subject.replace(/(?<!\p{L})avoir(?!\p{L})/iu, '')) || BILL.test(subject) || /\b(billing|invoices?|rechnung(en)?|receipts?|facturation|facturacion|szamla|accounts?receivable)[\w.-]*@/i.test(sender)
 /** Worth opening: the subject or the sender speaks of an invoice. */
 export const mayBill = (subject: string, sender: string): boolean => speaks(subject, sender) && !NOT_BILL.test(subject)
 /** Speaks of one like a leaflet does ("invoice template"): it counts only when it brings a file. */
@@ -75,6 +77,8 @@ export interface Sender {
   months: string[]
   /** The person said there is none to expect from them. */
   quiet?: true
+  /** The person wrote its site themselves. */
+  added?: true
 }
 export type Senders = Record<string, Sender>
 /** Bills every month: seen in two of the three months before. Once is a purchase, not a subscription. */
@@ -84,9 +88,10 @@ export function expected(all: Senders, month: string): string[] {
     .filter(([, s]) => !s.quiet && before.filter((m) => s.months.includes(m)).length >= 2)
     .map(([k]) => k)
 }
-export function remember(all: Senders, key: string, s: { name: string; site: string }, month: string): void {
+/** A site that is known stays: a mail never changes where the app goes. Without a month: it wrote, and nothing more is known. */
+export function remember(all: Senders, key: string, s: { name: string; site: string }, month?: string): void {
   const had = all[key]
-  all[key] = { ...had, name: had?.name || s.name, site: s.site || had?.site || '', months: [...new Set([...(had?.months ?? []), month])].sort().slice(-14) }
+  all[key] = { ...had, name: had?.name || s.name, site: had?.site || s.site || '', months: [...new Set([...(had?.months ?? []), ...(month ? [month] : [])])].sort().slice(-14) }
 }
 
 // ---------- a row of the page ----------
@@ -208,7 +213,7 @@ export function followRefusal(url: string, site: string): string | null {
 }
 
 // ---------- whose paper it is ----------
-const LEGAL = new Set('gmbh mbh ltd limited inc incorporated llc llp lp ag se sa sas sarl bv nv ab as oy aps sl slu spa srl kft zrt bt technologies ireland europe emea international deutschland germany france uk usa eu co corp corporation company plc kg ug pbc pty ek ev sro doo'.split(' '))
+const LEGAL = new Set('gmbh mbh ltd limited inc incorporated llc llp lp ag se sa sas sarl bv nv ab as oy aps sl slu spa srl kft zrt bt co corp corporation company plc kg ug pbc pty ek ev sro doo oyj asa ltda'.split(' '))
 /** "Harbor B.V." as harbor, bv: whole words, never a part of one. */
 const tokens = (s: string): string[] =>
   s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/(?<![\p{L}\p{N}])(?:\p{L}\.){2,}/gu, (m) => `${m.replaceAll('.', '')} `).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
@@ -217,6 +222,7 @@ const nameOf = (s: string): string[] => {
   while (t.length > 1 && LEGAL.has(t[t.length - 1])) t.pop()
   return t
 }
+const legalOf = (s = ''): string => tokens(s).slice(nameOf(s).length).join(' ')
 /** The name of its site; nothing for a site on this Mac, which has none. */
 const ownWord = (site: string): string => (/^[\d.]+(:\d+)?$|^localhost/.test(site) ? '' : tokens(site.split('.')[0]).join(''))
 /** The words in a row, also when one of the two writes them together: KestrelMobile. */
@@ -246,8 +252,10 @@ export function issuerIn(text: string, issuer: string | undefined): string | und
   const at = lines.flatMap((l, i) => (says(tokens(l), issuer) ? [i] : []))
   return at.length && at.every((i) => TO.test(lines[i]) || (i > 0 && TO_ALONE.test(lines[i - 1]))) ? undefined : issuer
 }
-/** One company under two names: "Acme" and "Acme GmbH", or its site. */
-export const sameCompany = (a: Company, b: Company): boolean => fitOf('', a.name, b) === 'theirs' || fitOf('', b.name, a) === 'theirs'
+/** One name: "Acme" and "Acme GmbH", or the word of its site. */
+const oneName = (a: Company, b: Company): boolean => fitOf('', a.name, b) === 'theirs' || fitOf('', b.name, a) === 'theirs'
+/** One company under two names. Two different sites are two companies, whatever they are called. */
+export const sameCompany = (a: Company, b: Company): boolean => !(a.site && b.site && a.site !== b.site) && oneName(a, b)
 /**
  * How far a paper is this company's. `issuer`: who issued it, as a model read it and the paper says it. Theirs is only
  * one whose issuer has their name. `like`: nearly that name, or nobody could say and it stands alone on top. `named`:
@@ -275,11 +283,30 @@ export const issuerDoubt = (issuer: string | undefined, name: string): { of: 'na
  * when it came from the company's own address (`from`), which carries that name too. Else a doubt, which only the person removes.
  */
 export function nameDoubt(text: string, read: string | undefined, c: Company, from: 'mail' | 'site' | 'before'): { of: 'name'; say: string } | undefined {
+  const issuer = issuerIn(text, read)
   const fit = fitOf(text, read, c)
   const [first] = nameOf(c.name)
   const own = ownWord(c.site)
-  if (fit === 'theirs' || (fit === 'like' && from !== 'before' && !!own && (first === own || nameOf(c.name).join('') === own))) return undefined
-  return issuerDoubt(issuerIn(text, read), c.name)
+  // A saved file has no address that could tell Acme GmbH from Acme Ltd.
+  const twins = from === 'before' && !!legalOf(issuer) && !!legalOf(c.name) && legalOf(issuer) !== legalOf(c.name)
+  if ((fit === 'theirs' && !twins) || (fit === 'like' && from !== 'before' && !!own && (first === own || nameOf(c.name).join('') === own))) return undefined
+  if (twins) return { of: 'name', say: `The paper says it is from ${issuer}. Check that it is from ${c.name}.` }
+  return issuerDoubt(issuer, c.name)
+}
+/**
+ * The other half of that check: the address a paper was mailed from (`via`). It bears a name that is known from another
+ * address: a doubt that says both, each time, until the person checked that paper. Only a company whose address was
+ * known before, while the other's was not, is free of it. `names`: whose it is said to be, first where it is booked, then by the mail and by the paper.
+ */
+export function addressDoubt(via: string, names: string[], known: (Company & { before: boolean })[]): { of: 'name'; say: string } | undefined {
+  const others = known.filter((k) => k.site && k.site !== via && names.some((n) => oneName({ name: n, site: '' }, k) || nearly(n, k.name))).sort((a, b) => Number(b.before) - Number(a.before))
+  if (!others.length || (known.some((k) => k.site === via && k.before) && !others[0].before)) return undefined
+  return { of: 'name', say: `This came from ${via || 'an unknown address'}, not from ${others[0].site}. Check that it is from ${names[0]}.` }
+}
+/** "Kestrel" and "Kestrel Mobile": one begins with the whole other. */
+function nearly(a: string, b: string): boolean {
+  const [x, y] = [nameOf(a), nameOf(b)]
+  return x.length > 0 && y.length > 0 && x.slice(0, y.length).every((w, i) => w === y[i])
 }
 
 /**

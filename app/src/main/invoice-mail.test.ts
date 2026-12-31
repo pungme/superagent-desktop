@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Senders } from '../shared/invoices'
 import { bill, mail, pdf } from './__fixtures__/invoices/make'
-import { leftOver, mailWords, plainNumber } from '../shared/invoice-mails'
+import { endsOf, mailWords, place, plainNumber, quietWords, type Line } from '../shared/invoice-mails'
 import { beginMail, goOnMail, type Found, type Head, type MailDeps } from './invoice-mail'
 import { FolderChanged } from './invoice-place'
 import { readPaper, type Paper } from './invoice-read'
@@ -12,7 +12,7 @@ interface M extends Head { source: string; files?: number }
 const inv = (o: Partial<Parameters<typeof bill>[0]> & { company: string; number: string }, more?: string[]): Buffer => bill({ date: '2026-12-03', net: '20.00', tax: '4.00', total: '24.00', cur: 'EUR', ...o }, more)
 const m = (from: string, subject: string, date: string, files: Buffer[] = [], text = 'Hello'): M => ({ sender: from, subject, date: `${date}T09:00:00.000Z`, rfc: `${from}${subject}${date}`, source: mail({ from, subject, text, files: files.map((data, i) => ({ name: `f${i}.pdf`, data })) }) })
 
-async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}): Promise<{ found: Found[]; pending: string[]; senders: Senders; read: number; cut: boolean; left: string }> {
+async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}): Promise<{ found: Found[]; pending: string[]; senders: Senders; read: number; cut: boolean; left: string; quiet: string[] }> {
   const found: Found[] = []
   let read = 0
   const d: MailDeps<M> = {
@@ -30,10 +30,10 @@ async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}
   await goOnMail(p, d, 1e9)
   const here = new Map<string, Set<string>>()
   for (const f of found) if (f.facts.number) here.set(f.key, (here.get(f.key) ?? new Set()).add(plainNumber(f.facts.number)))
-  const open = leftOver(p.open, found.map((f) => ({ key: f.key, state: 'found' })), here, new Set())
+  const { open, quiet } = endsOf(p.open, found.map((f) => ({ key: f.key, state: 'found' })), here, new Set())
   // What would get a line under Missing, and what would be named.
-  const pending = open.filter((x, i) => !x.other && !found.some((f) => f.key === x.key) && open.findIndex((y) => y.key === x.key) === i)
-  return { found, pending: pending.map((x) => `${x.key}: ${x.note ?? (x.site ? 'site' : 'nowhere')}`), senders, read, cut: p.cut, left: mailWords(open) }
+  const pending = open.filter((x, i) => !found.some((f) => f.key === x.key) && open.findIndex((y) => y.key === x.key) === i)
+  return { found, pending: pending.map((x) => `${x.key}: ${x.note ?? (x.site ? 'site' : 'nowhere')}`), senders, read, cut: p.cut, left: mailWords(open), quiet: quietWords(quiet) }
 }
 
 describe('a made-up mailbox', () => {
@@ -57,8 +57,8 @@ describe('a made-up mailbox', () => {
     ])
     expect(r.found.map((f) => f.facts.number)).toEqual(['P-12'])
     expect(r.pending).toEqual([])
-    // A mail of December all the same: named, not dropped.
-    expect(r.left).toBe('One mail gave no invoice for this month: Late Ltd, 2 December (its invoice is of November 2026).')
+    // Read, and surely of November: said, and December does not wait for it (r1).
+    expect([r.left, r.quiet]).toEqual(['', ['Belongs to November 2026: Late Ltd']])
   })
   it('a mail that only says "it is ready" is missing, and so is a file Mail has not loaded', async () => {
     const r = await run([
@@ -210,6 +210,73 @@ describe('every invoice mail of the month has one end (M1)', () => {
     const box = [good, more([], { subject: 'Reminder: invoice NW-1' , day: '2026-12-10' }), more([], { subject: 'Invoice template for you', day: '2026-12-11' }), more([], { subject: 'Your invoice is ready', day: '2027-01-05' })]
     // NW-1 has three signs: enough. Nobody named, and no line of its own.
     expect(await run(box, {}, { now: () => Date.parse('2027-01-10T12:00:00Z') })).toMatchObject({ left: '', pending: [] })
+  })
+})
+
+/** The whole rule in one table: the mail step, then `place` for each paper, then `endsOf` for the mails. */
+describe('every mail and every paper is filed, named, or put aside by the person', () => {
+  const NW = 'Northwind Cloud <billing@northwind.example>'
+  const nw = (number: string, o: object = {}): Buffer => inv({ company: 'Northwind Cloud', number, ...o })
+  const first = m(NW, 'Your invoice NW-1', '2026-12-02', [nw('NW-1')])
+  const HARBOR: Line = { id: 'h', key: 'harbor.example', name: 'Harbor Hosting', site: 'harbor.example', state: 'missing', here: false, out: true }
+  const harbor = 'Harbor Hosting <billing@harbor.example>'
+  const known: Senders = { 'kestrel.example': { name: 'Kestrel Mobile', site: 'kestrel.example', months: ['2026-10', '2026-11'] } }
+  const km = inv({ company: 'Kestrel Mobile', number: 'KM-9' })
+  const DAMAGED = 'a PDF in it is damaged'
+  interface Case { box: M[]; lines?: Line[]; senders?: Senders; open?: MailDeps<M>['open']; filed?: string[]; named?: string[]; quiet?: string[] }
+  it.each<[string, Case]>([
+    ['thanks for the old one, its own file damaged (R1)', { box: [first, m(NW, 'Your new invoice', '2026-12-20', [nw('NW-2').subarray(0, 300)], 'Thank you for paying invoice NW-1.')], filed: ['Northwind Cloud NW-1'], named: [`20: ${DAMAGED}`] }],
+    ['the same, with the old number in the subject', { box: [first, m(NW, 'Reminder: invoice NW-1', '2026-12-20', [nw('NW-2').subarray(0, 300)])], filed: ['Northwind Cloud NW-1'], named: [`20: ${DAMAGED}`] }],
+    ['thanks for the old one, the new one only on the site (R1)', { box: [first, m(NW, 'Payment received for NW-1', '2026-12-20', [], 'Your new invoice is ready.')], filed: ['Northwind Cloud NW-1'], named: ['20: no invoice found in it'] }],
+    ['the old number only in its words', { box: [first, m(NW, 'Your bill', '2026-12-20', [], 'We received your payment for NW-1.')], filed: ['Northwind Cloud NW-1'], named: ['20: no invoice found in it'] }],
+    ['a reminder of one that is here', { box: [first, m(NW, 'Reminder: invoice NW-1', '2026-12-20')], filed: ['Northwind Cloud NW-1'] }],
+    ['one name and one number at two companies (R2)', { box: [m('Acme GmbH <billing@acme-print.example>', 'Invoice 2026-104', '2026-12-03', [inv({ company: 'Acme GmbH', number: '2026-104' })]), m('Acme Ltd <billing@acmetools.example>', 'Invoice 2026-104', '2026-12-03', [inv({ company: 'Acme Ltd', number: '2026-104' })])], filed: ['Acme GmbH 2026-104 ? This came from acme-print.example, not from acmetools.example. Check that it is from Acme GmbH.', 'Acme Ltd 2026-104 ? This came from acmetools.example, not from acme-print.example. Check that it is from Acme Ltd.'] }],
+    ['one number, two sums, one company (R2)', { box: [first, m(NW, 'Your invoice', '2026-12-05', [nw('NW-1', { total: '600.00' })])], filed: ['Northwind Cloud NW-1', 'Northwind Cloud NW-1 ? Another paper of theirs has the same number, with another day or sum. Check that both count.'] }],
+    ['the same invoice again, another file', { box: [first, m(NW, 'Your receipt', '2026-12-05', [inv({ company: 'Northwind Cloud', number: 'NW-1' }, ['Amount paid 24.00 EUR'])])], filed: ['Northwind Cloud NW-1'] }],
+    ['a stranger’s address (R3)', { box: [m('Kestrel Mobile <billing@kestrel-pay.example>', 'Invoice', '2026-12-09', [km])], senders: known, filed: ['Kestrel Mobile KM-9 ? This came from kestrel-pay.example, not from kestrel.example. Check that it is from Kestrel Mobile.'] }],
+    ['a stranger without a company’s address (R3)', { box: [m('J Smith <jsmith@gmail.com>', 'Invoice', '2026-12-09', [km])], senders: known, filed: ['Kestrel Mobile KM-9 ? This came from gmail.com, not from kestrel.example. Check that it is from Kestrel Mobile.'] }],
+    ['the same, signed with the company’s name', { box: [m('Kestrel Mobile <kestrel@gmail.com>', 'Invoice', '2026-12-09', [km])], senders: known, filed: ['Kestrel Mobile KM-9 ? This came from gmail.com, not from kestrel.example. Check that it is from Kestrel Mobile.'] }],
+    ['the company itself, while a stranger writes too', { box: [m('Kestrel Mobile <billing@kestrel.example>', 'Invoice', '2026-12-09', [km]), m('Kestrel Mobile <billing@kestrel-pay.example>', 'Invoice', '2026-12-10')], senders: known, filed: ['Kestrel Mobile KM-9'], named: ['10: no invoice found in it'] }],
+    ['left out by the person, then a mail comes (R4)', { box: [m(harbor, 'Your invoice is ready', '2026-12-21')], lines: [HARBOR], named: ['21: no invoice found in it'] }],
+    ['left out by the person, then the paper comes (R4)', { box: [m(harbor, 'Your invoice', '2026-12-21', [inv({ company: 'Harbor Hosting', number: 'HH-1' })])], lines: [HARBOR], filed: ['Harbor Hosting HH-1'] }],
+    ['two invoices in one mail, one of November (r4)', { box: [m(NW, 'Your invoices', '2026-12-04', [nw('NW-5'), nw('NW-4', { date: '2026-11-30' })])], filed: ['Northwind Cloud NW-5'], quiet: ['Belongs to November 2026: Northwind Cloud'] }],
+    ['two invoices in one mail, one damaged', { box: [m(NW, 'Your invoices', '2026-12-04', [nw('NW-5'), nw('NW-4').subarray(0, 300)])], filed: ['Northwind Cloud NW-5'], named: [`4: ${DAMAGED}`] }],
+    ['another month, for sure (r1)', { box: [m(NW, 'Invoice', '2026-12-01', [nw('NW-0', { date: '2026-11-30' })])], quiet: ['Belongs to November 2026: Northwind Cloud'] }],
+    ['another month, by a day that can be read two ways (r1)', { box: [m(NW, 'Invoice', '2026-12-01', [nw('NW-0', { date: '11/05/2026' })])], named: ['1: the day on its invoice is not clear, so it may be of another month'] }],
+    ['the reader gave up (r2)', { box: [m(NW, 'Invoice', '2026-12-04', [nw('NW-5')])], open: async () => 'failed', named: ['4: a file in it could not be read on this Mac just now'] }],
+    ['a subject in Finnish (r3)', { box: [m('Sahko Oy <asiakas@sahko.example>', 'Lasku 5512', '2026-12-04', [pdf(['Sahko Oy', 'Lasku 5512', '2026-12-03', 'Yhteensa 24,00 EUR'])]), m('Struja <info@struja.example>', 'Račun 12', '2026-12-05')], filed: ['Sahko Oy undefined'], named: ['5: no invoice found in it'] }],
+    ['a leaflet: said, and nothing waits for it', { box: [m('Ads <billing@ads.example>', 'Invoice template for you', '2026-12-04')], quiet: ['Read as advertising: Ads'] }],
+    ['in January, naming no month: this one’s while the company has nothing here', { box: [m(NW, 'Your invoice is ready', '2027-01-03')], named: ['3: no invoice found in it'] }],
+    ['in January, naming January', { box: [m(NW, 'Your January invoice is ready', '2027-01-03')], quiet: ['Belongs to January 2027: Northwind Cloud'] }],
+    ['a mail with another one’s id', { box: [first, { ...m('Other <billing@other.example>', 'Your invoice', '2026-12-08'), rfc: first.rfc }], filed: ['Northwind Cloud NW-1'], named: ['8: no invoice found in it'] }]
+  ])('%s', async (_what, c) => {
+    const lines: Line[] = [...(c.lines ?? [])]
+    const senders: Senders = structuredClone(c.senders ?? {})
+    const names: string[] = []
+    let p!: Awaited<ReturnType<typeof beginMail<M>>>
+    const deps: MailDeps<M> = {
+      between: async (from, to) => ({ messages: c.box.filter((x) => x.date > from && x.date < to), cut: false }),
+      source: async (h) => ({ source: h.source, files: (h.source.match(/filename=/g) ?? []).length }),
+      open: c.open ?? words,
+      read: (x, mailed) => readPaper(x, async () => JSON.stringify({ company: x.text.split('\n')[0] }), mailed),
+      found: (f) => {
+        const to = place({ ...f, name: f.company, from: 'mail' }, lines, Object.values(senders).map((s) => ({ ...s, before: s.months.some((x) => x < '2026-12') })))
+        if (to.end !== 'filed') return
+        const line: Line = { id: f.mark, key: to.old?.key ?? f.key, name: to.old?.name ?? f.company, site: to.old?.site || f.site, state: 'found', facts: f.facts, mark: f.mark, here: true }
+        if (to.old) lines.splice(lines.indexOf(to.old), 1, line)
+        else lines.push(line)
+        names.push([`${line.name} ${f.facts.number}`, ...to.doubts.map((d) => d.say)].join(' ? '))
+      },
+      doing: () => {}, now: () => Date.parse('2027-01-10T12:00:00Z'), stopped: () => false
+    }
+    p = await beginMail('2026-12', senders, deps)
+    await goOnMail(p, deps, 1e9)
+    const here = new Map<string, Set<string>>()
+    for (const l of lines) if (l.state === 'found' && l.facts?.number) here.set(l.key, (here.get(l.key) ?? new Set()).add(plainNumber(l.facts.number)))
+    const { open, quiet } = endsOf(p.open, lines, here, new Set())
+    expect({ filed: names.sort(), named: open.map((x) => `${Number(x.day.slice(8))}: ${x.why}`).sort(), quiet: quietWords(quiet) }).toEqual({ filed: c.filed ?? [], named: c.named ?? [], quiet: c.quiet ?? [] })
+    // No mail changes where the app goes for a company it knew.
+    if (c.senders) expect(senders['kestrel.example'].site).toBe('kestrel.example')
   })
 })
 

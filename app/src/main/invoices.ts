@@ -21,7 +21,7 @@ import { FolderChanged, inPlace, readIn } from './invoice-place'
 import { openPaper, readPaper, type Ask, type Paper } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, cutOf, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, leftOut, lostFile, noteDraft, noteJob, openMails, recall, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, standFor, strangeSite, cutOf, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, leftOut, lostFile, noteDraft, noteJob, openMails, recall, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -247,6 +247,7 @@ async function takeIn(g: Grip, j: Job, reader: Ask): Promise<string[]> {
     const data = inPlace(j.place, (dir) => readIn(dir, n, MAX_FILE))
     const kind = data && kindOf(data)
     const paper = kind && (await g.wait(openPaper(data, kind, undefined, g.signal)))
+    if (paper === 'failed') { leave('could not be read on this Mac just now. Press Look again.'); continue }
     if (!data || !kind || !paper) {
       leave(/\.(pdf|png|jpe?g|xml|csv)$/i.test(n) ? 'could not be opened, or is not what its name says.' : 'is not a PDF, a JPG or PNG picture, an XML or a CSV. Save it as a PDF and press Look again.')
       continue
@@ -255,7 +256,7 @@ async function takeIn(g: Grip, j: Job, reader: Ask): Promise<string[]> {
     const rows = rowsOf(id, j.month)
     if (rows.some((r) => r.state === 'found' && r.mark === mark)) { leave('is a copy of one that is here already.'); continue }
     const gone: { key: string; name: string; site: string }[] = rows.filter((r) => r.state !== 'found')
-    for (const m of openMails(id, j.month)) if (!m.other && !gone.some((r) => r.key === m.key)) gone.push(m)
+    for (const m of openMails(id, j.month)) if (!gone.some((r) => r.key === m.key)) gone.push(m)
     const back = rows.find((r) => r.state !== 'found' && r.mark === mark)
     if (!back && (paper.locked || paper.text.trim().length < 20)) { leave('has no words anybody could read.'); continue }
     if (!back && !looksLikeInvoice(paper.text)) { leave('does not look like an invoice.'); continue }
@@ -265,7 +266,8 @@ async function takeIn(g: Grip, j: Job, reader: Ask): Promise<string[]> {
     const r = is.row
     if (facts.date && facts.date.slice(0, 7) !== j.month) { leave(`is of ${monthWords(facts.date.slice(0, 7))}, not of ${monthWords(j.month)}.`); continue }
     // Without a day it is taken with the doubt that says so: it lies in this month's folder.
-    if (fileInvoice(g, j, { key: r.key, company: r.name, site: r.site, facts, text: paper.text, kind, data, picture: paper.picture, from: 'before' }) === 'had') leave('is an invoice that is here already.')
+    const done = fileInvoice(g, j, { key: r.key, company: r.name, site: r.site, facts, text: paper.text, kind, data, picture: paper.picture, from: 'before' })
+    if (done !== 'filed') leave(done === 'had' ? 'is an invoice that is here already.' : 'has the same day and sum as one that is here, so it is not counted.')
   }
   // Too many for one look: still each by its name, as far as the page has room.
   const rest = all.slice(SAVED).map((f) => called(f.name))
@@ -342,7 +344,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     // Kept before the lines are made: each is named by its line or by itself, never dropped.
     noteJob(id, { looked: { ...jobOf(id)?.looked, [j.month]: pass.cut ? 'Your mailbox is very large, so some mails were left out.' : '' } })
     saveMails(id, j.month, pass.open)
-    for (const m of openMails(id, j.month)) if (!m.other && !rowsOf(id, j.month).some((r) => r.key === m.key)) addMissing(id, j, { key: m.key, name: m.name, site: m.site, why: m.site ? 'site' : 'nowhere', note: m.note })
+    standFor(id, j)
     const senders = sendersOf(id)
     for (const key of expected(senders, j.month)) if (!pass.sent.has(key)) addMissing(id, j, { key, name: senders[key].name, site: senders[key].site, why: 'none' })
     const aside = await takeIn(g, j, reader)
@@ -358,6 +360,11 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     const other = notIts(g, a.id)
     if (other) return other
     if (r.state === 'found') return no('That one is here already.')
+    const strange = strangeSite(id, j, r)
+    if (strange) {
+      setWhy(id, j, r.id, 'yours', strange)
+      return no('Its address is not the one that company is known by, so it is not opened. It is marked for the person. Go on with the next company.')
+    }
     if (!r.site) return no('Nobody knows its site. Leave it: the person adds it with a line like “Northwind, northwind.example”.')
     let v = visits.get(g.run)
     if (v?.row === a.id && v.refused) return no('That site does not allow programs. Go on with the next one.')
@@ -412,6 +419,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (!kind) return no('What came is not a PDF, a picture, an XML or a CSV, so it was thrown away. If it is a page, open that link with invoices_open.')
     sayDoing(id, `Reading the invoice of ${r.name}`)
     const paper = await g.wait(openPaper(got.data, kind, undefined, g.signal))
+    if (paper === 'failed') return no('This Mac could not read that file just now, so it was not kept. Try that link once more, or mark the company with invoices_mark, why yours.')
     if (!paper) return no('That file could not be opened, so it was thrown away.')
     if (paper.locked || paper.text.trim().length < 20) return no('Nobody can read that file, so nobody can say that it is the right one. It was thrown away. Mark the company with invoices_mark, why yours.')
     if (!looksLikeInvoice(paper.text)) return no('That is not an invoice, so it was thrown away. Look for the invoice itself.')
@@ -422,7 +430,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     const others = rowsOf(id, j.month).filter((o) => o.key !== r.key && fitOf(paper.text, facts.company, o) === 'theirs')
     if (!fit || (fit !== 'theirs' && others.length)) return no(`That paper is not from ${r.name}, so it was thrown away. Look for theirs, or mark the company with invoices_mark, why yours.`)
     const done = fileInvoice(g, j, { key: r.key, company: r.name, site: r.site, facts, text: paper.text, kind, data: got.data, picture: paper.picture, from: 'site' })
-    return said(done === 'had' ? 'That one is here already. Nothing was filed twice.' : `Filed. If this company has another invoice for ${monthWords(j.month)}, download it too; else go on with the next company.`)
+    return said(done !== 'filed' ? 'That one is here already. Nothing was filed twice.' : `Filed. If this company has another invoice for ${monthWords(j.month)}, download it too; else go on with the next company.`)
   })
 
   tool('invoices_mark', 'sites', 'Says why a missing invoice could not be fetched, so the person sees what to do, and you go on. yours: it needs a press, a form or another site. sign_in: signed out. code: a captcha or a texted code. not_found: looked, and there is none for this month. no_automation: the site forbids programs. unreachable: it does not open.', { id: z.string().max(120), why: z.enum(['yours', 'sign_in', 'code', 'not_found', 'no_automation', 'unreachable']) }, async (g, j, a) => {
@@ -443,7 +451,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (have) return no('That company is on the page already, but its mails come through another service. Add it under a slightly longer name.')
     const row = addMissing(id, j, { key, name, site, why: 'none' })
     const s = sendersOf(id)
-    s[key] = { ...s[key], name, site, months: s[key]?.months ?? [] }
+    s[key] = { ...s[key], name, site, months: s[key]?.months ?? [], added: true }
     saveSenders(id, s)
     return said(`Added with the id ${row}. Open it with invoices_open.`)
   })

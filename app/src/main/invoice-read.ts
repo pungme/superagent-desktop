@@ -93,42 +93,46 @@ export interface Paper {
 /**
  * Vision compiles its model on first use into a cache the fence may read and not write: with none there (a new Mac,
  * a cleaned one) every picture reads as empty. It is filled by reading a small picture of our own, outside the
- * fence; a stranger's paper is only ever read inside. Once per run of the app, unless it did not work.
+ * fence; a stranger's paper is only ever read inside.
  */
-let warmed: Promise<void> | undefined
+let warming: Promise<void> | undefined
 /** On a busy Mac one picture took 37 seconds, on an idle one a quarter of a second. */
-const READ_MS = 90_000
+const READ_MS = 50_000
+/** For one paper with everything: a paper made to hang the reader holds the run up no longer. */
+const PAPER_MS = 120_000
+/** Asked before each new try: the cache can be cleaned at any time, and when it is there this takes a moment. */
 export const warmReader = (): Promise<void> =>
-  (warmed ??= new Promise((done) =>
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', WARM], { timeout: READ_MS }, (_err, out) => {
-      // It can give up too, without an error: only our own picture read makes it ready.
-      if (String(out ?? '').trim() !== '1') warmed = undefined
+  (warming ??= new Promise((done) =>
+    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', WARM], { timeout: READ_MS }, () => {
+      warming = undefined
       done()
     })
   ))
 
-export async function openPaper(data: Buffer, kind: Kind, warm: () => Promise<void> = warmReader, signal?: AbortSignal): Promise<Paper | null> {
-  return again(() => openOnce(data, kind, signal), warm, signal)
+/** null: it is no such file, or a damaged one. 'failed': the reader gave up, which says nothing about the paper. */
+export async function openPaper(data: Buffer, kind: Kind, warm: () => Promise<void> = warmReader, signal?: AbortSignal): Promise<Paper | 'failed' | null> {
+  return again((ms) => openOnce(data, kind, Math.min(ms, READ_MS), signal), warm, signal)
 }
-/** 'failed': the reader did not get to an answer, which says nothing about the paper. null: it is no such file. */
 export type Opened = { paper: Paper; failed?: boolean } | 'failed' | null
-/** An empty picture is empty when it reads so twice; a reader that failed is made ready again and asked up to four times. */
-export async function again(once: () => Promise<Opened>, warm: () => Promise<void>, signal?: AbortSignal): Promise<Paper | null> {
-  let best: Paper | null = null
-  for (let i = 0; i < 4; i++) {
-    const p = await once()
-    if (p === null) return best
-    const failed = p === 'failed' || !!p.failed
-    if (p !== 'failed') {
-      best = p.paper
-      if (!failed && (!best.scan || best.text.trim() || i)) return best
+/** An empty picture is empty when it reads so twice; a reader that failed is made ready again and asked up to four times, within `limit`. */
+export async function again(once: (ms: number) => Promise<Opened>, warm: () => Promise<void>, signal?: AbortSignal, limit = PAPER_MS): Promise<Paper | 'failed' | null> {
+  const until = Date.now() + limit
+  const left = (): number => until - Date.now()
+  let empty = 0
+  for (let i = 0; i < 4 && left() > 0; i++) {
+    const p = await once(left())
+    if (p === null) return null
+    if (p !== 'failed' && !p.failed && (!p.paper.scan || p.paper.text.trim() || empty++)) return p.paper
+    if (signal?.aborted) break
+    if (i < 3 && left() > 0) {
+      let t: NodeJS.Timeout | undefined
+      await Promise.race([warm(), new Promise((r) => (t = setTimeout(r, left())))])
+      clearTimeout(t)
     }
-    if (signal?.aborted) return best
-    if (i < 3) await warm()
   }
-  return best
+  return 'failed'
 }
-async function openOnce(data: Buffer, kind: Kind, signal?: AbortSignal): Promise<Opened> {
+async function openOnce(data: Buffer, kind: Kind, ms: number, signal?: AbortSignal): Promise<Opened> {
   if (kind === 'xml' || kind === 'csv') return { paper: { text: kind === 'xml' ? xmlWords(data.toString('utf8')) : data.toString('utf8').slice(0, 60_000), pages: 1, ...(kind === 'csv' && data.length > 60_000 ? { part: true } : {}) } }
   if (process.platform !== 'darwin') return { paper: { text: '', pages: 1 } }
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'superagent-paper-')))
@@ -139,7 +143,7 @@ async function openOnce(data: Buffer, kind: Kind, signal?: AbortSignal): Promise
       execFile(
         '/usr/bin/sandbox-exec',
         ['-p', readerFence(dir, realpathSync.native(homedir())), '/usr/bin/osascript', '-l', 'JavaScript', '-e', SCRIPT, file, kind, small, large],
-        { timeout: READ_MS, signal, maxBuffer: 4 * 1024 * 1024, cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir } },
+        { timeout: ms, signal, maxBuffer: 4 * 1024 * 1024, cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir } },
         (_err, out) => done(String(out ?? ''))
       )
     )

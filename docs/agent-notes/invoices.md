@@ -10,8 +10,8 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
   (only to learn who bills) to the 25th of the month after (`main/invoice-mail.ts`). The date on the paper decides the month.
 - **Reading:** PDFKit and Vision in a process without internet that sees only one empty folder (`main/invoice-read.ts`), then
   a model with no tools. `settle` (`shared/invoice-facts.ts`) takes nothing that is not letter by letter on the paper;
-  two totals mean no amount and a doubt. Vision takes up to 40 s on a busy Mac and sometimes gives up: `again` makes it ready again before each new try and never
-  takes a failed reading for an empty or damaged paper.
+  two totals mean no amount and a doubt. Vision takes up to 40 s on a busy Mac and sometimes gives up: `again` makes it
+  ready again before each new try, two minutes for one paper, and then says 'failed', which is never told as damaged or empty.
 - **The run** (`main/invoice-run.ts`): each press of the person gives a run with only the powers it asked for (`powersOf` in
   `invoices-job.ts`). In memory only; Stop, the end of the turn, `invoices_finish`, a failed start, a changed folder and a
   restart revoke it. Every tool takes a `Grip`: wrap each wait in `g.wait`, and `g.check()` right before a write.
@@ -34,15 +34,20 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
 - **Downloads:** `fetchFile` is our own GET with the browser's sign-ins, each hop on the company's site; the paper has to name
   the company. It is no page download, so `page-downloads.ts` never sees it. What a held page pushes is refused
   (`refuseDownload`, first in `wirePdfSaveBack`; `wireDownloads` skips a prevented event). A pane let go is ordinary again.
-- **Rule A, every mail ends somewhere** (`shared/invoice-mails.ts`): each mail of the month that looks like an invoice mail is an
-  `OpenMail` from the start and stays one until its paper is filed or its number is here (`leftOver`). What is left is named with
-  day, subject and why, on the page, in the table and in the draft. "All … are here" and "Nothing is missing" are only said when none is
-  left and no limit cut the pass (`cutOf`). Unknown words or a paper nobody could read keep a mail open: in doubt, name it.
-  "I have it" / "Not an invoice" settle that one mail (`mails` in the page's data, `ok` is the person's). Kept in kv `invoices.mails`.
-- **Rule B, one check of the issuer** (`nameDoubt` in `shared/invoices.ts`, called in `fileInvoice` and nowhere else): mail, site,
-  saved file and a file that came back all go through `fileInvoice`. A forwarded paper is booked under its issuer (`passesOn`).
-  Only the person removes a doubt, and `said` ties their word to that one paper (`paper`): another paper on the line starts anew.
-  **Doubts** say what they are about (`openDoubts`): each goes with its own field, or with "I checked it".
+- **How everything ends** (`shared/invoice-mails.ts`, the one place; do not settle anything elsewhere): every looked-at mail and
+  every paper is filed, named as open, or put aside by the person's own press. Settling by itself needs proof; a doubt is named.
+  - `place` (papers, asked by `fileInvoice`, the only way in): "had" only for the same bytes, or one company with the same number, day and
+    sum. One number with another day or sum: both filed, with a doubt. Two sites are two companies (`sameCompany`). A line whose own paper has
+    gone waits for that paper, not for another.
+  - `endsOf` (mails): open until filed; until a line stands for that very mail (`Rec.mail`, set by `standFor`; a left-out line keeps only the
+    mail it had); until `isHere` proves it speaks only of one that is here (every file read, the number in its subject, no word of a new one); or
+    until the person settles it ("I have it" / "Not an invoice"). Named on the page, in the table and the draft; while one is, no month is whole.
+  - Quiet lines (`months.quiet`): surely of another month, an advert, a mail of the next month that names none while the company has one here.
+- **The issuer** (`nameDoubt`, `addressDoubt` in `shared/invoices.ts`, asked by `place` for mail, site, saved and returned files): the name on the paper,
+  and the address it was mailed from (`Rec.via`) against the sites known by that name. `remember` never replaces a known site, and
+  `strangeSite` keeps the app from opening one that only a mail gave under a known name. A forwarded paper goes under its issuer (`passesOn`). Only the person removes a
+  doubt: `said`, `outFor` tie `mine`/`seen`/`out` to that one paper. Doubts say what they are about (`openDoubts`).
+- **Which mails:** only those whose subject or sender speaks of an invoice (`mayBill`; `NAMED` is the one word list, for papers too). The page says so.
 - **Saved files:** every one not taken is listed by name (`takeIn`), also links, folders and pictures we cannot read.
 - **The lock:** `invoicesBeforeTool` (`main/invoices-guard.ts`) in the Claude and Antigravity hooks and in `scrubOutputs`
   (`main/mcp.ts`): no shell, no other web, no mail tools, no file outside the app's folder. Codex has no such hook, so the start refuses it.

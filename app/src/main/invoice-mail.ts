@@ -3,7 +3,7 @@
  * both are handed in, so the tests run it on made-up mailboxes. What it finds goes out one by one (`found`).
  */
 import { isCreditNote, looksLikeInvoice, mayBeInvoice, type Facts } from '../shared/invoice-facts'
-import { NOTHING, numbersIn, plainNumber, speaksOf, type OpenMail } from '../shared/invoice-mails'
+import { isAd, NOTHING, samePaper, speaksOf, spokenOf, type OpenMail } from '../shared/invoice-mails'
 import { fitOf, isGoBetween, issuerIn, keyOf, maybeAd, mayBill, monthAfter, monthWords, passesOn, remember, sameCompany, senderOf, type Senders } from '../shared/invoices'
 import { kindOf, markOf, type Kind } from './invoice-files'
 import { openMail, PAPER, type MailPart } from './invoice-mime'
@@ -22,11 +22,13 @@ export interface Found {
   data: Buffer
   mark: string
   picture?: Buffer
+  /** The site of the address it came from, whoever it is of. */
+  via: string
 }
 export interface MailDeps<H extends Head> {
   between: (from: string, to: string) => Promise<{ messages: H[]; cut: boolean }>
   source: (h: H) => Promise<{ source: string; files: number; tooBig?: boolean }>
-  open: (data: Buffer, kind: Kind) => Promise<Paper | null>
+  open: (data: Buffer, kind: Kind) => Promise<Paper | 'failed' | null>
   read: (p: Paper, mailed: string) => Promise<Facts>
   found: (f: Found) => void
   /** "Mail 4 of 23: Northwind" */
@@ -45,7 +47,8 @@ export interface MailPass<H extends Head = Head> {
   open: OpenMail[]
   done: boolean
   marks: Set<string>
-  numbers: Set<string>
+  /** What was filed in this pass: the same invoice again, in a reminder, is no second one. */
+  papers: { key: string; facts: Facts }[]
   /** Who sent a paper that was filed, whoever it is booked under. */
   sent: Set<string>
   senders: Senders
@@ -60,6 +63,8 @@ const aside = (f: MailPart): boolean =>
 /** Why a file that is not one we keep was left in the mail. */
 const refused = (f: MailPart): string =>
   f.data.subarray(0, 5).toString('latin1') === '%PDF-' ? 'a PDF in it is damaged' : /\.csv$|csv/i.test(f.name + f.type) ? 'a table in it is damaged or could run something' : 'a file in it is of a kind that is not kept'
+/** All of it: a stranger can write another mail's id into theirs. */
+const idOf = (m: Head): string => [m.rfc, m.sender, m.subject, m.date].join('|')
 const ORDER: Kind[] = ['pdf', 'jpg', 'png', 'xml', 'csv']
 
 /** The mails to open: of this month and a little after it, since December's invoice often comes in January. The three months before only say who bills. */
@@ -71,22 +76,23 @@ export async function beginMail<H extends Head>(month: string, senders: Senders,
   const seen = new Set<string>()
   const bills = messages.filter((m) => {
     // The same mail in two mailboxes (Gmail's All Mail) is one mail.
-    const id = m.rfc || `${m.sender}|${m.subject}|${m.date}`
+    const id = idOf(m)
     if (seen.has(id) || !(mayBill(m.subject, m.sender) || (m.date >= start && maybeAd(m.subject, m.sender)))) return false
     seen.add(id)
     return true
   })
-  for (const m of bills)
-    if (m.date < start) {
-      const s = whoOf(m.sender)
-      remember(senders, keyOf(s.site, s.name), { name: s.name, site: isGoBetween(s.site) ? '' : s.site }, m.date.slice(0, 7))
-    }
+  // Also who writes in this month, without the month: a name is known by its address before the first paper is filed.
+  for (const m of [...bills].sort((a, b) => a.date.localeCompare(b.date))) {
+    const s = whoOf(m.sender)
+    if (m.date < start || (s.site && !isGoBetween(s.site))) remember(senders, keyOf(s.site, s.name), { name: s.name, site: isGoBetween(s.site) ? '' : s.site }, m.date < start ? m.date.slice(0, 7) : undefined)
+  }
   const due = bills.filter((m) => m.date >= start).sort((a, b) => a.date.localeCompare(b.date))
   const queue = due.slice(0, 400)
-  return { month, queue, all: queue.length, at: 0, cut: cut || due.length > queue.length, open: [], done: queue.length === 0, marks: new Set(), numbers: new Set(), sent: new Set(), senders }
+  return { month, queue, all: queue.length, at: 0, cut: cut || due.length > queue.length, open: [], done: queue.length === 0, marks: new Set(), papers: [], sent: new Set(), senders }
 }
 
 const DAMAGED = 'The file in their mail is damaged. Ask them for it again, or get it on their site.'
+const LATER = 'The file in their mail could not be read on this Mac just now. Press Look again.'
 const NOT_HERE = 'Its file is not on this Mac yet. Open the mail once in Mail, then look again.'
 
 /**
@@ -99,8 +105,9 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
   const site = isGoBetween(who.site) ? '' : who.site
   const mailed = m.date.slice(0, 10)
   let kept = false
-  /** The month and number of an invoice in it that is of another month. */
-  let elsewhere: { month: string; number?: string } | undefined
+  /** The months of the invoices in it that are surely of another one. */
+  const elsewhere = new Set<string>()
+  let gaveUp = 0
   // The first reason is enough. `note`: the same for a company that has nothing here.
   let unread: string | undefined
   let note: string | undefined
@@ -133,6 +140,12 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
       if (p.marks.has(mark)) { kept = true; continue }
       const paper = await d.open(data, kind)
       if (d.stopped()) return
+      if (paper === 'failed') {
+        // The reader gave up, which says nothing about the paper. A mail made to wear it out does so twice, not twelve times.
+        if (!logo || data.length > 40_000) not('a file in it could not be read on this Mac just now', LATER)
+        if (++gaveUp > 1) break
+        continue
+      }
       if (!paper) {
         if (!logo) not(`a ${kind === 'pdf' ? 'PDF' : 'file'} in it is damaged`, DAMAGED)
         continue
@@ -150,26 +163,30 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
       const facts = await d.read(paper, mailed)
       if (d.stopped()) return
       const of = (facts.date ?? mailed).slice(0, 7)
-      if (of !== p.month) { elsewhere ??= { month: of, number: facts.number }; continue }
+      if (of !== p.month) {
+        if (facts.date && !facts.doubts.some((x) => x.of === 'date')) elsewhere.add(of)
+        else not('the day on its invoice is not clear, so it may be of another month', 'The day on the invoice in their mail is not clear. Look at it yourself.')
+        continue
+      }
       // Passed on by somebody, or sent for many: it is of who issued it. Else of who sent it, and filing it asks whether that is so.
       const issuer = issuerIn(paper.text, facts.company)
       const fit = fitOf(paper.text, facts.company, { name: who.name, site })
       const moved = !!issuer && fit !== 'theirs' && fit !== 'like' && (isGoBetween(who.site) || passesOn(m.subject, m.sender))
-      const known = moved ? Object.entries(p.senders).find(([, s]) => sameCompany(s, { name: issuer, site: '' })) : undefined
+      const known = moved ? Object.entries(p.senders).sort((a, b) => b[1].months.length - a[1].months.length).find(([, s]) => sameCompany(s, { name: issuer, site: '' })) : undefined
       const to = moved ? { key: known?.[0] ?? keyOf('', issuer), company: known?.[1].name ?? issuer, site: known?.[1].site ?? '' } : { key, company: isGoBetween(who.site) && issuer ? issuer : who.name, site }
       // Looked at again after the wait: two mails with the same paper are read at the same time.
-      const number = facts.number && `${to.key}|${facts.number.toLowerCase()}`
       p.sent.add(key)
-      if (p.marks.has(mark) || (number && p.numbers.has(number))) { kept = true; continue }
-      p.marks.add(mark)
-      if (number) p.numbers.add(number)
+      if (p.marks.has(mark)) { kept = true; continue }
       if (facts.amount !== undefined && isCreditNote(paper.text)) {
         facts.amount = -facts.amount
         if (facts.tax !== undefined) facts.tax = -facts.tax
       }
+      if (p.papers.some((x) => x.key === to.key && samePaper(x.facts, facts) === 'same')) { kept = true; continue }
+      p.marks.add(mark)
+      p.papers.push({ key: to.key, facts })
       if (mail.partly) facts.doubts.push({ of: 'part', say: 'Part of its mail could not be read.' })
       kept = true
-      d.found({ ...to, facts, text: paper.text, kind, data, mark, ...(paper.picture ? { picture: paper.picture } : {}) })
+      d.found({ ...to, facts, text: paper.text, kind, data, mark, via: who.site, ...(paper.picture ? { picture: paper.picture } : {}) })
     }
   } catch (e) {
     // Stopped, or the folder is not the chosen one any more: that is no unread mail.
@@ -177,19 +194,24 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
     if (d.stopped()) return
     not('it did not open', 'That mail could not be read. Look again later.')
   }
-  if (kept && !unread) return
-  // Of the month after: only what may be of this one. The rest is looked at with its own month.
-  if (!mailed.startsWith(p.month) && !unread && (elsewhere || !speaksOf(p.month, `${m.subject}\n${text}`))) return
-  // "Invoice template", and nothing in it: a leaflet.
-  if (!files && !mayBill(m.subject, m.sender)) return
-  const other = !unread && !!elsewhere
-  p.open.push({
-    id: markOf(Buffer.from(m.rfc || `${m.sender}|${m.subject}|${m.date}`)).slice(0, 16),
+  const open: OpenMail = {
+    id: markOf(Buffer.from(idOf(m))).slice(0, 16),
     key, name: who.name, site, day: mailed, subject: m.subject.slice(0, 160),
-    why: unread ?? (elsewhere ? `its invoice is of ${monthWords(elsewhere.month)}` : NOTHING),
+    why: unread ?? NOTHING,
     ...(note ? { note } : {}),
-    ...(other ? { other: true as const, numbers: elsewhere!.number ? [plainNumber(elsewhere!.number)] : [], others: [] } : numbersIn(`${m.subject}\n${text}`))
-  })
+    ...(unread ? { unread: true as const } : {}),
+    ...spokenOf(m.subject, text)
+  }
+  const quiet = (id: string, words: string): void => void p.open.push({ ...open, id: `${open.id}${id}`, quiet: words })
+  for (const of of elsewhere) quiet(of, `Belongs to ${monthWords(of)}`)
+  if (!unread && (kept || elsewhere.size)) return
+  if (!unread && !files && !mayBill(m.subject, m.sender) && isAd(m.subject)) return quiet('ad', 'Read as advertising')
+  if (!unread && !mailed.startsWith(p.month) && !speaksOf(p.month, `${m.subject}\n${text}`)) {
+    const of = [1, 0, -1, -2].map((n) => monthAfter(mailed.slice(0, 7), n)).find((x) => x !== p.month && speaksOf(x, m.subject))
+    if (of) return quiet(of, `Belongs to ${monthWords(of)}`)
+    open.late = `Came in ${monthWords(mailed.slice(0, 7))} and names no month`
+  }
+  p.open.push(open)
 }
 
 /** Goes on for at most `ms`, three mails at a time. True: every mail was looked at. */

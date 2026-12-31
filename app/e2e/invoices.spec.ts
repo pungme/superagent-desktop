@@ -468,6 +468,106 @@ test('every invoice mail ends where the person can see it, and a forwarded paper
   }
 })
 
+/** The fourth look: one mailbox, one company per case. Soft, so that each case answers for itself. */
+test('table: every mail and every paper is filed, named, or put aside by the person (R1 to R4, r1, r3, r4)', async () => {
+  const from = (name: string, host: string): string => `${name} <billing@${host}>`
+  const [NW, LATE, DUO, HARBOR, KESTREL, TIDE] = [from('Northwind Cloud', 'northwind.example'), from('Late Ltd', 'late.example'), from('Duo Studio', 'duo.example'), from('Harbor Hosting', 'harbor.example'), from('Kestrel Mobile', 'kestrel.example'), from('Tidewater Phone', 'tidewater.example')]
+  const before = monthAfter(M, -1)
+  const box = [
+    letter(NW, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),
+    letter(NW, 'Your new invoice', day(M, 20), [inv('Northwind Cloud', 'NW-2', 20, '10.00', '2.00', '12.00').subarray(0, 700)], 'Attached is your new invoice. Thank you for paying invoice NW-1.'),
+    letter(NW, 'Your new invoice is ready', day(M, 21), [], 'Your new invoice is ready in your account. We received your payment for invoice NW-1.'),
+    letter(NW, 'Reminder: invoice NW-1', day(M, 22), [], 'This is to remind you of the invoice.'),
+    letter(from('Acme GmbH', 'acme-print.example'), 'Your invoice 2026-104', day(M, 3), [inv('Acme GmbH', '2026-104', 3, '20.00', '4.00', '24.00')]),
+    letter(from('Acme Ltd', 'acmetools.example'), 'Your invoice 2026-104', day(M, 9), [inv('Acme Ltd', '2026-104', 9, '500.00', '100.00', '600.00')]),
+    letter(KESTREL, 'Your invoice is ready', day(M, 6)),
+    letter(from('Kestrel Mobile', 'kestrel-pay.example'), 'Invoice KM-9', day(M, 10), [inv('Kestrel Mobile', 'KM-9', 10, '400.00', '80.00', '480.00')]),
+    ...[1, 2].map((b) => letter(TIDE, 'Invoice', day(monthAfter(M, -b), 6))),
+    letter('J Smith <jsmith@gmail.com>', 'Invoice', day(M, 9), [inv('Tidewater Phone', 'TP-9', 9, '30.00', '6.00', '36.00')]),
+    ...[1, 2].map((b) => letter(HARBOR, 'Invoice', day(monthAfter(M, -b), 6))),
+    letter(DUO, 'Your invoices', day(M, 4), [inv('Duo Studio', 'D-5', 4, '5.00', '1.00', '6.00'), inv('Duo Studio', 'D-4', 28, '5.00', '1.00', '6.00', 'EUR', [], before)]),
+    letter(LATE, 'Invoice', day(M, 1), [inv('Late Ltd', 'L-9', 28, '10.00', '2.00', '12.00', 'EUR', [], before)]),
+    letter('Sahko Oy <asiakas@sahko.example>', 'Lasku 5512', day(M, 5), [pdf(['Sahko Oy', 'Lasku 5512', `${day(M, 5)}`, 'Yhteensa 24,00 EUR'])])
+  ]
+  const PLAN = [{ when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'Finished.' }, { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('finish')], say: 'Looked again.' }, { when: 'Make the table', steps: [T('finish')], say: 'Made again.' }]
+  const t = await begin(box, PLAN, { reads: true })
+  const soft = expect.configure({ soft: true })
+  const again = async (label: string): Promise<void> => {
+    const n = t.calls().length
+    await t.page.waitForTimeout(1200)
+    await panel(t.page).getByRole('button', { name: label }).click()
+    await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThan(n)
+    await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
+    await t.page.waitForTimeout(600)
+  }
+  const sheet = (): string => readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')
+  const rows = async (): Promise<{ name: string; state: string; amount?: number; doubts?: string[]; where?: string }[]> => JSON.parse(String(await inApp(t.run.app, t.id, 'JSON.stringify(DB.invoices)')))
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('Finished.', { timeout: 90_000 })
+    await t.page.waitForTimeout(800)
+    let text = await t.text()
+    // R1: thanks for the old one, with a damaged file and with none; the reminder is answered by its number.
+    soft(text, 'R1 damaged').toMatch(/Mail of 20 \w+: a PDF in it is damaged/)
+    soft(text, 'R1 link').toMatch(/Mail of 21 \w+: no invoice found in it/)
+    soft(text, 'no false alarm').not.toMatch(/Mail of 22/)
+    // R2: both, each with a doubt.
+    soft((await rows()).filter((r) => r.name.startsWith('Acme')).map((r) => [r.name, r.amount, r.doubts?.length]).sort(), 'R2').toEqual([['Acme GmbH', 24, 1], ['Acme Ltd', 600, 1]])
+    // R3: a stranger with a company address, and one without.
+    soft(text, 'R3 address').toContain('This came from kestrel-pay.example, not from kestrel.example.')
+    soft((await rows()).filter((r) => r.name === 'Kestrel Mobile').map((r) => [r.state, r.where?.replace(/.*\//, '')]).sort(), 'R3 the known site stays').toEqual([['found', `${day(M, 10)} Kestrel Mobile KM-9.pdf`], ['missing', 'kestrel.example']])
+    soft(text, 'R3 gmail').toContain('This came from gmail.com, not from tidewater.example.')
+    // r1, r4: said, and nothing is open because of it.
+    soft(text, 'r1, r4').toMatch(new RegExp(`Belongs to ${monthWords(before)}: (Late Ltd, Duo Studio|Duo Studio, Late Ltd)`))
+    soft(text, 'r1 not open').not.toMatch(/Mail of 1 /)
+    soft(text, 'r3').toContain('Sahko Oy')
+    soft(text, 'r3 said').toContain('Only mails whose subject or sender speaks of an invoice are opened')
+    soft(sheet().match(/Mail of \d+ \w+:/g)?.length, 'the table').toBe(2)
+    await t.shot('18-every-end')
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => (x.doubts || []).join().includes('kestrel-pay')).id)`)
+    await t.shot('19-other-address')
+    await inApp(t.run.app, t.id, `[...document.querySelectorAll('.quiet')].at(-1)?.scrollIntoView({ block: 'end' })`)
+    await t.shot('20-other-month')
+
+    // R3: its file goes and comes back under another name: the doubt is there again, and the site is not the stranger's.
+    const km = t.files().find((f) => f.includes('KM-9'))!
+    renameSync(join(t.folder, km), join(t.folder, 'back.pdf'))
+    await again('Update the table')
+    soft((await rows()).map((r) => r.where ?? '').join(' ').match(/kestrel\.example/g)?.length, 'R3 gone').toBe(1)
+    // R4: left out, then a mail, then the paper.
+    await inApp(t.run.app, t.id, `leaveOut(DB.invoices.find((x) => x.name === 'Harbor Hosting'))`)
+    await t.page.waitForTimeout(1200)
+    writeFileSync(join(t.r.tmp, 'mail.json'), JSON.stringify([...box.filter((l) => !JSON.stringify(l).includes('KM-9')), letter(HARBOR, 'Your invoice is ready', day(M, 23))]))
+    await again('Look again')
+    text = await t.text()
+    soft(text, 'R3 comes back').toContain('This came from kestrel-pay.example, not from kestrel.example.')
+    soft(text, 'R4 mail').toMatch(/Mail of 23 \w+: no invoice found in it/)
+    writeFileSync(join(t.r.tmp, 'mail.json'), JSON.stringify([...box, letter(HARBOR, 'Your invoice HH-1', day(M, 24), [inv('Harbor Hosting', 'HH-1', 24, '30.00', '6.00', '36.00')])]))
+    await again('Look again')
+    soft(sheet(), 'R4 paper').toContain('"Harbor Hosting","HH-1","36.00"')
+    soft(await t.text(), 'R4 paper').not.toContain('Left out')
+    await t.shot('21-left-out-then-came')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+test('the site of a stranger who writes under a known name is never opened (R3)', async () => {
+  const ready = (host: string, d: number): object => letter(`Kestrel Mobile <billing@${host}>`, 'Your invoice is ready', day(M, d))
+  const t = await begin([...[1, 2].map((b) => letter('Kestrel Mobile <billing@kestrel.example>', 'Invoice', day(monthAfter(M, -b), 6))), ready('kestrel-pay.example', 5)], [
+    { when: 'Find my invoices', steps: [T('from_mail'), T('open', { id: row('', 'kestrel-pay.example') }), T('finish')], say: 'Finished.' }
+  ])
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('Finished.', { timeout: 60_000 })
+    expect(t.calls().map((c) => c.said).join()).toContain('Its address is not the one that company is known by')
+    await expect.poll(() => inApp(t.run.app, t.id, `DB.invoices.find((x) => x.id.endsWith('kestrel-pay.example')).note`)).toContain('This came from kestrel-pay.example, not from kestrel.example.')
+    expect(await inApp(t.run.app, t.id, `DB.invoices.find((x) => x.id.endsWith(':kestrel.example')).state`)).toBe('missing')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
 test('a paper that comes back keeps its doubt, saved or fetched, and a new one on its line starts anew (M2)', async () => {
   const s = await site()
   const id = `${M}:${s.at}`
