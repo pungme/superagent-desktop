@@ -1488,9 +1488,11 @@ export async function handleRpc(
             // the main row came back with no conversation at all — the phone
             // then opened whichever chat was touched last, or made a new one.
             // It is the same chat the window puts on the project row.
-            const chat = w.main
-              ? chats.find((c) => !c.cwd && !isPendingBranch(c.id))
-              : chats.find((c) => c.cwd && norm(c.cwd) === norm(w.path))
+            const here = chats.filter((c) =>
+              w.main ? !c.cwd && !isPendingBranch(c.id) : c.cwd && norm(c.cwd) === norm(w.path)
+            )
+            // An incognito chat is the Mac's only: the copy it works in is a row without a conversation.
+            const chat = here.find((c) => c.incognito !== 1)
             return { ...w, chatId: chat?.id, chatTitle: chat?.title ?? undefined }
           })
         }

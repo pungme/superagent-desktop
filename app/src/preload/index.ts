@@ -424,6 +424,8 @@ export interface GuardrailAsk {
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
   card?: { note: string; says: string; always?: string; noAlways?: string; once?: string }
+  /** A saved login's card: why it has no "Always for this project". */
+  noAlways?: string
 }
 
 export interface BoardCard {

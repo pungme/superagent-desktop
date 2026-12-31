@@ -1080,7 +1080,8 @@ export function registerChatCopyIpc(): void {
       chatId?: string,
       folderStays?: boolean
     ) =>
-      mergeCopy(projectPath, wtPath, message, {
+      // The message is the chat's name, and a commit stays: not an incognito chat's.
+      mergeCopy(projectPath, wtPath, isKnownIncognito(String(chatId)) ? 'Keep chat changes' : message, {
         leaving: leaves(chatId),
         folderStays: folderStays === true
       })

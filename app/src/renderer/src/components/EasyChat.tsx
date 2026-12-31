@@ -9109,8 +9109,9 @@ export const EasyChat = memo(function EasyChat({
                 keeps its own log in a file while the chat is open; it is deleted then too, or at the
                 next start after a crash. The chat never shows on your phone, and its browser starts
                 signed out. What stays: what your agent makes (files, todos, dates, routines),
-                what you download, and what Codex or Antigravity note themselves. Your
-                agent&rsquo;s provider still receives what you write.
+                what you download, keys you give your agent (until you remove them in Settings →
+                Logins), and what Codex or Antigravity note themselves. Your agent&rsquo;s provider still
+                receives what you write.
               </span>
               <button
                 onClick={() =>
@@ -9421,6 +9422,11 @@ export const EasyChat = memo(function EasyChat({
             Superagent fills the password itself; the agent never sees it, only whether the
             sign-in worked.
           </p>
+          {myGuardrailAsk.noAlways && (
+            <p className="easy-guard-why" data-testid="login-no-always">
+              {myGuardrailAsk.noAlways}
+            </p>
+          )}
           <div className="easy-guard-actions">
             <button
               className="easy-guard-deny"
@@ -9431,19 +9437,21 @@ export const EasyChat = memo(function EasyChat({
             </button>
             <div className="easy-guard-spacer" />
             <button
-              className="easy-guard-once"
+              className={myGuardrailAsk.noAlways ? 'easy-guard-trust' : 'easy-guard-once'}
               data-testid="login-once"
               onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
             >
               Allow once
             </button>
-            <button
-              className="easy-guard-trust"
-              data-testid="login-always"
-              onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
-            >
-              Always for this project
-            </button>
+            {!myGuardrailAsk.noAlways && (
+              <button
+                className="easy-guard-trust"
+                data-testid="login-always"
+                onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
+              >
+                Always for this project
+              </button>
+            )}
           </div>
         </div>
       )}

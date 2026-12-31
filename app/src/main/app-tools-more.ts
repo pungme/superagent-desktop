@@ -1,4 +1,4 @@
-import { isKnownIncognito } from './incognito-ids'
+import { chatForOthers, isKnownIncognito } from './incognito-ids'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { findProject } from '../shared/find-project'
@@ -210,7 +210,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
       inputSchema: { chatId: z.string().min(1).max(100), favorite: z.boolean() }
     },
     async ({ chatId, favorite }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       const { toggleFavorite } = await import('./favorites-schedule')
       toggleFavorite(chatId, favorite)
@@ -226,7 +226,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       const role = conductorRole(chatId)
       if (role) return conductorRefusal(role)
@@ -250,7 +250,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
       }
     },
     async ({ chatId, project: toProject, workspace }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId)
         return said('That is this conversation; it cannot move itself mid-turn.', true)

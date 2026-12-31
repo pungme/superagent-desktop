@@ -495,6 +495,46 @@ test("a local file's zoom is kept without its path", async () => {
   expect(await settled(url), 'still kept').toEqual(at(url, 1.2))
 })
 
+/** The person's menu under the lock, and their yes to its question (both native, answered here). */
+async function clearThisSite(): Promise<void> {
+  await app.evaluate(({ dialog, Menu }) => {
+    dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as never
+    const build = Menu.buildFromTemplate.bind(Menu)
+    Menu.buildFromTemplate = (t) => {
+      const m = build(t)
+      m.popup = () => (m.items.find((i) => i.label.startsWith('Clear What This Site')) as unknown as { click: () => void })?.click()
+      return m
+    }
+  })
+  await window.locator('.browser-lock:visible').evaluate((b: HTMLElement) => b.click())
+}
+
+test("clearing a site in an incognito chat leaves the ordinary chats' zoom of it", async () => {
+  test.setTimeout(60_000)
+  const site = siteUrl.replace('127.0.0.1', 'shared.localhost') + 'x'
+  const [plain, hidden] = [await responsiveChat(), await responsiveChat(true)]
+  await show(plain)
+  await tool('browser_navigate', { url: site })
+  await settled(site)
+  await press('Zoom in')
+  await press('Zoom in')
+  await expect.poll(seen).toEqual(at(site, 1.2))
+  await show(hidden)
+  await tool('browser_navigate', { url: site })
+  await settled(site)
+  await press('Zoom in')
+  await press('Zoom in')
+  await expect.poll(seen).toEqual(at(site, 1.4))
+
+  await clearThisSite()
+  await expect.soft.poll(seen, { message: 'its own zoom is gone, the saved one shows', timeout: 5000 }).toEqual(at(site, 1.2))
+  await show(plain)
+  expect.soft(await settled(site), 'the ordinary chat').toEqual(at(site, 1.2))
+  await app.close()
+  expect.soft(onDisk('"shared.localhost":1.2'), 'the ordinary zoom is still saved').toBe(true)
+  await launch()
+})
+
 test("clearing a site takes its zoom along, in every chat, and no other site's", async () => {
   test.setTimeout(60_000)
   const [gone, stays] = ['gone.localhost', 'stays.localhost'].map((h) => siteUrl.replace('127.0.0.1', h) + 'x')
@@ -512,17 +552,7 @@ test("clearing a site takes its zoom along, in every chat, and no other site's",
     await press('Zoom in')
     await expect.poll(seen).toEqual(at(url, 1.2))
   }
-  // The person's menu under the lock, and their yes to its question (both native, answered here).
-  await app.evaluate(({ dialog, Menu }) => {
-    dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as never
-    const build = Menu.buildFromTemplate.bind(Menu)
-    Menu.buildFromTemplate = (t) => {
-      const m = build(t)
-      m.popup = () => (m.items.find((i) => i.label.startsWith('Clear What This Site')) as unknown as { click: () => void })?.click()
-      return m
-    }
-  })
-  await window.locator('.browser-lock:visible').evaluate((b: HTMLElement) => b.click())
+  await clearThisSite()
   await expect.soft.poll(seen, { timeout: 5000 }).toEqual(at(gone, 1))
   await show(hidden)
   expect.soft(await settled(gone), 'the incognito chat').toEqual(at(gone, 1))

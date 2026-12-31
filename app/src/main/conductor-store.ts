@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { isKnownIncognito } from './incognito-ids'
 import { FIRST_TICKET, dedupeParagraphs, type ConductorRouting } from '../shared/conductor'
 import { parseVerdict, type ReviewInfo } from '../shared/conductor-review'
 import { handsOverFindings, SENT_BACK_WITHIN_MS } from '../shared/review-words'
@@ -297,7 +298,8 @@ export function listUnlinked(db: Db, workspaceId: string): { chatId: string; tit
 /** Put a chat of this project under its Main. Returns its ticket, or null if it cannot be. */
 export function connectChat(db: Db, workspaceId: string, chatId: string): number | null {
   const c = getConductor(db, workspaceId)
-  if (!c || chatId === c.chatId) return null
+  // An agent's name, task and summary are kept in the project's memory: never an incognito chat's.
+  if (!c || chatId === c.chatId || isKnownIncognito(chatId)) return null
   const chat = db
     .prepare('SELECT workspaceId, ticketNumber FROM chats WHERE id = ?')
     .get(chatId) as { workspaceId: string; ticketNumber: number | null } | undefined
