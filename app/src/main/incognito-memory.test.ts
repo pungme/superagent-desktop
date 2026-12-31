@@ -178,5 +178,11 @@ describe('an open incognito chat', () => {
     expect([first, second, other].map((f) => existsSync(f))).toEqual([false, false, true])
     expect(store.listChatEvents(secret, 0)).toEqual([])
     expect(store.loadChatItems(secret)).toEqual([])
+
+    // An agent that was still ending writes one more line; a chat after the reset has its own log.
+    writeFileSync(first, 'late')
+    store.clearIncognitoLeftovers(sessionHomes(h.dir))
+    expect([first, second, other].map((f) => existsSync(f)), 'the next start').toEqual([false, false, true])
+    expect(store.kvGet('incognito.leftovers')).toBeUndefined()
   })
 })

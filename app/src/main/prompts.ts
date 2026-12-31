@@ -1,5 +1,6 @@
 import { mailConnected } from './mail'
 import { DESKTOP_WORKSPACE_ID } from './store'
+import { namesIncognito } from './incognito-ids'
 import { NO_SELF_ANSWER_RULE } from '../shared/awaits-person'
 import { TODOS_TOOL_RULE } from '../shared/agent-todos'
 import type { AgentProvider } from '../shared/agent-provider'
@@ -584,7 +585,8 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
     ctx.repoSet ? repoSetPrompt(ctx.repoSet) : '',
     ctx.browserProject ? BROWSER_SYSTEM_PROMPT : '',
     ctx.browser && ctx.workspaceId !== DESKTOP_WORKSPACE_ID
-      ? realBrowserPrompt(ctx.browser, ctx.openPage)
+      ? // An incognito chat's page is never named: the prompt is saved as a file (claude/prompt-file.ts).
+        realBrowserPrompt(ctx.browser, namesIncognito(ctx.chatId) ? undefined : ctx.openPage)
       : '',
     // The desktop chat has no project, no board and no repository — it has a
     // computer, and a different set of tools for driving it.

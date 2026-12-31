@@ -20,10 +20,13 @@ and nothing of an ordinary chat may go with it. Measured list: `.superagent/inco
   `chat_events`, `drafts` and `queued_sends`; `transcriptRequest` and the two readers in transcripts.ts choose by themselves.
   A file keeps scraps of deleted rows whatever `secure_delete` says. Its row in cove.db says "Incognito chat"; a name the
   person gives is in memory (`keepTitle` / `titled`). Queries over all chats do not see its words: that is meant.
+- The agent's start prompt is saved as a file that stays (`claude/prompt-file.ts`): nothing private to one chat may go into
+  `buildAppendedPrompt`. `incognito-prompt.test.ts` checks that two incognito chats get the same text.
+- Reset keeps `incognito.leftovers`: an agent still ending writes its log once more, and the next start removes it.
 - A data copy is always rewritten (VACUUM on the copy), for scraps that older versions left.
 - It never uses the person's browser (`browserFor`, `switchBrowser`), whatever was picked or set. Say its name to others
   only through `nameForOthers`; notifications ask `isIncognitoSession`, which still knows a session after the delete.
 - Downloads waiting for a yes end with the chat (`onIncognitoEnd` in page-downloads.ts) and are swept at app start.
 - Change the notice (EasyChat `incognito-notice`) whenever what stays changes.
-- Tests: `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
+- Tests: `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
   file; COVE_APP_OUT for an old build), `e2e/incognito-browser.spec.ts` (sign-ins), `e2e/incognito-real.spec.ts` (COVE_PERF_DATA, INCOGNITO_SHOTS).

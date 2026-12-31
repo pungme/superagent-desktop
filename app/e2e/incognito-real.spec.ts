@@ -15,6 +15,9 @@ const DATA = process.env.COVE_PERF_DATA
 const SHOTS = process.env.INCOGNITO_SHOTS
 test.skip(!DATA, 'needs COVE_PERF_DATA')
 
+/** New in every run: the real data may hold any word that was ever talked about. */
+const WORD = 'Zq' + Array.from({ length: 12 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join('')
+
 const CLAUDE = `#!${process.execPath}
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('2.1.314 (Claude Code)'); process.exit(0) }
@@ -25,7 +28,7 @@ out({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', tools: [] })
 require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
   let m; try { m = JSON.parse(l) } catch { return }
   if (m.type !== 'user') return
-  const text = 'Zorvexquill: ' + 'a long answer with \`code\` and words. '.repeat(400)
+  const text = '${WORD}: ' + 'a long answer with \`code\` and words. '.repeat(400)
   out({ type: 'assistant', message: { id: 'a' + Date.now(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text }] } })
   out({ type: 'result', subtype: 'success', is_error: false, result: 'ok' })
 })
@@ -63,7 +66,8 @@ test('an incognito chat takes nothing of the ordinary ones with it, on real data
     join(data, 'cove.db'),
     `update chats set provider='claude', cwd=case when cwd is null then null else '${proj}' end;
      update workspaces set path='${proj}';
-     delete from kv where key = 'restartResume.running'; delete from conductor_watches; delete from routines; delete from queued_sends;`
+     update chats set keepUntilDone = 0; delete from kv where key = 'restartResume.running' or key like 'conductor.wait:%' or key = 'sim.line';
+     delete from conductor_watches; delete from routines; delete from queued_sends;`
   )
   const entry = join(process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'), 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
@@ -95,9 +99,9 @@ test('an incognito chat takes nothing of the ordinary ones with it, on real data
     await page.getByTestId('new-incognito-chat').click()
     await expect(page.getByTestId('incognito-notice')).toBeVisible({ timeout: 20_000 })
     const box = page.locator('.easy-input textarea:visible, textarea:visible').first()
-    await box.fill('Tell me about Zorvexquill')
+    await box.fill(`Tell me about ${WORD}`)
     await box.press('Enter')
-    await expect(page.locator('.easy-scroll:visible').getByText('Zorvexquill: a long').first()).toBeVisible({ timeout: 40_000 })
+    await expect(page.locator('.easy-scroll:visible').getByText(`${WORD}: a long`).first()).toBeVisible({ timeout: 40_000 })
     await page.waitForTimeout(1500)
   }
   try {
@@ -161,8 +165,8 @@ test('an incognito chat takes nothing of the ordinary ones with it, on real data
     }
     expect.soft(sql(join(data, 'cove.db'), 'SELECT COUNT(*) FROM chats WHERE incognito = 1')).toBe('0')
     for (const f of ['cove.db', 'transcripts.sqlite']) {
-      const n = (d: string): number => Number(execFileSync('sh', ['-c', `cat "${join(d, f)}"* | grep -a -o -i zorvexquill | wc -l`]).toString())
-      expect.soft(n(data), `${f}: the incognito chat's word`).toBe(n(was))
+      const n = (d: string): number => Number(execFileSync('sh', ['-c', `cat "${join(d, f)}"* | grep -a -o -i ${WORD} | wc -l`]).toString())
+      expect.soft(n(data), `${f}: the incognito chat's word`).toBe(0)
     }
   } finally {
     await app?.close().catch(() => undefined)

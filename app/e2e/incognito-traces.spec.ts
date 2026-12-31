@@ -13,7 +13,7 @@ import { NO_KEYCHAIN, NO_REOPEN } from './stand-in'
  * it is deleted, after a quit, and after a kill and the next start. An ordinary chat does the same things
  * beside it and must keep all of it. Made-up words, a local server, a stand-in agent that writes the files the
  * real one writes. COVE_APP_OUT runs an older build; TRACES_OUT=<path> writes what was found to
- * <path>-<test>.json, for TRACES.md. Each test has its own app, so `-g deleted`, `-g quit`, `-g killed` can run side by side.
+ * <path>-<test>.json, for TRACES.md. Each test has its own app, so `-g deleted`, `-g quit`, `-g killed`, `-g moved` can run side by side.
  */
 const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
 const REPORT = process.env.TRACES_OUT
@@ -116,7 +116,7 @@ const left = (stage: string): string[] => [
   ...pictures()
 ]
 
-async function launch(): Promise<void> {
+async function launch(first = false): Promise<void> {
   app = await electron.launch({
     args: [...NO_KEYCHAIN, join(APP_OUT, 'main', 'index.js'), ...NO_REOPEN],
     timeout: 60_000,
@@ -137,12 +137,15 @@ async function launch(): Promise<void> {
   })
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await page.evaluate(() => {
-    localStorage.setItem('cove.onboarded', '1')
-    localStorage.setItem('cove.connectionsOffered', '1')
-    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
-  })
-  await page.reload()
+  // Only the first start needs these and the reload: a reload in the moment a draft loads can lose it, in any chat (older, not incognito's).
+  if (first) {
+    await page.evaluate(() => {
+      localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.connectionsOffered', '1')
+      localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
+    })
+    await page.reload()
+  }
   await page.waitForSelector('.sidebar', { timeout: 30_000 })
   await app.evaluate(({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0]
@@ -171,11 +174,28 @@ async function go(address: string, waits = true): Promise<void> {
 const input = () => page.locator('textarea.easy-input:visible').first()
 
 /** One chat's worth of everything: words, a picture, a saved prompt, a draft, pages, a zoom, a second tab. */
-async function use(w: typeof SECRET | (typeof PLAIN & { second?: string; dead?: string }), secret: boolean): Promise<string> {
+async function use(w: typeof SECRET | (typeof PLAIN & { second?: string; dead?: string }), secret: boolean, pageFirst = false): Promise<string> {
   const id = await page.evaluate(() => {
     const row = document.querySelector('.sidebar-chat-row.active, .sidebar-chat-row.on') as HTMLElement | null
     return row?.dataset.chatId ?? ''
   })
+  const browse = async (): Promise<void> => {
+    await page.click('.toolbar-btn[data-tab="browser"]:visible')
+    await go(url(w.site))
+    await page.locator('[title^="Zoom in"]:visible').click().catch(() => {})
+    await page.waitForTimeout(300)
+    if (secret) {
+      await go(url(SECRET.dead, '/reset'), false)
+      await page.waitForTimeout(800)
+      await go(`file://${join(dir('proj'), `${SECRET.file}.svg`)}`)
+      await page.locator('.cbt-new:visible').click()
+      await go(url(SECRET.second))
+      // A program waits for a yes that never comes.
+      await js("location.href = '/held.command'")
+      await expect.poll(() => (existsSync(dir('data/browser-downloads')) ? readdirSync(dir('data/browser-downloads')).length : 0)).toBe(1)
+    }
+  }
+  if (pageFirst) await browse()
   await input().fill(`${w.later} for later`)
   await input().press('Meta+s')
   await input().fill(`Tell me about ${w.message}`)
@@ -190,20 +210,7 @@ async function use(w: typeof SECRET | (typeof PLAIN & { second?: string; dead?: 
   await input().press('Enter')
   await expect(page.locator('.easy-scroll:visible').getByText(secret ? SECRET.reply : 'ok', { exact: false }).first()).toBeVisible({ timeout: 20_000 })
   await input().fill(`${w.draft} not sent`)
-  await page.click('.toolbar-btn[data-tab="browser"]:visible')
-  await go(url(w.site))
-  await page.locator('[title^="Zoom in"]:visible').click().catch(() => {})
-  await page.waitForTimeout(300)
-  if (secret) {
-    await go(url(SECRET.dead, '/reset'), false)
-    await page.waitForTimeout(800)
-    await go(`file://${join(dir('proj'), `${SECRET.file}.svg`)}`)
-    await page.locator('.cbt-new:visible').click()
-    await go(url(SECRET.second))
-    // A program waits for a yes that never comes.
-    await js("location.href = '/held.command'")
-    await expect.poll(() => (existsSync(dir('data/browser-downloads')) ? readdirSync(dir('data/browser-downloads')).length : 0)).toBe(1)
-  }
+  if (!pageFirst) await browse()
   await page.waitForTimeout(1500)
   return id
 }
@@ -235,7 +242,7 @@ test.beforeEach(async () => {
   })
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
   port = (site.address() as AddressInfo).port
-  await launch()
+  await launch(true)
 })
 test.afterEach(async () => {
   await app?.close().catch(() => {})
@@ -275,10 +282,20 @@ async function ordinaryChat(): Promise<string> {
   await page.evaluate(([c, t]) => window.cove.chatUpdate(c, { title: t }), [id, PLAIN.title] as const)
   return id
 }
-async function incognitoChat(): Promise<string> {
+/** `moved`: into the project before anything is said, and a page is open when its agent starts. */
+async function incognitoChat(moved = false): Promise<string> {
   await page.getByTestId('new-incognito-chat').click()
   await expect(page.locator('.sidebar-chat-row.incognito')).toHaveCount(1)
-  await use(SECRET, true)
+  if (moved) {
+    const chatId = sql('SELECT id FROM chats WHERE incognito = 1')
+    const workspaceId = sql(`SELECT id FROM workspaces WHERE path = '${dir('proj')}'`)
+    await app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0].webContents.send('chat:move-request', to), { chatId, workspaceId })
+    await expect.poll(() => sql('SELECT workspaceId FROM chats WHERE incognito = 1')).toBe(workspaceId)
+    await expect(page.getByTestId('incognito-notice')).toBeVisible()
+  }
+  await use(SECRET, true, moved)
+  // Its agent did get a start prompt as a file: the search below looks inside it.
+  if (moved) expect(readdirSync(dir('tmp/superagent-prompts')).length).toBeGreaterThan(0)
   const id = sql('SELECT id FROM chats WHERE incognito = 1')
   await page.evaluate(([c, t]) => window.cove.chatUpdate(c, { title: t }), [id, SECRET.title] as const)
   await page.waitForTimeout(500)
@@ -333,4 +350,22 @@ test('killed with it open: the next start cleans up, and only that chat', async 
   plainKept(plain, true)
   expect.soft(next, 'next start').toEqual([])
   expect.soft(quit, 'and quit').toEqual([])
+})
+
+test('moved into a project, page first: its agent’s start prompt names no page', async () => {
+  test.setTimeout(240_000)
+  const plain = await ordinaryChat()
+  await incognitoChat(true)
+  notInStores('moved, open')
+  const open = Object.keys(look('moved, open')).filter((f) => f.startsWith('tmp/superagent-prompts'))
+  await app.close()
+  const quit = left('moved, quit')
+  plainKept(plain)
+  await launch()
+  await page.waitForTimeout(2500)
+  const next = left('moved, quit, next start')
+  plainKept(plain)
+  expect.soft(open, 'open').toEqual([])
+  expect.soft(quit, 'quit').toEqual([])
+  expect.soft(next, 'next start').toEqual([])
 })
