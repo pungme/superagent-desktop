@@ -35,6 +35,7 @@ export const settled = [[testDone, darkDone, slowDone], other]
 const pic = (alt, name) => `\n\n![${alt}](pic:${name})`
 /** What a chat said a moment before its story starts, so no window and no phone opens on an empty page. */
 const t1 = [
+  me('a00', 'Anything broken this morning?'), main('a000', 'One thing: a checkout test fails since Monday. Orders still go through.'),
   me('a0', 'Did the new checkout go out?'), main('a01', 'Yes, last night at 18:20. **214 orders** since then, and none of them failed.'),
   me('a1', 'Three things today: fix the failing checkout test, add dark mode to settings, and find out why product search is slow.'),
   main('a2', 'On it: one agent for each, on its own branch.'), start(0), start(1), start(2),
@@ -47,7 +48,7 @@ const t4 = [...t3, main('a7', 'All three are done. Search went from 1.8 s to 90 
 /** The everyday chat, as the agent's own turn (landing-hero-app.mjs plays it into the real app). */
 export const everyday = {
   space: 'Personal', project: 'Home', title: 'November expenses', chats: ['Trip to Lisbon', 'Letter to the landlord', 'Birthday list'],
-  before: ['Did the invoice for the Lisbon order go out?', 'Yes, on Monday. It was paid yesterday: **€2,140.00**.'],
+  before: ['What is still open this week?', 'Three things:\n\n- the invoice for the Lisbon order\n- your November expenses\n- a birthday present for Ida', 'Did the invoice for the Lisbon order go out?', 'Yes, on Monday. It was paid yesterday: **€2,140.00**.'],
   asks: 'Turn these 14 receipts into my expense report and email it to Marta.',
   first: 'I’ll read them first, then group them by trip:\n\n- Porto, 3 to 5 November\n- Madrid, 12 and 13 November\n- Faro, 24 and 25 November',
   ready: 'Your expense report is ready: **€1,486.40** from 14 receipts, over three trips.' + pic('November expenses', 'report'),
@@ -57,7 +58,7 @@ export const everyday = {
 }
 /** Every step: which project, its agents, its chat so far, the page open beside it. `press`: an answer given in the app after it. */
 export const steps = [
-  { id: 'jobs', project: 0, talk: t1.slice(0, 7), agents: [test(work(2, 'Tax is rounded twice.', TEST)), dark(work(1, 'Colours to tokens.', DARK)), slow(work(1, 'Profiling the search call.', SLOW))] },
+  { id: 'jobs', project: 0, talk: t1.slice(0, 9), agents: [test(work(2, 'Tax is rounded twice.', TEST)), dark(work(1, 'Colours to tokens.', DARK)), slow(work(1, 'Profiling the search call.', SLOW))] },
   { id: 'asks', project: 0, talk: t1, agents: [test(work(3, 'Running all 48 tests.', TEST)), dark(work(2, 'Branch settings-dark-mode', DARK)), slow({ state: 'needs-you', summary: 'Reads every product.', progress: list(2, SLOW), ask: choice })] },
   { id: 'tests-pass', project: 0, talk: t2, press: 'Add an index', agents: [testDone, dark(work(3, '3 files changed.', DARK)), slow({ state: 'needs-you', summary: 'Reads every product.', progress: list(2, SLOW), ask: choice })] },
   { id: 'answered', project: 0, talk: t3, agents: [testDone, dark(work(4, 'Publishing a preview link.', DARK)), slow(work(3, 'Writing the migration.', SLOW))] },
@@ -70,7 +71,7 @@ export const steps = [
 const cove = (n) => 'mcp__cove-browser__' + n
 export const chats = [
   { key: 'building', space: 'Studio', project: 'courier-app', title: 'Photo at the door', others: ['Offline stops', 'Faster map'], pane: 'sim',
-    before: ['Can couriers still work without signal?', 'Yes. The stops stay on the phone, and every change is sent later.'],
+    before: ['How is the new route list doing?', 'It went out on Monday:\n\n- 38 couriers use it\n- 11 minutes saved per tour\n- no crashes so far', 'Can couriers still work without signal?', 'Yes. The stops stay on the phone, and every change is sent later.'],
     asks: 'When nobody opens, let the courier take a photo of the parcel at the door.',
     turns: [
       { id: 'build-work', page: 'stop', does: [['Read', { file_path: '/courier-app/StopView.swift' }], ['Write', { file_path: '/courier-app/DoorPhoto.swift', content: 'x' }], ['Edit', { file_path: '/courier-app/StopView.swift', old_string: 'a', new_string: 'b' }]], says: 'I’m building it:\n\n- “Leave at the door” opens the camera\n- the photo is saved with the stop\n- it also works without signal', then: [cove('sim_install_and_launch'), {}] },
@@ -78,7 +79,7 @@ export const chats = [
       { id: 'build-done', page: 'delivered', press: 'The customer, right away', does: [['Edit', { file_path: '/courier-app/DoorPhoto.swift', old_string: 'a', new_string: 'b' }], ['Bash', { command: 'xcodebuild test' }], [cove('sim_tap'), { x: 200, y: 760 }]], says: 'Done. I tried it once from start to end:\n\n- the photo goes to Mara with the message\n- without signal it is sent later\n- all 31 tests pass' + pic('Delivered, with the photo', 'delivered') }
     ] },
   { key: 'trip', space: 'Personal', project: 'Trips', title: 'Weekend in Vienna', others: [], pane: 'browser', tab: 'Hotels in Vienna', address: 'staymori.example',
-    before: ['Does the night train to Vienna still run in June?', 'Yes, every night. It leaves at 20:10 and arrives at 7:55.'],
+    before: ['What is the weather like in Vienna in June?', 'Mostly warm and dry:\n\n- around 25 degrees by day\n- mild evenings, good for sitting outside\n- a short storm now and then', 'Does the night train to Vienna still run in June?', 'Yes, every night. It leaves at 20:10 and arrives at 7:55.'],
     asks: 'Then find a quiet hotel, 12 to 14 June, under €140 a night with breakfast.',
     turns: [
       { id: 'trip-look', page: 'hotels', does: [[cove('browser_navigate'), { url: 'https://staymori.example' }], [cove('browser_type'), { text: 'Vienna' }]], says: 'I’ll look near the centre but away from the big streets, and check three things:\n\n- the price with breakfast\n- how quiet the rooms are\n- until when you can cancel', then: [cove('browser_read_page'), {}] },
@@ -87,9 +88,9 @@ export const chats = [
     ] },
   { key: 'launch', space: 'Tideline', project: 'tideline', split: true, others: [], phone: 2,
     chats: [
-      { title: 'Notes', before: ['Which version goes out today?', '**3.2**. The build passed at 8:55.'], asks: 'Write the release notes from what changed.' },
-      { title: 'Reviews', before: ['How is our rating this month?', '**4.7**, up from 4.5, with 86 new ratings.'], asks: 'Draft an answer to each of this week’s reviews.' },
-      { title: 'Email', before: ['How many people opened the last one?', '**1,920 of 3,100**. That is your best so far.'], asks: 'Then write Thursday’s email to our readers about 3.2.' }
+      { title: 'Notes', before: ['Is everything ready for today?', 'The build is. The release notes are still missing.', 'Which version goes out today?', '**3.2**. The build passed at 8:55.'], asks: 'Write the release notes from what changed.' },
+      { title: 'Reviews', before: ['Any new reviews since Monday?', 'Yes, 12. Nobody has answered them yet.', 'How is our rating this month?', '**4.7**, up from 4.5, with 86 new ratings.'], asks: 'Draft an answer to each of this week’s reviews.' },
+      { title: 'Email', before: ['When did we last write to our readers?', 'On 4 December, about version 3.1:\n\n- one picture\n- 210 words\n- sent on a Thursday at 9:00', 'How many people opened the last one?', '**1,920 of 3,100**. That is your best so far.'], asks: 'Then write Thursday’s email to our readers about 3.2.' }
     ],
     turns: [
       { id: 'launch-start', in: [

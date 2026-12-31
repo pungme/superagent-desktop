@@ -12,7 +12,7 @@ mkdirSync(out, { recursive: true })
 // The pictures in the replies. The demo mode reads two files from the app's folder: one for a path that ends in full-page.png, one for all others.
 const pics = join(tmp, 'pics'); execFileSync(process.execPath, [join(import.meta.dirname, 'landing-hero-pictures.mjs'), pics])
 const TALL = 'delivered', real = (text) => text.replace(/\(pic:(\w+)\)/g, (_, n) => `(/work/${n === TALL ? 'full-page' : n}.png)`)
-const said = (before) => (before ? [{ kind: 'user', id: 'b1', text: before[0], images: [], from: 'desktop' }, { kind: 'assistant', id: 'b2', text: before[1] }, { kind: 'turn_end', ok: true, subtype: 'success' }] : [])
+const said = (before) => before.flatMap((text, n) => (n % 2 ? [{ kind: 'assistant', id: `b${n}`, text }, { kind: 'turn_end', ok: true, subtype: 'success' }] : [{ kind: 'user', id: `b${n}`, text, images: [], from: 'desktop' }]))
 const give = (names) => { for (const n of names) copyFileSync(join(pics, n + '.png'), join(docsDir(), n === TALL ? 'harness-tall.png' : 'harness-wide.png')) }
 const sim = (...a) => execFileSync('xcrun', ['simctl', ...a], { stdio: ['ignore', 'pipe', 'pipe'], env: process.env })
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -68,8 +68,8 @@ try {
       if (screen) process.env.SIMCTL_CHILD_HERO_AGENTS = '1' // the project's agents screen instead of Main
       process.env.SIMCTL_CHILD_HERO_T1 = projects[at].chats[0]; process.env.SIMCTL_CHILD_HERO_T2 = projects[at].chats[1]
       process.env.SIMCTL_CHILD_CONDUCTOR_STATES = states; process.env.SIMCTL_CHILD_CONDUCTOR_EVENTS = log
-      sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-withConductor', '-conductorMac', '-siteName', projects[at].name, '-otherName', projects[1 - at].name, '-openChat', 'cm', '-tab', 'projects', '-sidebar.mode', 'projects')
-      await wait(screen ? 4500 : 3200)
+      sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-withConductor', '-conductorMac', '-siteName', projects[at].name, '-otherName', projects[1 - at].name, '-openChat', 'cm', '-tab', 'projects', '-sidebar.mode', 'projects', '-draft:cm', '') // no leftover words in the message box
+      await wait(+process.env.HERO_HOLD || 9000) // the chat opens over the start screen; on a busy Mac that takes a while (HERO_HOLD: time to scroll it by hand)
       sim('io', udid, 'screenshot', join(out, `ios-${step.id}${screen ? '-agents' : ''}-${theme}.png`))
     }
     for (const id of Object.keys(chat).filter((x) => !only || only.split(',').includes(x))) {
@@ -80,8 +80,8 @@ try {
       clock(); writeFileSync(file, JSON.stringify(chat[id].events.map((data, n, all) => ({ seq: n + 1, ts: Date.now() + 5000 - (all.length - n) * 100, chatId: 'c1', data }))))
       // -hang.chats: a slow start on a busy Mac makes the app call the chat frozen and say so above it; it starts with no such memory.
       // -withAsk: the demo mode's chat is not at work (its own words are replaced by the file).
-      sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-realChat', '-openChat', 'c1', '-chatTitle', chat[id].title, '-siteName', chat[id].project, '-tab', 'projects', '-sidebar.mode', 'projects', '-permissionMode', 'ask', '-noKeyboard', '-hang.chats', '{}', ...(chat[id].done ? ['-withAsk'] : []))
-      await wait(9000) // the chat opens over the start screen; on a busy Mac that takes a while
+      sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-realChat', '-openChat', 'c1', '-chatTitle', chat[id].title, '-siteName', chat[id].project, '-tab', 'projects', '-sidebar.mode', 'projects', '-permissionMode', 'ask', '-noKeyboard', '-hang.chats', '{}', '-draft:c1', '', ...(chat[id].done ? ['-withAsk'] : []))
+      await wait(+process.env.HERO_HOLD || 9000) // the chat opens over the start screen; on a busy Mac that takes a while (HERO_HOLD: time to scroll it by hand)
       sim('io', udid, 'screenshot', join(out, `ios-${id}-${theme}.png`)); rmSync(file, { force: true })
     }
   }

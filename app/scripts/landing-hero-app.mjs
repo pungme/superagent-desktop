@@ -103,7 +103,7 @@ export async function openDemo(projects) {
     await page.mouse.move(900, 20); await page.waitForTimeout(1600)
   }
   /** A person's own workspace: no Conductor, one folder, a few chats. What it asks for is sent for real.
-   *  p: { space, project, chats: [titles], before: [[question, answer] per chat], others: [other chats], pane, address }. One handle per chat comes back. */
+   *  p: { space, project, chats: [titles], before: [[question, answer, …] per chat], others: [other chats], pane, address }. One handle per chat comes back. */
   const spaces = {}, talks = []
   let count = 0
   const plainChats = async (p) => {
@@ -118,7 +118,7 @@ export async function openDemo(projects) {
       const chats = []
       for (const [i, t] of p.chats.entries()) {
         const c = await window.cove.chatCreate(ws); await window.cove.chatUpdate(c, { title: t }); chats.push(c)
-        const b = p.before?.[i]; if (b) window.cove.chatSave(c, JSON.stringify(b.map((text, n) => ({ kind: 'msg', msg: { id: `b${n}`, role: n ? 'assistant' : 'user', text, at: Date.now() - (n ? 100 : 160) * 1000 } }))))
+        const b = p.before?.[i]; if (b) window.cove.chatSave(c, JSON.stringify(b.map((text, n) => ({ kind: 'msg', msg: { id: `b${n}`, role: n % 2 ? 'assistant' : 'user', text, at: Date.now() - (b.length - n) * 20 * 1000 } }))))
       }
       const home = p.home ? (await window.cove.desktopChatHome()).workspaceId : ws
       for (const t of p.home ? [...p.others].reverse() : p.others) { const c = await window.cove.chatCreate(home); await window.cove.chatUpdate(c, { title: t }) }
