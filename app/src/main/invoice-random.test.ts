@@ -101,7 +101,9 @@ async function look(box: P[], month: string, yes: (tag: string) => boolean): Pro
 const page = (): Row[] => at.page.invoices as unknown as Row[]
 const ui = pageOf(at.page)
 const { countToo, doubtful, sameOne } = ui
-const correct = (x: Row, k: string, v: unknown): void => { ui.says(x); x[k] = v; x.mine = [...new Set([...x.mine!, k])] }
+/** As "Correct it" does; a day also says when. */
+let clock = 1
+const correct = (x: Row, k: string, v: unknown): void => { ui.says(x); x[k] = v; x.mine = [...new Set([...x.mine!, k])]; if (k === 'date') x.dayAt = ++clock }
 
 // ---------- what is true ----------
 const tagOf = (month: string, file?: string): string => tagIn(at.files.get(`${month}/${file}`)?.toString('latin1') ?? '')
@@ -251,11 +253,16 @@ const speaks = (say: string, from: Row, of: { x: Row; p: P }): boolean => say.st
 function oneRule(box: P[], two: Set<string>, seen = new Set<string>(), gone = new Set<P>(), just = ''): string[] {
   const bad: string[] = []
   const paper = paperIn(box)
+  // A receipt that names an invoice which came is about that one, never about one with another number.
+  const came = new Set(page().map((x) => x.paper))
+  const ofAnother = (a: P, b: P): boolean => a.k === 'R' && !'NQM'.includes(b.k) && b.no !== a.no && box.some((x) => 'IJ'.includes(x.k) && x.co === a.co && x.no === a.no && came.has(markOfPaper(x)))
+  const open = (a: P, b: P): boolean => maybe(a, b) && !ofAnother(a, b) && !ofAnother(b, a)
   const lines = allRows().filter(standsThere).map((x) => ({ x, p: paper(x), asks: ui.odds(x).map((d) => d.say) }))
   for (const [i, a] of lines.entries()) for (const b of lines.slice(i + 1)) {
     if (a.p === b.p) bad.push(`${a.p.co} ${a.p.tag} counts in ${a.x.month} and in ${b.x.month}`)
-    else if (maybe(a.p, b.p) && !two.has(pair(a.p, b.p)) && !a.asks.some((s) => speaks(s, a.x, b)) && !b.asks.some((s) => speaks(s, b.x, a))) bad.push(`${a.p.co} ${a.p.tag} of ${a.x.month} and ${b.p.tag} of ${b.x.month} both count, and nothing asks`)
+    else if (open(a.p, b.p) && !two.has(pair(a.p, b.p)) && !a.asks.some((s) => speaks(s, a.x, b)) && !b.asks.some((s) => speaks(s, b.x, a))) bad.push(`${a.p.co} ${a.p.tag} of ${a.x.month} and ${b.p.tag} of ${b.x.month} both count, and nothing asks`)
   }
+  for (const a of lines) for (const b of lines) if (a !== b && ofAnother(a.p, b.p) && [a, b].some((x) => x.asks.some((s) => speaks(s, x.x, x === a ? b : a) && !lines.some((y) => y !== x && y.x.month === (x === a ? b : a).x.month && open(x.p, y.p))))) bad.push(`${a.p.co} ${a.p.tag} names its invoice, and is asked about ${b.p.tag}`)
   for (const x of allRows()) {
     const o = ui.isOut(x) ? undefined : ui.restsOn(x)
     if (o && /counts there/.test(ui.whyBeside(x, o)) && ui.isOut(o)) bad.push(`"${ui.whyBeside(x, o)}", and it is left out there`)
@@ -292,7 +299,7 @@ function oneRule(box: P[], two: Set<string>, seen = new Set<string>(), gone = ne
     const beside = allRows().filter((x) => x.month === m && !ui.isOut(x) && ui.restsOn(x) && !(ui.restsOn(x)!.month === m && ui.restsOn(x)!.paper === x.paper)).map((x) => `${ui.whyBeside(x, ui.restsOn(x)!)} ${!ui.doubtful(x)}`).sort().join('; ')
     const rest = resting(ID, m).map((r) => `${r.why} ${r.sure}`).sort().join('; ')
     // No month says that nothing is open while one of its papers is asked about in another.
-    const elsewhere = lines.some((a) => a.x.month !== m && lines.some((b) => b.x.month === m && a.asks.some((q) => speaks(q, a.x, b)) && maybe(a.p, b.p) && !two.has(pair(a.p, b.p))))
+    const elsewhere = lines.some((a) => a.x.month !== m && lines.some((b) => b.x.month === m && a.asks.some((q) => speaks(q, a.x, b)) && open(a.p, b.p) && !two.has(pair(a.p, b.p))))
     if (elsewhere && (words_(m) || !ui.askedIn(m).length)) bad.push(`${m} says nothing of what another month asks`)
     if (!elsewhere && ui.askedIn(m).length) bad.push(`${m} speaks of a question that is not there`)
     if (JSON.stringify(ui.askedIn(m)) !== JSON.stringify(askedIn(ID, m))) bad.push(`the words about other months differ in ${m}`)
@@ -452,6 +459,7 @@ describe('each two papers have their own question and answer', () => {
   })
 })
 const F = 'Fir Energy', PAY = (k: P['k'], day: string): P => ({ ...p(F, k, day), pay: true })
+const five = (): string => '2026-05'
 const everything = (months: string[]): string => months.map((m) => {
   const z = forZip(ID, m), t = tableOf(ID, m, { have: z.files.map((f) => f.id), names: Object.fromEntries(z.files.map((f) => [f.id, f.file ?? ''])) })
   return `${t.lines.map((l) => l[7]).join('\n')}\n${letterOf(ID, m, t.rows, z.more.length)}`
@@ -507,6 +515,38 @@ describe('one company, two addresses; and one paper, one month', () => {
     const [i, r] = [rowsOf(ID, NOV)[0], rowsOf(ID, DEC)[0]]
     putRow(ID, NOV, { ...i, beside: { id: r.id, mark: r.mark!, sure: true } }); putRow(ID, DEC, { ...r, beside: { id: i.id, mark: i.mark!, sure: true } })
     for (const m of ['', DEC, NOV]) { if (m) await look(two, m, yes); expect([sum(NOV), sum(DEC), ui.restsOn(row(NOV, 'I')), !!ui.restsOn(row(DEC, 'R'))]).toEqual([SUM, 0, undefined, true]) }
+  })
+})
+describe('questions nobody needs, and the last word on a day', () => {
+  const six = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06']
+  it.each([['in order', six], ['the last month first', [...six].reverse()], ['mixed', [five(), ...six.filter((m) => m !== five())]]])('each month an invoice, and its receipt from another address: one question a month (dd1, %s)', async (_, looks) => {
+    start()
+    const box = six.flatMap((m, i) => [p(F, 'I', `${m}-19`, i + 1), { ...p(F, 'R', `${m}-23`, i + 1), pay: true as const }])
+    for (const m of [...looks, ...looks]) await look(box, m, yes)
+    const asked = six.flatMap(open).filter((x) => x.startsWith('Another paper'))
+    expect(asked).toHaveLength(6)
+    expect(asked.filter((x) => x.includes(' theirs in '))).toEqual([])
+    expect(six.some(words_)).toBe(false)
+  })
+  it('a receipt whose invoice has not come is asked about the one that is here, until its own comes', async () => {
+    start()
+    const box = [p(F, 'I', '2026-01-19', 1), { ...p(F, 'R', '2026-02-23', 2), pay: true as const }]
+    await look(box, '2026-01', yes); await look(box, '2026-02', yes)
+    expect(open('2026-02').filter((x) => x.startsWith('Another'))).toEqual(['Another paper of theirs in January 2026 looks like this one. Check that both count.'])
+    box.push(p(F, 'I', '2026-02-19', 2))
+    await look(box, '2026-02', yes)
+    expect([...open('2026-01'), ...open('2026-02')].filter((x) => x.startsWith('Another'))).toEqual(['Another paper of theirs looks like this one. Check that both count.'])
+  })
+  it('the day they said last wins, also when it is one they said before (dd2)', async () => {
+    start()
+    const SEP = '2026-09', OCT = '2026-10', one = [p(G, 'I', '2026-09-19')]
+    await look(one, SEP, yes); correct(row(SEP, 'I'), 'date', '2026-10-03')
+    await look(one, OCT, yes); correct(row(OCT, 'I'), 'date', '2026-11-03')
+    for (const f of [...at.files.keys()].filter((f) => f.startsWith(OCT))) at.files.delete(f)
+    lostFile(ID, { month: OCT } as Job, rowsOf(ID, OCT)[0].id)
+    correct(row(SEP, 'I'), 'date', '2026-10-03')
+    for (const m of [OCT, NOV, SEP, OCT, NOV]) await look(one, m, yes)
+    expect([sum(SEP), sum(OCT), sum(NOV)]).toEqual([0, SUM, 0])
   })
 })
 describe('mailboxes by chance', () => {
