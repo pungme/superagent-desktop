@@ -18,7 +18,15 @@ import {
 } from './http-auth-guard'
 import { POPUP_BAR } from './popup-window'
 import { basePaneOf, computerActing } from './login-hold'
-import { giveKeyboard, keyboardKept, passKeyboard, restoreKeyboard, watchPlace } from './keyboard-owner'
+import {
+  giveKeyboard,
+  keyboardKept,
+  leftByShortcut,
+  passKeyboard,
+  questionAnswered,
+  restoreKeyboard,
+  watchPlace
+} from './keyboard-owner'
 import { APP_PLACE, NOBODY, nobodyBut } from './pane-key-guard'
 import { paneForOffer } from './browser'
 import { dropRecordedSince } from './automation'
@@ -394,6 +402,7 @@ export function watchHttpAuth(
       const others = queue.filter((x) => x.info.origin !== q.info.origin)
       queue.splice(0, queue.length, ...others)
       removeView(below)
+      questionAnswered(left)
       for (const x of dropped) callAll(x.callbacks)
       sync()
       return refresh()
@@ -410,7 +419,9 @@ export function watchHttpAuth(
     // The page below can still be the one before, which sent the person here.
     const here = !!q.site && siteHere(wc) === q.site
     signedTo = here ? null : q.site || null
-    removeView(here ? below : NOBODY)
+    // Not for whoever asks next either: only this site, asking again (R1).
+    removeView(here ? below : left)
+    questionAnswered(left)
     attempts.set(q.info.key, q.attempts + 1)
     rememberHttpSecret(paneId, token, q.info.key, d.username, d.password)
     signed.set(q.info.key, false)
@@ -439,7 +450,8 @@ export function watchHttpAuth(
     const bounds = popup ? window.getContentBounds() : pane?.view.getBounds()
     if (!visible || !bounds || computerActing()) {
       if (attached && view) {
-        passKeyboard(window, [question], left)
+        // By the person's own shortcut the app has the keyboard, else nobody (R2). No page can take itself off screen.
+        passKeyboard(window, [question], leftByShortcut(window) && !computerActing() ? APP_PLACE : left)
         window.contentView.removeChildView(view)
       }
       attached = false
@@ -615,7 +627,7 @@ export function watchHttpAuth(
   wc.on('did-navigate', (_event, url) => {
     // The site they signed in to is here: what they type now is for it.
     if (signedTo && signedTo === originOf(url) && (popup || paneForOffer(paneId)?.visible))
-      passKeyboard(window, [NOBODY], below)
+      passKeyboard(window, [left], below)
     signedTo = null
     clearFor(url, true)
     const site = shutBy(url)

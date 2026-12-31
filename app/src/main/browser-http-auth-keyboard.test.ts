@@ -120,6 +120,11 @@ beforeEach(() => {
   page = new Contents('page')
   page.url = `${SITE}/x`
   window = makeWindow()
+  // The window heard of last is another one, with nothing unfinished in it.
+  const before = makeWindow(new Contents('before'))
+  watchPlace(before, 'ws::before', as(new Contents('x')))
+  before.emit('focus')
+  before.webContents.emit('before-mouse-event', {} as never, { type: 'mouseDown' } as never)
 })
 afterEach(async () => {
   if (!page.gone) page.close()
@@ -484,5 +489,147 @@ describe('nobody has the keyboard: it ends with the person', () => {
     await settle()
     type('x')
     expect(h.keys).toEqual(TYPED)
+  })
+})
+
+const evilAsks = (): void =>
+  void page.emit('login', { preventDefault: () => {} }, { url: `${EVIL}/next` }, { isProxy: false, host: 'evil.example', port: 80, scheme: 'basic', realm: 'r' }, vi.fn())
+it('R1: right after Sign in the question of another site gets nothing before a click, the same site asking again does', async () => {
+  inPane()
+  await half()
+  reply({ username: 'local-user', password: '' })
+  nav(`${EVIL}/next`)
+  evilAsks()
+  await settle()
+  type('p')
+  expect(h.keys).toEqual(TYPED)
+  nav(`${SITE}/x`)
+  ask()
+  await settle()
+  type('w')
+  expect(h.keys).toEqual([...TYPED, 'question w'])
+})
+it('R2: a shortcut in the question that takes it off screen is the person moving on: the app has the keyboard', async () => {
+  inPane()
+  await half()
+  type('t', shell, true)
+  h.pane.visible = false
+  refreshHttpAuth(pane)
+  await settle()
+  type('h')
+  expect(h.keys.at(-1)).toBe('app h')
+})
+it('R2: not when the tab closes: a page can do that itself, right after a shortcut', async () => {
+  inPane()
+  await half()
+  type('0', shell, true)
+  const before = h.keys.length
+  page.close()
+  type('h')
+  expect(h.keys.length).toBe(before)
+})
+it('R2: not when they went on typing in the question after the shortcut', async () => {
+  inPane()
+  await half()
+  type('0', shell, true)
+  type('r')
+  const before = h.keys.length
+  h.pane.visible = false
+  refreshHttpAuth(pane)
+  type('e')
+  expect(h.keys.length).toBe(before)
+})
+it('R2: not a shortcut of long ago, not one that edits, and not when the page takes the question down', async () => {
+  inPane()
+  await half()
+  type('t', shell, true)
+  await settle(1500)
+  type('v', shell, true)
+  h.pane.visible = false
+  refreshHttpAuth(pane)
+  type('h')
+  h.pane.visible = true
+  refreshHttpAuth(pane)
+  type('t', shell, true)
+  const before = h.keys.length
+  nav(`${EVIL}/next`)
+  type('i')
+  expect(h.keys.length).toBe(before)
+  expect(h.keys).not.toContain('app h')
+})
+describe('two windows', () => {
+  let main: Contents, opener: Contents, behind: Electron.BrowserWindow
+  const mainWindow = (): void => {
+    main = new Contents('main app')
+    opener = new Contents('opener')
+    behind = makeWindow(main)
+    watchPlace(behind, 'ws::main', as(opener))
+  }
+  const popup = (): void => {
+    watchPlace(window, popupPlace(as(page)), as(page))
+    watchHttpAuth(as(page), pane, window, 'popup')
+  }
+  const toMain = (): void => {
+    h.at = main
+    behind.emit('focus')
+    restoreKeyboard(behind)
+  }
+  for (const cancel of [true, false])
+    it(`R3: once the person has ${cancel ? 'cancelled' : 'signed in'}, the other window types as before`, async () => {
+      mainWindow()
+      behind.emit('focus')
+      main.click()
+      popup()
+      window.emit('focus')
+      await half()
+      toMain()
+      type('a', main)
+      expect(h.keys).toEqual(TYPED)
+      h.at = question()
+      window.emit('focus')
+      focusPopup(window, as(page))
+      type('b')
+      expect(h.keys).toEqual([...TYPED, 'question b'])
+      reply(cancel ? { cancel: true } : { username: 'local-user', password: 'made-up' })
+      if (!cancel) arrive(`${SITE}/x`)
+      page.close()
+      toMain()
+      type('c', main)
+      expect(h.keys.at(-1)).toBe('main app c')
+    })
+  it('R3: but not when the page took the question down', async () => {
+    mainWindow()
+    behind.emit('focus')
+    main.click()
+    popup()
+    window.emit('focus')
+    await half()
+    toMain()
+    h.at = question()
+    window.emit('focus')
+    focusPopup(window, as(page))
+    nav(`${EVIL}/next`)
+    toMain()
+    type('c', main)
+    expect(h.keys).toEqual(TYPED)
+  })
+  it('R4: the window in front is known before it ever says so: a pop-up that comes forward gets nothing', async () => {
+    // The main window came to the front before it had its first page, and never said so.
+    inPane()
+    await half()
+    const other = new Contents('popup bar')
+    const evil = new Contents('evil popup')
+    const over = makeWindow(other)
+    watchPlace(over, popupPlace(as(evil)), as(evil))
+    over.emit('focus')
+    focusPopup(over, as(evil))
+    h.at = evil
+    type('r')
+    await settle()
+    type('e')
+    expect(h.keys).toEqual(TYPED)
+    evil.click()
+    type('x')
+    expect(h.keys.at(-1)).toBe('evil popup x')
   })
 })

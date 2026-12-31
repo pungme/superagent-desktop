@@ -24,6 +24,10 @@ interface Desk {
   places: Map<Place, WebContents>
   /** Who has the keyboard when this place is gone under the person's fingers; the app when it is not here. */
   left: Map<Place, Place>
+  /** `rest` came from another window's question (`cameToFront`); `had` had the keyboard here before. */
+  inherited: { rest: Place; had: Place } | null
+  /** The last key pressed in a question was a shortcut: its time. */
+  shortcutAt: number
 }
 const desks = new Map<BrowserWindow, Desk>()
 /** The window of ours that was in front last. */
@@ -63,21 +67,46 @@ export function logKeyboardWith(fn: typeof log): void {
 function deskOf(window: BrowserWindow): Desk {
   let d = desks.get(window)
   if (!d) {
-    d = { window, guard: createKeyboardOwner(), places: new Map(), left: new Map() }
+    d = { window, guard: createKeyboardOwner(), places: new Map(), left: new Map(), inherited: null, shortcutAt: -Infinity }
     desks.set(window, d)
     window.once('closed', () => desks.delete(window))
     const desk = d
-    // It came to the front, maybe because the page with the question closed its own window.
-    window.on('focus', () => {
-      const rest = front && front !== desk ? unfinished(front) : null
-      front = desk
-      if (!rest || unfinished(desk)) return
-      desk.guard.pass(rest)
-      giveBack(desk)
-    })
+    window.on('focus', () => cameToFront(desk))
     watchPlace(window, APP_PLACE, window.webContents)
+    // It can have come to the front before it had a page to watch.
+    if (window.isFocused()) cameToFront(desk)
   }
   return d
+}
+
+/** Maybe because the page with the question closed its own window: the rest of a password is not for this one. */
+function cameToFront(d: Desk): void {
+  const rest = front && front !== d ? unfinished(front) : null
+  front = d
+  if (!rest || unfinished(d)) return
+  d.inherited = { rest, had: d.guard.owner() }
+  d.guard.pass(rest)
+  giveBack(d)
+}
+
+/** The person answered the question: windows that only inherited its silence type as before. */
+export function questionAnswered(rest: Place): void {
+  for (const d of desks.values()) {
+    if (d.inherited?.rest !== rest) continue
+    const { had } = d.inherited
+    d.inherited = null
+    if (d.guard.owner() !== rest) continue
+    d.guard.pass(isNobody(had) || live(d.places.get(had)) ? had : APP_PLACE)
+    giveBack(d)
+  }
+}
+
+/** A shortcut that takes a question off screen (⌘T, ⌘1) does so within this. */
+const SHORTCUT_MS = 1000
+/** The person pressed one in the window's question just now: they moved on, no password is half typed. */
+export function leftByShortcut(window: BrowserWindow): boolean {
+  const d = desks.get(window)
+  return !!d && Date.now() - d.shortcutAt <= SHORTCUT_MS
 }
 
 const live = (wc: WebContents | undefined): WebContents | null =>
@@ -108,7 +137,9 @@ export function watchPlace(window: BrowserWindow, place: Place, wc: WebContents,
     if (d.places.get(place) !== wc) return
     d.places.delete(place)
     d.left.delete(place)
-    if (d.guard.owner() === place) d.guard.give(left ?? APP_PLACE)
+    if (d.guard.owner() !== place) return
+    d.inherited = null
+    d.guard.give(left ?? APP_PLACE)
   })
   // Not 'input-event': that one never fires for a click inside a frame from another site, which is
   // what half the fields of a console page are.
@@ -138,7 +169,10 @@ export function watchPlace(window: BrowserWindow, place: Place, wc: WebContents,
     const down = input.type === 'keyDown' || input.type === 'rawKeyDown'
     if (!down && d.guard.owner() === place) return
     if (!down && place === APP_PLACE) return
-    if (down && isNobody(d.guard.owner()) && isShortcut(input, process.platform === 'darwin')) d.guard.give(APP_PLACE)
+    const shortcut = down && isShortcut(input, process.platform === 'darwin')
+    if (shortcut && isNobody(d.guard.owner())) d.guard.give(APP_PLACE)
+    // In a question: any other key after it says they are still typing there.
+    if (down && left && d.guard.owner() === place) d.shortcutAt = shortcut ? Date.now() : -Infinity
     if (!d.guard.key(place, input.key, input.isAutoRepeat)) return
     const out = replayKey(input)
     e.preventDefault()
@@ -164,6 +198,7 @@ export function giveKeyboard(window: BrowserWindow, place: Place): void {
 export function passKeyboard(window: BrowserWindow, from: Place[], to: Place): void {
   const d = window.isDestroyed() ? undefined : desks.get(window)
   if (!d || !from.includes(d.guard.owner())) return
+  d.inherited = null
   d.guard.pass(isNobody(to) || live(d.places.get(to)) ? to : NOBODY)
   giveBack(d)
 }
