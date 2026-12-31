@@ -53,6 +53,14 @@ function openQuestions(reply: string): string[] {
   return isQuestion(lead) && !open.length ? [lead] : open
 }
 
+/** Does this reply end by asking the person something, in plain words? A line on where it stands may follow. */
+export function leavesQuestionOpen(reply: string): boolean {
+  const lines = reply.trimEnd().split('\n')
+  while (lines.length && (!lines[lines.length - 1].trim() || STANDS.test(lines[lines.length - 1]))) lines.pop()
+  return openQuestions(lines.join('\n').replace(/(?<=[?？][*_"')\]]*)[\s\p{Extended_Pictographic}\u{FE0F}\u{200D}]+$/gmu, '')).length > 0
+}
+const STANDS = /^\W*(?:progress:|done\b|ready to check\b|waiting on\b|working\b)[^?？]*$/i
+
 /** "Want me to continue with the e2e run?": a plain offer to carry on, nothing in or around it to decide. */
 export function onlyAsksToGoOn(reply: string): boolean {
   const s = lastSentences(reply)

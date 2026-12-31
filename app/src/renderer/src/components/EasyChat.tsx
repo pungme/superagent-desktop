@@ -9431,7 +9431,7 @@ export const EasyChat = memo(function EasyChat({
             })()}
           </div>
           <p className="easy-guard-why">
-            {myGuardrailAsk.kind === 'permission'
+            {myGuardrailAsk.why ? myGuardrailAsk.why : myGuardrailAsk.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
               : 'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
@@ -9452,7 +9452,7 @@ export const EasyChat = memo(function EasyChat({
               testid="guard"
               onAllow={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
               onDeny={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
-              extra={
+              extra={myGuardrailAsk.why ? undefined : (
                 <button
                   type="button"
                   className="perm-extra"
@@ -9462,7 +9462,7 @@ export const EasyChat = memo(function EasyChat({
                 >
                   Allow for this turn
                 </button>
-              }
+              )}
             />
           </div>
         </div>

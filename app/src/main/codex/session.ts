@@ -16,6 +16,8 @@ import { describeRepoSet } from '../repo-set'
 import { workspaceMcpUrl } from '../mcp'
 import { toolPreview } from '../guardrail'
 import { requestApproval, reportAgentLifecycle } from '../hooks'
+import { WATCH_CARD_LINE, isWatchTurn, watchActOf, watchToolAct, watchWhy } from '../watch-turn'
+import type { WatchAct } from '../watch-acts'
 import { computerShellVerdict } from '../computer-guard'
 import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } from '../agent-backend'
 
@@ -141,8 +143,25 @@ export function startCodexSession(
   // Codex asks over the wire, which is why a Codex chat needs none of the
   // `~/.claude/settings.json` hook installation: the request arrives here and
   // goes straight to the same approval bus the Mac modal and the phone read.
+  // In full access Codex asks nothing. A turn an Apple Watch message started asks, and everything but
+  // a release, deploy, merge, push to a main branch or deletion is answered yes here (watch-turn.ts).
+  const asksNothing = threadOptions.approvalPolicy === 'never'
+  /** This turn asks only because of that. */
+  let raised = false
   const onRequest = (req: CodexServerRequest): void => {
     const p = req.params
+    const watchTurn = isWatchTurn(opts.chatId)
+    const askWatch = (toolName: string, preview: string, act: WatchAct): Promise<boolean> =>
+      requestApproval(
+        opts.workspaceId ?? '',
+        threadId,
+        toolName,
+        WATCH_CARD_LINE + preview,
+        'guardrail',
+        undefined,
+        false,
+        { why: watchWhy(act) }
+      )
     const decide = async (toolName: string, preview: string): Promise<boolean> => {
       // The turn is blocked on a person now — same beat Claude's Notification
       // hook reports, so the badge and the phone say so either way.
@@ -172,6 +191,19 @@ export function startCodexSession(
           req.respond({ decision: 'decline' })
           return
         }
+        const act = watchTurn
+          ? watchActOf(opts.chatId!, command, typeof p.cwd === 'string' ? p.cwd : threadOptions.cwd)
+          : null
+        if (act) {
+          void askWatch('Bash', toolPreview('Bash', { command }), act).then((ok) =>
+            req.respond({ decision: ok ? 'accept' : 'decline' })
+          )
+          return
+        }
+        if (raised) {
+          req.respond({ decision: 'accept' })
+          return
+        }
         const reason = typeof p.reason === 'string' && p.reason ? `\n${p.reason}` : ''
         void decide('Bash', toolPreview('Bash', { command }) + reason).then((ok) =>
           req.respond({ decision: ok ? 'accept' : 'decline' })
@@ -180,6 +212,10 @@ export function startCodexSession(
       }
       case 'item/fileChange/requestApproval':
       case 'applyPatchApproval': {
+        if (raised) {
+          req.respond({ decision: 'accept' })
+          return
+        }
         const root = typeof p.grantRoot === 'string' ? p.grantRoot : ''
         const preview = root ? `Write files under ${root}` : 'Apply a file change'
         void decide('Edit', preview).then((ok) =>
@@ -197,6 +233,12 @@ export function startCodexSession(
       case 'mcpServer/elicitation/request': {
         const server = typeof p.serverName === 'string' ? p.serverName : 'a tool'
         const message = typeof p.message === 'string' ? p.message : ''
+        const act = watchTurn ? watchToolAct(`mcp__${server}__${message}`) : null
+        if (act || raised) {
+          const answer = act ? askWatch(`mcp__${server}`, message || `${server} wants to run a tool`, act) : Promise.resolve(true)
+          void answer.then((ok) => req.respond({ action: ok ? 'accept' : 'decline', content: null, _meta: null }))
+          return
+        }
         void decide(`mcp__${server}`, message || `${server} wants to run a tool`).then((ok) =>
           req.respond({ action: ok ? 'accept' : 'decline', content: null, _meta: null })
         )
@@ -228,7 +270,14 @@ export function startCodexSession(
       if (ended) return
       const start = async (): Promise<void> => {
         const revision = turnRevision
-        const id = await client.turnStart(threadId, input)
+        const ask = asksNothing && isWatchTurn(opts.chatId)
+        const back = raised && !ask
+        // First: its questions can come before the answer to this call.
+        raised = ask
+        const id =
+          ask || back
+            ? await client.turnStart(threadId, input, ask ? 'untrusted' : 'never')
+            : await client.turnStart(threadId, input)
         // A very fast failure can complete before the start response arrives.
         // Never resurrect that finished turn and steer the next message at it.
         if (revision === turnRevision) activeTurn = id

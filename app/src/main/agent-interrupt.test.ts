@@ -544,10 +544,22 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     expect(state.procs).toHaveLength(2)
   })
 
+  it('a Watch message marks the turn, also for what the person adds while it runs', async () => {
+    const { isWatchTurn } = await import('./watch-turn')
+    state.watchOk = true
+    const id = startAgent(null, opts)
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'carry on', [], { from: 'ios' })).toBe(true)
+    expect(isWatchTurn(opts.chatId)).toBe(true)
+    sendToAgent(id, 'and the footer', [], { from: 'ios' })
+    expect(isWatchTurn(opts.chatId)).toBe(true) // still the turn the Watch started
+  })
+
   it.each([true, false])('a Watch message the cut run had is never joined to the words of the person (allowed: %s)', async (allowed) => {
     state.watchOk = true
     const id = await working(null)
-    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'FROM-WATCH', [], { from: 'ios' })).toBe(true)
+    // Codex takes on what it asks about when a turn starts, so a Watch message never joins a running one.
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'FROM-WATCH', [], { from: 'ios' })).toBe(provider !== 'codex')
+    if (provider === 'codex') return
     void hardInterruptAgent(id, { takingOver: true })
     expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'TOO-LATE', [], { from: 'ios' })).toBe(false)
     sendToAgent(id, 'MY-ANSWER', [], { from: 'ios' })

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-type Row = { id: string; workspaceId: string; archivedAt?: number; conductorClosedAt?: number }
+type Row = { id: string; workspaceId: string; archivedAt?: number; conductorClosedAt?: number; conductorParentId?: string }
 const rows = vi.hoisted(() => ({ chats: [{ id: 'main', workspaceId: 'garden' }, { id: 'worker', workspaceId: 'garden' }] as Row[] }))
 vi.mock('./store', () => ({ getChat: (id: string) => rows.chats.find(c => c.id === id), getDb: () => ({ prepare: () => ({ all: (ws: string) => rows.chats.filter(c => c.workspaceId === ws) }) }), tailChatTexts: vi.fn() }))
 import { setPersonWaitDeps } from './person-wait'
@@ -46,5 +46,28 @@ it('ignores the old question of a closed or archived sibling, but not its permis
     expect(watchMessageAllowed('main', 'garden')).toBe(false)
   } finally {
     rows.chats.splice(2)
+  }
+})
+it('a latest reply that ends in a plain question blocks (R3)', () => {
+  const says = (text: string, more: TailRow[] = []): boolean => {
+    state({ main: [{ kind: 'assistant', text }, ...more] })
+    return watchMessageAllowed('main', 'garden')
+  }
+  for (const text of ['Tests pass. Shall I release it now?', 'Release it now? 🙂', '**Soll ich es jetzt veröffentlichen?**', 'Which one?\n1. Beta\n2. Stable',
+    'Merge it?\n\nProgress: 3/7 steps', 'Should I delete the old branch? It has 3 commits.'])
+    expect([text, says(text)]).toEqual([text, false])
+  for (const text of ['Done. The tests pass.', 'Why did it fail? The mock was stale. Fixed.', '```sh\nwhat?\n```\nThat is the output.'])
+    expect([text, says(text)]).toEqual([text, true])
+  expect(says('Shall I release it now?', [{ kind: 'user', text: 'no, wait' }])).toBe(true)
+  expect(says('Shall I release it now?', [{ kind: 'user', text: '[Superagent] A job ended.', source: 'superagent' }])).toBe(false)
+})
+it("another chat's plain question does not block, an agent's does when the Conductor is asked (R3)", () => {
+  state({ worker: [{ kind: 'assistant', text: 'Shall I merge it?' }] })
+  expect(watchMessageAllowed('main', 'garden')).toBe(true)
+  rows.chats[1].conductorParentId = 'main'
+  try {
+    expect(watchMessageAllowed('main', 'garden')).toBe(false)
+  } finally {
+    delete rows.chats[1].conductorParentId
   }
 })

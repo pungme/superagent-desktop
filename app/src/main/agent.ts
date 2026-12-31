@@ -1,4 +1,6 @@
 import { isWatchMessage, watchMessageAllowed } from './watch-message'
+import { carriesWatchMessage } from '../shared/watch-message'
+import { noteSend } from './watch-turn'
 import { confinedFolder, receivedChatScope } from './user-app-guard'
 import { isBeingDeleted, noteStopping } from './chat-stop'
 import { interjectionNote } from '../shared/interjection'
@@ -1801,6 +1803,8 @@ export function sendToAgent(
     if (!session.chatId || !watchMessageAllowed(session.chatId)) return false
     // Never queued for a later run: a question could open before it is read.
     if (cut && !origin.announced) return false
+    // Codex takes on what it asks about when a turn starts, not in the middle of one (codex/session.ts).
+    if (session.provider === 'codex' && session.inTurn && !origin.announced) return false
     // Never invokes person-spoke / authorization handling, including after a retry.
     origin = { ...origin, source: 'superagent', standalone: true }
   }
@@ -1840,6 +1844,14 @@ export function sendToAgent(
     agentLog('limit-try-anyway', id, `chat=${session.chatId} account=${outAcct.name}`)
   // Read before this message marks the turn as running.
   const turnRunning = !!session.inTurn
+  // Before the agent can act on it: what it may do on this message alone (watch-turn.ts).
+  if (session.chatId)
+    noteSend(session.chatId, {
+      watch: carriesWatchMessage(text),
+      person: personTyped && !origin.notifyOwner,
+      conductor: origin.via === 'conductor',
+      running: turnRunning
+    })
   // An already-initialized, idle Antigravity session whose running model's
   // quota pool is already known to be exhausted (from another chat or live
   // `/usage`) routes to an available pool before sending, avoiding a doomed

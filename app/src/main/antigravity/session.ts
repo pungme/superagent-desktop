@@ -15,6 +15,7 @@ import { paneOpenPage } from '../chat-browser-tabs'
 import { describeRepoSet } from '../repo-set'
 import { findAgy } from '../claude-cli'
 import { promptSubmitted } from '../guardrail'
+import { isWatchTurn } from '../watch-turn'
 import { forgetHookCalls, hookSawStep, needsHook } from './approvals'
 import { agyPoolLimitedUntil, limitFromEvent } from '../accounts'
 import { agyQuotaPool, agyRunModel } from '../../shared/agy-fallback'
@@ -654,7 +655,7 @@ export function startAntigravitySession(
     }
     unanswered.push(body)
     // A new turn clears whatever the last one read off the web (not when "Until done" sends it on).
-    if (gateKey()) promptSubmitted(gateKey(), text)
+    if (gateKey()) promptSubmitted(gateKey(), text, isWatchTurn(opts.chatId))
     lifecycle('UserPromptSubmit')
     proc?.stdin.write(encodeUserTurn(body))
   }

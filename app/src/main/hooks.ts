@@ -59,6 +59,7 @@ import {
   toolPreview,
   cardText
 } from './guardrail'
+import { WATCH_CARD_LINE, WATCH_DENY_REASON, isWatchTurn, watchActOf, watchToolAct, watchWhy } from './watch-turn'
 import {
   agyDecision,
   agyToolCall,
@@ -127,6 +128,8 @@ interface PendingGate {
   cli: boolean
   kind: ApprovalKind
   expiresAt: number
+  /** Asked each time: no "for this turn". */
+  eachTime?: boolean
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -240,6 +243,8 @@ export interface CardLife {
   outlives?: boolean
   /** Its id, the moment it is up. */
   onOpen?: (requestId: string) => void
+  /** The guard card's own reason, when it is not that the turn read web content. Never for the whole turn. */
+  why?: string
 }
 
 /**
@@ -491,6 +496,7 @@ export function requestApprovalOutcome(
       cli: cli && kind === 'permission',
       kind,
       expiresAt,
+      ...(life?.why ? { eachTime: true } : {}),
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
     signal?.addEventListener('abort', expire, { once: true })
@@ -502,7 +508,8 @@ export function requestApprovalOutcome(
       toolName,
       preview,
       kind,
-      ...(card ? { card } : {})
+      ...(card ? { card } : {}),
+      ...(life?.why ? { why: life.why } : {})
     })
     hookBus.emit('approval', {
       requestId,
@@ -515,6 +522,7 @@ export function requestApprovalOutcome(
       ...(macOnly ? { macOnly: true } : {}),
       ...(card ? { card } : {}),
       ...(life?.outlives ? { outlives: true } : {}),
+      ...(life?.why ? { why: life.why } : {}),
       expiresAt
     })
   })
@@ -601,6 +609,7 @@ export function resolveGate(
   if (p.login && by !== 'desktop') return false
   // "For this turn" is the injection check's answer; from a phone it covers nothing else.
   if (by !== 'desktop' && (p.macOnly || p.kind !== 'guardrail')) trustRest = false
+  if (p.eachTime) trustRest = false
   // Its time is up, though a sleeping Mac's timer has not fired yet: no.
   if (approve && Date.now() >= p.expiresAt) return false
   pendingGates.delete(requestId)
@@ -713,7 +722,7 @@ async function judgePreTool(
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
   const useId = typeof body.tool_use_id === 'string' ? body.tool_use_id : ''
-  const askHeld = async (what: string): Promise<boolean> => {
+  const askHeld = async (what: string, why?: string): Promise<boolean> => {
     if (useId) heldByHook.add(useId)
     const yes = await requestApproval(
       workspaceId,
@@ -723,7 +732,7 @@ async function judgePreTool(
       'guardrail',
       undefined,
       false,
-      life
+      why ? { ...life, why } : life
     )
     // A no stays on the list a while: the hook may be about to ask what became of it.
     if (yes) heldByHook.delete(useId)
@@ -785,6 +794,14 @@ async function judgePreTool(
       'Blocked by Superagent: the user did not allow writing code that works the mouse, the keyboard or the screen outside the computer_* tools. Do not write it another way; say what you wanted to do.'
     )
 
+  // An Apple Watch message started this turn: a release, deploy, merge, push to a main branch or
+  // deletion is asked about, once, whatever the turn read (watch-turn.ts).
+  const act = watchAct(chatId, toolName, body.tool_input, body.cwd)
+  if (act) {
+    const yes = await askHeld(WATCH_CARD_LINE + toolPreview(toolName, body.tool_input), watchWhy(act))
+    return yes ? '' : DENY_JSON(WATCH_DENY_REASON)
+  }
+
   const cls = classifyTool(toolName)
   if (cls === 'taint') {
     markTainted(sessionId)
@@ -816,6 +833,21 @@ async function judgePreTool(
   if (approved) upload?.allowed()
   if (approved) return ''
   return DENY_JSON(GATE_DENY_REASON)
+}
+
+/** What this tool call would do that the Watch message behind the turn does not allow, or null. */
+function watchAct(
+  chatId: string | null | undefined,
+  toolName: string,
+  input: unknown,
+  cwd: unknown
+): ReturnType<typeof watchActOf> {
+  if (!chatId || !isWatchTurn(chatId)) return null
+  if (toolName !== 'Bash' && toolName !== 'Monitor') return watchToolAct(toolName)
+  const i = (input ?? {}) as { command?: unknown; cwd?: unknown; Cwd?: unknown }
+  if (typeof i.command !== 'string') return null
+  const at = [cwd, i.cwd, i.Cwd].find((d): d is string => typeof d === 'string' && !!d)
+  return watchActOf(chatId, i.command, at ?? getChat(chatId)?.cwd ?? undefined)
 }
 
 const GATE_DENY_REASON =
@@ -872,10 +904,27 @@ async function decideAntigravityTool(
   const hands = computerBeforeShell(call.name, call.input)
   if (hands) return agyDecision('deny', hands)
 
+  // As for Claude above. The person sees this exact call, so nothing below asks about it again; what
+  // the chat's mode forbids stays forbidden.
+  const act = watchAct(chatId, call.name, call.input, undefined)
+  if (act) {
+    const yes = await requestApproval(
+      workspaceId,
+      key,
+      call.name,
+      WATCH_CARD_LINE + preview,
+      'guardrail',
+      undefined,
+      false,
+      { why: watchWhy(act) }
+    )
+    if (!yes) return agyDecision('deny', WATCH_DENY_REASON)
+  }
+
   if (key) {
     const cls = classifyTool(call.name)
     if (cls === 'taint') markTainted(key)
-    else if (cls === 'gate' && gateDecision(key, call.name) === 'ask') {
+    else if (!act && cls === 'gate' && gateDecision(key, call.name) === 'ask') {
       const approved = await requestApproval(workspaceId, key, call.name, preview)
       if (approved) upload?.allowed()
       // A person just looked at this exact call; the mode has nothing to add.
@@ -889,6 +938,7 @@ async function decideAntigravityTool(
     return agyDecision('allow')
   }
   if (verdict === 'deny') return agyDecision('deny', PLAN_DENY_REASON)
+  if (act) return agyDecision('allow')
 
   // The turn is blocked on a person now — the beat Claude's Notification hook
   // reports, so the badge and the phone say so here too.
@@ -1131,7 +1181,7 @@ export function startHookServer(): Promise<string> {
     // A fresh user turn clears any untrusted-web-content taint from the last one.
     if (event === 'UserPromptSubmit') {
       const sid = typeof body.session_id === 'string' ? body.session_id : ''
-      if (sid) promptSubmitted(sid, body.prompt)
+      if (sid) promptSubmitted(sid, body.prompt, isWatchTurn(getChatIdBySession(sid)))
       if (sid) finishChecker().newTurn(sid)
     }
 
@@ -1282,6 +1332,9 @@ export function hookCommand(
 /** Marks an entry as ours, whichever OS wrote it. */
 const isCove = (e: unknown): boolean => /cove-hook\.(sh|ps1)/.test(JSON.stringify(e))
 
+/** Other programs' tools that merge, ship or delete by their name: looked at in a turn from the Watch. */
+const WATCHED_MCP = 'mcp__(?!cove-browser__).*([Mm]erge|[Dd]eploy|[Rr]elease|[Pp]ublish|[Dd]elete|[Rr]emove).*'
+
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop', 'SubagentStop']
 
 type HookSettings = { hooks?: Record<string, unknown[]> } & Record<string, unknown>
@@ -1318,7 +1371,7 @@ export function mergeCoveHooks(
   // otherwise pass over every repo it only links to (copy-on-write.ts).
   addEntry('PreToolUse', {
     matcher:
-      'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__mail_(accounts|search|read|draft|send)',
+      'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__mail_(accounts|search|read|draft|send)|' + WATCHED_MCP,
     hooks: [asking('PreToolUse')]
   })
   // Real tool approvals, for chats running in the "Ask" mode: Claude Code asks
@@ -1448,6 +1501,7 @@ export function hooksInstalled(): boolean {
       isCove(pre ?? '') &&
       JSON.stringify(pre ?? '').includes('mail_(accounts|search|read|draft|send)') &&
       JSON.stringify(pre ?? '').includes('|Grep|Glob|Monitor|') &&
+      JSON.stringify(pre ?? '').includes(WATCHED_MCP) &&
       isCove(perm ?? '')
     )
   } catch {

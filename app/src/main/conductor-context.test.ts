@@ -170,6 +170,18 @@ describe('a go given by answering an ask block counts for the send guard', () =>
     ]
     expect(guardDelegation('main', brief).ok).toBe(true)
   })
+  it('not in a turn an Apple Watch message started: that go was for something else', async () => {
+    h.said = ['Yes, build and submit 1.0.6']
+    const { noteSend, forgetWatchTurnsForTests } = await import('./watch-turn')
+    noteSend('main', { watch: true })
+    try {
+      const r = guardDelegation('main', brief)
+      expect(!r.ok && r.why).toContain('A Watch message is never a go')
+      expect(guardDelegation('main', 'Carry on with the header and run its tests.').ok).toBe(true)
+    } finally {
+      forgetWatchTurnsForTests()
+    }
+  })
   it('the same words written by the agent or a notice are refused, with what was compared', () => {
     h.said = [{ text: 'Yes, build and submit 1.0.6', source: 'superagent' }, '[Conductor] submit 1.0.6']
     const r = guardDelegation('main', brief)

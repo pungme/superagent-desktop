@@ -184,6 +184,7 @@ import { selfAnswerOn, setSelfAnswer } from './self-answer-setting'
 import { LEAN_NOTES_KEY } from '../shared/agent-notes'
 import { AutoAllow } from './auto-allow'
 import { autoAllowFloor, autoAllowLine, heldReason } from '../shared/auto-allow'
+import { WATCH_DENY_REASON, isWatchTurn, orderFromMain, watchWhy } from './watch-turn'
 import {
   asksInChat,
   forgetAsksOf,
@@ -4243,7 +4244,8 @@ export function watchConductor(
     toolName,
     kind,
     macOnly,
-    outlives
+    outlives,
+    why
   }: {
     requestId: string
     sessionId: string
@@ -4253,12 +4255,13 @@ export function watchConductor(
     kind?: string
     macOnly?: boolean
     outlives?: boolean
+    why?: string
   }) => {
-    const held = heldReason(String(kind ?? 'permission'), String(toolName ?? ''), { macOnly })
+    const held = why ?? heldReason(String(kind ?? 'permission'), String(toolName ?? ''), { macOnly })
     approvals.open(requestId, sessionId, String(preview ?? ''), Date.now(), {
       ...(toolName ? { toolName } : {}),
       ...(held ? { held } : {}),
-      ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
+      ...(kind === 'guardrail' && !macOnly && !why ? { turnTrust: true } : {}),
       ...(/__(ask_for_key|run_with_key)$/.test(String(toolName ?? '')) ? { openOnly: true } : {}),
       ...(outlives ? { outlives: true } : {}),
       ...(workspaceId ? { workspaceId } : {})
@@ -6410,6 +6413,18 @@ export function guardDelegation(
   const asked = compared.join('\n')
   const verdict = guardBrief(text, asked, compared)
   if (!verdict.ok) return verdict
+  // An Apple Watch message started this turn: what the person wrote before it was for something else.
+  if (isWatchTurn(mainChatId)) {
+    const alone = guardBrief(text, '', [])
+    if (!alone.ok)
+      return {
+        ok: false,
+        why:
+          `Not sent: the message includes ${alone.match.what} ("${alone.match.phrase}"), and an Apple Watch message started this turn. ` +
+          'A Watch message is never a go, and what the person wrote before it does not count for this one. ' +
+          'Send the work without that step, or ask the person with an ```ask block: they answer on their iPhone or Mac.'
+      }
+  }
   // What Superagent adds is for the agent, never drawn as the person's words (2026-12-01: every
   // follow-up showed "As in your brief: end with one status line…" in the agent's chat). The
   // standing rules (status line, ask blocks, agent_status, progress, light checks) are in the
@@ -7164,6 +7179,22 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
    * has no room, a held brief released first, a finished agent reopened. `redirect` is the line a
    * spawn that Superagent turned into this send adds ("instead of starting a new agent: …").
    */
+  /** In a turn an Apple Watch message started, landing or throwing away an agent's work asks each time. */
+  const watchYes = async (how: 'merge' | 'discard', label: string, commits?: number): Promise<boolean> => {
+    if (!isWatchTurn(ctx.chatId)) return true
+    const what = commits ? ` (${commits} commit${commits === 1 ? '' : 's'})` : ''
+    const { requestApproval } = await import('./hooks')
+    return requestApproval(
+      ws,
+      ctx.chatId!,
+      'mcp__cove-browser__conductor_merge_session',
+      how === 'merge' ? `Merge ${label} into the main branch${what}` : `Throw away the changes of ${label}${what}`,
+      'guardrail',
+      undefined,
+      false,
+      { why: watchWhy(how === 'merge' ? 'merges' : 'deletes') }
+    )
+  }
   const sendRouted = async (
     s: NonNullable<ReturnType<typeof find>>,
     rawText: string,
@@ -7176,6 +7207,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
     const leftOut = guarded.leftOut ?? ''
     const text = guarded.text
     queueHidden(s.chatId, guarded.hidden)
+    orderFromMain(now().chatId, s.chatId)
     // The ceiling and the Mac's room count sends too: a message that would start an idle agent
     // while there is none waits (held like a spawn, after anything already held for it).
     const room = roomNow(activeAgents(ws), sendNow)
@@ -7394,6 +7426,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       // Said once in the answer: the agent it piled on, and the person's messages this one did not get.
       const spawnNotes = routed.note + (guarded.leftOut ?? '')
       const chatId = createChat(c.workspaceId)
+      orderFromMain(c.chatId, chatId)
       markPendingBranch(chatId)
       // A research / review agent that only reads starts in the project's checkout and gets its
       // worktree when it first writes (shared/copy-plan.ts; a folder of repos already starts as links).
@@ -7684,6 +7717,11 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       if (!target)
         return said(
           `${match.name} has no Conductor, so there is nobody there to hand it to. Tell the person in one line, and offer to start a chat in ${match.name} with app_new_chat.`,
+          true
+        )
+      if (isWatchTurn(ctx.chatId))
+        return said(
+          "Not handed over: an Apple Watch message started this turn, and it would arrive there as the person's own words. Tell them in one line to send it from their iPhone or Mac.",
           true
         )
       const gate = handoverAllowed(personMessages(ctx.chatId!))
@@ -8098,6 +8136,8 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         }
       }
       let stays: string | undefined
+      if ((how === 'merge' || how === 'discard') && chat?.cwd && !(await watchYes(how, label, git.unmerged)))
+        return said(`Nothing was closed. ${WATCH_DENY_REASON}`, true, s.chatId)
       if (how === 'merge' && chat?.cwd) {
         const wsRow = getWorkspace(ws)
         if (!wsRow) return said('That project is gone.', true)
@@ -8622,6 +8662,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         return said(`${label} has nothing to merge.`)
       const wsRow = getWorkspace(ws)
       if (!wsRow) return said('That project is gone.', true)
+      if (!(await watchYes('merge', label))) return said(WATCH_DENY_REASON, true, s.chatId)
       const { mergeCopy } = await import('./chat-copy')
       const r = await whileMerging(ws, () =>
         mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })

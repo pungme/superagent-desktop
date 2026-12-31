@@ -36,6 +36,8 @@ vi.mock('./store', () => ({
   kvDel: () => undefined
 }))
 
+const card = vi.hoisted(() => ({ ask: vi.fn(async (..._a: unknown[]) => false) }))
+vi.mock('./hooks', async (real) => ({ ...(await real<object>()), requestApproval: card.ask }))
 const tools = await import('./conductor-tools')
 const { enableConductor, connectChat } = await import('./conductor-store')
 
@@ -93,4 +95,20 @@ it('any other reason reads as before', async () => {
   expect(close).toBe('Could not merge it (conflict). Nothing was closed.')
   expect(merge).toContain('(conflict).')
   expect(phone).toBe('conflict')
+})
+
+it('in a turn from the Watch a merge asks on a card first, and a no leaves everything as it is', async () => {
+  const { noteSend, forgetWatchTurnsForTests } = await import('./watch-turn')
+  h.merge = { ok: false, reason: 'conflict' }
+  noteSend('main', { watch: true })
+  try {
+    expect(await call('conductor_merge_session', { ticket: 101 })).toContain('Blocked by Superagent')
+    expect(await call('conductor_close_session', { ticket: 101, how: 'merge' })).toContain('Nothing was closed')
+    expect(card.ask).toHaveBeenCalledTimes(2)
+    expect(card.ask.mock.calls[0][4]).toBe('guardrail')
+    card.ask.mockResolvedValue(true)
+    expect(await call('conductor_merge_session', { ticket: 101 })).toContain('(conflict).')
+  } finally {
+    forgetWatchTurnsForTests()
+  }
 })

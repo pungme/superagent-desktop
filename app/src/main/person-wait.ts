@@ -6,6 +6,7 @@
  * import cycle broke start-up once): conductor-tools hands in the open-approval check.
  */
 import { awaitsPerson, openAskOf, selfAnswer, type PersonWait, type TailRow } from '../shared/awaits-person'
+import { leavesQuestionOpen } from '../shared/persons-turn'
 import { answersAsk } from './fold-sends'
 import { conductorOfMain, conductorOfWorker } from './conductor-store'
 import { getDb, tailChatTexts } from './store'
@@ -135,18 +136,46 @@ export function pickOfOpenAsk(chatId: string, text: string): boolean {
   }
 }
 
+/** As `realDeps`, but a row that cannot be read is an error, not nothing. */
+function strictDeps(): PersonWaitDeps {
+  if (deps) return deps
+  return {
+    ...realDeps(),
+    tail: (id) =>
+      tailChatTexts(id, 150).map((row) => {
+        const value = JSON.parse(row.data) as TailRow
+        const kind = value?.kind ?? row.kind
+        if (!value || typeof kind !== 'string') throw new Error('Unknown chat state')
+        return { ...value, kind }
+      })
+  }
+}
+
+/**
+ * The chat's last reply leaves a question open in plain words, and the person has written nothing
+ * since. A Watch message could pass for the answer ("yes"). Unknown state fails closed.
+ */
+export function watchLeftAQuestion(chatId: string): boolean {
+  try {
+    const rows = strictDeps().tail(chatId)
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i]
+      if (r.kind === 'user' && r.source !== 'superagent') return false
+      if (r.kind === 'assistant' && r.text?.trim()) return leavesQuestionOpen(r.text)
+    }
+    return false
+  } catch {
+    return true
+  }
+}
+
 /**
  * Watch input cannot answer any question, including Main's. Unknown state fails closed.
  * `permissionsOnly`: a closed or archived chat, whose old question no longer waits for anybody.
  */
 export function watchWaitsOnPerson(chatId: string, permissionsOnly = false): boolean {
   try {
-    const d = deps ?? { ...realDeps(), tail: (id: string) => tailChatTexts(id, 150).map((row) => {
-      const value = JSON.parse(row.data) as TailRow
-      const kind = value?.kind ?? row.kind
-      if (!value || typeof kind !== 'string') throw new Error('Unknown chat state')
-      return { ...value, kind }
-    }) }
+    const d = strictDeps()
     // Unlike the automatic-nudge probe, a failed permission check blocks a Watch message.
     if (!deps) for (const probe of approvalProbes) { if (probe(chatId)) return true }
     if (permissionsOnly) return d.openApproval(chatId)
