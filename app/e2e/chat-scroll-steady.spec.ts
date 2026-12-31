@@ -290,7 +290,20 @@ test('words arriving in a long chat do not hold the window', async () => {
     // And back to the end it holds on again.
     for (let i = 0; i < 60; i++) await page.mouse.wheel(0, 60)
     await page.waitForTimeout(700)
-    const back = await left()
+    // A new line is there one frame before the view follows it: never behind for two in a row.
+    const back = await page.locator(sel).evaluate(
+      (el) =>
+        new Promise<number>((done) => {
+          const seen: number[] = []
+          const chan = new MessageChannel()
+          chan.port1.onmessage = () => {
+            seen.push(Math.round(el.scrollHeight - el.clientHeight - el.scrollTop))
+            if (seen.length < 60) requestAnimationFrame(() => chan.port2.postMessage(0))
+            else done(Math.max(...seen.slice(1).map((x, i) => Math.min(x, seen[i]))))
+          }
+          requestAnimationFrame(() => chan.port2.postMessage(0))
+        })
+    )
     on = false
     await more
     console.log('STEADY back at the end', back)
