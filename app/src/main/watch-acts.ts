@@ -1,5 +1,15 @@
-import { basename, dirname, isAbsolute, join, normalize } from 'path'
+import { isAbsolute, posix, sep } from 'path'
 import { isKeyword, lexShell, type ShellTok, type ShellWord } from './shell-lex'
+
+/**
+ * A path as this check writes it: with `/`, on Windows too, where both are the same place and a command may
+ * use either. Everything here that compares or takes apart a path goes through it.
+ */
+export const slashed = (path: string): string => (sep === '\\' ? path.replaceAll('\\', '/') : path)
+const basename = (path: string): string => posix.basename(slashed(path))
+const dirname = (path: string): string => posix.dirname(slashed(path))
+const normalize = (path: string): string => posix.normalize(slashed(path))
+const join = (...parts: string[]): string => posix.join(...parts.map(slashed))
 
 /**
  * Does this command release, deploy, merge, push to a main branch or delete, start another agent, or
@@ -191,9 +201,15 @@ interface State {
 }
 
 export function watchActIn(command: string, env: ActEnv, vars: Record<string, string> = {}): WatchAct | null {
+  const act = reading(command, env, vars)
+  // On Windows it may be PowerShell's, where an unquoted `.git\HEAD` is a path and no escaped H: read both ways.
+  if (act || sep !== '\\' || !/\\[\w.]/.test(command)) return act
+  return reading(command.replace(/\\+(?=[\w.])/g, '/'), env, vars)
+}
+function reading(command: string, env: ActEnv, vars: Record<string, string>): WatchAct | null {
   return shell(command, {
     env,
-    dir: env.dir,
+    dir: slashed(env.dir),
     vars: new Map(Object.entries(vars)),
     made: new Map(),
     on: null,
@@ -293,7 +309,7 @@ const expand = (w: ShellWord, st: State): string[] => {
   return w.pieces.some((p) => 'name' in p && !p.quoted) && /\s/.test(v) ? v.split(/\s+/).filter(Boolean) : [v]
 }
 const at = (path: string, st: State): string =>
-  unknown(path) ? path : normalize(isAbsolute(path) ? path : unknown(st.dir) ? UNKNOWN : join(st.dir, path))
+  unknown(path) ? slashed(path) : normalize(isAbsolute(path) ? path : unknown(st.dir) ? UNKNOWN : join(st.dir, path))
 function file(path: string, st: State): { text: string; fresh?: boolean; cut?: boolean } | null {
   const full = at(path, st)
   if (!path || unknown(full)) return null
