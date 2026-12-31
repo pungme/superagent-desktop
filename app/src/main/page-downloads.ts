@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'path'
 import {
   CHOICE_MS,
   MAX_FINISHED,
+  browserOf,
   createGestures,
   freeName,
   isRisky,
@@ -43,6 +44,8 @@ interface Entry {
   row: DownloadRow
   /** Null: saved from the app's own window, which has no list. */
   pane: Pane | null
+  /** Its tab is closed and it runs on: every tab left in that browser (browserOf) shows it. */
+  left?: string
   item: DownloadItem
   /** Where the bytes are while it is not finished. */
   part: string
@@ -60,10 +63,14 @@ interface Wiring {
   gestureOf: (pane: Pane, wc: WebContents) => string | null
 }
 
+type Shown = Pick<Entry, 'row' | 'pane' | 'left'>
+
 let swept = false
+/** Every tab there is, also one asleep. */
+let openTabs: () => string[] = () => []
 const entries = new Map<string, Entry>()
 /** By pane: the line for what was not started. */
-const refused = new Map<string, { row: DownloadRow; pane: Pane }>()
+const refused = new Map<string, Shown & { pane: Pane }>()
 const useGesture = createGestures()
 const wirings = new WeakMap<Session, Wiring | null>()
 const choices = new WeakMap<WebContents, Choice[]>()
@@ -84,12 +91,15 @@ export function saveTo(wc: WebContents, url: string, path: string): void {
 }
 
 /** What was not started comes first: below a full list nobody would see it. */
-const rowsOf = (paneId: string): DownloadRow[] =>
-  [...refused.values(), ...entries.values()].filter((e) => e.pane?.id === paneId).map((e) => e.row)
+const listOf = (paneId: string): Shown[] =>
+  [...refused.values(), ...entries.values()].filter((e) =>
+    e.left === undefined ? e.pane?.id === paneId : e.left === browserOf(paneId)
+  )
 
-function show(pane: Pane | null): void {
-  if (pane && !pane.window.isDestroyed())
-    pane.window.webContents.send(`browser:downloads:${pane.id}`, rowsOf(pane.id))
+function show({ pane, left }: Pick<Shown, 'pane' | 'left'>): void {
+  if (!pane || pane.window.isDestroyed()) return
+  for (const id of left === undefined ? [pane.id] : openTabs().filter((t) => browserOf(t) === left))
+    pane.window.webContents.send(`browser:downloads:${id}`, listOf(id).map((e) => e.row))
 }
 
 const holdDir = (): string => {
@@ -137,7 +147,7 @@ function fail(e: Entry, why?: string): void {
     entries.delete(e.row.id)
     dialog.showErrorBox(`${e.row.name} was not saved`, why ?? 'The download stopped.')
   }
-  show(e.pane)
+  show(e)
 }
 
 /** Finished and agreed to: under its own name in Downloads, or where the person picked. */
@@ -163,30 +173,49 @@ async function finish(e: Entry): Promise<void> {
     entries.delete(e.row.id)
     if (e.row.unmarked) dialog.showErrorBox(e.row.name, downloadLine(e.row))
   }
-  show(e.pane)
+  show(e)
 }
 
 function forget(e: Entry): void {
   entries.delete(e.row.id)
   if (!e.file) rmSync(e.part, { force: true })
-  show(e.pane)
+  show(e)
+}
+
+/** What the person already said yes to and is running finishes, as in any browser. */
+const runsOn = (e: Entry): boolean => e.agreed && (e.row.state === 'going' || !!e.finishing) && !e.file
+
+function throwAway(e: Entry): void {
+  entries.delete(e.row.id)
+  if (!e.file) rmSync(e.part, { force: true })
+  if (e.item.getState() === 'progressing') e.item.cancel()
 }
 
 /**
- * The page is gone, and its rows with it: nobody can answer them any more. What the person already said yes to
- * and is running finishes, as in any browser; the rest is stopped and thrown away.
+ * A tab is closed, and what waited in it goes: nobody can answer it any more. What runs on moves to the
+ * other tabs of its browser, where it can still be seen and stopped.
  */
 export function closePaneDownloads(paneId: string): void {
   refused.delete(paneId)
-  for (const e of [...entries.values()].filter((x) => x.pane?.id === paneId)) {
-    if (e.agreed && (e.row.state === 'going' || e.finishing) && !e.file) {
-      e.pane = null
-      continue
+  for (const e of [...entries.values()].filter((x) => x.left === undefined && x.pane?.id === paneId)) {
+    if (!runsOn(e)) throwAway(e)
+    else {
+      e.left = browserOf(paneId)
+      show(e)
     }
-    entries.delete(e.row.id)
-    if (!e.file) rmSync(e.part, { force: true })
-    if (e.item.getState() === 'progressing') e.item.cancel()
   }
+}
+
+/** No window or browser is left to show it in. */
+function letGo(e: Entry): void {
+  if (!runsOn(e)) return throwAway(e)
+  e.pane = null
+  e.left = undefined
+}
+
+/** A chat or a project is deleted: what its closed tabs left behind has no list any more. */
+export function closeBrowserDownloads(id: string): void {
+  for (const e of [...entries.values()]) if (e.left === id || e.left?.startsWith(id + '::')) letGo(e)
 }
 
 export function wireDownloads(ses: Session, wiring: Wiring): void {
@@ -211,15 +240,22 @@ function listen(ses: Session): void {
     if (choice) return start(item, pane, wc, choice.path)
     if (!pane) return event.preventDefault()
     // A window that was closed took its panes along without a word.
-    for (const e of entries.values()) if (e.pane?.window.isDestroyed()) closePaneDownloads(e.pane.id)
+    for (const e of [...entries.values()])
+      if (e.pane?.window.isDestroyed()) {
+        refused.delete(e.pane.id)
+        letGo(e)
+      }
     const byPerson = useGesture(wiring!.gestureOf(pane, wc))
-    const others = [...entries.values()].filter((e) => e.pane && e.pane.id !== pane.id).map((e) => e.row)
-    const why = noRoomFor(rowsOf(pane.id), others, byPerson)
+    const here = (e: Entry): boolean => e.left === undefined && e.pane?.id === pane.id
+    const open = [...entries.values()].filter((e) => e.pane)
+    const mine = open.filter(here).map((e) => e.row)
+    const others = open.filter((e) => !here(e)).map((e) => e.row)
+    const why = noRoomFor(mine, others, byPerson)
     if (!why) return start(item, pane, wc, undefined, byPerson)
     event.preventDefault()
     const old = refused.get(pane.id)?.row
     refused.set(pane.id, { row: refusedRow(old, randomUUID(), safeName(item.getFilename()), siteWords(wc, item), why), pane })
-    show(pane)
+    show({ pane })
   })
 }
 
@@ -255,7 +291,7 @@ function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: stri
   }
   entries.set(id, e)
   const over = [...entries.values()].filter(
-    (x) => pane && x.pane?.id === pane.id && (x.row.state === 'done' || x.row.state === 'failed')
+    (x) => pane && x.left === undefined && x.pane?.id === pane.id && (x.row.state === 'done' || x.row.state === 'failed')
   )
   for (const old of over.slice(0, Math.max(0, over.length - MAX_FINISHED))) forget(old)
   if (waits) item.pause()
@@ -270,7 +306,7 @@ function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: stri
     }
     if (Date.now() - told < 250) return
     told = Date.now()
-    show(e.pane)
+    show(e)
   })
   item.once('done', (_ev, state) => {
     if (!entries.has(id)) return rmSync(part, { force: true })
@@ -280,19 +316,20 @@ function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: stri
     if (state !== 'completed') return fail(e)
     // A small file can be whole before the pause took hold: it still waits.
     if (e.agreed) void finish(e)
-    show(e.pane)
+    show(e)
   })
-  show(pane)
+  show(e)
 }
 
 const ACTS = ['keep', 'pause', 'resume', 'cancel', 'open', 'show', 'hide'] as const
 export type DownloadAct = (typeof ACTS)[number]
 
-export function registerPageDownloadsIpc(): void {
+export function registerPageDownloadsIpc(tabs: () => string[] = () => []): void {
+  openTabs = tabs
   ipcMain.handle('browser:downloads-now', (ev, paneId: unknown): DownloadRow[] =>
     isId(paneId)
-      ? [...refused.values(), ...entries.values()]
-          .filter((e) => e.pane?.id === paneId && speaksFor(ev, e.pane.window))
+      ? listOf(paneId)
+          .filter((e) => speaksFor(ev, e.pane?.window))
           .map((e) => e.row)
       : []
   )
@@ -301,7 +338,7 @@ export function registerPageDownloadsIpc(): void {
     if (line) {
       if (act !== 'hide' || !speaksFor(ev, line.pane.window)) return false
       refused.delete(line.pane.id)
-      show(line.pane)
+      show(line)
       return true
     }
     const e = isId(id) ? entries.get(id) : undefined
@@ -339,7 +376,7 @@ export function registerPageDownloadsIpc(): void {
         if (item.getState() === 'progressing') item.cancel()
         return true
     }
-    show(e.pane)
+    show(e)
     return true
   })
 }

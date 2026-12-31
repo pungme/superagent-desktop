@@ -43,10 +43,10 @@ function load(basePaneId: string, initialUrl?: string): Tab[] {
   try {
     const raw = localStorage.getItem(`browserTabs:${basePaneId}`)
     const saved = raw ? (JSON.parse(raw) as Tab[]) : []
-    // The base pane id must be among them even if storage somehow lost it
-    // (an older save, a manual edit) — restoring anything else would silently
-    // move the chat's one durable browser identity onto a throwaway id.
-    if (saved.some((t) => t.id === basePaneId)) return saved
+    // The first tab (basePaneId) may be closed while others stay, so it need not be among them. Another
+    // chat's ids, or nothing, are no tabs of this one.
+    const mine = saved.filter((t) => t.id === basePaneId || t.id?.startsWith(`${basePaneId}::t`))
+    if (mine.length) return mine
   } catch {
     // fall through to a fresh single tab
   }

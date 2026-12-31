@@ -549,8 +549,9 @@ export interface CoveApi {
   }
   /** Whether the app window is focused — main's word, the renderer can't tell. */
   onAppFocus: (cb: (focused: boolean) => void) => () => void
+  /** Close one tab's page, and only that one. */
   browserDestroy: (id: string) => void
-  /** Free ALL of a workspace's panes (the bare id + every per-chat pane). */
+  /** Free ALL panes of a workspace, or of one chat ("<workspace>::<chat>") with all its tabs. */
   browserDestroyWorkspace: (workspaceId: string) => void
   browserZoom: (id: string, action: 'in' | 'out' | 'reset') => Promise<number>
   /** The chat pane whose page shows big over the Conductor (null: none); Esc on it closes it. */

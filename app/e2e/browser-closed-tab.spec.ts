@@ -21,7 +21,7 @@ let chatId: string
 let site: Server
 let siteUrl: string
 
-const home = '<!doctype html><title>Forms</title><h1>Forms</h1>'
+const home = '<!doctype html><title>Forms</title><h1>Forms</h1><input id="note">'
 
 async function tool(name: string, args: Record<string, unknown> = {}): Promise<string> {
   const res = await fetch(
@@ -66,6 +66,11 @@ test.beforeAll(async () => {
   projectDir = mkdtempSync(join(tmpdir(), 'cove-closed-proj-'))
   writeFileSync(join(projectDir, 'README.md'), '# e2e\n')
   site = createServer((req, res) => {
+    // Never whole: it runs until somebody stops it.
+    if (req.url?.endsWith('.slow')) {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': 9_000_000, 'content-disposition': 'attachment; filename="film.zip"' })
+      return void res.write(Buffer.alloc(1_000_000, 1))
+    }
     if (req.url?.endsWith('.pdf')) {
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': 3_000_000, 'content-disposition': 'attachment' })
       return res.end(Buffer.alloc(3_000_000, 1))
@@ -113,6 +118,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await app?.close()
+  site?.closeAllConnections()
   site?.close()
   for (const d of [userDataDir, projectDir]) rmSync(d, { recursive: true, force: true })
 })
@@ -162,4 +168,103 @@ test('a pop-up without a link back shows its page', async () => {
     return { own: page.getURL() === u, sameBrowser: page.session === session.fromPartition('persist:browser'), title: win.getTitle() }
   }, siteUrl + 'alone')
   expect(at).toEqual({ own: true, sameBrowser: true, title: new URL(siteUrl).host })
+})
+
+const strip = () => window.locator('.cbt-tab:visible')
+/** A new tab in front, with something typed in it. */
+async function typedTab(path: string): Promise<void> {
+  await tool('browser_open_tab', { url: siteUrl + path })
+  await expect.poll(() => js('location.pathname')).toBe('/' + path)
+  await js(`(document.getElementById('note').value = 'typed in ${path}', 1)`)
+}
+/** What is typed in a page that is alive, asked of the page itself. */
+const typed = (path: string): Promise<string[]> =>
+  app.evaluate(
+    ({ webContents }, u) =>
+      Promise.all(
+        webContents
+          .getAllWebContents()
+          .filter((w) => w.getURL() === u)
+          .map((w) => w.executeJavaScript("document.getElementById('note').value") as Promise<string>)
+      ),
+    siteUrl + path
+  )
+const tabNumber = async (path: string): Promise<number> => {
+  const line = (await tool('browser_tabs')).split('\n').find((l) => l.includes(siteUrl + path))!
+  return Number(/\d+/.exec(line)![0])
+}
+
+async function reload(): Promise<void> {
+  await window.reload()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  await window.click('.sidebar-item:has-text("e2e-project")')
+  await expect(strip().first()).toBeVisible({ timeout: 10_000 })
+}
+/** The chat's browser as new: its first tab alone. */
+async function firstTabOnly(): Promise<void> {
+  const id = `${wsId}::${chatId}`
+  await window.evaluate((i) => {
+    window.cove.browserDestroyWorkspace(i)
+    localStorage.removeItem(`browserTabs:${i}`)
+  }, id)
+  await reload()
+  await expect(strip()).toHaveCount(1)
+  expect(await strip().first().getAttribute('data-tab-id')).toBe(id)
+}
+
+test('closing the first tab ends that page only: the others keep what was typed, also after a reload', async () => {
+  await typedTab('two')
+  await typedTab('three')
+  await expect(strip()).toHaveCount(3)
+  const first = window.locator('.cbt-tab:visible').first()
+  expect(await first.getAttribute('data-tab-id')).toBe(`${wsId}::${chatId}`)
+  await first.locator('.cbt-tab-x').evaluate((b: HTMLElement) => b.click())
+  await expect(strip()).toHaveCount(2)
+  await expect.poll(() => pages('')).toBe(0)
+  await window.waitForTimeout(500)
+  expect(await typed('two')).toEqual(['typed in two'])
+  expect(await typed('three')).toEqual(['typed in three'])
+  expect(await js("document.getElementById('note').value")).toBe('typed in three')
+  await tool('browser_switch_tab', { index: await tabNumber('two') })
+  expect(await js("document.getElementById('note').value")).toBe('typed in two')
+  if (process.env.LIMIT_SHOTS) await window.screenshot({ path: join(process.env.LIMIT_SHOTS, 'first-tab-closed.png') })
+  await reload()
+  await expect(strip()).toHaveCount(2)
+})
+
+test('Close Other Tabs on a later tab leaves that one as it was', async () => {
+  await firstTabOnly()
+  await typedTab('three')
+  await typedTab('four')
+  await expect(strip()).toHaveCount(3)
+  await strip().last().dispatchEvent('contextmenu', { clientX: 700, clientY: 60, bubbles: true })
+  await window.getByText('Close Other Tabs').evaluate((b: HTMLElement) => b.click())
+  await expect(strip()).toHaveCount(1)
+  await expect.poll(() => pages('three')).toBe(0)
+  await window.waitForTimeout(500)
+  expect(await typed('four')).toEqual(['typed in four'])
+  expect(await js("document.getElementById('note').value")).toBe('typed in four')
+})
+
+test('a download that runs on after its tab closed is shown in the tab that is left, and stopped there', async () => {
+  await typedTab('five')
+  await js("(() => { const a = document.createElement('a'); a.href = '/film.slow'; a.download = ''; a.click(); return 1 })()")
+  await rows().getByText('Save', { exact: true }).evaluate((b: HTMLElement) => b.click())
+  await expect(rows().getByText('Cancel')).toBeVisible()
+  await tool('browser_close_tab')
+  await expect(strip()).toHaveCount(1)
+  await expect(rows()).toHaveCount(1)
+  await expect(rows()).toContainText('film.zip')
+  if (process.env.LIMIT_SHOTS) await window.screenshot({ path: join(process.env.LIMIT_SHOTS, 'runs-on-light.png') })
+  expect(waiting()).toBe(1)
+  await rows().getByText('Cancel').evaluate((b: HTMLElement) => b.click())
+  await expect(rows()).toHaveCount(0)
+  await expect.poll(waiting).toBe(0)
+})
+
+test('a deleted chat ends with all its tabs', async () => {
+  await typedTab('six')
+  expect((await pages('four')) + (await pages('six'))).toBe(2)
+  await window.evaluate((id) => window.cove.browserDestroyWorkspace(id), `${wsId}::${chatId}`)
+  await expect.poll(async () => (await pages('four')) + (await pages('six'))).toBe(0)
 })

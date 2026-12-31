@@ -101,12 +101,14 @@ const call = (ch: string, ...a: unknown[]): unknown => h.handlers.get(ch)!(...a)
 const more = new Map<Wc, { id: string; window: Win; visible: boolean }>()
 let n = 0
 let gesture: string | null
+/** The tabs that are open. */
+let tabs: string[] = []
 let win: Win
 let other: Win
 let ses: Ses
 let page: Wc
 let paneId: string
-registerPageDownloadsIpc()
+registerPageDownloadsIpc(() => tabs)
 registerSitePermissionsIpc()
 beforeEach(() => {
   h.markFails = false
@@ -342,17 +344,49 @@ describe('waiting downloads of other pages (N1)', () => {
     ids.forEach(answer)
   })
 
-  it('a download the person started goes on when its tab closes; a paused one does not', async () => {
+  it('a download the person started goes on when its tab closes, seen and stopped from the tabs beside it', async () => {
+    const beside = `${paneId}::t1-ab`
+    const list = (id: string, w = win): Row[] => call('browser:downloads-now', from(w), id) as Row[]
+    tabs = [beside, `${paneId}x::t1`, 'dtab-1-a']
     gesture = 'c1'
     const going = load('https://shop.example/big.zip')
     gesture = 'c2'
     const paused = load('https://shop.example/later.zip')
+    gesture = 'c3'
+    const unwanted = load('https://shop.example/unwanted.zip')
     await call('browser:download-act', from(win), rows()[1].id, 'pause')
     close(paneId)
-    expect(rows()).toEqual([])
     expect(paused.state).toBe('cancelled')
+    expect(list(beside)).toMatchObject([
+      { name: 'big.zip', state: 'going' },
+      { name: 'unwanted.zip', state: 'going' }
+    ])
+    expect(win.webContents.sent.at(-1)).toEqual([`browser:downloads:${beside}`, list(beside)])
+    // Not in another chat, the desktop's browser or another window.
+    expect([list(tabs[1]), list(tabs[2]), list(beside, other)]).toEqual([[], [], []])
+    const id = list(beside)[1].id
+    expect(await call('browser:download-act', from(other), id, 'cancel')).toBe(false)
+    expect(await call('browser:download-act', from(win), id, 'cancel')).toBe(true)
+    expect(unwanted.state).toBe('cancelled')
+    // That tab closed too: still there for whichever is left.
+    close(beside)
     going.end()
     await vi.waitFor(() => expect(saved()).toEqual(['big.zip']))
+    await vi.waitFor(() => expect(list(beside)).toMatchObject([{ name: 'big.zip', state: 'done' }]))
+    expect(h.errors).toEqual([])
+    await call('browser:download-act', from(win), list(beside)[0].id, 'hide')
+    expect(list(beside)).toEqual([])
+  })
+
+  it('a deleted chat keeps no list: what runs finishes, the rest is forgotten', async () => {
+    tabs = [`${paneId}::t1`]
+    gesture = 'd1'
+    const going = load('https://shop.example/last.zip')
+    close(paneId)
+    downloads.closeBrowserDownloads?.(paneId)
+    expect(rows()).toEqual([])
+    going.end()
+    await vi.waitFor(() => expect(saved()).toEqual(['last.zip']))
     expect(h.errors).toEqual([])
   })
 })

@@ -54,7 +54,7 @@ import {
   setSiteGrant,
   siteGrants
 } from './site-permissions'
-import { closePaneDownloads, registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
+import { closeBrowserDownloads, closePaneDownloads, registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
 import { createTabOpeners } from './tab-openers'
 import { isFindText, isId, pointOf, speaksFor, type Caller } from './pane-caller'
 import { openPopupWindow, popupPagePreferences } from './popup-window'
@@ -1664,7 +1664,7 @@ export function ensureBackgroundPane(window: BrowserWindow, paneId: string): voi
   ensureOffscreenPane(window, paneId, SHARED_BROWSER_PARTITION)
 }
 
-/** The page is closed for good: a tab or a chat gone. What waits in its bars goes with it. */
+/** One page is closed for good, a tab of a chat for one. What waits in its bars goes with it. */
 export function destroyBrowserPane(id: string): void {
   closePane(id)
   closePaneDownloads(id)
@@ -1810,6 +1810,7 @@ export function destroyWorkspacePanes(workspaceId: string): void {
   for (const id of [...panes.keys(), ...sleeping.keys()]) {
     if (id === workspaceId || id.startsWith(prefix)) destroyBrowserPane(id)
   }
+  closeBrowserDownloads(workspaceId)
 }
 
 /**
@@ -2374,7 +2375,7 @@ export function registerBrowserIpc(): void {
     wc.reloadIgnoringCache()
   })
   registerSitePermissionsIpc()
-  registerPageDownloadsIpc()
+  registerPageDownloadsIpc(() => [...panes.keys(), ...sleeping.keys()])
   /** The pane this window may speak for (pane-caller.ts). */
   const ownPane = (e: Caller, id: unknown): BrowserPane | null => {
     const pane = isId(id) ? panes.get(id) : undefined
@@ -2434,11 +2435,8 @@ export function registerBrowserIpc(): void {
     const url = getPaneWebContents(id)?.getURL()
     if (url) shell.openExternal(url)
   })
-  // A tab, or a chat with all its tabs.
-  ipcMain.on('browser:destroy', (_e, id: string) => {
-    destroyBrowserPane(id)
-    destroyWorkspacePanes(id)
-  })
+  // One tab. A chat's first tab has the chat's own id, so this never means the chat: that is destroy-workspace.
+  ipcMain.on('browser:destroy', (_e, id: string) => destroyBrowserPane(id))
   ipcMain.on('browser:destroy-workspace', (_e, workspaceId: string) =>
     destroyWorkspacePanes(workspaceId)
   )

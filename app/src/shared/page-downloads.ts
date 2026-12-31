@@ -28,6 +28,10 @@ export const MAX_OPEN = 24
 /** Finished rows kept in one pane's list (the files stay). */
 export const MAX_FINISHED = 20
 
+/** The browser a tab is in: one chat's tabs ("<project>::<chat>", "<project>::<chat>::t…"), or the desktop's. */
+export const browserOf = (paneId: string): string =>
+  paneId.startsWith('dtab-') ? 'desktop' : paneId.replace(/::t[^:]*$/, '')
+
 const isOpen = (d: DownloadRow): boolean => d.state !== 'done' && d.state !== 'failed'
 
 /**

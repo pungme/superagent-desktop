@@ -27,8 +27,10 @@ mark (Electron sets none). A program is never opened from the row.
 One click or key is one download (`createGestures`; a held key is still one, and so is a click that opened a tab): what else the page
 starts asks. No press known (`main/tab-openers.ts` says null): it asks, never "now" instead. At most 8 open per page and 24 in all, but
 what only waits for a yes in other pages never blocks a file the person clicked. What is refused shows as one line, first in that page's list.
-A closed tab or chat ends its page (`browser:destroy`) and what waits or is paused there (`closePaneDownloads`); a download the person agreed
-to runs on. A page that sleeps or is revived keeps its rows (`closePane`). Both in `e2e/browser-closed-tab.spec.ts`. "Save As…" (`saveTo`) belongs to its page and one download, ends
+A closed tab ends its page (`browser:destroy`) and what waits or is paused there (`closePaneDownloads`); a download the person agreed
+to runs on, shown in the tabs left in that browser (`browserOf`), where it can be stopped. **A chat's first tab has the chat's own id**, so
+`browser:destroy` means one tab only; a deleted chat is `browser:destroy-workspace` with "<project>::<chat>" (on 2026-12-31 one message did
+both and closing the first tab ended them all). The saved tabs need not hold the first one. A page that sleeps or is revived keeps its rows (`closePane`). Both in `e2e/browser-closed-tab.spec.ts`. "Save As…" (`saveTo`) belongs to its page and one download, ends
 when the page goes elsewhere or after a minute, and replaces nothing until the file is whole and marked. No mark: not kept, and the row says why.
 
 **Who may call** (`main/pane-caller.ts`). Every channel about a pane, reads too, answers only the main frame of the window that pane is in
