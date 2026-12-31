@@ -256,7 +256,10 @@ function list(toks: ShellTok[], st: State): WatchAct | null {
       const target = value(t.to, st)
       if (t.redirect === '<<<') docs.push(target)
       else if (t.redirect.includes('&') && /^(?:\d+|-)$/.test(target)) continue
-      else if (t.redirect.includes('>')) to.push(target)
+      else if (t.redirect.includes('>')) {
+        to.push(target)
+        intoGit(target, st)
+      }
       else if (t.redirect === '<') docs.push(file(target, st)?.text ?? UNKNOWN)
     } else {
       const act = flush(t.op)
@@ -279,7 +282,7 @@ function value(w: ShellWord, st: State): string {
 function where(raw: string, st: State): string {
   // The branch by its name, when nothing earlier in the command can have switched it.
   if (/^git\s+(?:branch\s+--show-current|rev-parse\s+--abbrev-ref\s+(?:HEAD|@)|symbolic-ref\s+(?:--short\s+|-q\s+)+HEAD)(?:\s+2>\s*\/dev\/null)?$/.test(raw.trim()))
-    return st.went.moved || st.on !== null || unknown(st.dir) || st.vars.has('GIT_DIR') ? UNKNOWN : (st.went.name = st.env.branch(st.dir) ?? UNKNOWN)
+    return st.went.moved || st.on !== null || unknown(st.dir) || [...st.vars.keys()].some((k) => /^GIT_(?:DIR$|CONFIG)/.test(k)) ? UNKNOWN : (st.went.name = st.env.branch(st.dir) ?? UNKNOWN)
   const own = /^(?:cd\s+)?"?(?:\$\()?dirname\s+(?:--\s+)?"?\$(?:0|\{?BASH_SOURCE(?:\[0\])?\}?)"?\)?(\/[\w./-]*)?"?(?:\s*(?:&&|;)\s*pwd(?:\s+-P)?)?$/.exec(raw.trim())
   if (own && st.script) return normalize(join(dirname(st.script), own[1] ?? ''))
   return raw.trim() === 'pwd' && !unknown(st.dir) ? st.dir : UNKNOWN
@@ -315,10 +318,15 @@ function output(words: ShellWord[], docs: string[], piped: string | null, st: St
   return cmd === 'tee' || !files.length ? given : files.map((f) => textOf(f, st)).join('\n')
 }
 
+/** Git's own files hold the branch and where it pushes to; what is kept in info and hooks does not. */
+function intoGit(path: string, st: State): void {
+  if (/(?:^|\/)\.git\/(?!(?:info|hooks)\/)/.test(at(path, st))) Object.assign(st.went, { moved: true, to: UNKNOWN })
+}
 /** Files a command writes whose text is another file's, or not known. */
 function writes(w: string[], st: State): void {
   const cmd = basename(w[0])
   const put = (path: string | undefined, text: string): void => {
+    if (path) intoGit(path, st)
     if (path && !unknown(at(path, st))) st.made.set(at(path, st), text)
   }
   const plain = w.slice(1).filter((x) => !x.startsWith('-'))
@@ -366,8 +374,10 @@ function simple(words: ShellWord[], docs: string[], to: string[], piped: string 
   if (!w.length) return null
   const cmd = basename(w[0])
   const said = output(words, docs, piped, st) ?? UNKNOWN
-  for (const f of [...to, ...(cmd === 'tee' ? w.slice(1).filter((x) => !x.startsWith('-')) : [])])
+  for (const f of [...to, ...(cmd === 'tee' ? w.slice(1).filter((x) => !x.startsWith('-')) : [])]) {
+    intoGit(f, st)
     if (!unknown(at(f, st))) st.made.set(at(f, st), (st.made.get(at(f, st)) ?? '') + said + '\n')
+  }
   writes(w, st)
   return run(w, [...docs, ...(piped === null ? [] : [piped])], st)
 }
@@ -600,6 +610,8 @@ function wrapped(args: string[], input: string[], st: State): WatchAct | null {
   let i = 0
   while (i < args.length && (/^-/.test(args[i]) || /^\w+=/.test(args[i]) || /^\d+(?:\.\d+)?[smhd]?$/.test(args[i]))) i++
   // `env -S "rm x"`, `watch "rm x"`: a whole command in one word.
+  // `env GIT_DIR=… git push`: another repository, or other settings.
+  for (const a of args.slice(0, i)) if (a.startsWith('GIT_')) assign(a, st)
   const go = (w: string[]): WatchAct | null => (/\s/.test(w[0] ?? '') ? shell(w.join(' '), st) : run(w, input, st))
   const act = go(args.slice(i))
   // An option's own value may stand first ("xargs -I X rm X"): the words after it are looked at too.
@@ -792,6 +804,7 @@ function gh(args: string[], st: State): WatchAct | null {
   return /(?:-X ?|--method[ =])(?:POST|PUT|PATCH)\b|(?:^| )-[fF] /i.test(all) && /\/(?:dispatches|deployments|releases|rerun\S*)\b/i.test(all) ? SHIP : null
 }
 
+const PUSH_TO = /^(?:push\.default|remote\..*\.push|branch\..*\.merge)\b/i
 function git(args: string[], st: State): WatchAct | null {
   let i = 0
   let dir = st.dir
@@ -800,7 +813,7 @@ function git(args: string[], st: State): WatchAct | null {
     if (/^--(?:git-dir|work-tree)/.test(args[i])) dir = UNKNOWN
     if (args[i] === '-c' && /^alias\./.test(args[i + 1] ?? '')) return UNREAD
     // "push.default=upstream", "remote.origin.push=…": where a push goes, whatever it names.
-    if (args[i] === '-c' && /^(?:push\.default|remote\..*\.push|branch\..*\.merge)\b/i.test(args[i + 1] ?? '') && args.includes('push')) return PUSH
+    if (args[i] === '-c' && PUSH_TO.test(args[i + 1] ?? '') && args.includes('push')) return PUSH
     i += /^(?:-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[i]) ? 2 : 1
   }
   if (st.vars.has('GIT_DIR')) dir = UNKNOWN
@@ -819,6 +832,8 @@ function git(args: string[], st: State): WatchAct | null {
   const switched = (to: string): void => void (st.went.to = to === '-' || to.startsWith('@{') ? UNKNOWN : to.replace(/^refs\/heads\//, ''))
   switch (sub) {
     case 'push': {
+      // The same settings, given as variables.
+      if ([...st.vars].some(([k, v]) => k === 'GIT_CONFIG_PARAMETERS' || (/^GIT_CONFIG_KEY_/.test(k) && (unknown(v) || PUSH_TO.test(v))))) return PUSH
       if (has(/^(?:-n|--dry-run)$|^-[a-zA-Z]*n[a-zA-Z]*$/)) return null
       if (has(/^(?:-d|--delete|--mirror|--prune)$/)) return kept(DELETE, st) ?? (has(/^--mirror$/) ? PUSH : null)
       if (has(/^(?:--tags|--follow-tags)$/)) return SHIP

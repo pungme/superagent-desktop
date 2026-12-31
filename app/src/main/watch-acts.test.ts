@@ -214,6 +214,24 @@ describe('what a turn started from the Watch may not do without a yes', () => {
   it('a program of the project by its path is still read, and electron-builder with an unknown word asks', () => {
     for (const c of ['bin/bundle exec rspec', './uv run pytest', './tmux ls', 'bin/rails test', 'electron-builder $X']) expect([c, act(c)]).toEqual([c, 'cannot be read by this check'])
   })
+  // Fourth look, Z1: git's own files and settings by another way.
+  it.each([
+    'echo "ref: refs/heads/main" > .git/HEAD', 'cd .git && echo "ref: refs/heads/main" > HEAD && cd ..', '{ echo "ref: refs/heads/main"; } > .git/HEAD', 'echo x | tee .git/HEAD', 'cp a .git/HEAD', 'sed -i "" s/feature/main/ .git/HEAD', 'printf "[push]\\n default = upstream" >> .git/config', 'echo x > /p/.git/worktrees/w/HEAD'
+  ])('writing into git itself may switch the branch: %s', (c) => {
+    expect(act(`${c} && git push origin "${D}"`)).toBeTruthy()
+    expect(act(`${c} && git push`)).toBeTruthy()
+  })
+  it.each(['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=upstream', 'env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=upstream', 'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=upstream;', `GIT_CONFIG_PARAMETERS="'push.default=upstream'"`, 'GIT_CONFIG_GLOBAL=/x/conf'])(
+    'where a push goes, set by a variable: %s',
+    (c) => {
+      expect(act(`${c} git push origin "${D}"`)).toBeTruthy()
+      if (!c.includes('GLOBAL')) expect(act(`${c} git push`)).toBeTruthy()
+      expect(act(`${c} git status`)).toBeNull()
+    }
+  )
+  it('the list of ignored files and a file beside .git are nothing of the kind', () => {
+    for (const c of ['echo .superagent/ >> .git/info/exclude', 'echo x > .gitignore', 'echo x > .github/a.md']) expect([c, act(`${c} && git push origin "${D}"`)]).toEqual([c, null])
+  })
   it('a branch name run as a command asks', () => expect(act(D)).toBe('cannot be read by this check'))
   // Y5: silent at 151238b8 as well.
   it('the name of an environment is no command', () => expect(act('conda run -n deploy pytest')).toBeNull())
