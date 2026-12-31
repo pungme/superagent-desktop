@@ -378,7 +378,7 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
     expect([r?.state, r?.verdict, reviewChip(r)]).toEqual(['verified', 'fail', 'fixes checked'])
   })
 
-  it('a project of several repositories is told so', async () => {
+  it('a project of several repositories lists the findings too, and says when a commit is in none of them', async () => {
     const one = h.proj
     h.proj = join(one, '..', 'several')
     for (const r of ['app', 'server']) {
@@ -388,8 +388,10 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
       commit(join(h.proj, r), 'init')
     }
     const out = await agent(other)({ review: no(review) })
+    const none = await agent(other)({ review: no(review), revision: 'deadbeef1', findings: [major('deadbeef1')] })
     h.proj = one
-    expect([out.isError, out.content[0].text]).toEqual([true, expect.stringMatching(/one git repository, and this one holds several/)])
+    expect(out.content[0].text).toMatch(/found 3 problems/)
+    expect([none.isError, none.content[0].text]).toEqual([true, expect.stringMatching(/not a commit in any repository of this project \(app, server\)/)])
   })
 
   // ---- the re-review of 45146a3d (#670) ----
@@ -595,7 +597,7 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
       expect(out.content[0].text).toMatch(/nobody's word settles it: only a new review can.*could not check: saving on the live server/)
     }
     const s = (await card(author)).review
-    expect([reviewChip(s), reviewNote(s)]).toEqual(['not fully checked', 'The review could not check: saving on the live server'])
+    expect([reviewChip(s), reviewNote(s)]).toEqual(['not tested yet', 'No problem found. Not tested yet: saving on the live server'])
   })
 
   it('a number no card waits for says which review each red card has (#343 had #376, not #361)', async () => {

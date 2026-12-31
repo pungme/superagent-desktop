@@ -1,3 +1,4 @@
+import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
@@ -528,13 +529,18 @@ function buildServer(
       udid = choice.use.udid
       name = choice.use.name
     }
-    if (!('use' in choice) || choice.use.state !== 'Booted') {
+    await beforeSimAppUse(udid)
+    if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID)) return { error: TOOK_MEANWHILE }
+    // An app clean-up that never finished here ends only with a restart: done for the agent, on its own device.
+    const restart = !!simAppInstallNote(udid)
+    if (!('use' in choice) || choice.use.state !== 'Booted' || restart) {
       // Its own from here on: switched off, it was free to take while this agent waited for room.
       if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID))
         return { error: TOOK_MEANWHILE }
       try {
         // At most one booted across all agents: on a busy Mac this waits for room like an iOS build does.
         await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        if (restart) await simctl(['shutdown', udid]).catch(() => undefined)
         await starting(udid, () => simctl(['boot', udid])).catch((e) => {
           if (!String(e).includes('current state: Booted')) throw e
         })
@@ -550,6 +556,7 @@ function buildServer(
       udid
     })
     noteSimulatorOpen(CHAT_ID, udid)
+    reservationOver(CHAT_ID, udid)
     if (isMirroring(udid)) keepSimulatorHidden(udid)
     const guessed = 'use' in choice ? choice.guessedOver : undefined
     if (guessed)
@@ -672,6 +679,7 @@ function buildServer(
     },
     async ({ udid: asked, share }) => {
       let udid = asked
+      await beforeSimAppUse(asked)
       let swapped = ''
       if (share) allowSharedSimulator(CHAT_ID)
       else if (chatHoldingSimulator(asked, CHAT_ID) || !reserveSimulator(CHAT_ID, asked)) {
@@ -686,6 +694,8 @@ function buildServer(
       try {
         // One booted at a time (sim-idle.ts): an idle agent's simulator makes room first.
         crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        // As in ownSim: ends an app clean-up that never finished. Never under another agent that shares the device.
+        if (simAppInstallNote(udid) && !(share && chatHoldingSimulator(udid, CHAT_ID))) await simctl(['shutdown', udid]).catch(() => undefined)
         await starting(udid, () => simctl(['boot', udid])).catch((e) => {
           if (!String(e).includes('current state: Booted')) throw e
         })
@@ -722,6 +732,7 @@ function buildServer(
                   ? `Booted ${udid}. "${otherName}" is using this simulator too, as asked: installing or launching here replaces what it is running.`
                   : `Booted ${udid}. This conversation now drives that device; other conversations can use their own.`) +
               (crowded ? ` ${crowded}` : '') +
+              (simAppInstallNote(udid) ? ` Not restarted, so installs and tests here are still refused. ${simAppInstallNote(udid)}` : '') +
               ' When your turn ends it goes to the next agent, or is turned off by itself: do not shut it down.'
           }
         ]
@@ -822,6 +833,8 @@ function buildServer(
     async ({ appPath, bundleId }) => {
       const own = await ownSim(undefined, await appFamily(appPath))
       if ('error' in own) return { isError: true, content: [{ type: 'text', text: own.error }] }
+      const installNote = simAppInstallNote(own.udid)
+      if (installNote) return { isError: true, content: [{ type: 'text', text: installNote }] }
       await simctl(['install', simTarget(CHAT_ID), appPath])
       const out = await simctl(['launch', simTarget(CHAT_ID), bundleId])
       broadcastToWindows('app:open-simulator', {

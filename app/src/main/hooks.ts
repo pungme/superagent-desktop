@@ -45,6 +45,7 @@ import { simulatorBeforeShell } from './sim-guard'
 import { aboutToStart } from './sim-gate'
 import { simulatorsBootedBy } from '../shared/agent-leftovers'
 import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
+import { screenBeforeShell } from './screen-guard'
 import { dataCopyText, liveDataBeforeShell } from './live-data'
 import { userAppBeforeTool } from './user-app-guard'
 import { shipBeforeAgent } from './ship-guard'
@@ -806,6 +807,9 @@ async function judgePreTool(
   // Nor is it a second way to the mouse, the keyboard or the screen (computer-guard.ts).
   const hands = computerBeforeShell(toolName, body.tool_input)
   if (hands) return DENY_JSON(hands)
+  // The person is using this screen: the headless way instead (screen-guard.ts).
+  const front = screenBeforeShell(toolName, body.tool_input)
+  if (front) return DENY_JSON(front)
   // A script that would do the same, about to be written: the user decides.
   const script = computerBeforeWrite(toolName, body.tool_input)
   if (script && !(await askHeld(script)))
@@ -909,6 +913,8 @@ async function decideAntigravityTool(
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)
   if (hands) return agyDecision('deny', hands)
+  const front = screenBeforeShell(call.name, call.input)
+  if (front) return agyDecision('deny', front)
 
   if (key) {
     const cls = classifyTool(call.name)

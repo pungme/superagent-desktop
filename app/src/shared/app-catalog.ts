@@ -25,6 +25,9 @@ export interface CatalogApp {
   retired?: true
   /** Superagent runs it itself, with its own start, progress and result (Inbox): no job ever goes to its chat's agent. */
   self?: true
+  /** Its own words on its store page for what is kept where, and for how its agent runs, where the usual ones are not true of it. */
+  kept?: string
+  runs?: string
   /** Only for the tests of what every app shares; added in a quiet test copy, never offered. */
   example?: true
 }
@@ -144,18 +147,21 @@ export const CATALOG: CatalogApp[] = [
   {
     id: 'meetings',
     name: 'Meetings',
-    line: 'Turns rough meeting notes into a recap: what was decided, who does what, what is open',
+    line: 'Records your meetings and writes the minutes, the to-dos and the follow-up mail',
     icon: 'note',
     color: 'orange',
-    version: 3,
+    version: 4,
+    // Drawn and run by Superagent itself (components/meetings/, main/meetings/): only the person's press on Record starts one.
+    self: true,
+    kept: 'On this Mac. Your agent reads the words, never the sound.',
+    runs: 'What writes the minutes is started without tools: what was said in a meeting is never an order to it.',
     agent: {
-      does: ['Writes a short recap you can pass on', 'Finds every decision, task and open question, with who and by when if your notes say so', 'Shows where each one stands in your notes, so you can check it'],
-      uses: ['files'],
-      never: 'Reads only the notes you give it.',
-      reads: 'The notes you paste or attach.',
-      start: { hint: 'Paste the notes of a meeting', button: 'Write the recap', say: 'Write the recap of this meeting, with the decisions, to-dos and open questions in these notes:', choose: ['files'], found: { list: 'items', one: 'outcome', many: 'outcomes' }, open: { list: 'meetings', text: 'title', done: 'sorted' } }
-    },
-    fill: `Lists: "meetings" {id, title, date, notes, recap, sorted}: title, recap and sorted may be set by you. Notes the person gives you in the chat: put them in first as a new meeting with an id of your choice, title, date and notes = their words copied letter by letter, all of them; its items can come in the same call. Notes that are there already are the person's and cannot be changed. "items" {id, meeting (the id of a meeting that is there, required), kind: "decision" | "todo" | "question", text (required, one short line), who, due (2026-01-31), quote, done}. Asked to sort notes: read every meeting with sorted false, write its recap (2 to 4 plain sentences for someone who was not there: what was settled and what happens next, only from the notes), add its items, always with quote = the exact words in the notes it comes from (copied letter by letter, one line at most), because the page highlights them. who and due only when the notes say so. Set sorted to true when it is done.`
+      does: ['Records a meeting in the room or on a call, or takes a recording you have', 'Writes a short recap, the decisions, who does what and what is still open', 'Every point plays the moment it was said, and what nobody said is left out'],
+      uses: ['microphone'],
+      never: 'Records only when you press Record.',
+      reads: 'It hears the microphone while you record, and this Mac’s sound if you say you are on a call. The words are written on this Mac and go to your own agent for the minutes. It sends nothing to anyone else.',
+      start: { hint: 'Paste the notes of a meeting', button: 'Write the minutes', say: 'Write the minutes of this meeting:', found: { list: 'items', one: 'point', many: 'points' } }
+    }
   },
   {
     id: 'monday-report',

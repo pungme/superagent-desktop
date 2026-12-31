@@ -15,8 +15,17 @@
 //   {"t":"assets","progress":0.4}              while the system downloads the model
 //   {"t":"partial","id":n,"text":"…"}          the words so far (the end may change)
 //   {"t":"final","id":n,"text":"…","ms":12}   everything, after 'E'; ms = end → text
+//   {"t":"segment","id":n,"from":s,"to":s,"text":"…"}  a meeting: one finished stretch, seconds from its start
+//   {"t":"words","id":n,"text":"…"}            a meeting: what is being said now (may still change)
+//   {"t":"heard","id":n,"to":s}                a meeting: everything up to here is worked out
 //   {"t":"error","id":n?,"message":"…"}
 //   {"t":"unavailable","message":"…"}          this Mac cannot (older macOS); the app falls back
+//
+// A meeting (main/meetings/): `S` with {"timed":true} answers segment / words / heard instead of the
+// whole text again and again, so an hour costs no more per second than a minute.
+//   dictate --locales                          {"t":"locales","supported":[…],"installed":[…]} and ends
+//   dictate --transcribe <audio file> [--from s] [--to s] [--locale l]
+//     the same lines for a file, as fast as the Mac can, read in small pieces; ends with "final"
 //
 // Bench: `dictate --file x.wav [--words a,b] [--realtime]` prints the final line
 // for one 16 kHz mono 16-bit WAV.
@@ -47,14 +56,18 @@ final class Session: @unchecked Sendable {
   let builder: AsyncStream<AnalyzerInput>.Continuation
   let converter: AVAudioConverter?
   let target: AVAudioFormat
+  let timed: Bool
   var done = ""
   var volatile = ""
   var lastSaid = ""
   var reader: Task<Void, Never>?
+  /// A meeting's words broke off.
+  var broke = false
 
   init(id: Int, analyzer: SpeechAnalyzer, transcriber: any SpeechModule,
-       builder: AsyncStream<AnalyzerInput>.Continuation, target: AVAudioFormat) {
+       builder: AsyncStream<AnalyzerInput>.Continuation, target: AVAudioFormat, timed: Bool = false) {
     self.id = id
+    self.timed = timed
     self.analyzer = analyzer
     self.transcriber = transcriber
     self.builder = builder
@@ -93,6 +106,81 @@ final class Session: @unchecked Sendable {
       return buf
     }
     if err == nil, outBuf.frameLength > 0 { builder.yield(AnalyzerInput(buffer: outBuf)) }
+  }
+}
+
+/// A meeting's results: each finished stretch once with its times, and what is being said now.
+@available(macOS 26, *)
+/// False when it broke off: "final" must not follow, or what is missing would count as heard.
+func tellSegments(_ st: SpeechTranscriber, id: Int, offset: Double) async -> Bool {
+  func at(_ t: CMTime) -> Double { ((offset + t.seconds) * 100).rounded() / 100 }
+  do {
+    for try await r in st.results {
+      let text = String(r.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !r.isFinal {
+        say(["t": "words", "id": id, "text": text])
+        continue
+      }
+      if !text.isEmpty {
+        say(["t": "segment", "id": id, "from": at(r.range.start), "to": at(r.range.end), "text": text])
+      }
+      say(["t": "heard", "id": id, "to": at(r.range.end)])
+    }
+    return true
+  } catch is CancellationError {
+    return false
+  } catch {
+    say(["t": "error", "id": id, "message": error.localizedDescription])
+    return false
+  }
+}
+
+/// An audio file in pieces of a second, in the format the analyzer wants.
+@available(macOS 26, *)
+final class FilePieces: @unchecked Sendable {
+  let file: AVAudioFile
+  let converter: AVAudioConverter
+  let target: AVAudioFormat
+  let last: AVAudioFramePosition
+  let seconds: Double
+  var ended = false
+  var failed: Error?
+
+  init(path: String, target: AVAudioFormat, from: Double, to: Double?) throws {
+    file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+    let rate = file.processingFormat.sampleRate
+    seconds = Double(file.length) / rate
+    last = min(file.length, to.map { AVAudioFramePosition($0 * rate) } ?? file.length)
+    file.framePosition = min(last, AVAudioFramePosition(max(0, from) * rate))
+    self.target = target
+    guard let c = AVAudioConverter(from: file.processingFormat, to: target) else {
+      throw NSError(domain: "dictate", code: 1, userInfo: [NSLocalizedDescriptionKey: "This sound cannot be read"])
+    }
+    c.downmix = true
+    converter = c
+  }
+
+  func next() -> AnalyzerInput? {
+    if ended || failed != nil { return nil }
+    guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(target.sampleRate)) else { return nil }
+    var err: NSError?
+    let status = converter.convert(to: out, error: &err) { [self] want, state in
+      let left = last - file.framePosition
+      guard left > 0, let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: max(want, 1)) else {
+        state.pointee = .endOfStream
+        return nil
+      }
+      do { try file.read(into: buf, frameCount: AVAudioFrameCount(min(left, AVAudioFramePosition(buf.frameCapacity)))) } catch {
+        failed = error
+        state.pointee = .endOfStream
+        return nil
+      }
+      state.pointee = buf.frameLength > 0 ? .haveData : .endOfStream
+      return buf.frameLength > 0 ? buf : nil
+    }
+    if let err { failed = err }
+    if status == .endOfStream || status == .error { ended = true }
+    return out.frameLength > 0 ? AnalyzerInput(buffer: out) : nil
   }
 }
 
@@ -169,7 +257,7 @@ actor Engine {
     }
   }
 
-  func start(id: Int, wanted: String?, words: [String]) async {
+  func start(id: Int, wanted: String?, words: [String], timed: Bool = false) async {
     session?.builder.finish()
     session?.reader?.cancel()
     session = nil
@@ -188,7 +276,12 @@ actor Engine {
         inputSequence: input, modules: [transcriber],
         options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .processLifetime),
         analysisContext: ctx)
-      let s = Session(id: id, analyzer: analyzer, transcriber: transcriber, builder: builder, target: target)
+      let s = Session(id: id, analyzer: analyzer, transcriber: transcriber, builder: builder, target: target, timed: timed)
+      if timed, let st = transcriber as? SpeechTranscriber {
+        s.reader = Task { if !(await tellSegments(st, id: id, offset: 0)) { s.broke = true } }
+        session = s
+        return
+      }
       let stream = results(transcriber)
       s.reader = Task {
         do {
@@ -215,7 +308,35 @@ actor Engine {
     }
   }
 
-  func audio(_ samples: [Float]) { session?.feed(samples) }
+  func audio(_ samples: [Float]) { autoreleasepool { session?.feed(samples) } }
+
+  /// A file, read as the analyzer asks for it: memory stays flat however long it is.
+  func transcribe(path: String, from: Double, to: Double?, wanted: String?) async {
+    do {
+      let loc = await pickLocale(wanted)
+      try await ensureAssets(loc)
+      let st = SpeechTranscriber(
+        locale: loc, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
+      let target = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [st]) ?? inputFormat
+      let pieces = try FilePieces(path: path, target: target, from: from, to: to)
+      say(["t": "length", "id": 0, "seconds": pieces.seconds])
+      let analyzer = SpeechAnalyzer(
+        modules: [st], options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .whileInUse))
+      let reader = Task { await tellSegments(st, id: 0, offset: from) }
+      let t0 = DispatchTime.now().uptimeNanoseconds
+      // One piece at a time: the next is read when this one is taken, and no more than a minute ahead.
+      let last = try await analyzer.analyzeSequence(AsyncStream(unfolding: { pieces.next() }))
+      if let last { try await analyzer.finalizeAndFinish(through: last) } else { await analyzer.cancelAndFinishNow() }
+      guard await reader.value else {
+        say(["t": "error", "id": 0, "message": "The speech engine stopped"])
+        return
+      }
+      if let e = pieces.failed { throw e }
+      say(["t": "final", "id": 0, "text": "", "ms": Int(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000)])
+    } catch {
+      say(["t": "error", "id": 0, "message": error.localizedDescription])
+    }
+  }
 
   func end() async {
     guard let s = session else { return }
@@ -226,8 +347,13 @@ actor Engine {
       try await s.analyzer.finalizeAndFinishThroughEndOfInput()
     } catch {
       say(["t": "error", "id": s.id, "message": error.localizedDescription])
+      s.broke = true
     }
     await s.reader?.value
+    if s.timed && s.broke {
+      say(["t": "error", "id": s.id, "message": "The speech engine stopped"])
+      return
+    }
     let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000
     say(["t": "final", "id": s.id, "text": s.text, "ms": Int(ms.rounded())])
   }
@@ -246,13 +372,17 @@ actor Engine {
 func readExactly(_ n: Int) -> Data? {
   var data = Data()
   while data.count < n {
-    let chunk = FileHandle.standardInput.readData(ofLength: n - data.count)
-    if chunk.isEmpty { return nil }
-    data.append(chunk)
+    let more: Bool = autoreleasepool {
+      let chunk = FileHandle.standardInput.readData(ofLength: n - data.count)
+      data.append(chunk)
+      return !chunk.isEmpty
+    }
+    if !more { return nil }
   }
   return data
 }
 
+// A frame's Data is let go at once, or an hour of sound stays in memory.
 func floats(_ d: Data) -> [Float] {
   d.withUnsafeBytes { raw in Array(raw.bindMemory(to: Float.self)) }
 }
@@ -308,6 +438,22 @@ struct Main {
       await runBench(args)
       return
     }
+    if args.contains("--locales") {
+      let sup = await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }.sorted()
+      let ins = await SpeechTranscriber.installedLocales.map { $0.identifier(.bcp47) }.sorted()
+      say(["t": "locales", "supported": sup, "installed": ins])
+      return
+    }
+    func value(_ name: String) -> String? {
+      guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+      return args[i + 1]
+    }
+    if let path = value("--transcribe") {
+      await Engine().transcribe(
+        path: path, from: value("--from").flatMap(Double.init) ?? 0, to: value("--to").flatMap(Double.init),
+        wanted: value("--locale"))
+      return
+    }
     let engine = Engine()
     let wanted = args.firstIndex(of: "--locale").map { args[$0 + 1] }
     await engine.warm(wanted)
@@ -329,7 +475,7 @@ struct Main {
         let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         await engine.start(
           id: o["id"] as? Int ?? 0, wanted: o["locale"] as? String ?? wanted,
-          words: o["words"] as? [String] ?? [])
+          words: o["words"] as? [String] ?? [], timed: o["timed"] as? Bool ?? false)
       case UInt8(ascii: "A"): await engine.audio(floats(body))
       case UInt8(ascii: "E"): await engine.end()
       case UInt8(ascii: "X"): await engine.cancel()

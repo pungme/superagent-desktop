@@ -111,6 +111,21 @@ for (const real of [false, true])
           const CHECKED = [/an? app that is online/i, /^Opening a page can already change something if your app is built that way/, /errors the app hides/, /your app runs its own start command/i, /^Opens your app like a new user/, /opens your app’s screens like a new user/]
           expect((await saysApp(page.locator('body'))).filter((l) => !CHECKED.some((ok) => ok.test(l)))).toEqual([])
           await shot('ship-check')
+          // Meetings, which Superagent draws itself: opened from here, and nothing in it is pressed.
+          await page.evaluate(async () => {
+            const m = await window.cove.userApps.addOurs('meetings', false)
+            window.cove.userApps.open(m!.id)
+          })
+          await expect(page.getByTestId('meetings').locator('h1')).toBeVisible({ timeout: 20_000 })
+          expect(await saysApp(page.locator('body'))).toEqual([])
+          await expect(page.getByTestId('app-agent')).toHaveCount(0)
+          // The start ready agents share is not a way into it.
+          const no = await page.evaluate(async () => {
+            const m = (await window.cove.userApps.list()).find((a) => a.catalogId === 'meetings')!
+            return window.cove.userApps.start(m.id, { words: 'record this' })
+          })
+          expect(no).toEqual({ ok: false, why: 'It starts from its own button.' })
+          await shot('meetings')
         }
 
         if (real) {

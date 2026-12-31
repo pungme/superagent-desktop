@@ -84,8 +84,8 @@ export interface KeyMeta {
   updatedAt: number
   lastUsedAt?: number
   useCount: number
-  /** Commands the person said "Always allow" to. */
-  allowed?: { id: string; label: string }[]
+  /** Commands the person said "Always allow" to. `wide`: also when the code behind them changes. */
+  allowed?: { id: string; label: string; wide?: true }[]
 }
 
 export const KEY_MAX = 256 * 1024
@@ -429,14 +429,16 @@ export function useNote(uses: KeyUse[], script: boolean): string {
 }
 
 /**
- * "Always allow" for kubectl, curl and aws too (main/key-programs.ts). Off: for scripts only, and nothing
- * else has to change; raise ALWAYS_RULE (main/key-vault.ts) with it, so what was given leaves Settings.
+ * A pinned "Always allow" for kubectl, curl and aws too (main/key-programs.ts). Off: they get the wide kind,
+ * like any other program; raise ALWAYS_RULE (main/key-vault.ts) with it, so what was given leaves Settings.
  */
 export const ALWAYS_FOR_PROGRAMS: boolean = true
 
 /** Beside "Always allow" on the card (main/key-always.ts): what it covers, and what it does not. */
-export function alwaysNote(script: boolean): string {
-  return script
+export function alwaysNote(kind: 'script' | 'program' | 'wide'): string {
+  if (kind === 'wide')
+    return 'Always allow covers this exact command, for every agent in this project, even when its code or files change. An agent that can edit them can then use the key without asking. Take it back in Settings → Logins.'
+  return kind === 'script'
     ? 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, or code in the script’s folder changes. Packages, settings and other files are not checked, so an agent that can edit this project could still misuse the key. Take it back in Settings → Logins.'
     : 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, the program or a file it names changes. Take it back in Settings → Logins.'
 }

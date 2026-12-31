@@ -1,13 +1,27 @@
-import { cmdKey, ctrlKey } from '../lib/platform'
+import { cmdKey } from '../lib/platform'
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useEscapeClose } from '../hooks/useEscapeClose'
-import { highlightFile, languageLabel } from '../lib/editor-highlight'
+import { languageFor } from '../lib/code-language'
+import { isHeavy } from '../lib/code-document'
 import { Markdown } from './Markdown'
 
 // The Markdown editor (Milkdown, ProseMirror) is a big library, only needed when you edit.
 const MarkdownWysiwyg = lazy(() =>
   import('./MarkdownWysiwyg').then((m) => ({ default: m.MarkdownWysiwyg }))
 )
+
+// The code editor (CodeMirror), likewise only when a file is open.
+const CodeView = lazy(() => import('./CodeView'))
+
+/** ⌘F from the menu bar, or with the keyboard in the file list (lib/app-shortcuts.ts). */
+const FIND_IN_FILE = 'cove:find-in-file'
+
+/** Wrapping is remembered apart for code (off) and for prose (on). */
+const wrapKey = (prose: boolean): string => (prose ? 'cove.proseWrap' : 'cove.codeWrap')
+const storedWrap = (prose: boolean): boolean => {
+  const v = localStorage.getItem(wrapKey(prose))
+  return v === null ? prose : v === '1'
+}
 
 interface FileViewerProps {
   path: string
@@ -197,8 +211,48 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
   // Escape saves and closes; not while the choice above is open.
   useEscapeClose(close, conflict === null)
 
+  const language = languageFor(path)
+  const prose = !!language.prose
+  // Too big (or one enormous line) to colour and wrap without stalling the window.
+  const heavy = useMemo(() => typeof content === 'string' && isHeavy(content), [content])
+  const [wrapChoice, setWrapChoice] = useState<boolean | null>(null)
+  useEffect(() => setWrapChoice(null), [path])
+  const wrap = !heavy && (wrapChoice ?? storedWrap(prose))
+  const toggleWrap = (): void => {
+    localStorage.setItem(wrapKey(prose), wrap ? '0' : '1')
+    setWrapChoice(!wrap)
+  }
+  // Rendered Markdown and the page editor are not the code editor.
+  const code = typeof content === 'string' && !(md && !(editing && source))
+
+  const [findRequest, setFindRequest] = useState(0)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!code) return
+    const onFind = (e: Event): void => {
+      // Hidden viewers (another project's desk) leave it alone.
+      if (e.defaultPrevented || !root.current?.offsetParent) return
+      e.preventDefault()
+      setFindRequest((n) => n + 1)
+    }
+    window.addEventListener(FIND_IN_FILE, onFind)
+    return () => window.removeEventListener(FIND_IN_FILE, onFind)
+  }, [code])
+  // ⌘F while the keyboard is on the viewer's own bar (the editor handles its own).
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (!code || e.defaultPrevented || !cmdKey(e) || e.altKey || e.shiftKey) return
+    if (e.key.toLowerCase() !== 'f') return
+    e.preventDefault()
+    setFindRequest((n) => n + 1)
+  }
+  const lines = useMemo(() => (editing ? draft.split('\n').length : 0), [draft, editing])
+  const words = useMemo(
+    () => (editing && prose && !heavy ? countWords(draft) : null),
+    [draft, editing, prose, heavy]
+  )
+
   return (
-    <div className="file-viewer">
+    <div className="file-viewer" ref={root} onKeyDown={onKeyDown}>
       <div className="file-viewer-bar">
         {!embedded && (
           <span className="file-viewer-title" title={path}>
@@ -208,6 +262,16 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
         )}
         {conflict !== null && <span className="file-viewer-dot" title="Not saved" />}
         <div className="file-viewer-spacer" />
+        {code && !heavy && (
+          <button
+            className={`file-viewer-wrap ${wrap ? 'on' : ''}`}
+            aria-pressed={wrap}
+            title={wrap ? 'Long lines wrap' : 'Long lines scroll sideways'}
+            onClick={toggleWrap}
+          >
+            Wrap
+          </button>
+        )}
         {content !== false && (
           <div className="file-viewer-tabs">
             <button
@@ -272,39 +336,46 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
           (editing && md && !source ? (
             <div className="file-viewer-md">
               <Suspense fallback={null}>
-              <MarkdownWysiwyg
-                value={draft}
-                onChange={setDraft}
-                onSave={() => void save()}
-                onBlur={() => void save()}
-              />
+                <MarkdownWysiwyg
+                  value={draft}
+                  onChange={setDraft}
+                  onSave={() => void save()}
+                  onBlur={() => void save()}
+                />
               </Suspense>
             </div>
-          ) : editing ? (
-            <CodeEditor
-              text={draft}
-              ext={extOf(path)}
-              onChange={setDraft}
-              onSave={() => void save()}
-              onBlur={() => void save()}
-            />
-          ) : isMarkdown(path) ? (
+          ) : md && !editing ? (
             <div className="file-viewer-md">
               <Markdown text={content} />
             </div>
           ) : (
-            <HighlightedCode text={content} ext={extOf(path)} />
+            <Suspense fallback={null}>
+              <CodeView
+                key={path}
+                path={path}
+                value={draft}
+                editing={editing}
+                wrap={wrap}
+                onChange={setDraft}
+                onSave={() => void save()}
+                onBlur={() => void save()}
+                findRequest={findRequest}
+              />
+            </Suspense>
           ))}
       </div>
-      {editing && typeof content === 'string' && (
+      {typeof content === 'string' && (editing || (code && heavy)) && (
         <div className="file-viewer-foot">
-          <span>{languageLabel(extOf(path))}</span>
+          <span>{language.label}</span>
+          {heavy && <span>Large file: plain text</span>}
           <span className="file-viewer-foot-spacer" />
-          <span>{countWords(draft).toLocaleString()} words</span>
-          <span>{draft.split('\n').length.toLocaleString()} lines</span>
-          <span className={dirty ? 'file-viewer-foot-edited' : ''}>
-            {conflict !== null ? 'Not saved' : saving || dirty ? 'Saving…' : 'Saved'}
-          </span>
+          {words !== null && <span>{words.toLocaleString()} words</span>}
+          {editing && <span>{lines.toLocaleString()} lines</span>}
+          {editing && (
+            <span className={dirty ? 'file-viewer-foot-edited' : ''}>
+              {conflict !== null ? 'Not saved' : saving || dirty ? 'Saving…' : 'Saved'}
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -312,144 +383,3 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
 }
 
 const countWords = (s: string): number => (s.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []).length
-
-function HighlightedCode({ text, ext }: { text: string; ext: string }): React.JSX.Element {
-  const html = useMemo(() => highlightFile(text, ext), [text, ext])
-  return <pre className="file-viewer-code" dangerouslySetInnerHTML={{ __html: html }} />
-}
-
-/** Insert text at the caret through the browser, so ⌘Z can undo it. */
-const insertText = (text: string): void => {
-  document.execCommand('insertText', false, text)
-}
-
-/**
- * A plain textarea with its text made transparent, over a layer that draws the
- * same text coloured. Same font, size, padding and wrapping on both, so the
- * caret and selection sit exactly on the glyphs; typing, undo, IME, spellcheck
- * and accessibility stay the browser's own. Both sit in one grid cell: the
- * coloured layer sets the height and the pane around them scrolls.
- */
-function CodeEditor({
-  text,
-  ext,
-  onChange,
-  onSave,
-  onBlur
-}: {
-  text: string
-  ext: string
-  onChange: (s: string) => void
-  onSave: () => void
-  onBlur: () => void
-}): React.JSX.Element {
-  const md = ext === 'md' || ext === 'markdown'
-  const html = useMemo(() => highlightFile(text, ext), [text, ext])
-  const ref = useRef<HTMLTextAreaElement>(null)
-
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    el.focus({ preventScroll: true })
-    el.setSelectionRange(0, 0)
-  }, [])
-
-  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
-    const el = e.currentTarget
-    // ⌘/Ctrl+S saves without leaving edit mode.
-    if ((cmdKey(e) || ctrlKey(e)) && e.key === 's') {
-      e.preventDefault()
-      onSave()
-      return
-    }
-    if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      e.preventDefault()
-      const { selectionStart: a, selectionEnd: b, value } = el
-      const lineStart = value.lastIndexOf('\n', a - 1) + 1
-      if (e.shiftKey) {
-        // Outdent the current line by up to two spaces (or one tab).
-        const lead = /^( {1,2}|\t)/.exec(value.slice(lineStart))
-        if (lead) {
-          el.setSelectionRange(lineStart, lineStart + lead[0].length)
-          insertText('')
-          el.setSelectionRange(
-            Math.max(lineStart, a - lead[0].length),
-            Math.max(lineStart, b - lead[0].length)
-          )
-        }
-      } else if (a === b) {
-        insertText('  ')
-      } else {
-        // Indent the selected lines.
-        const end = value.indexOf('\n', b - 1 >= a ? b - 1 : b)
-        const blockEnd = end === -1 ? value.length : end
-        const block = value.slice(lineStart, blockEnd)
-        el.setSelectionRange(lineStart, blockEnd)
-        const indented = block.replace(/^/gm, '  ')
-        insertText(indented)
-        el.setSelectionRange(lineStart, lineStart + indented.length)
-      }
-      return
-    }
-    // In Markdown, Return in a list continues it; Return on an empty item ends it.
-    if (
-      md &&
-      e.key === 'Enter' &&
-      !e.shiftKey &&
-      !cmdKey(e) &&
-      !ctrlKey(e) &&
-      !e.altKey &&
-      !e.nativeEvent.isComposing
-    ) {
-      const { selectionStart: a, selectionEnd: b, value } = el
-      if (a !== b) return
-      const lineStart = value.lastIndexOf('\n', a - 1) + 1
-      const before = value.slice(lineStart, a)
-      const m = /^(\s*)([-*+]|(\d+)([.)]))(\s+)(\[[ xX]\]\s)?(.*)$/.exec(before)
-      if (!m) return
-      e.preventDefault()
-      const lineEnd = value.indexOf('\n', a)
-      const after = value.slice(a, lineEnd === -1 ? value.length : lineEnd)
-      if (!m[7].trim() && !after.trim()) {
-        // Empty item: drop the marker and leave the list.
-        el.setSelectionRange(lineStart, a)
-        insertText('')
-        return
-      }
-      const marker = m[3] ? `${Number(m[3]) + 1}${m[4]}` : m[2]
-      insertText(`\n${m[1]}${marker}${m[5]}${m[6] ? '[ ] ' : ''}`)
-    }
-  }
-
-  return (
-    <div
-      className={`fv-editor ${md ? 'fv-editor-prose' : ''}`}
-      onMouseDown={(e) => {
-        // A click in the margin below the text puts the caret at the end.
-        const el = ref.current
-        if (!el || e.target === el) return
-        e.preventDefault()
-        el.focus({ preventScroll: true })
-        el.setSelectionRange(el.value.length, el.value.length)
-      }}
-    >
-      {/* The trailing newline + space keeps a final empty line as tall as the textarea's. */}
-      <pre
-        className="fv-editor-layer"
-        aria-hidden
-        dangerouslySetInnerHTML={{ __html: `${html}\n ` }}
-      />
-      <textarea
-        ref={ref}
-        className="fv-editor-input"
-        value={text}
-        spellCheck={md}
-        autoCorrect="off"
-        autoCapitalize="off"
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={onKeyDown}
-        onBlur={onBlur}
-      />
-    </div>
-  )
-}
