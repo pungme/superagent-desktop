@@ -5,11 +5,12 @@
  */
 import { BrowserWindow, type Session, type WebContents } from 'electron'
 import { isLocal, isSide } from '../shared/ship-check'
-import { plainAddress, sameApp, shipRequest } from '../shared/ship-limits'
+import { plainAddress, sameApp, shipRequest, viteSocket } from '../shared/ship-limits'
 import { SHIP_SEND_TOOL } from '../shared/approval-words'
 import * as auto from './automation'
 import { destroyBrowserPane, ensureOffscreenPane, getPaneWebContents, setOwnPane, setUnseenSize } from './browser'
 import { requestApprovalOutcome } from './hooks'
+import { folderBehind, homeOf, mayRead, ownerOf, type Owner } from './ship-owner'
 import { keepShipState, shipState, type ShipState } from './ship-state'
 import { DESKTOP_WORKSPACE_ID } from './store'
 import { TAKE_OUT } from './user-app-lock'
@@ -23,26 +24,67 @@ export class TooSlow extends Error {
 }
 
 const ASK_MS = 4 * 60_000
-/** May it save and send? Asked once per check, whatever sets it off first. */
-export function askOnce(chatId: string, s: ShipState, first: string): Promise<void> {
-  if (s.yes !== undefined) return Promise.resolve()
-  return (s.asking ??= requestApprovalOutcome(
+/** May it save and send? Asked once per check, whatever sets it off first; pressing in the simulator is a question of its own. */
+export async function askOnce(chatId: string, s: ShipState, first: string, sim = false): Promise<void> {
+  const answered = (): boolean => (sim ? s.simYes : s.yes) !== undefined
+  // This check's own: after a Stop there is another one, and it says nothing about this question.
+  const { signal } = s.cut
+  while (s.asking && !answered()) await s.asking
+  if (answered() || signal.aborted) return
+  const name = (s.unsure && s.origin ? new URL(s.origin).host : s.name).replace(/\s+/g, ' ').slice(0, 60)
+  const from = Date.now()
+  const asking = requestApprovalOutcome(
     DESKTOP_WORKSPACE_ID,
     chatId,
     SHIP_SEND_TOOL,
-    `Let ${s.name.replace(/\s+/g, ' ').slice(0, 60)} save and send while it is checked\n${first}\nSuperagent cannot see what the app does with it: with real payments, mail or data behind it, that is real too. Asked once, for this check only.`,
+    sim
+      ? `Press and type in ${name} in the simulator while it is checked\nSuperagent can neither read the buttons there nor hold anything back: with real payments, mail or data behind the app, that is real too. The yes ends when the check ends or stops.`
+      : `Let ${name} save and send while it is checked\nFirst: ${first}\n${s.unsure ? 'Superagent could not tell whether this program belongs to your project. ' : ''}Superagent cannot see what the app does with it: with real payments, mail or data behind it, that is real too. The yes is for this address only, and ends when the check ends or stops.`,
     'permission',
     undefined,
     false,
-    s.cut.signal,
+    signal,
     undefined,
     { waitMs: ASK_MS }
   ).then((said) => {
     // Nobody there is a no. Stopped meanwhile: no answer at all.
-    if (!s.cut.signal.aborted) s.yes = said === 'yes'
-    s.asking = undefined
-  }))
+    if (!signal.aborted) s[sim ? 'simYes' : 'yes'] = said === 'yes'
+    s.waited += Date.now() - from
+    if (s.asking === asking) s.asking = undefined
+  })
+  s.asking = asking
+  await asking
 }
+
+/** What the person allowed goes with the check, and with the address it was given for. */
+export function endYes(s: ShipState): void {
+  s.cut.abort()
+  s.cut = new AbortController()
+  s.asking = undefined
+  s.yes = undefined
+  s.simYes = undefined
+}
+/** Another address may come now: nothing of the last one stays. */
+export function dropAddress(chatId: string, s: ShipState): void {
+  endYes(s)
+  Object.assign(s, { origin: undefined, start: undefined, unsure: undefined })
+  s.hosts.clear()
+  closeShipPane(chatId)
+  keepShipState(chatId, s)
+}
+
+let whose = new WeakMap<ShipState, { at: number; is: Promise<Owner> }>()
+/** Whether the program that answers now is still the project's; its port may be another's by now. */
+export async function stillOurs(s: ShipState): Promise<boolean> {
+  // An address the person gave themselves is what they meant.
+  if (!s.folder || !s.origin) return true
+  let have = whose.get(s)
+  if (!have || Date.now() - have.at > 3000) whose.set(s, (have = { at: Date.now(), is: ownerOf(s.origin, s.folder) }))
+  const is = await have.is
+  if (is === 'unknown') s.unsure = true
+  return is !== 'other'
+}
+export const forgetOwners = (): void => void (whose = new WeakMap())
 
 const guarded = new WeakSet<Session>()
 function guardSession(chatId: string, partition: string, ses: Session): void {
@@ -51,6 +93,54 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
   const now = (): ShipState | undefined => {
     const s = shipState(chatId)
     return s && s.partition === partition && !s.stopped ? s : undefined
+  }
+  const hostOf = (u: string): string => {
+    try {
+      return new URL(u).host
+    } catch {
+      return ''
+    }
+  }
+  const socket = (u: string): boolean => /^wss?:/i.test(u)
+  const note = (s: ShipState, url: string, method: string, kind: ShipState['held'][number]['kind']): void => {
+    s.held.push({ ts: Date.now(), what: `${socket(url) ? 'socket' : method} ${plainAddress(url).slice(0, 200)}`, host: hostOf(url), kind })
+    if (s.held.length > 500) s.held.splice(0, 100)
+  }
+  /** The token is the one that Vite's own client script holds: nothing else on that server knows it. */
+  const isVite = async (address: string): Promise<boolean> => {
+    const v = viteSocket(address)!
+    try {
+      const r = await ses.fetch(v.client, { redirect: 'error', signal: AbortSignal.timeout(4000) })
+      return r.ok && (await r.text()).includes(v.line)
+    } catch {
+      return false
+    }
+  }
+  /** After the rule, and the person where it says so: may this leave? */
+  const judge = async (s: ShipState, r: { url: string; method: string; page: boolean; reload?: boolean }): Promise<boolean> => {
+    const { url, method } = r
+    if (!s.yes && !s.live && viteSocket(url) && shipRequest({ ...r, reload: true }, s) === 'go') r.reload = await isVite(url)
+    let may = shipRequest(r, s)
+    const own = !!s.origin && url.replace(/^ws/i, 'http').startsWith(`${s.origin}/`)
+    const hold = (): false => {
+      note(s, url, method, r.page ? 'page' : socket(url) && own ? 'socket' : own ? 'own' : may === 'whose' || /^(GET|HEAD|OPTIONS)$/i.test(method) && !socket(url) ? 'near' : 'other')
+      return false
+    }
+    if (may === 'whose') {
+      s.home ??= s.folder ? homeOf(s.folder) : ((s.origin && isLocal(s.origin) && (await folderBehind(s.origin))) || '')
+      return (await mayRead(url, s.home || undefined)) || hold()
+    }
+    const sends = own && !r.reload && (socket(url) || !/^(GET|HEAD|OPTIONS)$/i.test(method))
+    if (sends && (may === 'ask' || s.yes) && !(await stillOurs(s))) {
+      endYes(s)
+      return hold()
+    }
+    if (may === 'ask') {
+      await askOnce(chatId, s, socket(url) ? `an open line (a socket), over which it can send anything, to ${plainAddress(url).slice(0, 160)}` : `${method} ${plainAddress(url).slice(0, 200)}`)
+      if (now() !== s) return false
+      may = shipRequest(r, s)
+    }
+    return may === 'go' || hold()
   }
   ses.webRequest.onBeforeRequest((d, cb) => {
     const s = now()
@@ -62,31 +152,13 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
       keepShipState(chatId, s)
     }
     if (page && /^https?:/i.test(d.url)) s.hosts.clear()
-    const what = { url: d.url, method: d.method, page }
-    const hold = (own: boolean): void => {
-      let host = ''
-      try {
-        host = new URL(d.url).host
-      } catch {
-        // Not an address.
-      }
-      s.held.push({ ts: Date.now(), what: `${/^wss?:/i.test(d.url) ? 'socket' : d.method} ${plainAddress(d.url).slice(0, 200)}`, host, kind: page ? 'page' : own ? 'own' : 'other' })
-      if (s.held.length > 500) s.held.splice(0, 100)
-      cb({ cancel: true })
-    }
     const own = !!s.origin && d.url.replace(/^ws/, 'http').startsWith(`${s.origin}/`)
     // Where its data comes from, as it leaves: a page can empty its own list of that.
     if (!own && /^(xhr|webSocket|ping)$/.test(d.resourceType)) {
-      try {
-        s.hosts.add(new URL(d.url).host)
-      } catch {
-        // Not an address.
-      }
+      const host = hostOf(d.url)
+      if (host) s.hosts.add(host)
     }
-    const may = shipRequest(what, s)
-    if (may === 'go') return cb({})
-    if (may === 'stop') return hold(own)
-    void askOnce(chatId, s, `First: ${d.method} ${plainAddress(d.url).slice(0, 200)}`).then(() => (now() === s && shipRequest(what, s) === 'go' ? cb({}) : hold(true)))
+    void judge(s, { url: d.url, method: d.method, page }).then((go) => cb(go ? {} : { cancel: true }), () => cb({ cancel: true }))
   })
   ses.webRequest.onResponseStarted((d) => {
     const s = now()
@@ -104,11 +176,11 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
 }
 
 /** Ways out of a page that no request filter sees, and windows of the Mac a page can bring up. */
-const NO_WAY_OUT = `${TAKE_OUT};(() => {
-  for (const k of ['WebTransport', 'EyeDropper', 'PublicKeyCredential', 'PresentationRequest']) try { delete window[k] } catch {}
+const NO_WAY_OUT = `Object.defineProperty(globalThis, 'WebTransport', { value: undefined, configurable: false, writable: false });if (typeof document !== 'undefined') {${TAKE_OUT};(() => {
+  for (const k of ['EyeDropper', 'PublicKeyCredential', 'PresentationRequest']) try { delete window[k] } catch {}
   const no = () => Promise.reject(new DOMException('Not allowed', 'NotAllowedError'))
   if (navigator.credentials) for (const k of ['get', 'create']) try { Object.defineProperty(CredentialsContainer.prototype, k, { value: no }) } catch {}
-})()`
+})()}`
 
 /** On the page itself, before it shows anything. */
 function guardPage(chatId: string, partition: string, wc: WebContents): void {
@@ -138,7 +210,7 @@ export async function openShipPane(chatId: string, s: ShipState): Promise<string
   if (!wc) throw new Error('The browser did not open.')
   s.wc = wc
   await wc.loadURL('about:blank')
-  await auto.firstInEveryPage(id, NO_WAY_OUT)
+  await auto.firstInEveryPage(id, NO_WAY_OUT, true)
   return id
 }
 
@@ -166,9 +238,7 @@ export function endShipRound(chatId: string, stopped: boolean): void {
   s.round++
   s.running = false
   if (stopped) s.stopped = true
-  s.cut.abort()
-  s.cut = new AbortController()
-  s.asking = undefined
+  endYes(s)
   closeShipPane(chatId)
 }
 

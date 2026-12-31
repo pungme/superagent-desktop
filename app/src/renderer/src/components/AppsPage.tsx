@@ -384,7 +384,7 @@ export function AppsPage(): React.JSX.Element {
                   ))}
                 </div>
                 <p>{c.agent.reads}</p>
-                <p>Its agent works with your current permission setting, like any chat.</p>
+                <p>{c.agent.only ? 'It works with Claude only for now, and these limits hold whatever your permission setting is.' : 'Its agent works with your current permission setting, like any chat.'}</p>
               </>
             ) : (
               <p>{APP_TOUCHES}</p>
@@ -392,6 +392,7 @@ export function AppsPage(): React.JSX.Element {
           </section>
           <section>
             <h2>Good to know</h2>
+            {c?.agent?.know?.map((k) => <p key={k}>{k}</p>)}
             <p>
               {c
                 ? 'Made by Superagent. New versions come with Superagent’s own updates.'

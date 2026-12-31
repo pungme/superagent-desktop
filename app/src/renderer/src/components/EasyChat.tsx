@@ -34,6 +34,7 @@ import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus, refocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
+import { CATALOG } from '../../../shared/app-catalog'
 import { describeApproval, SHIP_SEND_TOOL, UPLOAD_TOOL } from '../../../shared/approval-words'
 import { isTodosTool, parseTodosCall } from '../../../shared/agent-todos'
 import {
@@ -3603,14 +3604,16 @@ export const EasyChat = memo(function EasyChat({
   // one backend: switching globally would orphan every other open conversation.
   const ownApp = useUserApps((s) => s.apps.find((a) => a.chatId === chatId))
   const receivedApp = !!ownApp && 'origin' in ownApp && ownApp.origin === 'received'
+  // Its agent is Claude and stays Claude: somebody else's app, or one whose limits hold nowhere else.
+  const claudeOnly = receivedApp || (!!ownApp && !!CATALOG.find((c) => c.id === ownApp.catalogId)?.agent?.only)
   const storedProvider = useStore((s) => s.chatProvider(workspaceId, chatId))
-  const provider = receivedApp ? 'claude' : storedProvider
+  const provider = claudeOnly ? 'claude' : storedProvider
   const effectiveModel = startModel(provider, undefined, chatModel ?? undefined, model) ?? ''
   const setChatProvider = useStore((s) => s.setChatProvider)
   useEffect(() => {
-    if (receivedApp && storedProvider !== 'claude')
+    if (claudeOnly && storedProvider !== 'claude')
       void setChatProvider(workspaceId, chatId, 'claude', false)
-  }, [receivedApp, storedProvider, workspaceId, chatId, setChatProvider])
+  }, [claudeOnly, storedProvider, workspaceId, chatId, setChatProvider])
   // Read again whenever the agent changes: a switch moves the pick with it (main
   // keeps each agent's own and restores it), whoever made it — the picker here,
   // the phone, or a limit that carried the chat on.
@@ -8326,7 +8329,7 @@ export const EasyChat = memo(function EasyChat({
    * chat continues rather than starting blank.
    */
   const pickProvider = (value: AgentProvider): void => {
-    if (receivedApp && value !== 'claude') return
+    if (claudeOnly && value !== 'claude') return
     setControlMenu(null)
     if (value === provider) return
     resumeIdRef.current = null
@@ -8364,7 +8367,7 @@ export const EasyChat = memo(function EasyChat({
   const pickByHand = (value: AgentProvider): void => {
     const cut =
       value !== provider &&
-      !(receivedApp && value !== 'claude') &&
+      !(claudeOnly && value !== 'claude') &&
       turnInFlightRef.current &&
       !takingOverRef.current &&
       !pendingSendsRef.current.length
@@ -10108,7 +10111,7 @@ export const EasyChat = memo(function EasyChat({
           </button>
           {controlMenu === 'agent' && (
             <div className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu">
-              {AGENT_PROVIDERS.filter((p) => !receivedApp || p === 'claude').map((p) => {
+              {AGENT_PROVIDERS.filter((p) => !claudeOnly || p === 'claude').map((p) => {
                 const list = p === provider ? accounts.all : (accounts.byProvider[p] ?? [])
                 // An agent with a single account needs no row of its own for it.
                 const nested = list.length > 1
@@ -10276,7 +10279,7 @@ export const EasyChat = memo(function EasyChat({
                   </span>
                 </button>
               )}
-              {!receivedApp && appleRows && appleRows.length > 0 && (
+              {!claudeOnly && appleRows && appleRows.length > 0 && (
                 <>
                   <div className="easy-model-section" data-testid="apple-models">
                     Apple

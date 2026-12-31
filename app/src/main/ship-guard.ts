@@ -19,6 +19,9 @@ export function shipAppId(chatId: string | null | undefined): string | undefined
   }
 }
 
+/** Its limits hold in Claude alone (AppAgent.only): that conversation runs on nothing else. */
+export const onlyClaude = (chatId: string | null | undefined): boolean => !!shipAppId(chatId)
+
 /** What a command it started in the background said, as Claude Code keeps it. */
 const OUTPUT = /^(\/private)?\/tmp\/claude-\d+\/[^/]+\/[^/]+\/tasks\/[\w-]+\.output$/
 
@@ -47,6 +50,6 @@ export function shipBeforeAgent(chatId: string | null | undefined, tool: string,
       if (p.endsWith(sep + FROM_AGENT)) return `${NO}: hand entries in with apps_hand_in.`
       return s?.running ? `${NO}: its own page is not changed while a check goes on.` : null
     },
-    command: (cmd) => (s?.live ? { no: `${NO}: of a live app there is nothing to run.` } : shipCommand(cmd, { folder: s?.folder, at: s?.at, run: s?.run, secrets: s?.secrets, cwd: from }))
+    command: (cmd) => (s?.live ? { no: `${NO}: of a live app there is nothing to run.` } : shipCommand(cmd, { folder: s?.folder, at: s?.at, run: s?.run, asksRun: s?.asksRun, runs: s?.runs, secrets: s?.secrets, cwd: from }))
   })
 }

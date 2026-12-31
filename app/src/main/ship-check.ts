@@ -5,21 +5,23 @@
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, resolve } from 'node:path'
 import { nativeImage } from 'electron'
 import { z } from 'zod'
 import type { AppGiven, AppStarted } from '../shared/user-apps'
-import { fixBrief, isLocal, isSide, shipShellRefusal, shipToolRefusal, tileLine, type FixProblem, type ShipPage } from '../shared/ship-check'
-import { handInRefusal, isSecret, plainAddress } from '../shared/ship-limits'
+import { fixBrief, isLocal, isSide, shipToolRefusal, tileLine, type FixProblem, type ShipPage } from '../shared/ship-check'
+import { handInRefusal, isFinal, isHere, isLogOut, isNear, isSecret, plainAddress } from '../shared/ship-limits'
 import * as auto from './automation'
 import { getPaneWebContents } from './browser'
 import { isGenerating } from './companion/log'
 import { execGit } from './git-read'
 import { shipAppId } from './ship-guard'
-import { shipLook, type LookBrowser } from './ship-look'
+import { BUTTONS, IS_BUTTON, LOG_OUT, NAME_OF, shipLook, type LookBrowser } from './ship-look'
+import { ownerOf } from './ship-owner'
+import { startOf } from './ship-start'
 import { appFacts, type AppFacts } from './ship-facts-app'
-import { askOnce, closeShipPane, endShipRound, heldSince, inTime, openShipPane, readApart, shipPane } from './ship-session'
+import { askOnce, closeShipPane, dropAddress, endShipRound, endYes, forgetOwners, heldSince, inTime, openShipPane, readApart, shipPane, stillOurs } from './ship-session'
 import { keepShipState, newShipState, shipState, type ShipState } from './ship-state'
 import { DESKTOP_WORKSPACE_ID, createChat, getTree, markPendingBranch, setChatTitle } from './store'
 import { readData } from './user-app-files'
@@ -49,11 +51,36 @@ const PRESSES = /^browser_(click|type|press_key|select_option|drag)$/
 /** Every tool of ours that this conversation calls goes through here: what it may do, how long it takes, what was held back. */
 export async function shipAround(chatId: string | null, tool: string, args: Args, run: () => Promise<Result>): Promise<Result> {
   if (!chatId || !shipAppId(chatId)) return run()
+  const s = shipState(chatId)
+  const out = await around(chatId, tool, args, run)
+  for (const c of out.content ?? []) if (c.text) c.text = keyless(s, c.text)
+  return out
+}
+/** What stood after ? or # in the given address is nobody's to know, not even in an error's words. */
+export function keyless(s: Pick<ShipState, 'full'> | undefined, words: string): string {
+  if (!s?.full) return words
+  const u = new URL(s.full)
+  const all = [u.search, u.hash, u.search.slice(1), u.hash.slice(1), u.username, u.password, ...[...u.searchParams.values(), ...new URLSearchParams(u.hash.replace(/^#[^?]*\?/, '')).values()].flatMap((v) => [v, encodeURIComponent(v)])]
+  return all.filter((k) => k.length > 5).sort((a, b) => b.length - a.length).reduce((t, k) => t.split(k).join(''), words)
+}
+async function around(chatId: string, tool: string, args: Args, run: () => Promise<Result>): Promise<Result> {
   const no = (text: string): Result => ({ isError: true, content: [{ type: 'text', text }] as Text[] })
   const s = shipState(chatId)
   if (tool === 'apps_hand_in' && s && args.put && typeof args.put === 'object') {
     const why = handInRefusal(args.put as Args, s.check, s.kind)
     if (why) return no(`Nothing was handed in. ${why}`)
+    const ends = ((args.put as Args).checks as Args[] | undefined)?.some?.((c) => c?.ended === true)
+    if (ends && !s.stopped) {
+      nameHeld(s)
+      nameButtons(s)
+      const out = await run()
+      // Over is over: what was allowed was allowed for this check.
+      if (!out.isError) {
+        endYes(s)
+        closeShipPane(chatId)
+      }
+      return out
+    }
   }
   if (s?.running && /^apps_(undo|change)$/.test(tool)) return no('The app stays as it is while a check goes on.')
   if (!NEEDS_CHECK.test(tool)) {
@@ -75,12 +102,10 @@ export async function shipAround(chatId: string | null, tool: string, args: Args
       await new Promise((r) => setTimeout(r, 1200))
     }
     nameHeld(s)
+    if (!out.isError) await seeButtons(chatId, s, tool)
     const last = out.content?.findLast((c) => c.type === 'text')
     const held = heldSince(s)
     if (held) last ? (last.text += held) : out.content?.push({ type: 'text', text: held })
-    // What stood after ? in the given address is nobody's to know.
-    const key = s.full ? new URL(s.full).search : ''
-    if (key.length > 3) for (const c of out.content ?? []) if (c.text) c.text = c.text.split(key).join('')
     return out
   } catch (e) {
     return no(String((e as Error)?.message ?? e).slice(0, 400) + heldSince(s))
@@ -92,17 +117,22 @@ async function before(chatId: string, s: ShipState, tool: string, args: Args): P
     const why = shipToolRefusal(tool, args, { url: '', hosts: [] })
     if (why || !/^sim_(tap|swipe|type|press|open_url)$/.test(tool)) return why
     // There nothing can be read or held back: the person says yes first, or it stays with looking.
-    await askOnce(chatId, s, 'It presses and types in the app in the simulator, where Superagent can neither read the buttons nor hold anything back.')
-    return s.yes ? null : 'Ship check only looks and tries: the person did not allow pressing in the simulator. Look only, and put the rest into "skipped".'
+    await askOnce(chatId, s, '', true)
+    return s.simYes ? null : 'Ship check only looks and tries: the person did not allow pressing in the simulator. Look only, and put the rest into "skipped".'
   }
   if (!tool.startsWith('browser_')) return null
   if (tool === 'browser_navigate' && typeof args.url === 'string') args.url = withKey(s, normalizeUrl(args.url))
+  s.pressing = undefined
+  if (s.origin && !(await stillOurs(s))) return lost(chatId, s)
   const wc = getPaneWebContents(await openShipPane(chatId, s))
   const page: ShipPage = { url: wc?.getURL() ?? '', hosts: [...s.hosts], origin: s.origin, live: s.live, plain: (u) => s.plain.has(plainAddress(u)) || plainAddress(u) === s.start }
   const why = shipToolRefusal(tool, args, page)
   if (why) return why
   // The first address of a project's own app: from here on this check is about that one.
-  if (tool === 'browser_navigate' && !s.origin) bind(chatId, s, String(args.url))
+  if (tool === 'browser_navigate' && !s.origin) {
+    const not = await bind(chatId, s, String(args.url))
+    if (not) return not
+  }
   if (!PRESSES.test(tool) || !wc) return null
   const ends: { at: auto.PointTarget; put: (x: number, y: number) => void }[] = []
   const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined)
@@ -127,7 +157,7 @@ async function before(chatId: string, s: ShipState, tool: string, args: Args): P
       if (!m) return 'Nothing was pressed: the place could not be found. Read the page again and try once more.'
       at = `${m[1]},${m[2]}`
     }
-    let read: { words: string; unread: boolean; field: boolean; ratio: number }
+    let read: { words: string; name: string; unread: boolean; field: boolean; ratio: number }
     try {
       read = (await readApart(chatId, s, pressed(at, tool === 'browser_press_key' && /^space$/i.test(String(args.key ?? ''))))) as typeof read
     } catch {
@@ -135,6 +165,7 @@ async function before(chatId: string, s: ShipState, tool: string, args: Args): P
     }
     const stop = shipToolRefusal(tool, tool === 'browser_click' && !read.field ? args : {}, { ...page, url: wc.getURL(), hosts: [...s.hosts], control: read.field ? '' : read.words, unread: read.unread && !read.field })
     if (stop) return stop
+    if (read.name && tool !== 'browser_drag') s.pressing = read.name
     // What was read is what is pressed, also when the page would now say it is somewhere else.
     if (end && at) end.put(Number(at.split(',')[0]) * read.ratio, Number(at.split(',')[1]) * read.ratio)
   }
@@ -175,13 +206,59 @@ const pressed = (at: string, space: boolean): string => `(() => {
   const lead = (u) => { try { return new URL(u, c.baseURI).pathname.replace(/[^\\p{L}\\p{N}]+/gu, ' ') } catch { return '' } }
   const form = c && (c.tagName === 'FORM' ? c : /^(submit|image)$/.test(c.type) ? c.form : null)
   const leads = !c ? '' : c.tagName === 'A' && c.href ? lead(c.href) : form ? lead(c.getAttribute('formaction') || form.getAttribute('action') || '') : ''
-  return { words: flat(words + (leads.trim() ? ' · ' + leads : '')), unread: blind || !e || (!words && !(c && c.tagName === 'FORM')), field: field && !blind, ratio: devicePixelRatio || 1 }
+  const b = c && up(c, '${IS_BUTTON}')
+  return { name: b ? (${NAME_OF})(b) : '', words: flat(words + (leads.trim() ? ' · ' + leads : '')), unread: blind || !e || (!words && !(c && c.tagName === 'FORM')), field: field && !blind, ratio: devicePixelRatio || 1 }
 })()`
 
-/** This check is about this app, and no other program on this Mac. */
-function bind(chatId: string, s: ShipState, address: string): void {
-  s.origin = new URL(address).origin
+/**
+ * This check is about this app, and no other program on this Mac: the one that answers there was started
+ * from the project's folder. Says why not; where nobody can tell, the card names the address instead.
+ */
+async function bind(chatId: string, s: ShipState, address: string): Promise<string | null> {
+  const { origin, host } = new URL(address)
+  const round = s.round
+  let who = await ownerOf(address, s.folder)
+  // It may still be starting.
+  for (let i = 0; who === 'nobody' && i < 10; i++) {
+    await new Promise((r) => setTimeout(r, 1000))
+    if (s.round !== round) return 'The person stopped this check. Do nothing more in it.'
+    who = await ownerOf(address, s.folder)
+  }
+  if (who === 'nobody') return `Nothing answers at ${host} yet. Read what the app's start said (TaskOutput), and use the address it names.`
+  if (who === 'other')
+    return `Ship check only looks and tries: the program at ${host} was not started from this project's folder, so it is not opened. Start the app with the command you were given and use the address its output names. If this really is the app, the person can check it by pasting http://${host} above the app: say so in "failed".`
+  forgetOwners()
+  s.origin = origin
+  s.unsure = who === 'unknown'
   keepShipState(chatId, s)
+  return null
+}
+/** The project's app has gone and another program has its port: nothing of the first one holds for it. */
+function lost(chatId: string, s: ShipState): string {
+  const { host } = new URL(s.origin!)
+  dropAddress(chatId, s)
+  return `Ship check only looks and tries: another program answers at ${host} now, which was not started from this project's folder. Start the app again and use the address its output names.`
+}
+
+/** The buttons of the open page, for "Not checked": what was pressed is taken out at the end. */
+async function seeButtons(chatId: string, s: ShipState, tool: string): Promise<void> {
+  if (s.pressing) s.pressed.add(s.pressing)
+  s.pressing = undefined
+  if (!/^browser_(navigate|click|type|press_key|select_option|back|forward|reload|scroll|read_page)$/.test(tool)) return
+  if (!s.wc || !s.origin || !s.wc.getURL().startsWith(`${s.origin}/`)) return
+  for (const b of (await readApart(chatId, s, BUTTONS).catch(() => [])) as string[]) s.buttons.add(b)
+}
+function nameButtons(s: ShipState): void {
+  const all = [...s.buttons].filter((b) => !s.pressed.has(b))
+  const out = all.some(isLogOut)
+  // What pays or deletes first: that is what somebody wants to know was not tried.
+  const rest = all.filter((b) => !isLogOut(b)).sort((a, b) => Number(isFinal(b)) - Number(isFinal(a)))
+  const named = rest.slice(0, 3).join(', ') + (rest.length > 3 ? ` and ${rest.length - 3} more` : '')
+  const entries = [
+    ...(rest.length ? [{ id: `${s.check}-x8000`, what: `${rest.length === 1 ? 'Button' : 'Buttons'}: ${named}`, why: s.live ? 'An app that is online is only looked at.' : `Nobody pressed ${rest.length === 1 ? 'it' : 'them'} in this check.` }] : []),
+    ...(out ? [{ id: `${s.check}-x8001`, ...LOG_OUT }] : [])
+  ]
+  if (entries.length) put(s.appId, { skipped: entries.map((x) => ({ check: s.check, ...x })) })
 }
 /** The address as the person gave it, where the agent names it as it knows it. */
 const withKey = (s: ShipState, address: string): string => (s.full && s.start && !/[?#]/.test(address) && plainAddress(address) === s.start ? s.full : address)
@@ -194,7 +271,13 @@ function nameHeld(s: ShipState): void {
     put(s.appId, { skipped: [{ id: `${s.check}-x${id}`, check: s.check, what, why }] })
   }
   for (const h of s.held) {
-    if (h.kind === 'own') say('9000', 'Saving and sending', s.live ? 'An app that is online is only looked at.' : 'You did not allow it for this check.')
+    const why = s.live ? 'An app that is online is only looked at.' : s.yes === false ? 'You did not allow it for this check.' : 'It was held back.'
+    if (h.kind === 'own') say('9000', 'Saving and sending', why)
+    if (h.kind === 'socket') say('9100', 'Live connection', why)
+    if (h.kind === 'near' && isNear(h.host.replace(/:\d+$/, '')) && !s.named.has(`near ${h.host}`) && [...s.named].filter((x) => x.startsWith('near')).length < 6) {
+      s.named.add(`near ${h.host}`)
+      say(String(9200 + s.named.size), `Reading from ${h.host}`, isHere(h.host.replace(/:\d+$/, '')) ? 'It is another program on this Mac, not started from this project.' : 'It is a device in your network.')
+    }
     if (h.kind === 'other' && h.host && !isSide(h.host) && !s.named.has(h.host) && [...s.named].filter((x) => x.includes('.')).length < 6) {
       s.named.add(h.host)
       say(String(9001 + s.named.size), `Sending to ${h.host}`, 'A check sends to the app itself at most, never anywhere else.')
@@ -245,7 +328,17 @@ function browserFor(chatId: string, s: ShipState): LookBrowser {
     picture: async () => small(Buffer.from(await auto.screenshot(pane, quiet), 'base64')),
     net: (ts) => auto.network(pane).filter((n) => n.ts >= ts),
     errors: (ts) => auto.consoleLogs(pane).filter((l) => l.ts >= ts && l.level === 'error').map((l) => l.message),
-    wait: (ms) => new Promise((r) => setTimeout(r, ms))
+    // A page that waits for the person's answer is not judged meanwhile.
+    wait: async (ms) => {
+      while (s.asking) await s.asking
+      await new Promise((r) => setTimeout(r, ms))
+    },
+    waited: () => s.waited,
+    file: async (url) => {
+      const r = await s.wc!.session.fetch(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(6000) })
+      if (!r.ok) return `It answers with an error (${r.status}).`
+      return /^text\/html/i.test(r.headers.get('content-type') ?? '') ? 'Its address answers with a page, not with a file.' : null
+    }
   }
 }
 
@@ -276,14 +369,16 @@ export function registerShipTools(server: McpServer, ctx: { chatId: string | nul
       const start = withKey(s, a.url)
       const first = !s.origin
       if (first && !isLocal(start)) return said('This check is about a project: start its app on this Mac and give that address.', true)
-      if (first) bind(chatId, s, start)
-      else if (new URL(start).origin !== s.origin) return said(`This check is about ${s.origin} and opens nothing else.`, true)
+      const not = first ? await bind(chatId, s, start) : (await stillOurs(s)) ? null : lost(chatId, s)
+      if (not) return said(not, true)
+      if (new URL(start).origin !== s.origin) return said(`This check is about ${s.origin} and opens nothing else.`, true)
       if (s.live && plainAddress(start) !== s.start) return said(`Of a live app the round begins at the address it was given: ${s.start}`, true)
       if (first) s.start = plainAddress(start)
       const round = s.round
       let full = false
       const r = await shipLook(browserFor(chatId, s), { check: a.check, start, more: a.more, live: s.live, stopped: () => s.round !== round || s.stopped }, (list, x) => {
         if (s.round !== round) return
+        for (const k of ['name', 'title', 'why', 'meets'] as const) if (k in x) (x as unknown as Record<string, unknown>)[k] = keyless(s, String((x as unknown as Record<string, unknown>)[k] ?? ''))
         if (put(app.id, { [list]: [{ ...x }] })) return
         // No room for the picture: the finding still comes in.
         const { picture: _, ...rest } = x
@@ -291,12 +386,15 @@ export function registerShipTools(server: McpServer, ctx: { chatId: string | nul
       })
       if (s.round !== round) return said('The person stopped this check. Do nothing more in it.', true)
       // Nothing answered there: the next address may be the app's.
-      if (first && r.screens[0]?.state === 'unopened') Object.assign(s, { origin: undefined, start: undefined })
-      keepShipState(chatId, s)
+      if (first && r.screens[0]?.state === 'unopened') dropAddress(chatId, s)
+      else keepShipState(chatId, s)
+      for (const b of r.buttons) s.buttons.add(b)
       for (const u of r.pages) s.plain.add(plainAddress(u))
       nameHeld(s)
       s.told = Date.now()
-      const left = r.left.length > 13 ? [...r.left.slice(0, 12), { what: `${r.left.length - 12} more links`, why: 'They may change something, are files, or lie outside its main navigation.' }] : r.left
+      // What was left alone on purpose stands by itself, however many others there are.
+      const [aside, open] = [r.left.filter((x) => x.aside), r.left.filter((x) => !x.aside)].map((l) => l.map((x) => ({ ...x, what: keyless(s, x.what) })))
+      const left = [...aside, ...(open.length > 13 ? [...open.slice(0, 12), { what: `${open.length - 12} more links`, why: 'They lead to other sites, may change something, are files, or lie outside its main navigation.' }] : open)]
       const looked = r.screens.some((x) => x.state === 'fine' || x.state === 'problem')
       if (left.length || looked) put(app.id, { ...(left.length ? { skipped: left.map((x, i) => ({ id: `${a.check}-x${i + 1}`, check: a.check, ...x })) } : {}), ...(looked ? { checks: [{ id: a.check, looked: true }] } : {}) })
       const line = r.screens.map((s) => `${s.id} ${s.name}: ${s.state}${s.why ? ` (${s.why})` : ''}`)
@@ -342,22 +440,15 @@ const lastFull = new Map<string, string>()
 /** Checks begun since the app started, before their page has taken them in. */
 const begun = new Set<string>()
 
-/** The start command its package.json names; undefined when its words would do more than start it. */
-export function startOf(at: string): { run: string; runs: string } | undefined {
-  try {
-    const scripts = (JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? {}
-    const name = ['dev', 'start', 'serve', 'preview', 'develop'].find((n) => typeof scripts[n] === 'string')
-    if (!name) return undefined
-    const with_ = ([['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun']] as const).find(([f]) => existsSync(join(at, f)))?.[1] ?? 'npm'
-    const all = [`pre${name}`, name, `post${name}`].map((n) => scripts[n]).filter((x): x is string => typeof x === 'string')
-    return all.some((x) => shipShellRefusal(x)) ? undefined : { run: `${with_} run ${name}`, runs: all.join(' && ') }
-  } catch {
-    return undefined
-  }
+/**
+ * Whether git holds files with keys, or held some once: then what it shows of files is asked for. Not to be
+ * told in time counts as yes.
+ */
+const keysInGit = async (dir: string): Promise<boolean> => {
+  const names = (args: string[]): Promise<boolean> =>
+    new Promise((done) => execGit('git', ['-C', dir, ...args], { timeout: 8000, maxBuffer: 32 << 20 }, (e, out) => done(!!e || String(out).split(/[\0\n]+/).some((f) => f && isSecret(f)))))
+  return (await Promise.all([names(['ls-files', '-z']), names(['log', '--all', '--no-renames', '--diff-filter=D', '--name-only', '--format=', '-z'])])).some(Boolean)
 }
-/** Whether git holds files with keys: then what it shows of files is asked for. */
-const keysInGit = (dir: string): Promise<boolean> =>
-  new Promise((done) => execGit('git', ['-C', dir, 'ls-files', '-z'], { timeout: 8000, maxBuffer: 32 << 20 }, (e, out) => done(!e && String(out).split('\0').some((f) => f && isSecret(f)))))
 
 const flat = (s: unknown, max: number): string => String(s ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/`{3,}|~{3,}/g, '').slice(0, max)
 
@@ -435,8 +526,8 @@ export async function beginShipCheck(appId: string, given: AppGiven): Promise<Be
     name = f.project.replace(basename(what), () => workspaceOf(what)?.name ?? basename(what))
     entry = { id, project: name, where: what, kind: f.kind, date, since: f.since, count: f.count, git: f.git, changed: [] }
     const run = f.kind === 'web' ? startOf(f.at) : undefined
-    Object.assign(about, { live: false, folder: what, at: f.at, ...run, secrets: (await Promise.all([...new Set([what, f.at])].map(keysInGit))).some(Boolean) })
-    text = `Check this project before I release it.\n\n${what}\n\n(The check is in the app with the id ${id}. ${f.at === what ? '' : `The app is in ${f.at}. `}It looks like ${{ web: 'a web app', iphone: 'an iPhone app', mac: 'a Mac app', live: 'a live app', other: 'something I do not know: find out which kind of app it is, and correct kind' }[f.kind]}.)${run ? `\n\nStart it with exactly this, in the background: cd ${JSON.stringify(f.at)} && ${run.run}` : ''}`
+    Object.assign(about, { live: false, folder: what, at: f.at, ...(run?.asks ? { asksRun: run.run, runs: run.runs } : run && { run: run.run, runs: run.runs }), secrets: (await Promise.all([...new Set([what, f.at])].map(keysInGit))).some(Boolean) })
+    text = `Check this project before I release it.\n\n${what}\n\n(The check is in the app with the id ${id}. ${f.at === what ? '' : `The app is in ${f.at}. `}It looks like ${{ web: 'a web app', iphone: 'an iPhone app', mac: 'a Mac app', live: 'a live app', other: 'something I do not know: find out which kind of app it is, and correct kind' }[f.kind]}.)${run ? `\n\nStart it with exactly this, in the background: cd ${JSON.stringify(f.at)} && ${run.run}${run.asks ? '\nIt runs more than the app itself, so the person is asked first. No other command starts it.' : ''}` : ''}`
   }
   begun.add(id)
   const chat = userApp(appId)?.chatId

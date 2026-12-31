@@ -45,6 +45,10 @@ export interface AppAgent {
   uses: AppUse[]
   /** What it never does, or who has the last word, in one short sentence: "I write drafts. You send." Beside Get and on its first screen. */
   never?: string
+  /** What the person has to know before they start it, one plain sentence each: on its first screen and beside Get. */
+  know?: string[]
+  /** Its limits hold in one agent alone: its conversation runs on that one, whatever the default is. */
+  only?: 'claude'
   /** What it reads outside the app to do that, said on its page: true of `fill` and `own.job`. */
   reads: string
   /** It can do this by itself, once the person switches it on (main/user-app-own.ts). `when`: shared/app-schedule.ts. */

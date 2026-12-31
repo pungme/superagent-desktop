@@ -25,6 +25,9 @@ export interface ShellPlace {
   folder?: string
   at?: string
   run?: string
+  /** The start command when it runs more than the app, and what that is. */
+  asksRun?: string
+  runs?: string
   secrets?: boolean
   cwd?: string
 }
@@ -115,9 +118,10 @@ export function shipCommand(cmd: string, p: ShellPlace): AgentVerdict {
     if (fine && parts.length) return null
     // The app's own start: that folder, that script, at most a port of its own.
     const [first, second] = parts
-    if (p.run && p.at && parts.length === 2 && /&&/.test(cmd) && first[0] === 'cd' && first.length === 2 && realPath(resolve(p.cwd ?? '/', first[1])) === realPath(p.at)) {
+    if ((p.run || p.asksRun) && p.at && parts.length === 2 && /&&/.test(cmd) && first[0] === 'cd' && first.length === 2 && realPath(resolve(p.cwd ?? '/', first[1])) === realPath(p.at)) {
       const start = /^PORT=\d{4,5}$/.test(second[0]) ? second.slice(1) : second
-      if (start.join(' ') === p.run && !/[|;<>]/.test(cmd)) return null
+      if (p.run && start.join(' ') === p.run && !/[|;<>]/.test(cmd)) return null
+      if (p.asksRun && start.join(' ') === p.asksRun) return { ask: cmd, note: `This start command runs more than the app: ${(p.runs ?? '').replace(/\s+/g, ' ').slice(0, 600)}` }
     }
   } catch (e) {
     if (!(e instanceof Unclear)) throw e

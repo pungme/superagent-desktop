@@ -5,9 +5,9 @@ import { expect, it } from 'vitest'
 /** The very code of the page, so the test and the person see the same verdict. */
 const page = readFileSync(join(__dirname, 'catalog', 'ship-check.html'), 'utf8')
 type Row = Record<string, unknown>
-const verdictOf = new Function(`${/\/\* verdict \*\/([\s\S]*?)\/\* end \*\//.exec(page)![1]}; return verdictOf`)() as (c: Row, s: Row[], p: Row[], k: Row[]) => { is: string; first: Row[]; small: Row[]; once: Row[]; left: Row[]; opened: number }
+const verdictOf = new Function(`${/\/\* verdict \*\/([\s\S]*?)\/\* end \*\//.exec(page)![1]}; return verdictOf`)() as (c: Row, s: Row[], p: Row[], k: Row[]) => { is: string; first: Row[]; small: Row[]; once: Row[]; shaky: Row[]; left: Row[]; aside: Row[]; opened: number }
 
-const done = { ended: true }
+const done = { ended: true, kind: 'web', looked: true }
 const fine = { name: 'Cart', state: 'fine' }
 const bug = { title: 'Total is wrong', weight: 'stops', tries: 2, seen: 2 }
 
@@ -19,18 +19,20 @@ it('ready only when it ended, opened something, and left nothing out', () => {
   expect(verdictOf(done, [fine, { name: 'Account', state: 'unopened' }], [], []).is).toBe('part')
   // A screen it began and never finished was not checked either.
   expect(verdictOf(done, [fine, { name: 'Orders', state: 'trying' }], [], []).left).toEqual([{ what: 'Orders', why: 'Not finished' }])
-  expect(verdictOf({ ended: true, failed: 'The server stopped.' }, [fine], [], []).is).toBe('part')
+  expect(verdictOf({ ...done, failed: 'The server stopped.' }, [fine], [], []).is).toBe('part')
   expect(verdictOf({ ended: true, failed: 'Packages are missing.' }, [], [], []).is).toBe('failed')
 })
 it('a web app is ready only when Superagent opened its screens itself', () => {
-  expect(verdictOf({ ...done, kind: 'web' }, [fine], [], [])).toMatchObject({ is: 'part', left: [{ what: 'The first round' }] })
+  expect(verdictOf({ ...done, looked: undefined }, [fine], [], [])).toMatchObject({ is: 'part', left: [{ what: 'The first round' }] })
   expect(verdictOf({ ...done, kind: 'web', looked: true }, [fine], [], []).is).toBe('ready')
 })
 it('a problem counts only when it came back', () => {
-  for (const seen of [undefined, 0, 1]) {
+  // Once is not one to fix, and it is not "ready" either.
+  for (const [seen, is] of [[undefined, 'shaky'], [1, 'shaky'], [0, 'ready']] as const) {
     const v = verdictOf(done, [fine], [{ ...bug, seen }], [])
-    expect([v.is, v.first.length, v.once.length]).toEqual(['ready', 0, 1])
+    expect([v.is, v.first.length, v.once.length]).toEqual([is, 0, 1])
   }
+  expect(verdictOf(done, [fine], [{ ...bug, seen: 1, weight: 'small' }], []).is).toBe('ready')
   expect(verdictOf(done, [fine], [bug], [])).toMatchObject({ is: 'fix', first: [bug] })
   // Known already while the check goes on.
   expect(verdictOf({}, [fine], [bug], []).is).toBe('fix')
@@ -39,6 +41,20 @@ it('a problem counts only when it came back', () => {
 it('small things do not hold a release back, and the same gap is named once', () => {
   expect(verdictOf(done, [fine], [{ ...bug, weight: 'small' }], [])).toMatchObject({ is: 'ready', small: [{}] })
   expect(verdictOf(done, [fine, { name: 'Payment', state: 'unopened' }], [], [{ what: 'payment', why: 'never pays' }]).left).toHaveLength(1)
+})
+it('ready is said of a web app alone', () => {
+  for (const kind of ['iphone', 'mac', 'other']) expect(verdictOf({ ...done, kind }, [fine], [], []).is, kind).toBe('part')
+  expect(verdictOf({ ...done, kind: 'live' }, [fine], [], []).is).toBe('ready')
+})
+it('ready, apart from what Superagent leaves alone on purpose', () => {
+  const out = { what: 'Log out', aside: 'yes' }
+  expect(verdictOf(done, [fine], [], [out])).toMatchObject({ is: 'ready', aside: [out], left: [] })
+  // The agent names it too, in its own words: the same thing.
+  expect(verdictOf(done, [fine], [], [out, { what: 'log out', why: 'x' }]).is).toBe('ready')
+  // Without Superagent's mark it is a gap like any other.
+  expect(verdictOf(done, [fine], [], [{ what: 'Log out' }]).is).toBe('part')
+  expect(verdictOf(done, [fine], [], [out, { what: 'Buttons: Buy' }]).is).toBe('part')
+  expect(verdictOf(done, [fine], [{ ...bug, seen: 1 }], [out]).is).toBe('shaky')
 })
 it('the page takes pictures only as small picture data', () => {
   const CHECK: Record<string, (v: unknown) => unknown> = {}

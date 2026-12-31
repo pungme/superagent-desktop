@@ -447,10 +447,12 @@ export function describeApproval(
   const sims = own === 'sim_delete' && /^Delete (\d+ unused simulators?) for good\./.exec(p)
   if (sims) return { line: `Wants to delete ${sims[1]}`, command: p, risk: 'deletes' }
   // main/ship-session.ts askOnce.
-  const checked = own === 'ship_send' && /^Let (.+) save and send while it is checked\n(?:First: (.+)\n)?/.exec(p)
+  const inSim = own === 'ship_send' && /^Press and type in (.+) in the simulator while it is checked\n/.exec(p)
+  if (inSim) return { line: `Wants to press and type in ${clip(inSim[1], 60)} in the simulator`, command: p, risk: 'may send or pay', whole: true }
+  const checked = own === 'ship_send' && /^Let (.+) save and send while it is checked\nFirst: (.+)\n/.exec(p)
   if (checked) {
     const name = clip(checked[1], 40)
-    return { line: checked[2] ? `Wants to let ${name} save and send. First: ${clip(checked[2], 160)}` : `Wants to press and type in ${name} in the simulator`, command: p, risk: 'may send or pay', whole: true }
+    return { line: `Wants to let ${name} save and send. First: ${clip(checked[2], 200)}`, command: p, risk: 'may send or pay', whole: true }
   }
   if (own === 'mail_draft') return { line: 'Wants to save an email draft', command: p }
   if (own === 'mail_draft_many') return { line: 'Wants to save email drafts', command: p }

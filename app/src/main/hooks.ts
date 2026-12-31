@@ -790,7 +790,7 @@ async function judgePreTool(
     )
 
   // Not on Ship check's short list, and nothing that is always refused: the person says, each time.
-  if (checking) return (await askHeld(toolPreview(toolName, body.tool_input))) ? '' : DENY_JSON(SHIP_DENY_REASON)
+  if (checking) return (await askHeld(toolPreview(toolName, body.tool_input) + (checking.note ? `\n# ${checking.note}` : ''))) ? '' : DENY_JSON(SHIP_DENY_REASON)
 
   const cls = classifyTool(toolName)
   if (cls === 'taint') {

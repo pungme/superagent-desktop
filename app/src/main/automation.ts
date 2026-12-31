@@ -729,10 +729,27 @@ function ensureDebugger(paneId: string, opts: Quiet = {}): WebContents {
 }
 
 /** Runs before the page's own scripts, in every page and frame of this pane from now on. The pane has shown a page already. */
-export async function firstInEveryPage(paneId: string, source: string): Promise<void> {
+export async function firstInEveryPage(paneId: string, source: string, everywhere = false): Promise<void> {
   const contents = ensureDebugger(paneId, { quiet: true })
   await contents.debugger.sendCommand('Page.enable')
   await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source })
+  if (!everywhere) return
+  // A frame of another site has a process of its own, and a worker no page: each is held until it has it too.
+  const send = (m: string, p: object, sid?: string): Promise<unknown> => contents.debugger.sendCommand(m, p, sid)
+  const follow = (sid?: string): Promise<unknown> => send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sid)
+  contents.debugger.on('message', (_e, method, p) => {
+    if (method !== 'Target.attachedToTarget') return
+    const sid = p.sessionId as string
+    const page = p.targetInfo?.type === 'iframe'
+    void (async () => {
+      if (page) {
+        await send('Page.enable', {}, sid)
+        await send('Page.addScriptToEvaluateOnNewDocument', { source }, sid)
+      }
+      await Promise.all([send('Runtime.evaluate', { expression: source }, sid), follow(sid).catch(() => undefined), send('Runtime.runIfWaitingForDebugger', {}, sid)])
+    })().catch(() => undefined)
+  })
+  await follow()
 }
 
 /** Poll until `check` is true or the timeout elapses. Used to await a lazily-created pane. */

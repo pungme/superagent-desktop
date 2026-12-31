@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { handInRefusal, isFinal, isSecret, linkStop, plainAddress, sameApp, shipRequest } from './ship-limits'
+import { handInRefusal, isFinal, isSecret, linkStop, plainAddress, sameApp, shipRequest, viteSocket } from './ship-limits'
 
 const own = 'http://127.0.0.1:4173'
 const ask = (method: string, url: string, c: object = {}, page = false): string => shipRequest({ method, url, page }, { origin: own, live: false, ...c })
@@ -19,13 +19,28 @@ describe('what leaves the browser of a check', () => {
     expect(ask('POST', 'https://shop.example/x', { origin: 'https://shop.example', live: true, yes: true })).toBe('stop')
   })
   it('sockets to the app alone, no other kind of address, and no page of another place', () => {
-    expect(ask('GET', 'ws://127.0.0.1:4173/hmr')).toBe('go')
+    // Over its own socket it can send anything: asked about like a POST.
+    for (const p of ['/hmr', '/ws', '/', '/live', '/_next/webpack-hmr/x', '/?token=a']) {
+      expect(ask('GET', `ws://127.0.0.1:4173${p}`), p).toBe('ask')
+      expect(ask('GET', `ws://127.0.0.1:4173${p}`, { yes: true }), p).toBe('go')
+      expect(ask('GET', `ws://127.0.0.1:4173${p}`, { yes: false }), p).toBe('stop')
+    }
+    // The reload sockets of Next and Vite, by their exact form.
+    expect(ask('GET', 'ws://127.0.0.1:4173/_next/webpack-hmr')).toBe('go')
+    expect(shipRequest({ method: 'GET', url: 'ws://127.0.0.1:4173/?token=Ab_1-c2d3e4', reload: true }, { origin: own, live: false })).toBe('go')
+    expect(viteSocket('ws://127.0.0.1:4173/base/?token=Ab_1-c2d3e4')).toEqual({ client: `${own}/base/@vite/client`, line: 'const wsToken = "Ab_1-c2d3e4";' })
+    for (const p of ['/', '/live', '/?token=a', '/?token=Ab_1-c2d3e4&order=1', '/?token=Ab%22;c2d3e4']) expect(viteSocket(`ws://127.0.0.1:4173${p}`), p).toBeNull()
     for (const u of ['ws://live-shop.invalid/s', 'wss://127.0.0.1:4173/s', 'ftp://127.0.0.1/', 'mailto:a@example.com', 'file:///etc/passwd', 'x']) expect(ask('GET', u, { yes: true }), u).toBe('stop')
     expect(ask('GET', 'wss://shop.example/s', { origin: 'https://shop.example', live: true })).toBe('stop')
     expect(ask('GET', 'https://example.com/', {}, true)).toBe('stop')
     expect(ask('GET', 'https://cdn.example.com/a.js')).toBe('go')
     expect(shipRequest({ method: 'GET', url: own }, { live: false })).toBe('stop')
   })
+})
+it('reads from other places on this Mac and in the network are not the app’s to make', () => {
+  for (const u of ['http://127.0.0.1:9000/wipe', 'http://localhost:4173/x', 'http://[::1]:5000/', 'http://api.localhost:3000/']) expect(ask('GET', u, { yes: true }), u).toBe('whose')
+  for (const u of ['http://192.168.1.1/reboot', 'http://10.0.0.7/', 'http://172.20.0.2/', 'http://169.254.169.254/latest', 'http://nas.local/', 'http://printer/', 'http://[fe80::1]/', 'http://[fd00::1]/']) expect(ask('GET', u, { yes: true }), u).toBe('stop')
+  for (const u of ['https://cdn.example.com/a.js', 'https://172.217.1.1/', 'https://8.8.8.8/']) expect(ask('GET', u), u).toBe('go')
 })
 it('an address is kept without its keys', () => {
   expect(plainAddress('https://shop.example/a?token=x#y')).toBe('https://shop.example/a')
@@ -36,7 +51,7 @@ it('only the same app under another name is the same app', () => {
   for (const [a, b] of [['https://shop.example', 'http://shop.example'], ['http://localhost:3000', 'http://localhost:3001'], ['https://shop.example', 'https://shop.example.evil.example'], ['http://localhost:3000', 'https://shop.example']]) expect(sameApp(a, b)).toBe(false)
 })
 it('links that do something, by their address', () => {
-  for (const p of ['/items/1/archive', '/reset-demo', '/approve?id=3', '/delete/9', '/logout', '/a?action=delete', '/a?logout=1', '/#/logout', '/account.delete']) expect(linkStop(own + p), p).toBe('acts')
+  for (const p of ['/items/1/archive', '/reset-demo', '/approve?id=3', '/delete/9', '/logout', '/a?action=delete', '/a?logout=1', '/#/logout', '/account.delete', '/orders/3/ship', '/invoice/3/mark-paid', '/empty-cart', '/seed', '/switch/plan', '/impersonate/4']) expect(linkStop(own + p), p).toBe('acts')
   expect(linkStop(`${own}/menu.pdf`)).toBe('file')
   for (const p of ['/', '/orders', '/blog/how-to-delete-old-photos', '/post-office', '/#/menu']) expect(linkStop(own + p), p).toBeNull()
 })
@@ -45,7 +60,7 @@ it('words of a last step, in several languages', () => {
   for (const w of ['Continue', 'Sender', 'Payments due soon list'.slice(9), 'Add Espresso']) expect(isFinal(w), w).toBe(false)
 })
 it('files with keys, and not their examples', () => {
-  for (const p of ['/w/.env', '.env.local', 'a/id_rsa', 'x/.ssh/config', 'certs/a.pem', 'HEAD:.env', '.npmrc', 'credentials.json', '.git/config']) expect(isSecret(p), p).toBe(true)
+  for (const p of ['/w/.env', '.env.local', 'a/id_rsa', 'x/.ssh/config', 'certs/a.pem', 'HEAD:.env', '.npmrc', 'credentials.json', '.git/config', 'config/database.yml', 'appsettings.json', 'appsettings.Production.json', 'terraform.tfvars', 'firebase-adminsdk.json', 'shop-firebase-adminsdk-x1.json', 'HEAD:config/prod.secrets.yml']) expect(isSecret(p), p).toBe(true)
   for (const p of ['.env.example', 'src/environment.ts', 'src/keyboard.ts', 'tokens.css', 'package.json']) expect(isSecret(p), p).toBe(false)
 })
 it('what was measured is not the agent’s to change', () => {
@@ -62,5 +77,7 @@ it('what was measured is not the agent’s to change', () => {
   expect(no({ checks: [{ id: c, kind: 'mac' }] }, 'web')).toMatch(/stays one/)
   expect(no({ checks: [{ id: c, kind: 'mac' }] })).toBeNull()
   expect(no({ screens: [{ id: 'a', check: c, picture: 'data:' }] })).toMatch(/ship_picture/)
+  // What stands in the headline as left alone on purpose is Superagent's list, never the agent's.
+  expect(no({ skipped: [{ id: 'a', check: c, what: 'Payment', aside: 'yes' }] })).toMatch(/Only Superagent/)
   expect(no({ tofix: [] })).toMatch(/no list/)
 })

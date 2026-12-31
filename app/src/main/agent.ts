@@ -1,4 +1,5 @@
 import { confinedFolder, receivedChatScope } from './user-app-guard'
+import { onlyClaude } from './ship-guard'
 import { isBeingDeleted, noteStopping } from './chat-stop'
 import { interjectionNote } from '../shared/interjection'
 import { quietEnd, startWithModelRecovery, type SessionStarter } from './model-recovery'
@@ -545,6 +546,12 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       permissionMode: 'acceptEdits',
       model: claude ? opts.model : undefined
     }
+  }
+  // Its limits hold in Claude alone (shared/ship-check.ts), so nothing else runs it, whoever asks.
+  if (!confined && onlyClaude(opts.chatId)) {
+    const claude = safeChatProvider(opts.chatId!) === 'claude' && !isAppleModel(opts.model)
+    if (!claude) setChatProvider(opts.chatId!, 'claude')
+    opts = { ...opts, provider: 'claude', model: claude ? opts.model : undefined }
   }
   if (owner) watchOwner(owner)
   const id = randomUUID()

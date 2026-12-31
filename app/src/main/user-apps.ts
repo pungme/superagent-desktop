@@ -78,6 +78,7 @@ import { setUserAppProbe } from './prompts'
 import { appDesign } from './user-app-design'
 import { setStaysOnAgent } from './accounts'
 import { receivedChatScope } from './user-app-guard'
+import { onlyClaude } from './ship-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
 import { startApp, startState } from './user-app-start'
@@ -222,7 +223,7 @@ export function setAppOwnTime(id: string, when: string | null): boolean {
  * from are written in one step: there is never half an app, or one whose origin is not known.
  */
 export function createUserApp(
-  o: { name: string; icon?: string; color?: string; provider?: AgentProvider },
+  o: { name: string; icon?: string; color?: string; provider?: AgentProvider; agent?: { only?: 'claude' } },
   staged?: { dir: string; origin: AppRow['origin']; sourceHash?: string }
 ): UserApp {
   let id = ''
@@ -240,6 +241,7 @@ export function createUserApp(
       const chatId = createChat(ensureDesktopWorkspace().workspaceId, p.files)
       // Somebody else's app is worked on by a confined Claude, whatever the default agent is.
       if (staged?.origin === 'received') setChatProvider(chatId, 'claude')
+      else if (o.agent?.only) setChatProvider(chatId, o.agent.only)
       else if (o.provider) setChatProvider(chatId, o.provider)
       setChatTitle(chatId, name)
       // Its name is the app's: never renamed from what is said in it.
@@ -279,7 +281,7 @@ function chatOf(a: AppRow): string {
     false,
     a.spaceId ?? undefined
   )
-  if (a.origin === 'received') setChatProvider(chatId, 'claude')
+  if (a.origin === 'received' || agentOf(a)?.only) setChatProvider(chatId, 'claude')
   setChatTitle(chatId, a.name)
   kvSet(`agentTitle.by:${chatId}`, 'person')
   setAppRow(getDb(), a.id, { chatId })
@@ -479,7 +481,7 @@ export function registerUserApps(): void {
   onMacChanged(tellApps, reloadApp)
   onAppUnsaved(tellApps)
   setUserAppProbe(userAppPrompt)
-  setStaysOnAgent((chatId) => !!receivedChatScope(chatId))
+  setStaysOnAgent((chatId) => !!receivedChatScope(chatId) || onlyClaude(chatId))
   const winOf = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): BrowserWindow | null =>
     BrowserWindow.fromWebContents(e.sender)
 
