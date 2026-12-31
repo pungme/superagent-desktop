@@ -43,7 +43,7 @@ for (const theme of ['light', 'dark'] as const)
 
       await page.getByTestId('sidebar-apps').click()
       const onPage = page.getByTestId('apps-page')
-      await expect(onPage.locator('section[aria-label="Get apps"] img.uapp-icon')).toHaveCount(OFFERED.length)
+      await expect(onPage.locator('section[aria-label="Agent store"] img.uapp-icon')).toHaveCount(OFFERED.length)
       await expect.poll(() => drawn(onPage.locator('img.uapp-icon'))).toBe(OFFERED.length)
       await shot('1-apps-page')
       await onPage.locator('[data-app="follow-ups"] .appsp-open').click()

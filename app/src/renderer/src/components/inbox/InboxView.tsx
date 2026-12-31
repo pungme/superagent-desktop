@@ -87,9 +87,9 @@ function Inside({ app, st, load }: { app: UserApp; st: InboxState; load: () => v
             </button>
           </p>
         )}
-        <Facts />
+        <Facts reader={st.agent?.name} />
         <p className="ibx-fine">
-          Connected, your agents in new chats can use Mail too. They ask before every send. Disconnect any time in Settings, Connections. Gmail and Outlook work once their account is in Apple Mail.
+          Connected, your new chats can use Mail too. They ask before every send. Disconnect any time in Settings, Connections. Gmail and Outlook work once their account is in Apple Mail.
         </p>
       </Start>
     )
@@ -116,14 +116,14 @@ function Inside({ app, st, load }: { app: UserApp; st: InboxState; load: () => v
           </button>
         ) : (
           <button className="ibx-go" onClick={toAgents}>
-            Sign in an agent first
+            Sign in Claude or Codex first
           </button>
         )}
         {st.addresses.length > 0 && <p className="ibx-fine">{st.addresses.slice(0, 3).join(', ')}{st.addresses.length > 3 ? ` and ${st.addresses.length - 3} more` : ''}</p>}
         {!st.agent && <p className="ibx-fine">Inbox reads with Claude or Codex, whichever is signed in.</p>}
         {trouble}
         {error}
-        <Facts />
+        <Facts reader={st.agent?.name} />
       </Start>
     )
   return <Result app={app} st={st} did={did} read={read} error={error} trouble={trouble} />
@@ -144,10 +144,10 @@ function Start({ title, words, children }: { title: string; words: string; child
     </div>
   )
 }
-const Facts = (): React.JSX.Element => (
+const Facts = ({ reader }: { reader?: string }): React.JSX.Element => (
   <ul className="ibx-facts">
     <li>
-      <b>Reads</b> the last 3 days, one mail at a time. Your agent sees the text of those mails.
+      <b>Reads</b> the last 3 days, one mail at a time. {reader ?? 'Claude or Codex'} sees the text of those mails.
     </li>
     <li>
       <b>Never</b> sends by itself, opens a link, moves or deletes a mail.
@@ -156,7 +156,7 @@ const Facts = (): React.JSX.Element => (
       <b>Keeps</b> its cards on this Mac, locked: who wrote, a line of the mail, and your draft. An open card goes after 45 days, or once its date has passed if that is later.
     </li>
     <li>
-      <b>Asks</b> before every send, with the whole mail. That question stays in this app’s chat until you delete the chat, and a paired phone gets it too.
+      <b>Asks</b> before every send, with the whole mail. That question stays in Inbox’s chat until you delete the chat, and a paired phone gets it too.
     </li>
   </ul>
 )

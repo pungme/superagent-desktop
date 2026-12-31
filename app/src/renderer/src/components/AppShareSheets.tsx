@@ -112,12 +112,12 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
         <>
           <h2>Send {app.name} to someone</h2>
           <p className="appsp-note">
-            They get their own copy of the app, to use and change. You save it as a file and send it
+            They get their own copy of the agent, to use and change. You save it as a file and send it
             yourself.
           </p>
           {check && check.needsMac && (
             <p data-testid="share-needs-mac">
-              <b>This app uses your Mac, so that part will not work for others.</b> What you allowed it is not sent.
+              <b>This agent uses your Mac, so that part will not work for others.</b> What you allowed it is not sent.
             </p>
           )}
           <label>
@@ -130,7 +130,7 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
           </label>
           <h3>Goes out</h3>
           <p>
-            The app’s own files, its name and icon. <b>Anything written into those files goes too</b>
+            The agent’s own files, its name and icon. <b>Anything written into those files goes too</b>
             , like a name, an amount or a picture.
           </p>
           {check && (
@@ -144,13 +144,13 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
           )}
           <h3>Stays on this Mac</h3>
           <p>
-            The entries Superagent saves beside the app while you use it, the chat that made it, and
+            The entries Superagent saves beside the agent while you use it, the chat that made it, and
             older versions.
           </p>
           <p className="appsp-note" data-testid="share-limits">
             Superagent looks through the files for a few private things, like email addresses and
-            amounts. It does not find everything, and it cannot look inside pictures. If your agent
-            built your own details into the app, make a copy without them first.
+            amounts. It does not find everything, and it cannot look inside pictures. If your own
+            details were built into it, make a copy without them first.
           </p>
           {check && check.skipped.length > 0 && (
             <p className="appsp-note">
@@ -164,7 +164,7 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
           )}
           {findings.length > 0 && (
             <div className="appsp-found" data-testid="share-findings">
-              <b>Something of yours may be written into this app</b>
+              <b>Something of yours may be written into this agent</b>
               <ul>
                 {findings.map((f) => (
                   <li key={f.what + f.example}>
@@ -173,7 +173,7 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
                 ))}
               </ul>
               <p>
-                Your agent can make a second version without your own data in it. {app.name} stays
+                A second version can be made without your own data in it. {app.name} stays
                 as it is, and you look through the new one before you send it.
               </p>
               <div className="appsp-foot">
@@ -228,8 +228,8 @@ export function ReceivedAppSheet(): React.JSX.Element | null {
   if (!got) return null
   if ('why' in got)
     return (
-      <Sheet label="This app cannot be opened" close={closeReceived}>
-        <h2>This app cannot be opened</h2>
+      <Sheet label="This agent cannot be opened" close={closeReceived}>
+        <h2>This agent cannot be opened</h2>
         <p>{got.why}</p>
         <div className="appsp-foot">
           <button className="appsp-bt" onClick={closeReceived}>
@@ -255,7 +255,7 @@ export function ReceivedAppSheet(): React.JSX.Element | null {
         <AppTile app={got} size={48} />
         <div>
           <h2>{got.name}</h2>
-          <p className="appsp-note">{got.line || 'An app somebody sent you'}</p>
+          <p className="appsp-note">{got.line || 'An agent somebody sent you'}</p>
         </div>
       </div>
       <p>
@@ -264,10 +264,10 @@ export function ReceivedAppSheet(): React.JSX.Element | null {
       </p>
       <h3>What it can touch</h3>
       <p>{APP_TOUCHES}</p>
-      <h3>If you ask your agent to change it</h3>
+      <h3>If you ask it to change itself</h3>
       <p>
-        Your agent can only read and change this app’s own files: no commands, no internet, nothing
-        else of yours. It needs Claude.
+        It can only read and change its own files: no commands, no internet, nothing else of yours.
+        It needs Claude.
       </p>
       {error && (
         <p className="appsp-error" role="alert">

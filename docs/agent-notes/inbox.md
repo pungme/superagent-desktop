@@ -1,5 +1,7 @@
 # Inbox, the ready app Superagent draws itself (2026-12-30)
 
+To people it is an agent on the Agents page (words: `user-apps.md`); what reads for it is named, Claude or Codex, never "your agent".
+
 One press reads the new mail, shows who needs an answer, one card at a time, each with a finished draft.
 
 **It does not use the shared start.** In the catalog it is `self: true` (`runsItself`): no job ever goes to its chat's agent,

@@ -1,6 +1,7 @@
 import { ipcMain, type BrowserWindow, type Session, type WebContents } from 'electron'
 import { randomUUID } from 'crypto'
 import { settingGet, settingSet } from './computer-settings'
+import { isId, isOneOf, speaksFor } from './pane-caller'
 import {
   askWords,
   canRemember,
@@ -18,8 +19,8 @@ import {
  * Asks the person before a website uses something of theirs (rules: shared/site-permissions.ts).
  *
  * - The question is a bar in Superagent's own window, over no page: a page cannot draw, press or time it,
- *   and computer use is refused there (`data-agent-off`). Only the app's window may answer (the sender is
- *   checked), and not in the first half second, so a click meant for the page is never a yes.
+ *   and computer use is refused there (`data-agent-off`). Only the window that page is in may read or answer
+ *   it (pane-caller.ts), and not in the first half second, so a click meant for the page is never a yes.
  * - Only a page on screen, and only its own top document's site, may ask. Hidden pages (an agent's), frames
  *   of other sites and pop-ups are refused, and nothing is remembered from that.
  * - Kept answers are in the sealed settings (computer-settings.ts): an agent's shell cannot write itself one.
@@ -182,15 +183,17 @@ export function guardSession(
   })
 }
 
-export type PermissionAnswer = 'allow' | 'once' | 'block' | 'close'
+const ANSWERS = ['allow', 'once', 'block', 'close'] as const
+export type PermissionAnswer = (typeof ANSWERS)[number]
 
-export function registerSitePermissionsIpc(
-  isAppWindow: (e: Electron.IpcMainInvokeEvent) => boolean
-): void {
-  ipcMain.handle('browser:permission-now', (_e, paneId: string) => cardOf(paneId))
-  ipcMain.handle('browser:permission-answer', (e, id: string, answer: PermissionAnswer): boolean => {
-    const w = waiting.find((x) => x.id === id)
-    if (!w || !isAppWindow(e)) return false
+export function registerSitePermissionsIpc(): void {
+  ipcMain.handle('browser:permission-now', (e, paneId: unknown): PermissionCard | null => {
+    const w = isId(paneId) && waiting.find((x) => x.pane.id === paneId)
+    return w && speaksFor(e, w.pane.window) ? cardOf(w.pane.id) : null
+  })
+  ipcMain.handle('browser:permission-answer', (e, id: unknown, answer: unknown): boolean => {
+    const w = isId(id) && waiting.find((x) => x.id === id)
+    if (!w || !speaksFor(e, w.pane.window) || !isOneOf(ANSWERS, answer)) return false
     const yes = answer === 'allow' || answer === 'once'
     if (yes && (!w.shownAt || Date.now() - w.shownAt < ANSWER_AFTER_MS)) return false
     if (answer === 'allow' && canRemember(w.kind)) setSiteGrant(w.site, w.kind, 'allow')

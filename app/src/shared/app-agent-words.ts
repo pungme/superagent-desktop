@@ -8,8 +8,8 @@ export function stepWords(data: string | undefined): string {
   }
   const name = String(d.name ?? '').replace(/^mcp__[^_]+(?:-[^_]+)*__/, '')
   const file = String(d.detail ?? '').split(/[\\/]/).pop()?.trim() ?? ''
-  if (name === 'apps_hand_in') return 'Putting its work into the app'
-  if (name === 'apps_check') return 'Looking at what is in the app'
+  if (name === 'apps_hand_in') return 'Putting its work on the page'
+  if (name === 'apps_check') return 'Looking at what is on the page'
   const said = String(d.detail ?? '').trim()
   if (name === 'WebSearch') return said ? `Searching for “${said.length > 50 ? said.slice(0, 49).trimEnd() + '…' : said}”` : 'Searching the web'
   if (name === 'WebFetch' || name.startsWith('browser_')) {

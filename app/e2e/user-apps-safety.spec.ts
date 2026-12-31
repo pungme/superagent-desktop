@@ -357,13 +357,13 @@ test('the message box beside an app keeps its words on one line, clear of the ic
   try {
     const { id } = await made(r, app, page)
     for (const [w, t, words] of [
-      [1440, 'light', 'Change this app…'],
-      [1200, 'light', /^(Change this app|Edit)…$/],
-      [1100, 'light', /^(Change this app|Edit)…$/],
+      [1440, 'light', 'Change this agent…'],
+      [1200, 'light', /^(Change this agent|Edit)…$/],
+      [1100, 'light', /^(Change this agent|Edit)…$/],
       // The narrowest with the chat beside the app, then with it under the app, as wide as the desk.
-      [1040, 'light', /^(Change this app|Edit)…$/],
-      [960, 'light', 'Change this app…'],
-      [960, 'dark', 'Change this app…']
+      [1040, 'light', /^(Change this agent|Edit)…$/],
+      [960, 'light', 'Change this agent…'],
+      [960, 'dark', 'Change this agent…']
     ] as const) {
       await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), w)
       await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), t)

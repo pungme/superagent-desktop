@@ -84,6 +84,20 @@ test('a chosen project, folder or dropped file starts it; the page itself cannot
     await expect(panel(page)).toContainText('Counted.', { timeout: 20_000 })
     expect(told(r)).toEqual([expect.stringContaining(`Count what is here:\n\n${r.pages}`)])
 
+    // The newest saved file is shown in its folder: at once, no agent. None there: said.
+    await run.app.evaluate(({ shell }) => {
+      shell.showItemInFolder = (p) => void ((globalThis as { shown?: string }).shown = p)
+    })
+    const folder = panel(page).getByRole('button', { name: 'Open the folder' })
+    await folder.click()
+    await expect(panel(page)).toContainText('There is no saved file to show yet')
+    await inApp(run.app, t.id, `{ DB.things[0].where = ${JSON.stringify(r.pages)}; save(); void 0 }`)
+    await expect(async () => {
+      await folder.click()
+      expect(await run.app.evaluate(() => (globalThis as { shown?: string }).shown)).toBe(r.pages)
+    }).toPass({ timeout: 15_000 })
+    expect(told(r)).toHaveLength(1)
+
     // Where to save is asked before the job is given.
     await panel(page).getByRole('button', { name: 'Save as PDF…' }).click()
     await expect(panel(page)).toContainText('Saved.', { timeout: 20_000 })
@@ -199,6 +213,29 @@ test('offline: not started, what was typed stays; then Stop, and start again', a
   }
 })
 
+for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
+  test(`Meetings: notes in, then signed out, is not finished, never "not started" (${theme})`, async () => {
+    test.setTimeout(90_000)
+    const put = { meetings: [{ id: 'm1', title: 'Budget call', notes: 'Tom sends the quote by Friday.' }] }
+    const t = await begin('meetings', [{ when: 'Write the recap', steps: [[300, HAND, { say: 'Your notes', put }]], last: 800, end: 'auth' }], undefined, { theme })
+    try {
+      await field(t.page).fill('Tom sends the quote by Friday.')
+      await panel(t.page).getByRole('button', { name: 'Write the recap' }).click()
+      await expect(panel(t.page)).toHaveAttribute('data-state', 'trouble', { timeout: 40_000 })
+      const waits = t.page.getByTestId('app-open-item')
+      await expect(waits).toContainText('Budget call')
+      await expect(waits).toContainText('Not finished')
+      await expect(panel(t.page)).not.toContainText('Not started')
+      if (SHOTS) {
+        mkdirSync(SHOTS, { recursive: true })
+        await t.page.waitForTimeout(500)
+        await shoot(t.run.app, t.page, t.id, join(SHOTS, `meetings-signed-out-${theme}.png`))
+      }
+    } finally {
+      await t.close()
+    }
+  })
+
 const Q = 'Which countries should we ship to first?'
 const src = (id: string, title: string, side: string, take: string, where: string): Step => [1200, HAND, { say: title, put: { sources: [{ id, topic: '$', title, side, take, where, date: '2026-10-02' }] } }]
 for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
@@ -216,13 +253,14 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       // Never ran: a button, and nothing that looks like loading.
       const waits = page.getByTestId('app-open-item')
       await expect(waits).toContainText(old.question)
+      await expect(waits).toContainText('Not started yet')
       expect(await inApp(run.app, t.id, 'document.querySelectorAll(".search i").length')).toBe(0)
       await shot('0-typed-before')
 
       writeFileSync(file, JSON.stringify([{ when: 'Look into this question', steps: [[2500, 'WebSearch', { query: 'shipping costs small shops Europe' }]], last: 5000, end: 'limit' }]))
       await waits.getByRole('button', { name: 'Look into it' }).click()
       await expect(page.getByTestId('app-working')).toContainText(old.question, { timeout: 20_000 })
-      await expect.poll(() => told(r).at(-1) ?? '', { timeout: 20_000 }).toContain(`${old.question}\n\n(It is in the app already, with the id old1.)`)
+      await expect.poll(() => told(r).at(-1) ?? '', { timeout: 20_000 }).toContain(`${old.question}\n\n(It is on your page already, with the id old1.)`)
       await expect(panel(page)).toHaveAttribute('data-state', 'trouble', { timeout: 30_000 })
       await shot('4-failed')
 

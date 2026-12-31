@@ -1,4 +1,4 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -30,7 +30,7 @@ process.stdin.on('data', (c) => (q += c)).on('end', () => {
   }, how === 'slow' ? 1500 : 150)
 })
 `
-async function start(theme: 'light' | 'dark', mails: Record<string, unknown>, o: { connected?: boolean; how?: string; data?: string } = {}): Promise<Run> {
+async function start(theme: 'light' | 'dark', mails: Record<string, unknown>, o: { connected?: boolean; how?: string; data?: string; store?: true } = {}): Promise<Run> {
   const r = rig()
   renameSync(join(r.tmp, 'claude'), join(r.tmp, 'claude-chat'))
   const exe = (name: string, text: string): string => (writeFileSync(join(r.tmp, name), text), chmodSync(join(r.tmp, name), 0o755), join(r.tmp, name))
@@ -57,14 +57,38 @@ async function start(theme: 'light' | 'dark', mails: Record<string, unknown>, o:
   await page.waitForSelector('.sidebar')
   await page.addStyleTag({ content: `.sidebar,body{background:${theme === 'dark' ? '#242426' : '#ededee'}!important}` })
   if (o.connected !== false) expect((await page.evaluate(() => window.cove.mailConnect())).connected).toBe(true)
+  if (o.store) await fromStore(page, theme)
   const { id } = (await page.evaluate(() => window.cove.userApps.addOurs('inbox')))!
   await expect(page.getByTestId('inbox')).toBeVisible({ timeout: 20_000 })
   const lines = (f: string): never[] => (existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as never) : [])
   return { r, app, page, id, env, mailbox, mailLog: () => lines(`${mailbox}.log`), calls: () => lines(join(r.tmp, 'reader.log')) }
 }
+/** Everything somebody can read or hear there that calls one of these an app: nothing does (user-apps.md, "Words"). */
+const saysApp = (at: Locator): Promise<string[]> =>
+  at.evaluate((el) =>
+    [(el as HTMLElement).innerText, ...[...el.querySelectorAll('*')].flatMap((e) => ['aria-label', 'title', 'placeholder'].map((n) => e.getAttribute(n) ?? ''))].join('\n').split('\n').filter((t) => /\bapps?\b/i.test(t))
+  )
+/** The way a person gets it: on the Agents page like the other ready ones, Get, Open, its own start. */
+async function fromStore(page: Page, theme: string): Promise<void> {
+  await page.getByTestId('sidebar-apps').click()
+  const store = page.getByTestId('apps-page')
+  await expect(store.locator('[data-app="inbox"]')).toContainText('Tells you who needs an answer')
+  const get = store.getByRole('button', { name: 'Get Inbox' })
+  await get.scrollIntoViewIfNeeded()
+  await shot2(page, '01-agents-page', theme)
+  await get.click()
+  const open = store.getByRole('button', { name: 'Open Inbox', exact: true }).first()
+  await expect(open).toBeVisible()
+  expect(await saysApp(store)).toEqual([])
+  await shot2(page, '02-agents-page-got', theme)
+  await open.click()
+  await expect(page.getByTestId('inbox-start')).toBeVisible()
+  await expect(page.getByTestId('app-first').filter({ visible: true })).toHaveCount(0)
+}
 const shot = async (page: Page, name: string, theme: string): Promise<void> => {
   // No sideways scroll and nothing cut, in every state that is looked at.
   expect(await page.getByTestId('inbox').evaluate((e) => e.scrollWidth - e.clientWidth), name).toBeLessThanOrEqual(0)
+  expect(await saysApp(page.getByTestId('inbox')), name).toEqual([])
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
   await page.waitForTimeout(450)
@@ -356,14 +380,19 @@ for (const theme of ['light', 'dark'] as const) {
     }
   })
 
-  test(`nobody waits, ${theme}`, async () => {
-    const x = await start(theme, box({ quietOnly: true }))
+  test(`got on the Agents page, nobody waits, ${theme}`, async () => {
+    const x = await start(theme, box({ quietOnly: true }), { store: true })
     const { page, app } = x
     try {
       await page.getByRole('button', { name: 'Read my inbox' }).click()
       await expect(page.getByTestId('inbox-clear')).toBeVisible({ timeout: 30_000 })
       expect(x.calls()).toHaveLength(25)
       await shot(page, '14-nothing-to-answer', theme)
+      await page.getByTestId('sidebar-apps').click()
+      await page.getByTestId('apps-page').locator('[data-app="inbox"] .appsp-open').first().click()
+      await expect(page.getByText('What reads for it is started without tools')).toBeVisible()
+      expect(await saysApp(page.getByTestId('apps-page'))).toEqual([])
+      await shot2(page, '03-about-inbox', theme)
     } finally {
       await app.close()
     }

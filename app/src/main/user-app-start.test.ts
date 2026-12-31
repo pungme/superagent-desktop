@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { appPaths, type AppPaths } from './user-app-files'
 import { registerAppSteps, stepsOf } from './user-app-steps'
-import { startApp, startState, sayDoing, givenJob, type StartDeps } from './user-app-start'
+import { shownFile, startApp, startState, sayDoing, givenJob, type StartDeps } from './user-app-start'
 
 let dir: string
 let paths: AppPaths
@@ -74,9 +74,9 @@ describe('starting an app’s agent', () => {
     expect(givenJob(row.id, d.get)).toMatchObject({ what: 'Where next?', item: id })
     keep({ topics: [{ id: 'old1', question: 'Old one?', answer: '' }] })
     const s = startState({ ...row, catalogId: 'research' }, () => [], paths, { working: false, online: true, stoppedAt: 0 }, () => undefined)
-    expect(s.open).toEqual([{ id: 'old1', text: 'Old one?' }])
+    expect(s.open).toEqual([{ id: 'old1', text: 'Old one?', how: 'new' }])
     await startApp(row.id, { item: 'old1' }, r)
-    expect(sent.at(-1)).toContain('Old one?\n\n(It is in the app already, with the id old1.)')
+    expect(sent.at(-1)).toContain('Old one?\n\n(It is on your page already, with the id old1.)')
   })
   it('counts what came in since the start, and says what the agent says it is on', async () => {
     keep({ things: [{ id: 'a' }] })
@@ -129,6 +129,20 @@ describe('starting an app’s agent', () => {
     registerAppSteps('example-lines', {})
     expect(stepsOf({ origin: 'ours', catalogId: 'example-lines' })).toBeTruthy()
     for (const origin of ['received', 'made']) expect(stepsOf({ origin, catalogId: 'example-lines' })).toBeUndefined()
+  })
+  it('shows the newest saved file that is still there, for the app’s own button only', () => {
+    const file = join(dir, 'one.pdf')
+    writeFileSync(file, 'x')
+    keep({ things: [{ id: 'a', where: file }, { id: 'b', where: join(dir, 'gone.pdf') }, { id: 'c', where: 'https://x.example' }, { id: 'd', where: 'one.pdf' }] })
+    expect(shownFile(row, 'Open the folder', paths)).toBe(file)
+    expect(shownFile(row, 'Count again', paths)).toBeUndefined()
+    // The same file by a path that could name a server is not even looked for.
+    for (const where of [`/${file}`, '\\\\server\\share\\one.pdf', '/\\server/share/one.pdf']) {
+      keep({ things: [{ id: 'a', where }] })
+      expect(shownFile(row, 'Open the folder', paths), where).toBeUndefined()
+    }
+    keep({ things: [{ id: 'b', where: join(dir, 'gone.pdf') }] })
+    expect(shownFile(row, 'Open the folder', paths)).toBeUndefined()
   })
   it('leaves the page no way to start: only the window’s own channel does', () => {
     for (const f of ['user-app-view.ts', 'user-app-guard.ts', 'user-app-hand.ts', 'user-apps-tools.ts'])

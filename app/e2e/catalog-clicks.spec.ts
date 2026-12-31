@@ -203,7 +203,7 @@ test('Follow-ups by hand: add, write, the chat and back, Undo, Sent', async () =
     expect(await h.page.locator('textarea:visible').last().inputValue()).toBe('make it shorter')
     expect(await h.see(LETTER)).toBe('Friendlier')
     // Sent from the chat, a new one is there at once.
-    expect(await h.hand('shorter', { people: [{ id: ana, draft: 'Shorter' }] })).toContain('It is in the person’s app.')
+    expect(await h.hand('shorter', { people: [{ id: ana, draft: 'Shorter' }] })).toContain('It is on the agent’s page.')
     expect(await h.see(LETTER)).toBe('Shorter')
     await h.press(named('Take out: shorter'))
     expect(await h.see(LETTER)).toBe('Friendlier')

@@ -70,7 +70,7 @@ function draw() {
   const parts = [el('p', 'date', new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' }).formatRange(dayOf(week), dayOf(shift(week, 6))))]
   if (r) parts.push(editable(el('h1'), 'r' + r.id, 'The week in one sentence', () => r.line, (v) => { if (v) r.line = v; else redraw() }, 'reports'))
   else parts.push(el('h1', '', 'No report for this week yet'))
-  const numbers = lines.filter((x) => x.kind === 'number').slice(0, 3)
+  const numbers = lines.filter((x) => x.kind === 'number')
   if (numbers.length) parts.push(el('div', 'numbers', ...numbers.map((x) => {
     const b = el('button', '', el('b', '', x.value), el('span', '', x.text), x.before ? el('small', '', 'The week before: ' + x.before) : '')
     b.type = 'button'; b.dataset.key = 'n' + x.id; b.setAttribute('aria-pressed', picked() === x.id); b.onclick = () => pick(x.id); return el('div', '', b)

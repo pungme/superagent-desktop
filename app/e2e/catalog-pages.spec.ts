@@ -428,7 +428,7 @@ test('minor: a full app says so, keeps the hand-in for later, and the person can
   const a = await open('weekly-report', { jots }, { limit: 11_500 })
   await a.hand({ jots: Array.from({ length: 30 }, (_, i) => ({ text: `new ${i} ` + 'y'.repeat(200) })) })
   expect(await a.list('jots')).toHaveLength(40)
-  expect(await a.text()).toMatch(/this app is full.*Remove something, then press Try again/)
+  expect(await a.text()).toMatch(/this page is full.*Remove something, then press Try again/)
   await a.run('{ DB.jots.pop(); save() }')
   expect(await a.list('jots')).toHaveLength(39)
   await a.run('{ DB.jots.length = 5; save(); void arrive() }')
@@ -614,6 +614,17 @@ test('bug triage: a report that comes in after the fix brings the bug back; Undo
   await a.go()
   expect(await a.text()).toContain('2 fixed')
 })
+test('monday report: a fourth number that comes in is shown', async () => {
+  const a = await open('monday-report', DATA['monday-report'] as object)
+  const report = (DATA['monday-report'] as { reports: { id: string }[] }).reports.at(-1)!.id
+  const more = (id: string, value: string): object => ({ id, report, kind: 'number', text: `number ${id}`, value, source: 'shop', where: 'https://shop.example' })
+  await a.hand({ lines: [more('n8', '88'), more('n9', '99')] })
+  const all = (await a.list('lines')).filter((x) => (x as { report?: string; kind?: string }).report === report && (x as { kind?: string }).kind === 'number').length
+  expect(all).toBeGreaterThan(3)
+  expect(await a.run("document.querySelectorAll('.numbers button').length")).toBe(all)
+  expect(await a.text()).toContain('number n9')
+})
+
 test('monday report: a wrong number can be put right by hand', async () => {
   const a = await open('monday-report', DATA['monday-report'] as object)
   await a.run(`document.querySelector('.numbers button').click()`)

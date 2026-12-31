@@ -209,6 +209,7 @@ function MonthStart({ app, job, s, first }: { app: UserApp; job: AppAgent; s: St
   )
 }
 
+const HOW_FAR = { new: 'Not started yet', begun: 'Not finished', open: 'No result yet' }
 /** Entries that wait for the agent, each with its button; the one picked in the page stands first. */
 function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starting; most: number }): React.JSX.Element {
   const [all, setAll] = useState(false)
@@ -220,7 +221,7 @@ function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starti
       {shown.map((x) => (
         <p key={x.id} className="uapp-open" data-testid="app-open-item">
           <span>
-            <b>{x.text}</b> {!open?.button && <small>Not started yet</small>}
+            <b>{x.text}</b> {!open?.button && <small>{HOW_FAR[x.how ?? 'open']}</small>}
           </span>
           <button className="uapp-stop" disabled={s.busy} onClick={() => void s.go({ item: x.id })}>
             {open?.button ?? button}
@@ -399,6 +400,10 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
       if ((await window.cove.userApps.pdf(app.id)) === 'failed') s.say('The PDF could not be saved. Choose another folder, or free some space.')
       return
     }
+    if (x.show) {
+      if (!(await window.cove.userApps.showFolder(app.id, x.label))) s.say('There is no saved file to show yet, or it was moved.')
+      return
+    }
     const paths = x.choose ? await window.cove.userApps.choose(x.choose) : undefined
     if (paths && !paths.length) return
     void s.go({ action: x.label, ...(paths ? { paths } : {}) })
@@ -495,7 +500,7 @@ function Trouble({ trouble, what, found, again, busy }: { trouble: AppTrouble; w
   return (
     <p className="uapp-trouble" role="alert" data-why={why}>
       <span>
-        <b>{what}</b> {nobody ? 'No agent is signed in.' : trouble.text}
+        <b>{what}</b> {nobody ? 'It runs on Claude, Codex or Gemini, and none of them is signed in.' : trouble.text}
         {found && <small> What it found so far is kept: {found}.</small>}
       </span>
       {why === 'signin' && (

@@ -106,7 +106,7 @@ const BUILDING = page(
   `<title>Building</title><div class="b" style="width:220px;height:24px"></div><div class="b" style="width:340px;height:12px;margin-top:14px;max-width:100%"></div><div class="r"><div class="b" style="height:190px"></div><div class="b" style="height:190px"></div></div><div class="b" style="height:150px;margin-top:16px"></div>`
 )
 const TOO_BIG = page(
-  '<title>Too big</title><p>This app is too big to open: it can be 5 MB in all. Ask in the chat to make it smaller.</p>'
+  '<title>Too big</title><p>This agent’s page is too big to open: it can be 5 MB in all. Ask in the chat to make it smaller.</p>'
 )
 
 /** Apps served with the policy for apps that use the Mac: from the first such page on, until Superagent quits. */
@@ -436,7 +436,7 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     live.set(id, next)
     sweepWhileOpen()
     // A page that loads may bring its window forward: never over the app the person is in.
-    const load = (): Promise<void> => wc.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
+    const load = (): Promise<void> => wc.loadURL(`${APP_SCHEME}://${id}/index.html`).catch((e) => console.error('[user-apps] its page did not load', id, e))
     void (window.isFocused() ? load() : withoutStealingFocus(load))
     return next
   })().finally(() => opening.delete(id))

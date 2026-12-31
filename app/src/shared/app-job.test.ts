@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { jobState, pickedPlace, troubleOf, type JobEvent } from './app-job'
+import { howFar, jobState, pickedPlace, troubleOf, type JobEvent } from './app-job'
 
 const e = (kind: string, d: object = {}, ts = 2): JobEvent => ({ ts, kind, data: JSON.stringify(d) })
 const at = { online: true, stopped: false }
@@ -64,6 +64,20 @@ describe('what it is on', () => {
   it('opens only a web address or a file', () => {
     const place = (where: string): unknown => pickedPlace(a, () => [{ id: 'i', name: 'N', where }], 'i')
     expect(place('https://a.example/x')).toEqual({ text: 'N', where: 'https://a.example/x' })
+    for (const w of ['/Users/me/a.pdf', '~/a.pdf']) expect(place(w)).toEqual({ text: 'N', where: w })
     for (const w of ['javascript:alert(1)', 'file:///etc/passwd', 'x', '']) expect(place(w)).toBeUndefined()
+    // Only looking for one of these would call the server it names.
+    for (const w of ['//server/share/a.pdf', '/\\server/share/a.pdf', '\\\\server\\share\\a.pdf', ' //server/a']) expect(place(w), w).toBeUndefined()
   })
+})
+
+it('an entry with no result says only what is known of it', () => {
+  const given = { what: 'x', text: 'x', at: 1, had: 0, item: 'asked', open: ['asked', 'waited'] }
+  expect(howFar('typed', undefined, false)).toBe('new')
+  expect(howFar('typed', undefined, true)).toBe('open')
+  expect(howFar('asked', given, false)).toBe('begun')
+  expect(howFar('came-in', given, false)).toBe('begun')
+  expect(howFar('waited', given, false)).toBe('open')
+  // A job from before this was kept.
+  expect(howFar('waited', { ...given, open: undefined }, false)).toBe('open')
 })

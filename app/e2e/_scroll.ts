@@ -1,23 +1,12 @@
-import type { Page } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
+import { join } from 'path'
+import { ev } from './perf/_replay'
+import type { ScrollFrame } from './_scroll-judge'
 
 /** Shared by the scroll specs: a steady wheel through Chromium's own input path, and where every row
  *  was on screen after each frame. */
 
-export type ScrollFrame = {
-  t: number
-  /** What the wheel asked for since the frame before, px. */
-  wheel: number
-  /** How many rows the whole list has. */
-  count: number
-  top: number
-  height: number
-  view: number
-  /** row → [top on screen, height], the rows in and near the view. A row is its element (one per
-   *  message while mounted): indexes shift when older history arrives. */
-  rows: Record<string, [number, number]>
-  /** Pixels of the view no row covers. */
-  blank: number
-}
+export { blankOf, judgeScroll, type ScrollFrame, type ScrollVerdict } from './_scroll-judge'
 
 export async function startScrollSampling(page: Page, sel: string): Promise<void> {
   await page.evaluate((s) => {
@@ -37,25 +26,26 @@ export async function startScrollSampling(page: Page, sel: string): Promise<void
     // Right after the frame was drawn: what is on screen, not what is being prepared.
     chan.port1.onmessage = (e: MessageEvent<number>): void => {
       const box = el.getBoundingClientRect()
+      const at = (x: number): number => Math.round((x - box.top) * 10) / 10
       const rows: Record<string, [number, number]> = {}
-      const spans: [number, number][] = []
       for (const r of el.querySelectorAll<HTMLElement>('.easy-virt > [data-index]')) {
         const b = r.getBoundingClientRect()
         let id = ids.get(r)
         if (!id) ids.set(r, (id = `r${next++}`))
-        rows[id] = [Math.round((b.top - box.top) * 10) / 10, Math.round(b.height * 10) / 10]
-        if (b.bottom > box.top && b.top < box.bottom) spans.push([Math.max(b.top, box.top), Math.min(b.bottom, box.bottom)])
+        rows[id] = [at(b.top), Math.round(b.height * 10) / 10]
       }
-      spans.sort((a, b) => a[0] - b[0])
-      let at = box.top
-      let blank = 0
-      for (const [a, b] of spans) {
-        if (a - at > 40) blank += a - at
-        at = Math.max(at, b)
-      }
+      const virt = el.querySelector<HTMLElement>('.easy-virt')
+      const v = virt?.getBoundingClientRect()
+      // What stands beside the list, at every level up to the scroller.
+      const other: [number, number][] = []
+      for (let n: Element | null = virt; n && n !== el; n = n.parentElement)
+        for (const sib of n.parentElement?.children ?? []) {
+          const b = sib === n ? null : sib.getBoundingClientRect()
+          if (b && b.height > 0 && getComputedStyle(sib).position !== 'absolute') other.push([at(b.top), at(b.bottom)])
+        }
       const asked = wheel
       wheel = 0
-      w.__sc.push({ t: e.data, wheel: asked, count: Number(el.querySelector<HTMLElement>('.easy-virt')?.dataset.count ?? 0), top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight, rows, blank: Math.round(blank) })
+      w.__sc.push({ t: e.data, wheel: asked, top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight, list: v ? [at(v.top), at(v.bottom)] : null, other, rows })
     }
     const frame = (t: number): void => {
       if (!w.__scOn) return
@@ -87,65 +77,13 @@ export async function wheelScroll(page: Page, sel: string, dy: number): Promise<
   await page.waitForTimeout(300)
 }
 
-export type ScrollVerdict = {
-  frames: number
-  over16: number
-  over8: number
-  maxGap: number
-  /** What the wheel asked for and how far the text went, px. */
-  asked: number
-  moved: number
-  /** The largest move of the text in one frame that the wheel did not ask for, and how many over 20 px. */
-  wrong: number
-  jumps: { t: number; text: number; asked: number; top: number; grew: string }[]
-  /** Frames with more than 40 px of the view empty. */
-  blank: number
-}
+/** Electron's arguments for a run that is measured: drawn into memory, no window anywhere (offscreen.cjs),
+ *  and the login keychain left alone. */
+export const measuredArgs = (main: string): string[] => ['-r', join(__dirname, 'offscreen.cjs'), main, '--use-mock-keychain', '--password-store=basic']
 
-/** How the text moved, by the rows two frames share, against what the wheel asked for. */
-export function judgeScroll(f: ScrollFrame[]): ScrollVerdict {
-  const steps = f.slice(1).map((b, i) => {
-    const a = f[i]
-    let text = 0
-    let best = 0
-    // The row that fills most of the view in the earlier frame.
-    for (const [k, [top, h]] of Object.entries(a.rows)) {
-      const seen = Math.min(top + h, a.view) - Math.max(top, 0)
-      if (b.rows[k] && seen > best) {
-        best = seen
-        text = top - b.rows[k][0]
-        // It changed height: a part of it above or below the view did, and what is read between the
-        // two edges moved with the one that moved less.
-        const end = text + h - b.rows[k][1]
-        if (Math.abs(end) < Math.abs(text)) text = end
-      }
-    }
-    // At the end it follows what is written there: that is not a jump.
-    const left = (x: ScrollFrame): number => x.height - x.view - x.top
-    const follows = left(b) <= 2 && (left(a) < 80 || b.count > a.count || b.height > a.height)
-    // The wheel is drawn by the compositor a frame or two before or after the page hears of it.
-    const near = f.slice(Math.max(0, i - 4), i + 7).map((x) => x.wheel)
-    const down = near.reduce((n, w) => n + Math.max(0, w), 0)
-    const up = near.reduce((n, w) => n + Math.min(0, w), 0)
-    const wrong = follows ? 0 : text > down ? text - down : text < up ? up - text : 0
-    const grew = Object.entries(a.rows)
-      .filter(([k, [, h]]) => b.rows[k] && Math.abs(b.rows[k][1] - h) > 1)
-      .map(([k, [top, h]]) => `${k}@${Math.round(top)}:${h}→${b.rows[k][1]}`)
-      .join(' ')
-    return { t: Math.round(b.t - f[0].t), gap: Math.round((b.t - a.t) * 10) / 10, text: Math.round(text), asked: down + up, wrong: Math.round(wrong), top: Math.round(b.top), grew }
-  })
-  return {
-    frames: f.length,
-    over16: steps.filter((s) => s.gap > 17.5).length,
-    over8: steps.filter((s) => s.gap > 9.2).length,
-    maxGap: Math.max(0, ...steps.map((s) => s.gap)),
-    asked: f.reduce((n, x) => n + x.wheel, 0),
-    moved: steps.reduce((n, s) => n + s.text, 0),
-    wrong: Math.max(0, ...steps.map((s) => s.wrong)),
-    jumps: steps.filter((s) => s.wrong > 20).map(({ t, text, asked, top, grew }) => ({ t, text, asked, top, grew })),
-    blank: f.filter((x) => x.blank > 0).length
-  }
-}
+/** Nothing of this run may be on the screen: said by the windows themselves. */
+export const windowsOnScreen = (app: ElectronApplication): Promise<number> =>
+  ev(app, ({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => w.isVisible()).length)
 
 /** A stand-in `claude` that writes a made-up report with tables and code for ever, ~70 tokens a second. */
 export const FAKE_STREAM = `#!${process.execPath}

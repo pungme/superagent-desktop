@@ -188,6 +188,22 @@ describe('a phone’s queued message', () => {
     expect(rows).toHaveLength(1)
   })
 
+  it('stays queued over a typed "stop" and the turn that answers it, and goes after the next one', async () => {
+    q.keepPastAnswer('c')
+    working = false
+    q.keep('c') // the cut turn's end
+    working = true
+    q.turnStarted('c')
+    end()
+    await flush(10_000)
+    expect(sent).toEqual([])
+    working = true
+    q.turnStarted('c')
+    end()
+    await flush()
+    expect(sent.map((s) => s.text)).toEqual(['queued'])
+  })
+
   it('goes out in order, and one queued meanwhile goes behind', async () => {
     rows.push({ id: 'r2', text: 'second' })
     end()

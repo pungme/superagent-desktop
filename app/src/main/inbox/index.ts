@@ -78,7 +78,7 @@ function engine(row: AppRow): Inbox {
     mail: mailOf(row),
     ask: async (system, prompt, signal) => {
       const a = await reader()
-      return a ? askBare(a.id, system, prompt, signal) : { ok: false, why: 'signin', text: 'No agent is signed in.' }
+      return a ? askBare(a.id, system, prompt, signal) : { ok: false, why: 'signin', text: 'Neither Claude nor Codex is signed in.' }
     },
     passages: passagesFor,
     ...cardsFile(fileOf(row.id), cipher),
@@ -110,7 +110,7 @@ export function inboxGone(id: string): void {
 /** In the morning, when the person switched that on: the same reading, never the chat's agent. */
 async function byItself(id: string): Promise<OwnRun> {
   const row = rowOf(id)
-  if (!row) return { status: 'skipped', summary: 'The app is gone.', gone: true }
+  if (!row) return { status: 'skipped', summary: 'That agent is gone.', gone: true }
   if (!mailConnected()) return { status: 'skipped', summary: 'Apple Mail is not connected.' }
   const e = engine(row)
   if (e.run) return { status: 'skipped', summary: 'It was reading already.' }

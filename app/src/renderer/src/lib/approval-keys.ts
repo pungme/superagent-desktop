@@ -1,4 +1,5 @@
 import { cmdKey, ctrlKey } from './platform'
+import { saysStop } from '../../../shared/quick-reply'
 /**
  * The keys of the Conductor's approval strip (the agents' permission requests above Main's
  * message box, ConductorEscalations.tsx). One place for what each key does, what the buttons show
@@ -8,7 +9,7 @@ import { cmdKey, ctrlKey } from './platform'
  * - Only ⌘ chords, and Esc only while the strip itself has focus: a bare key never answers a
  *   request while someone types.
  * - The keys work while the strip shows, the message box focused or not. ⌘⏎ ALWAYS approves while
- *   a request is open, text typed or not (2026-12-15, "when i press cmd enter to accept while theres
+ *   a request is open (unless the field says only "stop": that allows nothing), text typed or not (2026-12-15, "when i press cmd enter to accept while theres
  *   a text, it send text instead of accept the command"): the typed text stays in the box, unsent.
  *   The other chords give way to a field with text: ⌘⌫ deletes to the line start, ⌘I and ⌘⇧↑/↓
  *   keep the field's meaning. With no request pending nothing here listens, so ⌘⏎ is Send then.
@@ -76,11 +77,13 @@ interface KeyLike {
  */
 export function approvalKeyAction(
   e: KeyLike,
-  { typing, onStrip, several }: { typing: boolean; onStrip: boolean; several: boolean }
+  { typing, onStrip, several, saysStop = false }: { typing: boolean; onStrip: boolean; several: boolean; saysStop?: boolean }
 ): ApprovalAction | null {
   if (e.key === 'Escape' && !cmdKey(e) && !ctrlKey(e) && !e.altKey && !e.shiftKey)
     return onStrip ? 'deny' : null
   if (!cmdKey(e) || ctrlKey(e) || e.altKey) return null
+  // "stop" is never a yes: the message box has it.
+  if (saysStop && e.key === 'Enter') return null
   // ⌘⏎ answers the open request even over typed text: the person means Approve, not Send.
   if (!e.shiftKey && e.key === 'Enter') return 'approve'
   if (typing) return null
@@ -93,6 +96,13 @@ export function approvalKeyAction(
   if (e.key === 'ArrowUp') return 'prev'
   if (e.key === 'ArrowDown') return 'next'
   return null
+}
+
+/** The focused field holds nothing but "stop", in the words a Conductor's stop knows. */
+export function fieldSaysStop(el: Element | null): boolean {
+  if (!fieldHasText(el)) return false
+  const text = el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? el.value : (el?.textContent ?? '')
+  return saysStop(text)
 }
 
 /** The focused element is a text field with something typed in it. */

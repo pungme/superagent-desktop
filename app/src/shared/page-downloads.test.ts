@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { downloadLine, freeName, isRisky, safeName, sizeWords, waitsForPerson } from './page-downloads'
+import {
+  MAX_OPEN,
+  MAX_OPEN_PER_PANE,
+  createGestures,
+  downloadLine,
+  freeName,
+  isRisky,
+  noRoomFor,
+  safeName,
+  sizeWords,
+  takeChoice,
+  waitsForPerson,
+  type DownloadRow
+} from './page-downloads'
 
 describe('names', () => {
   it('stays one plain file name', () => {
@@ -37,4 +50,46 @@ it('says it in plain words', () => {
   expect(downloadLine({ ...d, state: 'going' })).toBe('2 KB of 12 MB')
   expect(downloadLine({ ...d, state: 'ask' })).toBe('shop.example wants to save a.pdf (12 MB)')
   expect(downloadLine({ ...d, state: 'ask', risky: true, name: 'a.pkg' })).toContain('can run programs')
+})
+
+it('one click is one download; no click is none', () => {
+  let t = 0
+  const use = createGestures(() => t)
+  expect(use(null)).toBe(false)
+  expect(use('1 500')).toBe(true)
+  expect(use('1 500')).toBe(false)
+  t = 5000
+  expect(use('1 500')).toBe(false)
+  expect(use('1 900')).toBe(true)
+})
+
+it('there is a limit for a page and for all; waiting rows elsewhere never stop a click', () => {
+  const rows = (n: number, state: DownloadRow['state']): DownloadRow[] =>
+    Array.from({ length: n }, () => ({ id: '', name: '', from: '', state, got: 0, total: 0, risky: false }))
+  for (const state of ['ask', 'going', 'paused'] as const) {
+    expect(noRoomFor(rows(MAX_OPEN_PER_PANE - 1, state), [], false)).toBeNull()
+    for (const byPerson of [true, false]) expect(noRoomFor(rows(MAX_OPEN_PER_PANE, state), [], byPerson)).toBe('here')
+    expect(noRoomFor([], rows(MAX_OPEN, state), false)).toBe('elsewhere')
+  }
+  expect(noRoomFor([], rows(500, 'ask'), true)).toBeNull()
+  expect(noRoomFor([], rows(MAX_OPEN, 'going'), true)).toBe('elsewhere')
+  expect(noRoomFor(rows(50, 'done'), rows(50, 'failed'), false)).toBeNull()
+})
+
+it('a picked place is for its address, once, and not for long', () => {
+  const pick = (url: string, path: string, until = 100) => ({ url, path, until })
+  const mine = [pick('https://a.example/x.png#top', '/1'), pick('https://a.example/x.png', '/2'), pick('https://a.example/old', '/3', 10)]
+  expect(takeChoice(mine, 'https://a.example/y.png', 50)).toBeNull()
+  expect(takeChoice(mine, 'https://a.example/old', 50)).toBeNull()
+  expect(takeChoice(mine, undefined, 50)).toBeNull()
+  expect(takeChoice(mine, 'https://a.example/x.png', 50)?.path).toBe('/1')
+  expect(takeChoice(mine, 'https://a.example/x.png', 50)?.path).toBe('/2')
+  expect(takeChoice(mine, 'https://a.example/x.png', 50)).toBeNull()
+})
+
+it('says where a file went and what is wrong with it', () => {
+  const d: DownloadRow = { id: '1', name: 'a.png', from: 'x', state: 'done', got: 900, total: 900, risky: false }
+  expect(downloadLine({ ...d, where: 'Desktop' })).toBe('Saved in Desktop, 900 B')
+  expect(downloadLine({ ...d, unmarked: true })).toContain('macOS will not check it')
+  expect(downloadLine({ ...d, state: 'failed', why: 'Not kept: x' })).toBe('Not kept: x')
 })
