@@ -150,6 +150,9 @@ import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
   killAllAgents,
+  backgroundRuns,
+  endedOnLimit,
+  phaseOf,
   runsSomething,
   agentBus,
   findSessionByChat,
@@ -192,6 +195,7 @@ import {
   setConfirmCloseProbe,
   setBulkDeleteProbe,
   setReclaimInfo,
+  askAboutQuietRun,
   hasOpenApprovalFor,
   agentWaitsOnLoad,
   setLiveAgentProbe,
@@ -272,7 +276,8 @@ import {
   shutDownSimulatorsOnQuit,
   stopAllSimInput,
   attachSimOwners,
-  onSimulatorReleased
+  onSimulatorReleased,
+  onSimulatorUnused
 } from './simulator'
 import { chatHoldingSimulator, knownDeviceNames } from './simulator'
 import { setSimOwnerProbe } from './conductor-load'
@@ -1089,18 +1094,26 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, waitsForSim, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
+    const { startSimHandoff, simHoldLines, waitsForSim, freeSimulatorOf, joinTests, endJoinedTests, simulatorUnused, registerSimFloatIpc, startSimLine, afterRelease } =
       await import('./sim-handoff')
     startSimHandoff(agentBus)
     // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
     startSimLine({
       load: () => kvGet('sim.line') ?? undefined,
       save: (json) => kvSet('sim.line', json),
+      loadRuns: () => kvGet('sim.joined') ?? undefined,
+      saveRuns: (json) => kvSet('sim.joined', json),
       tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
       stopped: stoppedRecently,
+      stoppedAt: stoppedAtOf,
+      limited: endedOnLimit,
+      turnAt: (chatId) => phaseOf(chatId)?.turnAt ?? 0,
+      background: backgroundRuns,
+      askAbout: askAboutQuietRun,
       runs: runsSomething
     })
     onSimulatorReleased(afterRelease)
+    onSimulatorUnused(simulatorUnused)
     registerSimFloatIpc()
     const reclaim = startReclaim(agentBus, {
       generating: chatIsGenerating,
@@ -1121,6 +1134,8 @@ app.whenReady().then(async () => {
       simHoldLines,
       waitsForSim,
       freeSim: freeSimulatorOf,
+      joinTests,
+      endJoinedTests,
       processes: processesFor,
       stop: (list, pids) => stopListed(list, pids),
       stopOthers
@@ -1171,7 +1186,7 @@ app.whenReady().then(async () => {
             : "They'll be added to the project as one change. The chat closes.") +
         (stays ? ` ${stays} Everything changed there is added, whichever chat did it.` : '')
     })
-    if (response === 0) win.webContents.send('chat:merge-worktree', p)
+    if (response === 0) win.webContents.send('chat:merge-worktree', { ...p, told: !!stays })
   }
   const listNames = (names: string[]): string =>
     names.length <= 2

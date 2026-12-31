@@ -103,6 +103,8 @@ export function createAskLedger(deps: LedgerDeps): {
   answeredIn(chatIds: string[], since: number): (AskRecord & { chatId: string })[]
   /** The agent's question a relayed copy is, or null (for tests and the phone). */
   sourceOf(req: AskRequest): { chatId: string; key: string } | null
+  /** When a relayed copy's question was answered or closed at its agent (card, phone, its chat); undefined while open or when it is Main's own. */
+  closedElsewhere(req: AskRequest): number | undefined
 } {
   let data: LedgerData | null = null
   const get = (): LedgerData => {
@@ -334,6 +336,14 @@ export function createAskLedger(deps: LedgerDeps): {
     sourceOf(req) {
       const r = resolve(req)
       return r.sourceKey && r.agentChat ? { chatId: r.agentChat, key: r.sourceKey } : null
+    },
+    closedElsewhere(req) {
+      const r = resolve(req)
+      if (!r.sourceKey || !r.agentChat || r.view.state === 'open' || r.view.state === 'aside') return undefined
+      const rec = get().records[r.sourceKey]
+      if (rec && !rec.aside && rec.at >= (req.at ?? 0) - 2_000) return rec.at
+      const sig = r.sourceKey.slice(r.sourceKey.indexOf('#') + 1)
+      return deps.asksIn(r.agentChat).filter((a) => askSig(a.spec) === sig).pop()?.closedAt
     },
     async answer(req, answer, opts) {
       const r = resolve(req)

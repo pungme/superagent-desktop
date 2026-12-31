@@ -11,7 +11,7 @@
  */
 
 import type { WireMacAsk } from './mac-asks'
-import type { BulkSettled } from './conductor-bulk-delete'
+import type { BulkSettled, FolderStays } from './conductor-bulk-delete'
 import type { TriageItem } from './conductor-triage'
 import type { Contact, FieldDef } from './contacts'
 
@@ -557,6 +557,10 @@ export interface WireBulkAsk {
     closedAt: number | null
     outcome: 'go' | 'tick' | 'refuse'
     flag?: string
+    /** Its folder goes too. Left out by a Mac before 2026-12-31: not known, so say nothing of folders. */
+    hasFolder?: boolean
+    /** Said to stay, and why; the check's items (`sorted`) can carry it too. */
+    folderStays?: FolderStays
   }[]
   missing: number[]
   projectEdits?: { count: number; files: string[]; beforeAgents: boolean }
@@ -591,6 +595,8 @@ export type WireBulkEvent =
       removed: number
       kept: number
       label?: string
+      /** Folders that are still there, in words; shown after the result. */
+      note?: string
     }
 
 // --- Frames: what travels over the (encrypted) socket -----------------------

@@ -1,6 +1,8 @@
 import { workMark } from './work-mark'
+import type { JoinedTests } from './sim-handoff'
+import { JOIN_TOOL_TEXT, JOINED_RUN_STEPS, quietRunText } from '../shared/conductor-simulator'
 import { chatHistoryBus } from './chat-history-bus'
-import { pendingFromEvents } from './pending-person-messages'
+import { pendingFromEvents, rowsWithAnswers, type ClosedElsewhere } from './pending-person-messages'
 import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
 import { MAX_PR_WATCHES, refuseWatch } from '../shared/pr-autofix'
@@ -60,9 +62,8 @@ import {
   type ConductorSession
 } from '../shared/conductor'
 import {
-  guardBrief,
+  guardSend,
   personAsked,
-  personMessages as guardPersonMessages,
   type PersonMessage
 } from '../shared/conductor-guard'
 import { buildStateBlock, type SentState } from '../shared/conductor-state-block'
@@ -299,7 +300,7 @@ import { judgeIdle } from '../shared/conductor-keepgoing'
 import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
 import { refreshUnreleased, unreleasedOf } from './release-overview'
 import { unreleasedBlock } from '../shared/release-overview'
-import { ALL_ADDED } from '../shared/folder-stays'
+import { staysAfterMerge } from '../shared/folder-stays'
 import {
   WAIT_TICK_MS,
   checkWaits,
@@ -532,11 +533,15 @@ let reclaimInfo: {
   /** Booted simulators per chat (from the last simctl look). */
   simsHeldAll: () => Map<string, number>
   /** Who holds which simulator and who waits (sim-handoff.ts), as state-block lines. */
-  simHoldLines: () => string[]
+  simHoldLines: (whose: (chatId: string) => { name: string; own: boolean } | null) => string[]
   /** It is in line for a simulator, or one is promised to it: its turn ended to wait. */
   waitsForSim: (chatId: string) => boolean
   /** Free an idle or finished agent's simulators now; a working one's or one running a test is kept. */
   freeSim: (chatId: string) => Promise<{ freed: string[]; kept: string[] }>
+  /** One agent runs the simulator checks of the others too: they leave the line, it has their place. */
+  joinTests: (by: string, chats: string[], device: string) => Promise<JoinedTests>
+  /** Its results are in, or it will not bring any (the covered agents go back in line). Whom it covered, or null. */
+  endJoinedTests: (by: string, how: 'reported' | 'failed') => string[] | null
   /** What runs for these agents, and unclaimed servers under these folders (agent-reclaim.ts). */
   processes: (
     chats: Map<string, { name: string; finished: boolean; working: boolean }>,
@@ -554,6 +559,8 @@ let reclaimInfo: {
   simHoldLines: () => [],
   waitsForSim: () => false,
   freeSim: async () => ({ freed: [], kept: [] }),
+  joinTests: async () => ({ ok: false, why: 'simulators are not ready yet' }),
+  endJoinedTests: () => null,
   processes: async () => [],
   stop: async () => []
 }
@@ -808,8 +815,18 @@ function personMessages(mainChatId: string): { text: string; ts: number }[] {
  * (shared/route-match.ts `servedMessage`). Superagent's own notices are not the person.
  */
 export function pendingPersonMessages(mainChatId: string): RoutePersonMessage[] {
-  return pendingFromEvents(tailChatEvents(mainChatId, 400))
+  return pendingFromEvents(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId))
 }
+/** A question answered on its agent's card is not open in Main's chat either (shared/answered-by.ts). */
+const closedElsewhere =
+  (mainChatId: string): ClosedElsewhere =>
+  (spec, at) => {
+    try {
+      return askLedger.closedElsewhere({ chatId: mainChatId, at, spec })
+    } catch {
+      return undefined // no store: it counts as open
+    }
+  }
 
 
 /** The deps of `conductor_answer_ask` (main/ask-answerer.ts has the rules; this is the looking-up). */
@@ -1510,6 +1527,13 @@ function nameOfChat(chatId: string): string {
     | { title: string | null; t: number | null }
     | undefined
   return r ? `${r.t != null ? `#${r.t} ` : ''}${r.title || 'this agent'}`.trim() : 'this agent'
+}
+/** A joined simulator test nobody reported on (sim-handoff.ts): its Main is asked. False: Main could not be reached. */
+export async function askAboutQuietRun(by: string, covers: string[], minutes: number, stillRuns: boolean): Promise<boolean> {
+  const main = conductorOfWorker(getDb(), by)?.chatId
+  if (!main) return false
+  const { askFromDot } = await import('./companion/rpc')
+  return (await askFromDot(main, quietRunText(nameOfChat(by), covers.map(nameOfChat), minutes, stillRuns), [], 'superagent')).ok
 }
 /** One settle per agent at a time; a folder that could not be settled is left alone a while. */
 const settling = new Map<string, Promise<CloseSettle>>()
@@ -6346,6 +6370,22 @@ function agentNamer(workspaceId: string): (chatId: string) => string | null {
   }
 }
 
+/** Whose chat a simulator line names, for this project's Conductor; null for another project's. */
+export function simWhose(
+  workspaceId: string,
+  namer = agentNamer(workspaceId)
+): (chatId: string) => { name: string; own: boolean } | null {
+  return (chatId) => {
+    const c = getChat(chatId)
+    if (!c || c.workspaceId !== workspaceId) return null
+    const title = (c.title || 'Untitled').slice(0, 40)
+    const name = namer(chatId)
+    // A chat the person opened themselves: this project's, but no agent of the Conductor.
+    if (!name) return { name: `the person's chat "${title}"`, own: false }
+    return { name: name.startsWith('"') || name.includes(title) ? name : `${name} ${title}`, own: true }
+  }
+}
+
 /** The Mac's lines in Main's state block (none while it is calm and nothing heavy runs). */
 export function loadLinesFor(workspaceId: string, now = Date.now()): string[] {
   const sample = loadSample()
@@ -6368,7 +6408,7 @@ export function loadLinesFor(workspaceId: string, now = Date.now()): string[] {
       now
     }),
     ...leakLinesFor(namer),
-    ...reclaimInfo.simHoldLines()
+    ...reclaimInfo.simHoldLines(simWhose(workspaceId, namer))
   ]
 }
 
@@ -6577,28 +6617,15 @@ setAttachmentSink((chatId, text, paths) => {
 })
 
 /**
- * What the person has written to Main lately (their words only, the last six messages), newest
- * last. Read from a wide tail: a busy turn of Main's tools pushed a "go" out of the old 60 events.
+ * What the person has written to Main lately, for the send guard, each pick or bare go with the agent
+ * whose question it answered. Read from a wide tail: a busy turn of Main's tools pushed a "go" out of
+ * the old 60 events. A tapped option or a quoted reply is a user message too; `guardSend` skips notices.
  */
-function personMessagesOf(mainChatId: string): string[] {
-  const events: PersonMessage[] = []
-  for (const e of tailChatEvents(mainChatId, 400)) {
-    try {
-      const d = JSON.parse(e.data) as {
-        kind?: string
-        text?: string
-        source?: string
-        replyTo?: { role?: string; text?: string }
-      }
-      // A tapped ask option or a quoted reply is stored as a user message too: the guard reads
-      // it as the person's own answer (`personWordsOf`); notices are skipped there.
-      if (d.kind === 'user' && d.text)
-        events.push({ text: d.text, source: d.source, replyTo: d.replyTo })
-    } catch {
-      // skip
-    }
-  }
-  return guardPersonMessages(events, 6)
+function personMessagesOf(mainChatId: string): PersonMessage[] {
+  const said = rowsWithAnswers(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId)).flatMap(({ d, at, answers }) =>
+    d.kind === 'user' && d.text ? [{ text: d.text, source: d.source, replyTo: d.replyTo, at, answers }] : []
+  )
+  return withRelayed(said, relayedWords.get(mainChatId) ?? [])
 }
 
 /**
@@ -6658,15 +6685,15 @@ export function guardDelegation(
   /** How the person may call that agent ("#593 WD-231"): naming it makes their message about it. */
   targetRef = ''
 ): { ok: true; text: string; hidden: string; leftOut?: string } | { ok: false; why: string } {
-  const compared = (() => {
+  const said = (() => {
     try {
       return personMessagesOf(mainChatId)
     } catch {
       return []
     }
   })()
-  const asked = compared.join('\n')
-  const verdict = guardBrief(text, asked, compared)
+  const { verdict, counted } = guardSend(text, said, target ? targetRef : undefined)
+  const asked = counted.join('\n')
   if (!verdict.ok) return verdict
   // What Superagent adds is for the agent, never drawn as the person's words (2026-12-01: every
   // follow-up showed "As in your brief: end with one status line…" in the agent's chat). The
@@ -6697,7 +6724,8 @@ export function guardDelegation(
   let out = text
   let leftOut = ''
   try {
-    const pending = pendingPersonMessages(mainChatId)
+    // A pick or a bare go goes with the question it answered, and to that agent only (shared/answered-by.ts).
+    const pending = withRelayed(pendingPersonMessages(mainChatId), relayedWords.get(mainChatId) ?? [])
     const to = target ? { agent: targetRef } : {}
     out = withPersonWords(text, pending, to)
     leftOut = leftOutNote(pending, text, to)
@@ -6713,6 +6741,12 @@ export function guardDelegation(
     // no store (a unit test, quitting): the brief goes as it is
   }
   return { ok: true, text: out, hidden: hidden.join('\n\n'), ...(leftOut ? { leftOut } : {}) }
+}
+
+/** Per Main chat: the person's words it relayed as an agent's answer. Lost at a restart: the words are read with Main's question then. */
+const relayedWords = new Map<string, RelayedWords[]>()
+export function noteRelayed(mainChatId: string, words: RelayedWords): void {
+  relayedWords.set(mainChatId, [...(relayedWords.get(mainChatId) ?? []), words].slice(-20))
 }
 
 /** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
@@ -7911,7 +7945,10 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       const mainChat = now().chatId
       let out
       if (mode === 'relay') {
+        const question = pendingAskOf(s.chatId)?.question ?? ''
         out = await answerer.relay({ mainChatId: mainChat, agent, ask, quote: quote ?? '', freeText: free_text })
+        if (out.ok && s.ticket != null)
+          noteRelayed(mainChat, { quote: quote ?? '', agent: `#${s.ticket}`, question, at: Date.now() })
       } else {
         if (!basis) return said('Not answered: self mode needs the saved decision it relies on (`basis`).', true, s.chatId)
         const spec = pendingAskOf(s.chatId)
@@ -8252,6 +8289,55 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
   )
 
   server.registerTool(
+    'conductor_join_simulator_tests',
+    {
+      description: JOIN_TOOL_TEXT,
+      inputSchema: {
+        coordinator: z.object(sessionRef).describe('The agent that runs the joined test'),
+        covers: z.array(z.object(sessionRef)).max(20).optional().describe('The agents whose checks it runs too'),
+        device: z.enum(['iPhone', 'iPad Pro', 'iPhone Duo']).optional().describe('The simulator they wait for'),
+        end: z.enum(['reported', 'failed']).optional().describe("Ends a joined run: 'reported' or 'failed'")
+      }
+    },
+    async ({ coordinator, covers = [], device, end }) => {
+      const by = find(coordinator)
+      if (by && end) {
+        const who = reclaimInfo.endJoinedTests(by.chatId, end)
+        refresh()
+        if (!who) return said(`${nameOf(by)} tests for nobody now.`)
+        const names = who.map(nameOfChat).join(', ')
+        return said(
+          end === 'reported'
+            ? `The joined run of ${nameOf(by)} is over; results given to ${names}.`
+            : `The joined run of ${nameOf(by)} is over without results. Back in line, each woken at its turn: ${names} (closed and finished ones left out).`
+        )
+      }
+      if (!device) return said('Nothing changed: say which `device` they wait for.', true)
+      const list = covers.map((c) => find(c))
+      // Only this project's agents are found, so another project's place in the line cannot be touched.
+      if (!by || list.some((s) => !s)) return notFound()
+      const rows = list.filter((s): s is NonNullable<typeof s> => !!s && s.chatId !== by.chatId)
+      if (!rows.length) return said('Nothing to join: name at least one other agent in `covers`.', true)
+      const r = await reclaimInfo.joinTests(by.chatId, rows.map((s) => s.chatId), device)
+      refresh()
+      if (!r.ok) return said(`Nothing changed: ${r.why}.`, true)
+      const names = (ids: string[]): string => rows.filter((s) => ids.includes(s.chatId)).map(nameOf).join(', ')
+      const apart = rows.filter((s) => !r.left.includes(s.chatId) && !r.keep.includes(s.chatId))
+      return said(
+        [
+          `${nameOf(by)} ${r.place ? `is number ${r.place} in line for` : 'has'} the ${r.device} simulator${r.place ? '' : ' now'}.`,
+          r.left.length ? `Out of the line, tested by it: ${names(r.left)}.` : '',
+          r.keep.length ? `Left alone, has the simulator now: ${names(r.keep)}. Let it finish its own test.` : '',
+          apart.length ? `Were not in line, covered too: ${names(apart.map((s) => s.chatId))}.` : '',
+          JOINED_RUN_STEPS
+        ]
+          .filter(Boolean)
+          .join(' ')
+      )
+    }
+  )
+
+  server.registerTool(
     'conductor_tidy',
     {
       description:
@@ -8428,7 +8514,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         const r = await whileMerging(ws, () =>
           mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
         )
-        if (r.ok && r.stays) stays = `${r.stays} ${ALL_ADDED}`
+        if (r.ok && r.stays) stays = staysAfterMerge(r.stays)
         forgetGit(chat.cwd)
         if (!r.ok && r.reason !== 'nothing')
           return said(
@@ -8957,7 +9043,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           true
         )
       }
-      const also = r.ok && r.stays ? ` ${r.stays} ${ALL_ADDED}` : ''
+      const also = r.ok && r.stays ? ` ${staysAfterMerge(r.stays)}` : ''
       return said(
         `Merged ${label} into the main branch. The session stays open.${also}`,
         false,
@@ -9586,6 +9672,7 @@ import {
   setRouting,
   type RemovedConductor
 } from './conductor-store'
+import { withRelayed, type RelayedWords } from '../shared/answered-by'
 import { closeTaps, wordsLeaveOut, type CloseAskRecord, type ClosePick, type CloseRow, type CloseTaps } from '../shared/close-picks'
 import { agentRef, type ConductorRouting, type MainBehind } from '../shared/conductor'
 import {
@@ -10049,7 +10136,7 @@ export async function conductorMergeFor(
   if (r.ok || r.reason === 'nothing' || r.reason === 'late') changed(workspaceId)
   if (!r.ok && r.reason !== 'nothing')
     return { ok: false, error: mergeWords(r) ?? String(r.reason) }
-  return r.ok && r.stays ? { ok: true, stays: `${r.stays} ${ALL_ADDED}` } : { ok: true }
+  return r.ok && r.stays ? { ok: true, stays: staysAfterMerge(r.stays) } : { ok: true }
 }
 
 /** A session's latest messages, for the phone's inspector (only sessions of a Conductor). */

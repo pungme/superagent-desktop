@@ -19,6 +19,7 @@
  * Pure: conductor-tools.ts hands in the agents, the person's latest message, the text read from
  * their screenshot (main/screen-text.ts) and the piled counts.
  */
+import type { Answered } from './answered-by'
 import { PILE_SPLIT } from './conductor'
 
 export interface RouteAgent {
@@ -448,6 +449,8 @@ export interface PersonMessage {
   at?: number
   /** Main's message just before this one. */
   prevMain?: { text: string; at?: number } | null
+  /** The question it answers, for a pick or a bare go (shared/answered-by.ts). */
+  answers?: Answered
 }
 
 /**

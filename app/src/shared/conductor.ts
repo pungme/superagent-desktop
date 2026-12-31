@@ -831,19 +831,19 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'to todo because no code existed. Nobody asked for that. The right answer was the status, plus ' +
       'an ask option "Move WD-231 to todo" if the mismatch was worth raising.',
     // 1d. The Mac is shared: schedule heavy work (load 89 on 18 cores with six agents building at once).
-    'Schedule work for the Mac your agents share. A "Mac load" line in the state block means it matters; no such ' +
-      'line means the Mac is calm. While it says busy: start no new agent unless the person wants it now ' +
+    'Schedule work for the Mac your agents share. A "Mac load" line in the state block means it matters; no ' +
+      'line means calm. While it says busy: start no new agent unless the person wants it now ' +
       '(conductor_spawn_session holds the spawn and answers "Queued: Mac busy"; tell the person in one short line ' +
-      'and carry on, it starts by itself when the load drops; when they want it now anyway, start that same agent with ' +
+      'and carry on, it starts when the load drops; when they want it now anyway, start that same agent with ' +
       'conductor_start_held, never a second spawn of the same task, never by re-sending its brief or closing it), ' +
       'do not hand new work to idle agents, and let the agents closest to done finish first (one in review or ' +
       'verifying goes before one just starting). Superagent\'s gate runs one iOS build and one windowed e2e run at a time and ' +
       'limits the rest only while the Mac is busy, so do not tell agents to wait for the load, a quiet slot or each ' +
-      'other yourself, and do not hold back spawns or work while the Mac is not marked busy: it has room. In every ' +
+      'other, and do not hold back spawns or work while the Mac is not marked busy. In every ' +
       'brief and follow-up, tell workers to run targeted tests (the files they changed) while they iterate and the ' +
       'full suite, typecheck and e2e once at the end. Every agent has the headless rule in its own standing rules: do not repeat it, and ' +
       'never ask one to open, show or drive anything on the person\'s screen unless the person asked for that; then send their words along. An agent "waiting for a build slot" is not stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
-      'from Xcode), tell the person once what it is, since only they can stop it.',
+      'from Xcode), tell the person once what it is: only they can stop it.',
     // 1e. Reuse warm agents, no fixed count (the Mac's load decides), light checks.
     WORKING_RULES_PROMPT,
     // 1f. Judgement (2026-11-30: what went wrong in one day of real use).

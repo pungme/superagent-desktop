@@ -625,7 +625,14 @@ export interface CoveApi {
   onChatLeftWorkspace: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
   /** A worktree chat asked to be merged back and finished. */
   onChatMergeWorktree: (
-    cb: (p: { chatId: string; workspaceId: string; projectPath: string; wtPath: string }) => void
+    cb: (p: {
+      chatId: string
+      workspaceId: string
+      projectPath: string
+      wtPath: string
+      /** The dialog said its folder stays. */
+      told?: boolean
+    }) => void
   ) => () => void
   onChatCleared: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
   onChatDeleteRequest: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
@@ -821,7 +828,9 @@ export interface CoveApi {
     projectPath: string,
     wtPath: string,
     message: string,
-    chatId?: string
+    chatId?: string,
+    /** The person was told its folder stays. */
+    folderStays?: boolean
   ) => Promise<
     | { ok: true; committed: boolean; repos?: string[]; stays?: string }
     | {
@@ -1385,7 +1394,8 @@ export interface CoveApi {
       height?: number
     }) => void
   ) => () => void
-  chatDelete: (id: string) => Promise<void>
+  /** `folderStays`: the person was told so; not even a folder of links goes. */
+  chatDelete: (id: string, folderStays?: boolean) => Promise<void>
   chatUpdate: (
     id: string,
     patch: Partial<{
@@ -2701,8 +2711,8 @@ const cove: CoveApi = {
   worktreeStays: (wtPath, chatId) => ipcRenderer.invoke('worktree:stays', wtPath, chatId),
   worktreeRemove: (projectPath, wtPath, chatId) =>
     ipcRenderer.invoke('worktree:remove', projectPath, wtPath, chatId),
-  worktreeMerge: (projectPath, wtPath, message, chatId) =>
-    ipcRenderer.invoke('worktree:merge', projectPath, wtPath, message, chatId),
+  worktreeMerge: (projectPath, wtPath, message, chatId, folderStays) =>
+    ipcRenderer.invoke('worktree:merge', projectPath, wtPath, message, chatId, folderStays),
   browserFreeze: (id) => ipcRenderer.invoke('browser:freeze', id),
   browserStill: (id) => ipcRenderer.invoke('browser:still', id),
   checkPort: (port) => ipcRenderer.invoke('net:checkPort', port),
@@ -2944,7 +2954,7 @@ const cove: CoveApi = {
   deskRemove: (path) => ipcRenderer.invoke('desk:remove', path),
   deskReveal: (path) => ipcRenderer.invoke('desk:reveal', path),
   onDesktopCommand: (cb) => subscribe('desktop:command', (c) => cb(c as Parameters<typeof cb>[0])),
-  chatDelete: (id) => ipcRenderer.invoke('chat:delete', id),
+  chatDelete: (id, folderStays) => ipcRenderer.invoke('chat:delete', id, folderStays),
   chatUpdate: (id, patch) => ipcRenderer.invoke('chat:update', id, patch),
   registerTranscriptFlusher: (flush) => {
     transcriptFlushers.add(flush)

@@ -197,9 +197,15 @@
 /* Over the Conductor chat (BulkDelete.tsx useToastPlace): left/bottom/max-width come inline. */
 .bd-toast .bd-text {
   min-width: 0;
+}
+.bd-toast .bd-toast-line {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The part that must be read: it wraps, however long the title above it is. */
+.bd-toast .bd-toast-more {
+  color: rgba(242, 243, 245, 0.75);
 }
 .bd-toast .bd-undo {
   flex: none;

@@ -1,3 +1,4 @@
+import { beforeSimAppUse, simAppRestarted } from './sim-app-activity'
 /**
  * Clearing inside a simulator and starting it never overlap (review 2, 2026-12-24). The clear needs the device off
  * from its last look until the previews are moved out; a start that comes in between waits for that short move, and
@@ -35,11 +36,14 @@ export async function whileStaysOff<T>(udid: string, work: () => Promise<T>): Pr
 /** Start a device: after a move that is under way, and with none beginning until it is up. */
 export async function starting<T>(udid: string, boot: () => Promise<T>): Promise<T> {
   const k = key(udid)
+  await beforeSimAppUse(k)
   while (moving.has(k)) await moving.get(k)
   inStart.set(k, (inStart.get(k) ?? 0) + 1)
   try {
     await before?.(udid).catch(() => undefined)
-    return await boot()
+    const result = await boot()
+    simAppRestarted(k)
+    return result
   } finally {
     const n = (inStart.get(k) ?? 1) - 1
     if (n) inStart.set(k, n)
@@ -50,6 +54,7 @@ export async function starting<T>(udid: string, boot: () => Promise<T>): Promise
 /** A shell command is about to start these: resolves once none is being moved. */
 export async function aboutToStart(udids: string[]): Promise<void> {
   for (const k of udids.map(key)) {
+    await beforeSimAppUse(k)
     while (moving.has(k)) await moving.get(k)
     announced.set(k, Date.now() + ANNOUNCED_MS)
     await before?.(k).catch(() => undefined)

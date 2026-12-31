@@ -397,6 +397,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   forgetMac(id)
   dropOwnTime(getDb(), id)
   kvDel(`appJob:${id}`)
+  ;(await import('./meetings')).meetingsLeft(id)
   broadcastToWindows('routines:changed')
   if (getChat(a.chatId)) {
     // The conversation is kept, archived; its folder is gone, so it works from the Chats folder.

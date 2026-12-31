@@ -77,6 +77,9 @@ describe('the card in a few lines', () => {
     expect(s.cut).toBeUndefined()
     expect(s.warn).toContain('an agent may have written')
     expect(s.always).toContain('Only the script’s folder is checked')
+    // The wide kind says so in sight, not only under "Details".
+    const wide = shortUse(use, [cmd('/usr/local/bin/npm', 'run', 'x')], null, { home, code: true, always: 'wide' }).always
+    expect(wide).toContain('even when its code or files change. An agent that can edit them can then use the key without asking')
     const kube = (loose: boolean): ReturnType<typeof shortUse> =>
       shortUse([{ key: 'k', as: 'pipe' }], [cmd('/usr/local/bin/kubectl', '--kubeconfig={key}', 'get', 'pods')], null, { home, code: false, loose })
     expect(kube(false)).toMatchObject({ where: 'Runs in an empty folder · key through a pipe' })
