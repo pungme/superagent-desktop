@@ -43,6 +43,11 @@ const read = (text) => {
   if (/They said stop/.test(text)) return setTimeout(() => say('Stopped. No agent is running, and nothing opens on your screen.'), 900)
   if (/without windows/.test(text)) return setTimeout(() => say('Every test now runs without windows. Sorry, I should have said so at once.'), 900)
   out({ type: 'system', subtype: 'status', status: 'requesting' })
+  if (/greet/.test(text)) {
+    // A turn of a few seconds; what waited behind it has a turn of its own then.
+    turn = 'busy'
+    return void setTimeout(() => { turn = null; say('Hello.'); const next = unread.shift(); if (next) read(next.text) }, 4000)
+  }
   if (/timeline/.test(text)) return void (turn = 'silent')
   if (/chart/.test(text)) {
     // One step, then a request without a word.
@@ -191,6 +196,30 @@ test('messages behind a request without a word: one "Got it", and the request is
     expect(read()).toHaveLength(2)
     expect(read()[1]).not.toContain('ASKING THIS AGAIN')
     expect(read()[1].match(/timeline taller|without windows|takes over|hello\?/g)).toEqual(['timeline taller', 'without windows', 'takes over', 'hello?'])
+  })
+})
+
+for (const then of ['stop', 'And make it blue']) test(`a message that waited has its turn, and that has no word yet: "${then}"`, async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ page, say, read }) => {
+    await say('greet')
+    await expect.poll(() => read().length, { timeout: 30_000 }).toBe(1)
+    await say('Make the timeline taller')
+    await expect.poll(() => read().length, { timeout: 15_000 }).toBe(2)
+    await page.waitForTimeout(2000)
+    await say(then)
+    if (then === 'stop') {
+      await expect(msg(page, 'Stopped what I was doing. I read your message now.')).toHaveCount(1, { timeout: 5000 })
+      await expect(msg(page, 'Stopped. No agent is running')).toHaveCount(1, { timeout: 10_000 })
+      expect(read()).toHaveLength(3)
+      expect(read()[2]).toMatch(/\n\nstop$/)
+      await expect(page.locator('.easy-stop:visible')).toHaveCount(0)
+      return shoot(page, '9-waited-stop')
+    }
+    await expect(msg(page, /Claude gave no answer for 2\d seconds, so I asked again, with your 2 messages\./)).toHaveCount(1, { timeout: 40_000 })
+    await expect.poll(() => read().length).toBe(3)
+    expect(read()[2].match(/timeline taller|make it blue/g)).toEqual(['timeline taller', 'make it blue'])
+    await shoot(page, '10-waited-asked-again')
   })
 })
 

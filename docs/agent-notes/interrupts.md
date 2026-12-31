@@ -335,6 +335,15 @@ ends with a terminal failure too; not rerun in the targeted-tests-only review fo
     has read, wherever it waits, and the chat says so: `notReadLine` (`sayNotRead` in main, `takeBackWaiting` in EasyChat).
   - Words like "sent again", "carries on" are chosen after `stoppedSince` (the window asks `agentStoppedSince`).
   - The Stop button shows while `generating` or main runs a turn (`mainTurn`), so never "Working" for a turn without it.
+  - Whether a turn runs is read from the run's events in one place, `noteTurn` (agent.ts): it begins with its request
+    (`status: requesting`), not with its first word, and goes on after a `result` when a message no request has carried waits
+    (Claude makes that a turn of its own; 5 s, `NEXT_TURN_MS`, then nothing runs). Before, a waited message's turn without a
+    word counted as idle: a typed "stop" ended nothing and the silent request was not made again. Never set `inTurn` from an
+    event anywhere else; `notDueFor` when such a message is taken back out.
+  - What a stop has overtaken leaves the line in one place, `stillWanted`, before the line goes on (`passOn`, `handOver`): once,
+    named once if no agent has read it (`origin.read`), and it never keeps what stands behind it out. An unread "stop" stays.
+  - The chat names the person's words only (`ownWords`): every note of ours stands in brackets that begin with "Sent before
+    you were interrupted". A message older than a typed stop that is passed on with it gets `BEFORE_STOP`, not "do what it asks".
   A carry-on written before the Stop is not dropped any more, its run is cut; one that has not said `init` is killed at once
   (`hardInterrupt`, claude/session.ts), or it read the carry-on in the 0.7 s it was given to end.
   The stop holds until a turn that read a message the person wrote AFTER it has ended without an error (`turnRead`). A turn

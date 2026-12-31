@@ -12,8 +12,10 @@ export interface Sent<T> {
   item: T
   /** Still folding in main: the agent has not been given it. */
   held: boolean
+  /** A request can have carried it. */
+  read?: true
 }
-interface Entry<T> extends Sent<T> {
+interface Entry<T> extends Omit<Sent<T>, 'read'> {
   /** Set once a request can carry it: the message being said then, which cannot be its answer. */
   gate?: { id?: string }
 }
@@ -71,7 +73,7 @@ export class Unanswered<T> {
 
   /** The same without taking it: what is open right now. */
   open(): Sent<T>[] {
-    return this.sent.map(({ item, held }) => ({ item, held }))
+    return this.sent.map(({ item, held, gate }) => ({ item, held, read: !held && gate ? true : undefined }))
   }
 
   /** Sent, and no request can have carried it yet. */
@@ -81,7 +83,7 @@ export class Unanswered<T> {
 
   /** Everything still open, oldest first; it is the caller's from here. */
   take(): Sent<T>[] {
-    return this.sent.splice(0).map(({ item, held }) => ({ item, held }))
+    return this.sent.splice(0).map(({ item, held, gate }) => ({ item, held, read: !held && gate ? true : undefined }))
   }
 
   private openGates(): void {

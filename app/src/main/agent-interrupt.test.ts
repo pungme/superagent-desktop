@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { interjectionNote } from '../shared/interjection'
+import { notReadLine } from '../shared/queued-interrupt'
 import { answersPerson, progressUpdates } from '../shared/progress-update'
 import type { AgentBackend, SessionHost } from './agent-backend'
 
@@ -2123,7 +2124,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
  */
 describe('a stop, whatever the chat was doing and whatever comes next', () => {
   const STOPS = ['button', 'dot', 'phone', 'typed on the Mac', 'typed on the phone'] as const
-  const DOING = ['a turn', 'the restart is due', 'the run is starting', 'a sign-in is checked', 'a limit is waited out', 'the account is moved'] as const
+  const DOING = ['a turn', 'the restart is due', 'the run is starting', 'a sign-in is checked', 'a limit is waited out', 'the account is moved', 'a message that waited has its turn'] as const
   const AFTER = ['nothing', 'a message', 'a message that hits the limit', 'a notice'] as const
   type Row = { by: (typeof STOPS)[number]; doing: (typeof DOING)[number]; after: (typeof AFTER)[number] }
   const NEXT = 'Draw the bar'
@@ -2140,14 +2141,27 @@ describe('a stop, whatever the chat was doing and whatever comes next', () => {
   /** What the next turns of these words end on. */
   let refuse: (text: string) => boolean
   /** The window on the chat: it restarts its own runs and keeps what is written meanwhile. */
-  let win: { id: string; up: boolean; stop: number; pending: { text: string; silent?: boolean; place?: number }[] } | null
+  let win: { id: string; up: boolean; stop: number; pending: Waits[] } | null
+  type Waits = { text: string; images?: typeof PICTURE; silent?: boolean; place?: number; msgId?: string; held?: number; stops?: boolean }
+  const PICTURE = [{ mediaType: 'image/png', data: 'aGk=' }]
+  /** What preload sends for the window. */
+  const ipc = (ch: string, ...a: unknown[]): unknown => state.handlers.get(ch)!({}, ...a)
+  let msgs = 0
+  /** EasyChat's takeBackWaiting. */
+  const takeBack = (before = Infinity): void => {
+    const waits = win!.pending
+    win!.pending = waits.filter((m) => !m.silent && (m.stops || (m.held ?? 0) > before))
+    const theirs = waits.filter((m) => !win!.pending.includes(m) && !m.silent)
+    for (const m of win!.pending) m.stops = false
+    if (theirs.length) lines.push(notReadLine(theirs.map((m) => m.text)))
+  }
   const respawn = (ms = 500): void => {
     stopAgent(win!.id, 'account changed')
     win!.up = false
     setTimeout(() => {
       if (!win || win.up) return
       Object.assign(win, { id: startAgent(window_, opts), up: true })
-      for (const q of win.pending.splice(0)) sendToAgent(win.id, q.text, [], { from: 'desktop', silent: q.silent, place: q.place })
+      for (const q of win.pending.splice(0)) ipc('agent:send', win.id, q.text, q.images, undefined, false, q.silent, q.msgId, { place: q.place, held: q.held })
     }, ms)
   }
   const carries = (c: { text: string; place?: number } | null | undefined): void => {
@@ -2172,7 +2186,7 @@ describe('a stop, whatever the chat was doing and whatever comes next', () => {
       if (!win) return
       if (ch === 'chat:stopped') {
         win.stop = Math.max(win.stop, p.place)
-        win.pending = win.pending.filter((m) => !m.silent)
+        if (!p.dropped) takeBack(p.place)
       }
       if (ch === 'accounts:resume') carries(p)
       if (ch === 'accounts:limit' || (ch === 'accounts:auth' && p.carryOn)) setTimeout(() => carries(p.carryOn), 300)
@@ -2209,21 +2223,24 @@ describe('a stop, whatever the chat was doing and whatever comes next', () => {
       }
     }
   }
-  const fromPhone = (text: string, more: object = {}): boolean =>
-    sendToAgent(findSessionByChat('c1')?.id ?? startAgent(null, opts), text, [], { from: 'ios', ...more })
-  const write = (text: string): void => {
-    if (!win) return void fromPhone(text)
-    if (win.up) return void sendToAgent(win.id, text)
+  const fromPhone = (text: string, more: object = {}, images: typeof PICTURE | [] = []): boolean =>
+    sendToAgent(findSessionByChat('c1')?.id ?? startAgent(null, opts), text, images, { from: 'ios', ...more })
+  const write = (text: string, images: typeof PICTURE | [] = []): void => {
+    if (!win) return void fromPhone(text, {}, images)
+    if (win.up) return void sendToAgent(win.id, text, images)
     // EasyChat's submit: a bare "stop" between two runs is a stop, and is answered.
-    if (text === 'stop' && !OLD) void hardInterruptAgent('', { window: true, why: 'stop', chatId: 'c1' })
-    win.pending.push({ text })
+    const stops = text === 'stop' && !OLD
+    if (stops) void hardInterruptAgent('', { window: true, why: 'stop', chatId: 'c1' })
+    const msgId = `w${++msgs}`
+    if (!OLD) ipc('agent:wrote', msgId)
+    win.pending.push({ text, images, msgId, held: win.stop + 0.5, stops })
   }
   const OLD = !!process.env.STOP_TABLE_OLD
   const stop = (by: Row['by']): void => {
     if (by.startsWith('typed')) return write('stop')
     if (by === 'button') {
       const cut = win!.up ? win!.id : ''
-      win!.pending = []
+      takeBack()
       void hardInterruptAgent(cut, { window: true, why: 'stop', chatId: 'c1' }).then(() => cut && (OLD || win?.id === cut) && respawn(100))
       return
     }
@@ -2243,6 +2260,18 @@ describe('a stop, whatever the chat was doing and whatever comes next', () => {
     host.event({ type: 'assistant', message: { id: 'w', content: [{ type: 'text', text: 'On it.' }, { type: 'tool_use', id: 't', name: 'Bash', input: { command: 'swift test' } }] } })
     if (doing === 'a turn') return void (await vi.advanceTimersByTimeAsync(3000))
     host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't' }] } })
+    if (doing === 'a message that waited has its turn') {
+      // Written in the last request of the first turn: the CLI makes it a turn of its own, whose request has no word yet.
+      host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+      sendToAgent(id, 'Old wish', [], owner ? undefined : { from: 'ios' })
+      await vi.advanceTimersByTimeAsync(1000)
+      host.event({ type: 'assistant', message: { id: 'w2', content: [{ type: 'text', text: 'Done.' }] } })
+      host.event({ type: 'result', subtype: 'success', is_error: false })
+      await vi.advanceTimersByTimeAsync(50)
+      host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+      answered.set(state.procs[0], 2)
+      return void (await vi.advanceTimersByTimeAsync(4000))
+    }
     if (doing === 'a sign-in is checked') {
       state.checkMs = 1000
       host.event({ type: 'result', subtype: 'success', is_error: true, refused: true, result: 'Failed to authenticate. API Error: 401 OAuth token has expired' })
@@ -2262,6 +2291,7 @@ describe('a stop, whatever the chat was doing and whatever comes next', () => {
   it.each(rows)('$by, while $doing, then $after', async ({ by, doing, after }) => {
     await begin(by, doing)
     const before = state.procs.map((p) => p.got.length)
+    const ended = state.ended
     stop(by)
     await go(300)
     const limit = after === 'a message that hits the limit'
@@ -2276,8 +2306,11 @@ describe('a stop, whatever the chat was doing and whatever comes next', () => {
     const got = (): string[] => state.procs.flatMap((p, i) => p.got.slice(before[i] ?? 0))
     const told = (): string => [...lines, ...state.notices].join('\n')
     // Work from before the stop never runs again.
-    const early = got().filter((t) => /Long work/.test(t) || CARRIED.test(t))
+    // (Unanswered at a typed "stop", the agent is told that it was, and not to do it.)
+    const early = got().filter((t) => /Long work|Old wish/.test(t.replace(/and before they said stop\. [^\]]*do not start any work[^\]]*\]\n\nOld wish/, '')) || CARRIED.test(t))
     expect(early).toEqual([])
+    // A turn that ran has ended.
+    if (/turn$/.test(doing)) expect(state.ended > ended || !state.procs[0].alive).toBe(true)
     // The chat never says that it does.
     if (after === 'nothing' && !by.startsWith('typed')) expect(told().split('\n').filter((l) => /sent again|carries on\.$/.test(l) && state.checkMs)).toEqual([])
     // What the person writes after it is read once, "stop" included.
@@ -2293,6 +2326,120 @@ describe('a stop, whatever the chat was doing and whatever comes next', () => {
     // A stop always has a place.
     for (const [ch, p] of state.told) if (ch === 'chat:stopped') expect(p.place).toEqual(expect.any(Number))
   }, 20_000)
+  // The last look at 8b09f29c: more than one thing after the stop.
+  const gotSince = (before: number[]): string[] => state.procs.flatMap((p, i) => p.got.slice(before[i] ?? 0))
+  const times = (list: string[], text: string): number => list.join('\n').split(text).length - 1
+  const notRead = (): string[] => [...new Set([...lines, ...state.notices])].filter((l) => l.startsWith('Not read'))
+  /** Every line about it is there once, in the person's words. */
+  const linesAreClean = (): void => {
+    for (const list of [lines, state.notices]) {
+      const said = list.filter((l) => l.startsWith('Not read'))
+      expect(new Set(said).size).toBe(said.length)
+      expect(said.filter((l) => /\[|Superagent|They said stop|: "stop"/.test(l))).toEqual([])
+    }
+    expect(state.notices.filter((l) => l.includes('has not reached'))).toEqual([])
+  }
+  const each = STOPS.flatMap((by) => DOING.map((doing) => ({ by, doing })))
+  it.each(each.flatMap((x) => [0, 200, 1300].map((gap) => ({ ...x, gap }))))('two stops: $by, while $doing, a message, "stop" $gap ms later and a message right behind it', async ({ by, doing, gap }) => {
+    await begin(by, doing)
+    const before = state.procs.map((p) => p.got.length)
+    stop(by)
+    await go(200)
+    write('First wish')
+    await go(gap)
+    write('stop')
+    write('Second wish')
+    await go(30_000)
+    const got = gotSince(before)
+    expect(times(got, 'Second wish')).toBe(1)
+    // Read, or named; never neither.
+    expect(times(got, 'First wish') > 0 || notRead().some((l) => l.includes('First wish'))).toBe(true)
+    linesAreClean()
+    // Nothing is left that blocks the line.
+    write('Third wish')
+    await go(10_000)
+    expect(times(gotSince(before), 'Third wish')).toBe(1)
+  })
+  it.each(each)('several messages and a picture after a stop: $by, while $doing', async ({ by, doing }) => {
+    await begin(by, doing)
+    const before = state.procs.map((p) => p.got.length)
+    stop(by)
+    await go(300)
+    write('One wish')
+    write('', PICTURE)
+    await go(100)
+    write('Two wish')
+    await go(400)
+    write('Three wish')
+    await go(30_000)
+    const got = gotSince(before)
+    expect(got.join('\n').match(/One wish|Two wish|Three wish/g)).toEqual(['One wish', 'Two wish', 'Three wish'])
+    expect(times(got, 'The user attached an image')).toBe(1)
+    expect(notRead()).toEqual([])
+  })
+  it.each(each)('refused by the limit twice after a stop: $by, while $doing', async ({ by, doing }) => {
+    await begin(by, doing)
+    const before = state.procs.map((p) => p.got.length)
+    stop(by)
+    await go(300)
+    state.limit = allOut()
+    let left = 2
+    refuse = (text) => (text.includes(NEXT) || CARRIED.test(text)) && left > 0 && (left--, (state.limit = allOut()), true)
+    write(NEXT)
+    await go(15_000)
+    await go(12 * 60_000)
+    await go(12 * 60_000)
+    await go(12 * 60_000)
+    const got = gotSince(before)
+    // ("In case you had not read it yet" is said with the carry-on of one that came mid-turn.)
+    expect(times(got.filter((t) => !CARRIED.test(t)), NEXT)).toBe(1)
+    expect(got.filter((t) => CARRIED.test(t))).toHaveLength(2)
+    expect(left).toBe(0)
+  })
+  it.each(STOPS.flatMap((by) => (['a turn', 'a message that waited has its turn'] as const).map((doing) => ({ by, doing }))))('a card is open: $by, while $doing', async ({ by, doing }) => {
+    await begin(by, doing)
+    let open = true
+    setApprovalOpenProbe(() => open)
+    const close = (p: { closed?: string[] }): void => {
+      if (open) p.closed?.push('Bash')
+      open = false
+    }
+    agentBus.on('interrupted', close)
+    const before = state.procs.map((p) => p.got.length)
+    const ended = state.ended
+    stop(by)
+    await go(300)
+    write(NEXT)
+    await go(15_000)
+    agentBus.off('interrupted', close)
+    expect([open, state.ended > ended || !state.procs[0].alive]).toEqual([false, true])
+    expect(times(gotSince(before), NEXT)).toBe(1)
+    expect(notRead()).toEqual([])
+  })
+  it('a request without a word is made again too when its turn is a message that waited', async () => {
+    setQuickContext({ saved: () => '', live: () => '' })
+    await begin('phone', 'a message that waited has its turn')
+    const n = state.procs[0].got.length
+    const { ended } = state
+    sendToAgent(findSessionByChat('c1')!.id, 'And blue', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(state.ended).toBe(ended + 1)
+    expect(state.procs[0].got.slice(n).at(-1)).toMatch(/Nobody stopped your work[^]*Old wish[^]*And blue/)
+  })
+  it('the run was thought to have a message to read, and has none: it does not count as at work for long', async () => {
+    await begin('phone', 'a turn')
+    state.read = true
+    const { host } = state.procs[0]
+    sendToAgent(findSessionByChat('c1')!.id, 'Old wish', [], { from: 'ios' })
+    host.event({ type: 'result', subtype: 'success', is_error: false })
+    const at = (): boolean => (ipc('agent:phase', 'c1') as { inTurn: boolean }).inTurn
+    expect(at()).toBe(true)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(at()).toBe(false)
+    host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+    expect(at()).toBe(true)
+  })
+
   // The probes of the last look at 9ff33224.
   const said = (): string => [...lines, ...state.notices].join('\n')
   const allGot = (): string[] => state.procs.slice(1).flatMap((p) => p.got)
