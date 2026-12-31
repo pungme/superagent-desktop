@@ -30,6 +30,7 @@ export function useTopPages(on: boolean): Site[] {
 
 /**
  * The new tab with the person's most visited pages, in the look of the page it covers (EMPTY_PAGE, main/browser.ts).
+ * Always at normal size, whatever screen the websites are shown on; `zoom` is only the person's own ⌘+ and ⌘−.
  * Drawn by the window, not in the page: an agent reads, scripts and photographs any page it can open.
  */
 export function NewTabPage({

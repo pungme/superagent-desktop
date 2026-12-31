@@ -434,6 +434,92 @@ test('a page that does not load is no visit, and does not rename the page', asyn
   expect((await visits('')).filter((v) => /Couldn.t load/.test(v.title))).toEqual([])
 })
 
+test('the new tab is drawn at normal size in every frame setting and pane width', async () => {
+  const page = window.locator('[data-testid="new-tab"]:visible')
+  type Look = { box: number[]; host: number[]; fonts: number[]; rows: number[]; cut: number; spill: boolean; scrolls: boolean }
+  const look = (): Promise<Look> =>
+    window.evaluate(() => {
+      const seen = (sel: string): HTMLElement => [...document.querySelectorAll<HTMLElement>(sel)].find((x) => x.getClientRects().length)!
+      const rect = (e: Element): number[] => (({ x, y, width, height }) => [x, y, width, height].map(Math.round))(e.getBoundingClientRect())
+      const el = seen('[data-testid="new-tab"]')
+      const titles = [...el.querySelectorAll<HTMLElement>('.newtab-title')]
+      // As drawn: the font times whatever scales the row.
+      const drawn = (e: HTMLElement): number => (parseFloat(getComputedStyle(e).fontSize) * e.getBoundingClientRect().height) / e.offsetHeight
+      const texts = [...titles, ...el.querySelectorAll<HTMLElement>('.newtab-host')]
+      const inside = el.getBoundingClientRect()
+      return {
+        box: rect(el),
+        host: rect(seen('.browser-host')),
+        fonts: texts.map((e) => Math.round(drawn(e) * 10) / 10),
+        rows: [...el.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().height)),
+        cut: texts.filter((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis').length,
+        spill: el.scrollWidth > el.clientWidth || texts.some((e) => e.getBoundingClientRect().right > inside.right || e.clientWidth < 40),
+        scrolls: el.scrollHeight > el.clientHeight
+      }
+    })
+  const normal = async (what: string): Promise<Look> => {
+    await expect(page.locator('button')).toHaveCount(6)
+    // Fills the pane but for the strip its rounded bottom takes.
+    await expect.poll(async () => (({ box, host }) => [box[0] - host[0], box[1] - host[1], box[2] - host[2]])(await look()), { message: what }).toEqual([0, 0, 0])
+    const l = await look()
+    expect(l.host[3] - l.box[3], what).toBeLessThan(20)
+    expect(Math.min(...l.fonts), what).toBeGreaterThanOrEqual(12)
+    expect(Math.min(...l.rows), what).toBeGreaterThanOrEqual(36)
+    expect(l.spill, what).toBe(false)
+    // "Type a URL in the bar above": there is room to.
+    expect((await window.locator('.browser-address:visible').boundingBox())!.width, what).toBeGreaterThan(110)
+    return l
+  }
+  await showChat(chatId)
+  await tool('browser_open_tab', {})
+  for (const v of ['desktop', 'both', 'mobile', 'fit']) {
+    await tool('browser_set_viewport', { viewport: v })
+    await expect(window.locator('.browser-vp-btn.on:visible')).toHaveAttribute('title', new RegExp(v === 'fit' ? 'Responsive' : v, 'i'))
+    await normal(v)
+    await expect(window.locator('.browser-sim-frame:visible')).toHaveCount(0)
+  }
+  // The setting is kept for websites, which are still scaled.
+  await tool('browser_set_viewport', { viewport: 'desktop' })
+  await normal('desktop again')
+  await shot('usual-split')
+  // Low: it scrolls, down to the last row.
+  await size(1200, 420)
+  expect((await normal('low')).scrolls).toBe(true)
+  await page.locator('button').last().evaluate((e) => e.scrollIntoView({ block: 'end' }))
+  const [last, box] = [(await page.locator('button').last().boundingBox())!, (await page.boundingBox())!]
+  expect(last.y + last.height).toBeLessThanOrEqual(box.y + box.height + 1)
+  await shot('low-pane-scrolled')
+  await size(1500, 900)
+  await go('/Tomato%20beds')
+  await expect(page).toHaveCount(0)
+  await expect(window.locator('.browser-sim-frame:visible')).toHaveCount(1)
+  expect(await tool('browser_evaluate', { expression: '"w" + innerWidth' })).toMatch(/w14[34]\d/)
+
+  const again = async (keys: Record<string, string>): Promise<void> => {
+    await window.evaluate((k) => Object.entries(k).forEach(([a, b]) => localStorage.setItem(a, b)), keys)
+    await window.reload()
+    await window.waitForSelector('.sidebar', { timeout: 20_000 })
+    await showChat(chatId)
+    await tool('browser_open_tab', {})
+    await expect(page).toHaveCount(1)
+  }
+  // About 320 px: the least share the split gives the page.
+  await again({ [`split:${wsId}`]: '0.8' })
+  for (let i = 0; i < 3; i++) {
+    const [w, wide] = [(await look()).host[2], await window.evaluate(() => innerWidth)]
+    if (Math.abs(w - 320) > 6) await size(Math.round(wide + (320 - w) / 0.2), 900)
+  }
+  const narrow = await normal('narrow')
+  expect(Math.abs(narrow.host[2] - 320)).toBeLessThan(12)
+  expect(narrow.cut).toBeGreaterThan(0)
+  await shot('narrow-320')
+  await size(1500, 900)
+  await again({ [`split:${wsId}`]: '0.55', 'cove.browserFirst': '1' })
+  expect((await normal('full width')).host[2]).toBeGreaterThan(1000)
+  await shot('full-width')
+  await again({ 'cove.browserFirst': '0' })
+})
+
 test('a new tab shows the person their pages, an agent none, and a cleared one leaves it at once', async () => {
   await showChat(chatId)
   await tool('browser_open_tab', {})
@@ -447,7 +533,6 @@ test('a new tab shows the person their pages, an agent none, and a cleared one l
   expect(read).not.toMatch(/garden-almanac|tidepool|harbour|fernweh|kettle|paperboat|lighthouse/)
   const page = window.locator('[data-testid="new-tab"]:visible')
   await expect(page.locator('button')).toHaveCount(6)
-  await shot('new-tab')
   const covered = (sel: string): Promise<boolean> =>
     window.evaluate((s) => {
       const r = [...document.querySelectorAll(s)].find((x) => x.getClientRects().length)!.getBoundingClientRect()
@@ -455,12 +540,6 @@ test('a new tab shows the person their pages, an agent none, and a cleared one l
       return (window as unknown as { __agentGuard: () => { regions: Box[] } }).__agentGuard().regions.some((x) => x.x === r.x && x.y === r.y && x.w === r.width)
     }, sel)
   expect(await covered('[data-testid="new-tab"]')).toBe(true)
-  // It follows the pane.
-  await size(1200, 760)
-  const [a, b] = [(await page.boundingBox())!, (await window.locator('.browser-sim-frame:visible').first().boundingBox())!]
-  expect([a.x, a.y, a.width, a.height].map(Math.round)).toEqual([b.x, b.y, b.width, b.height].map(Math.round))
-  await shot('new-tab-narrow')
-  await size(1500, 900)
   await window.evaluate(() => window.cove.libraryClear('all'))
   await expect(page).toHaveCount(0)
   expect(await everything()).not.toMatch(/garden-almanac|tidepool|harbour|fernweh|kettle|paperboat|lighthouse/)

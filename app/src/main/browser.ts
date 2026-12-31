@@ -860,7 +860,7 @@ const EMPTY_PAGE =
 @media(prefers-color-scheme:dark){:root{--bg:#1e1f24;--fg:rgba(255,255,255,.86);--muted:#83848a;--card:#26272e;--line:rgba(255,255,255,.09);--hover:rgba(255,255,255,.05)}}
 *{margin:0;box-sizing:border-box}html,body{height:100%}
 body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;-webkit-font-smoothing:antialiased}
-.wrap{text-align:center;width:min(420px,80%)}
+.wrap{text-align:center;width:min(420px,100% - 32px)}
 .mark{width:64px;height:64px;border-radius:18px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;margin:0 auto 18px}
 .mark svg{width:29px;height:29px;stroke:var(--muted);fill:none;stroke-width:1.5;stroke-linecap:round}
 h1{font-size:17px;font-weight:600;letter-spacing:-.01em}

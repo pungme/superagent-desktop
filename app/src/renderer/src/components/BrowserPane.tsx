@@ -308,7 +308,12 @@ export function BrowserPane({
     if (pickedForRef.current !== url) pickedForRef.current = null
     setDocMode(isDocument(url) && pickedForRef.current === null)
   }, [])
-  const viewport = docMode || (forceFill && !pickedWhileForced) ? 'none' : savedViewport
+  const pageViewport = docMode || (forceFill && !pickedWhileForced) ? 'none' : savedViewport
+  // The new tab is our own screen, not a site to look at in a simulated one: it fills the pane at normal size.
+  // The buttons keep showing (and setting) the mode the next page opens in.
+  const viewport = state.empty ? 'none' : pageViewport
+  const emptyRef = useRef(false)
+  emptyRef.current = !!state.empty
   // syncBounds reads the mode through this ref so it can stay stable (deps: paneId
   // only) — otherwise recreating it on every mode change would re-run the pane's
   // setup effect and re-navigate to the initial URL.
@@ -327,7 +332,7 @@ export function BrowserPane({
     pickedForRef.current = pageUrlRef.current
     setDocMode(false)
     localStorage.setItem(`viewport:${paneId}`, v)
-    viewportRef.current = v
+    if (!emptyRef.current) viewportRef.current = v
     setViewport(v)
     if (forceFill) setPickedWhileForced(true)
   }
@@ -842,7 +847,7 @@ export function BrowserPane({
     window.setTimeout(syncBounds, 220)
   }, [syncBounds])
 
-  // The effective mode changed without a pick (forceFill on or off): follow it, and place the page.
+  // The effective mode changed without a pick (forceFill on or off, a new tab opened or left): follow it, and place the page.
   useEffect(() => {
     if (viewportRef.current === viewport) return
     viewportRef.current = viewport
@@ -1360,7 +1365,7 @@ export function BrowserPane({
     <div className={`browser-pane${mini ? ' mini' : ''}`}>
       <div
         ref={toolbarRef}
-        className={`browser-toolbar ${onCard ? 'on-card' : ''}${docMode ? ' document' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 300 ? ' tiny' : ''}`}
+        className={`browser-toolbar ${onCard ? 'on-card' : ''}${docMode || state.empty ? ' document' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 300 ? ' tiny' : ''}`}
         style={toolbarStyle}
         data-testid="browser-toolbar"
       >
@@ -1508,28 +1513,28 @@ export function BrowserPane({
         {!fill && (
           <div className="browser-viewport" role="group" title="Simulated screen size">
             <button
-              className={`browser-vp-btn ${viewport === 'desktop' ? 'on' : ''}`}
+              className={`browser-vp-btn ${pageViewport === 'desktop' ? 'on' : ''}`}
               onClick={() => pickViewport('desktop')}
               title="Desktop — simulate a 1440-wide screen"
             >
               <DesktopIcon />
             </button>
             <button
-              className={`browser-vp-btn ${viewport === 'both' ? 'on' : ''}`}
+              className={`browser-vp-btn ${pageViewport === 'both' ? 'on' : ''}`}
               onClick={() => pickViewport('both')}
               title="Both — desktop and phone side by side"
             >
               <BothIcon />
             </button>
             <button
-              className={`browser-vp-btn ${viewport === 'mobile' ? 'on' : ''}`}
+              className={`browser-vp-btn ${pageViewport === 'mobile' ? 'on' : ''}`}
               onClick={() => pickViewport('mobile')}
               title="Mobile — simulate a 390-wide phone"
             >
               <MobileIcon />
             </button>
             <button
-              className={`browser-vp-btn ${viewport === 'none' ? 'on' : ''}`}
+              className={`browser-vp-btn ${pageViewport === 'none' ? 'on' : ''}`}
               onClick={() => pickViewport('none')}
               title="Responsive — the page lays out for the pane's own width"
             >
@@ -1537,8 +1542,9 @@ export function BrowserPane({
             </button>
           </div>
         )}
-        {/* Manual zoom only applies when not simulating a device (the sim owns zoom). */}
-        {viewport === 'none' && state.pdf !== 'plain' && (
+        {/* Manual zoom only applies when not simulating a device (the sim owns zoom).
+            On a new tab it says something only when the person zoomed: the address has that room. */}
+        {viewport === 'none' && state.pdf !== 'plain' && !(state.empty && zoom === 1) && (
           <div className="browser-zoom">
             <button className="browser-nav-btn" onClick={() => doZoom('out')} title="Zoom out (⌘−)">
               −
@@ -1703,8 +1709,7 @@ export function BrowserPane({
             pages={topPages}
             paneId={paneId}
             at={viewRect}
-            // As the page under it: a simulated screen is drawn smaller.
-            zoom={onCard ? viewRect.width / (viewport === 'mobile' ? 390 : 1440) : zoom}
+            zoom={zoom}
           />
         )}
         {snipping && twinStill && twinFrame && (

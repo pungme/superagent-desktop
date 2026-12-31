@@ -25,7 +25,7 @@
   }
 }
 .newtab-wrap {
-  width: min(420px, 80%);
+  width: min(420px, 100% - 32px);
   margin: auto;
   padding: 16px 0;
   text-align: center;
@@ -75,6 +75,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 36px;
   padding: 8px 10px;
   border: 0;
   border-radius: 9px;
