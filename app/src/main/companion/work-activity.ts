@@ -48,6 +48,8 @@ export interface WorkRegistration {
   /** base64, 32 bytes */
   key: string
   at: number
+  /** When the card began (the phone's clock, never later than now): iOS counts its eight hours from here. */
+  startedAt?: number
 }
 
 const AAD = Buffer.from('sa-activity', 'utf8')
@@ -99,6 +101,12 @@ export const WORK = {
   countGapMs: 30_000,
   /** iOS itself ends an activity after eight hours. */
   forgetMs: 8 * 3600_000,
+  /** So the Mac ends it before that, with words that stay true on a card nothing can change any more. */
+  endMs: 8 * 3600_000 - 5 * 60_000,
+  /** What left this shortly before a new relay link may have gone into the dead one. */
+  lostMs: 2 * 60_000,
+  /** A link that comes and goes repeats nothing more often than this. */
+  relinkGapMs: 30_000,
   /** After the Mac slept: awake this long before it vouches for anything (dark wakes are shorter). */
   awakeMs: 90_000
 }
@@ -134,7 +142,7 @@ export function workPush(
         timestamp: s(facts.at),
         event,
         'content-state': { sealed: sealWork(Buffer.from(reg.key, 'base64'), facts) },
-        'stale-date': s(facts.until),
+        'stale-date': s(Math.max(facts.until, facts.at)),
         ...(event === 'end' ? { 'dismissal-date': s(facts.at + WORK.keepEndedMs) } : {})
       }
     }
@@ -153,9 +161,16 @@ export interface WorkActivityDeps {
 
 /** Follows the work and tells each registered card. `look()` is called on every change and on a slow tick. */
 export class WorkActivity {
-  private regs = new Map<string, WorkRegistration & { sent?: WorkFacts; sentAt?: number }>()
+  private regs = new Map<
+    string,
+    WorkRegistration & { sent?: WorkFacts; sentAt?: number; unsure?: boolean }
+  >()
   private since: number | undefined
   private idleSince: number | undefined
+  /** Somebody was waited for at the last look; and when a look first saw that this was over. */
+  private waiting = false
+  private waitEnded = 0
+  private linkedAt = 0
   private asleep = false
   private awakeFrom = 0
   private now: () => number
@@ -190,12 +205,17 @@ export class WorkActivity {
     const now = this.now()
     const c = this.d.count()
     this.note(c.working > 0)
+    // Work stops when an agent begins to wait, but nothing is finished before the person answered.
+    if (!c.needsYou && this.waiting) this.waitEnded = now
+    this.waiting = c.needsYou > 0
     return {
       ...c,
       at: now,
       until: now + WORK.freshMs,
       ...(c.working > 0 && this.since !== undefined ? { since: this.since } : {}),
-      ...(c.working === 0 && c.needsYou === 0 ? { finishedAt: this.idleSince ?? now } : {})
+      ...(c.working === 0 && c.needsYou === 0
+        ? { finishedAt: Math.max(this.idleSince ?? now, this.waitEnded) }
+        : {})
     }
   }
 
@@ -203,7 +223,8 @@ export class WorkActivity {
     const old = this.regs.get(r.device)
     // The phone says it again at every sync: the same card keeps its place.
     if (old && old.token === r.token && old.key === r.key && old.env === r.env) return
-    this.regs.set(r.device, { ...r, at: this.now() })
+    const now = this.now()
+    this.regs.set(r.device, { ...r, at: now, startedAt: Math.min(r.startedAt ?? now, now) })
     this.save()
     this.look()
   }
@@ -224,7 +245,8 @@ export class WorkActivity {
     let again = false
     let facts: WorkFacts | undefined
     for (const r of [...this.regs.values()]) {
-      if (!this.d.paired(r.device) || now - r.at > WORK.forgetMs) {
+      const age = now - (r.startedAt ?? r.at)
+      if (!this.d.paired(r.device) || age > WORK.forgetMs) {
         this.forget(r.device)
         continue
       }
@@ -232,6 +254,14 @@ export class WorkActivity {
       const phase = phaseOf(facts)
       const was = r.sent && phaseOf(r.sent)
       const idleFor = facts.finishedAt === undefined ? 0 : now - facts.finishedAt
+      if (age >= WORK.endMs) {
+        const done = phase === 'finished' && idleFor >= WORK.settleMs
+        // `until: 0`: over on any clock, so the card reads "Last seen" from the start.
+        if (this.d.push(workPush(r, done ? facts : { ...facts, until: 0 }, 'end', 10)))
+          this.forget(r.device)
+        else again = true
+        continue
+      }
       if (phase === 'finished' && was !== 'finished' && idleFor < WORK.settleMs) {
         again = true
         continue
@@ -260,6 +290,7 @@ export class WorkActivity {
           (k) => r.sent![k] !== facts![k]
         )
       if (
+        !r.unsure &&
         !moved &&
         !asks &&
         !other &&
@@ -267,9 +298,10 @@ export class WorkActivity {
         quiet < WORK.heartbeatMs
       )
         continue
-      if (this.d.push(workPush(r, facts, 'update', moved || asks ? 10 : 5))) {
+      if (this.d.push(workPush(r, facts, 'update', moved || asks || r.unsure ? 10 : 5))) {
         r.sent = facts
         r.sentAt = now
+        r.unsure = false
       } else again = true
     }
     return again
@@ -292,11 +324,20 @@ export class WorkActivity {
     }
   }
 
-  /** Back for good (a real wake). */
-  back(): void {
+  /** Back for good (a real wake). True: look again soon, as `look()`. */
+  back(): boolean {
     this.asleep = false
     this.awakeFrom = 0
-    this.look()
+    return this.look()
+  }
+
+  /** The relay link is new. After a sleep the first words went into the old, dead one: say them again. */
+  linked(): void {
+    const now = this.now()
+    if (now - this.linkedAt < WORK.relinkGapMs) return
+    this.linkedAt = now
+    for (const r of this.regs.values())
+      if (r.sentAt !== undefined && now - r.sentAt < WORK.lostMs) r.unsure = true
   }
 
   /** The clock jumped: the Mac slept without saying so. Vouch for nothing until it stays awake. */
@@ -306,12 +347,13 @@ export class WorkActivity {
 
   private save(): void {
     this.d.save(
-      [...this.regs.values()].map(({ device, token, env, key, at }) => ({
+      [...this.regs.values()].map(({ device, token, env, key, at, startedAt }) => ({
         device,
         token,
         env,
         key,
-        at
+        at,
+        startedAt
       }))
     )
   }

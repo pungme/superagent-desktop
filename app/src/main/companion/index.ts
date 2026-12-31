@@ -221,7 +221,10 @@ export function startCompanion(): void {
     }, 250)
   })
   watchStatuses()
-  startWorkActivity((p) => relay.push({ ...p }))
+  startWorkActivity(
+    (p) => relay.push({ ...p }),
+    (linked) => relay.on('state', ({ state }) => state === 'connected' && linked())
+  )
   startReaper()
   // A phone, after its Face ID, let an agent use this Mac: say so here.
   onPhoneAllowedMac(() => {
