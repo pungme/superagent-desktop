@@ -91,7 +91,10 @@ export function authAware<T>(id: string, work: Promise<T>): Promise<T> {
 /** Past this many, everything in the chat stays closed rather than one being forgotten. */
 export const MAX_ADDRESSES = 2000
 const sites = new Map<string, Set<string>>()
-const addresses = new Map<string, Set<string>>()
+/** By chat: the digest of each closed address, and the site signed in to that led there ('' for a proxy). */
+const addresses = new Map<string, Map<string, string>>()
+/** By chat: digests of addresses agents could already read, before a sign-in. Known, so never closed. */
+const open = new Map<string, Set<string>>()
 
 export function originOf(url: string): string | null {
   try {
@@ -121,9 +124,33 @@ const put = (map: Map<string, Set<string>>, base: string, value: string): void =
 export function closeSite(id: string, origin: string): void {
   put(sites, basePaneOf(id), origin)
 }
-/** A page reached from a closed one; its address alone may say the password. */
-export function closeAddress(id: string, url: string): void {
-  if (url && !isClosedAddress(id, url)) put(addresses, basePaneOf(id), digest(url))
+/** A page agents may read has this address. */
+export function showAddress(id: string, url: string): void {
+  if (url && !isClosedAddress(id, url)) put(open, basePaneOf(id), digest(url))
+}
+/** A page reached from a closed one; its address alone may say the password. `site`: the one signed in to. */
+export function closeAddress(id: string, url: string, site: string): void {
+  if (!url || isClosedAddress(id, url)) return
+  const base = basePaneOf(id)
+  const d = digest(url)
+  // Shown while the page was open, so it was there before the password was.
+  if (open.get(base)?.has(d)) return
+  const map = addresses.get(base) ?? new Map<string, string>()
+  if (map.size <= MAX_ADDRESSES) map.set(d, site)
+  addresses.set(base, map)
+}
+/** The site signed in to that closed this address, '' when only that much is known; null: not closed. */
+export function closedBy(id: string, url: string): string | null {
+  if (!isClosedAddress(id, url)) return null
+  const base = basePaneOf(id)
+  const origin = originOf(url)
+  if (origin && sites.get(base)?.has(origin)) return origin
+  return addresses.get(base)?.get(digest(url)) ?? ''
+}
+/** The person signed in to this very site, not only to one that led here. */
+export function isClosedSite(id: string, url: string): boolean {
+  const origin = originOf(url)
+  return !!origin && !!sites.get(basePaneOf(id))?.has(origin)
 }
 export function isClosedAddress(id: string, url: string): boolean {
   const base = basePaneOf(id)
@@ -135,19 +162,21 @@ export function isClosedAddress(id: string, url: string): boolean {
 }
 
 /**
- * What may be shown, saved or logged of this address: a closed one is only its site, for as long as the app
- * runs. Not a scrub: the password is forgotten when the page is left, and Back shows the address again.
+ * What may be saved, logged or told of this address. Of a closed one only the site the person signed in to,
+ * for as long as the app runs: any other part, its host too, was chosen by a page that has the password. Not a
+ * scrub: the password is forgotten when the page is left. `by`: the page is closed, by a sign-in to that site.
  */
-export function publicAddress(id: string, url: string, closed = false): string {
-  if (!closed && !isClosedAddress(id, url)) return url
-  const origin = originOf(url)
-  return origin ? `${origin}/` : ''
+export function publicAddress(id: string, url: string, by: string | null = null): string {
+  const site = closedBy(id, url) ?? by
+  return site === null ? url : site && `${site}/`
 }
-/** For a log line, where an address may be cut short: any in a chat with closed pages is only its site. */
+/** For a log line, where an address may be cut short: any in a chat with closed pages goes, but a site signed in to. */
 export function publicText(id: string, text: string): string {
   const base = basePaneOf(id)
   if (!sites.has(base) && !addresses.has(base)) return text
-  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@]*@)?([^\s/?#@]*)[^\s]*/gi, '$1$2/')
+  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@]*@)?([^\s/?#@]*)[^\s]*/gi, (_all, scheme, host) =>
+    isClosedSite(id, scheme + host) ? `${scheme}${host}/` : `${scheme}…`
+  )
 }
 
 // --- Secrets ----------------------------------------------------------------------

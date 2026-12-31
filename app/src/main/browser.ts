@@ -1,14 +1,16 @@
 import {
   authHeld,
   closeAddress,
-  isClosedAddress,
+  closedBy,
+  isClosedSite,
+  originOf,
   publicAddress,
   publicText,
   scrubHttpSecrets
 } from './http-auth-guard'
 import {
   leavingFor,
-  pageClosed,
+  pageClosedBy,
   personRetriesHttpAuth,
   refreshHttpAuth,
   watchHttpAuth
@@ -169,8 +171,11 @@ export interface BrowserPaneState {
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
-  /** Agents are shut out of this page (http-auth-guard.ts); `url` is only its site. */
-  closed?: boolean
+  /**
+   * Agents are shut out of this page (http-auth-guard.ts), and `url` is only the site signed in to: 'site', the
+   * page is that site's; 'page', it came from there, and can be opened again by leaving.
+   */
+  closed?: 'site' | 'page'
 }
 
 /**
@@ -183,28 +188,36 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   const empty = emptyPanes.has(id)
   const errUrl = errorUrlByPane.get(id)
   // The address and title go to the address history, the saved tabs and the new-tab page, which agents can
-  // read later: of a page the person signed in to with the browser's own window, only its site leaves here.
+  // read later: of a page the person signed in to with the browser's own window, only that site leaves here.
   const at = errUrl ?? wc.getURL()
-  const closed = !empty && (pageClosed(wc) || isClosedAddress(id, at))
-  const title = closed ? hostOf(wc.getURL()) : wc.getTitle()
+  const by = empty ? null : (pageClosedBy(wc) ?? closedBy(id, at))
+  const url = empty ? '' : by === null ? bareAddress(scrubHttpSecrets(at, id)) : publicAddress(id, at, by)
   const state: BrowserPaneState = {
     // Never the name and password an address was typed with: this goes to the window, which saves it,
     // to the phone and to the agents' tab list.
-    url: empty ? '' : closed ? publicAddress(id, at, true) : bareAddress(scrubHttpSecrets(at, id)),
-    title: empty ? 'New tab' : errUrl ? `Couldn't load ${hostOf(errUrl)}` : bareText(title),
+    url,
+    title: empty
+      ? 'New tab'
+      : errUrl
+        ? `Couldn't load ${hostOf(url) || 'the page'}`
+        : by === null
+          ? bareText(wc.getTitle())
+          : hostOf(url),
     canGoBack: !empty && wc.navigationHistory.canGoBack(),
     canGoForward: !empty && wc.navigationHistory.canGoForward(),
     // isLoading() also stays true while one subresource (a long-poll, a stalled
     // request) never finishes, which left the reload button spinning on a page
     // that had long since loaded. The document's load event ends the spinner.
     loading: !empty && wc.isLoading() && !docLoaded.has(id),
-    ...(closed ? { closed } : {})
+    ...(by === null ? {} : { closed: isClosedSite(id, at) ? 'site' : 'page' })
   }
   lastState.set(id, state)
   browserBus.emit('state', { paneId: id, state })
   if (window && !window.isDestroyed()) {
     window.webContents.send(`browser:state:${id}`, {
       ...state,
+      // Only for the address bar, so the person sees where they really are; nothing keeps it.
+      ...(by === null ? {} : { bar: `${originOf(at) ?? ''}/` }),
       favicon: empty ? undefined : faviconByPane.get(id)
     })
   }
@@ -721,10 +734,12 @@ function openInTab(id: string, url: string, background: boolean): boolean {
   tabOpener.set(tabId, { id, at: Date.now() })
   // A closed page picked this address, however the tab is asked for (a click, the page's menu): the tab is
   // closed too, and the strip, which saves its tabs, hears only the site.
-  if (pageClosed(pane.view.webContents)) {
-    closeAddress(id, url)
+  const by = pageClosedBy(pane.view.webContents)
+  if (by !== null) {
+    closeAddress(id, url, by)
     opensOn.set(tabId, url)
-    url = publicAddress(id, url)
+    // Something to open, also when there is no site to name: the tab then goes to `opensOn`.
+    url = publicAddress(id, url) || 'about:blank'
   }
   if (!background && hasKeyboard(pane.window, id))
     keyboardMoves.set(tabBase(id), { from: id, at: Date.now() })
@@ -1344,7 +1359,7 @@ function makePane(
 
   const wc = view.webContents
   applyBrowserIdentity(wc)
-  watchHttpAuth(wc, id, window)
+  watchHttpAuth(wc, id, window, 'pane', undefined, () => sendState())
   const sendState = (): void => {
     if (window.isDestroyed()) return
     emitPaneState(id, wc, window)
@@ -2025,9 +2040,9 @@ function reviveDeadPane(pane: BrowserPane, url?: string): BrowserPane | null {
 /** How long an overlay waits for the page's photograph before the view goes anyway. */
 const FREEZE_DETACH_MS = 80
 
-/** A page's address for the window, which remembers it: of a closed page only the site. */
+/** A page's address for the window, which remembers it: of a closed page only the site signed in to. */
 function shownAddress(id: string, wc: Electron.WebContents | null | undefined): string {
-  return wc ? bareAddress(publicAddress(id, wc.getURL(), pageClosed(wc))) : ''
+  return wc ? bareAddress(publicAddress(id, wc.getURL(), pageClosedBy(wc))) : ''
 }
 
 export function registerBrowserIpc(): void {

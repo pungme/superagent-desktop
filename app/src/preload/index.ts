@@ -143,8 +143,10 @@ export interface BrowserState {
   canGoForward: boolean
   loading: boolean
   favicon?: string // data: URI of the current page's favicon, if loaded
-  /** Opened with a browser sign-in: agents are shut out, and `url` is only its site. */
-  closed?: boolean
+  /** Agents are shut out: a site opened with a browser sign-in, or a page that came from one. `url` is that site. */
+  closed?: 'site' | 'page'
+  /** Where a closed page really is, for the address bar only: never saved. */
+  bar?: string
 }
 
 export interface Workspace {

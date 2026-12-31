@@ -25,6 +25,16 @@ class FakeContents extends EventEmitter {
   getURL = (): string => this.url
   isDestroyed = (): boolean => this.gone
   isDevToolsOpened = (): boolean => false
+  isLoadingMainFrame = (): boolean => false
+  /** What the tab remembers; `stuck`: an entry will not go. */
+  past: string[] = []
+  stuck = false
+  navigationHistory = {
+    getAllEntries: () => this.past.map((url) => ({ url, title: '' })),
+    getActiveIndex: () => this.past.lastIndexOf(this.url),
+    removeEntryAtIndex: (i: number) => !this.stuck && this.past.splice(i, 1).length === 1
+  }
+  reload = vi.fn()
   setWindowOpenHandler(): void {}
   send(_c: string, s: { nonce: string }): void {
     h.sent.push(s)
@@ -53,8 +63,8 @@ vi.mock('./automation', () => ({ dropRecordedSince: () => {} }))
 vi.mock('./browser', () => ({
   paneForOffer: () => ({ visible: true, view: { getBounds: () => ({}) } })
 }))
-const { watchHttpAuth, leavingFor, personRetriesHttpAuth } = await import('./browser-http-auth')
-const { authAsking, authHeld, httpSecretCount } = await import('./http-auth-guard')
+const { watchHttpAuth, leavingFor, pageClosedBy, personRetriesHttpAuth } = await import('./browser-http-auth')
+const { authAsking, authHeld, heldPages, httpSecretCount } = await import('./http-auth-guard')
 const { loadAddress } = await import('./typed-login')
 const { PROMPT_LIMITS } = await import('../shared/http-auth')
 
@@ -79,6 +89,7 @@ const start = (url: string, ours = false): void => {
 }
 const arrive = (url: string): void => {
   wc.url = url
+  if (wc.past.at(-1) !== url) wc.past.push(url)
   wc.emit('did-navigate', {}, url)
 }
 const login = (realm = 'r', site = SITE): ReturnType<typeof vi.fn> => {
@@ -131,6 +142,11 @@ it('stays closed while the signed-in page is open, and forgets on leaving', asyn
   arrive(`${SITE}/public`)
   expect(authHeld(pane)).toBe(true)
   start('http://else.test/', true)
+  arrive('http://else.test/')
+  // The same site as the address above, so it is loaded once more (S1).
+  await vi.advanceTimersByTimeAsync(1)
+  expect(wc.reload).toHaveBeenCalledTimes(1)
+  start('http://else.test/')
   arrive('http://else.test/')
   expect(authHeld(pane)).toBe(false)
   expect(httpSecretCount()).toBe(0)
@@ -242,4 +258,80 @@ it('a name and password typed in the address answer first, once; refused, the pe
   expect(authAsking(pane)).toBe(false)
   expect(login()).not.toHaveBeenCalled()
   expect(authAsking(pane)).toBe(true)
+})
+it('S1: stays closed until the closed addresses are out of the tab, and the page is loaded again without them', async () => {
+  login()
+  await signIn()
+  arrive(`${SITE}/x`)
+  start('http://else.test/?p=local-test-password')
+  arrive('http://else.test/?p=local-test-password')
+  wc.stuck = true
+  start('http://else.test/clean', true)
+  arrive('http://else.test/clean')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(authHeld(pane)).toBe(true)
+  expect(wc.reload).not.toHaveBeenCalled()
+  wc.stuck = false
+  await vi.advanceTimersByTimeAsync(400)
+  expect(wc.past).toEqual(['http://else.test/clean'])
+  expect(wc.reload).toHaveBeenCalledTimes(1)
+  // Its first load still has them (navigation.activation).
+  expect(authHeld(pane)).toBe(true)
+  start('http://else.test/clean')
+  arrive('http://else.test/clean')
+  expect(authHeld(pane)).toBe(false)
+  expect(wc.reload).toHaveBeenCalledTimes(1)
+})
+it('S3: a load that ends without a page leaves things as they were, unless the page used the sign-in itself', async () => {
+  arrive(`${SITE}/x`)
+  start('http://else.test/', true)
+  arrive('http://else.test/')
+  const file = async (): Promise<void> => {
+    personRetriesHttpAuth(pane)
+    start(`${SITE}/file`, true)
+    login()
+    await signIn()
+    expect(authHeld(pane)).toBe(true)
+  }
+  await file()
+  wc.emit('did-stop-loading')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(authHeld(pane)).toBe(false)
+  expect(httpSecretCount()).toBe(0)
+  await vi.advanceTimersByTimeAsync(2000)
+  await file()
+  const before = wc.session.webRequest.onBeforeRequest.mock.calls.at(-1)![0]
+  before({ url: `${SITE}/img`, webContentsId: wc.id, resourceType: 'image' }, vi.fn())
+  wc.emit('did-stop-loading')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(authHeld(pane)).toBe(true)
+  // An error page is a page.
+  start('http://else.test/', true)
+  arrive('http://else.test/')
+  expect(authHeld(pane)).toBe(false)
+  start(`${SITE}/file`, true)
+  wc.emit('did-fail-load', {}, -102, '', '', true)
+  wc.emit('did-stop-loading')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(authHeld(pane)).toBe(true)
+})
+it('S5: names the site signed in to, wherever its page went', async () => {
+  login()
+  await signIn()
+  arrive(`${SITE}/x`)
+  start('http://local-test-password.else.test/')
+  arrive('http://local-test-password.else.test/')
+  expect(heldPages().filter((p) => p.base === pane)).toEqual([{ base: pane, site: SITE }])
+  expect(pageClosedBy(as(wc))).toBe(SITE)
+})
+it('S3: the end of the page before it does not end a load that has just begun', async () => {
+  login()
+  await signIn()
+  arrive(`${SITE}/x`)
+  start('http://else.test/', true)
+  wc.emit('did-stop-loading')
+  await vi.advanceTimersByTimeAsync(100)
+  arrive('http://else.test/')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(authHeld(pane)).toBe(false)
 })

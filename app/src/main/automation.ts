@@ -1,5 +1,5 @@
 import { authAsking, authAware, authHeld, authMessage, publicAddress } from './http-auth-guard'
-import { leavingFor, pageClosed } from './browser-http-auth'
+import { leavingFor, pageClosedBy } from './browser-http-auth'
 import { loadAddress } from './typed-login'
 import { bareAddress, bareText, loggedAddress, withoutOwnLogin } from '../shared/bare-address'
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
@@ -242,7 +242,7 @@ export async function peek(
   }
   const contents = getPaneWebContents(paneId)
   if (!contents) return null
-  const at = publicAddress(paneId, contents.getURL(), pageClosed(contents))
+  const at = publicAddress(paneId, contents.getURL(), pageClosedBy(contents))
   const out: PagePeek = {
     url: at,
     title: at === bareAddress(contents.getURL()) ? bareText(contents.getTitle()) : siteOf(at).site

@@ -242,6 +242,8 @@ export function BrowserPane({
   })
   // Tell the sidebar this project has a page on screen — whoever opened it,
   // and whether or not anything of ours started a server for it.
+  /** What the address bar says; everything kept or shared uses `state.url`. */
+  const barUrl = state.bar ?? state.url
   const setPageUrl = useStore((s) => s.setPageUrl)
   useEffect(() => {
     setPageUrl(workspaceId, state.url || '')
@@ -1135,8 +1137,8 @@ export function BrowserPane({
   // only while the user isn't editing, so typed text never flickers to a stale value.
   useEffect(() => {
     pendingNavRef.current = null
-    if (!focusedRef.current) setAddressInput(state.url)
-  }, [state.url])
+    if (!focusedRef.current) setAddressInput(barUrl)
+  }, [barUrl])
 
   // Record real navigations for omnibar autocomplete.
   useEffect(() => {
@@ -1338,9 +1340,9 @@ export function BrowserPane({
           </span>
         </button>
         <div className="browser-omnibox">
-          {/^https?:/.test(state.url) && (
+          {/^https?:/.test(barUrl) && (
             <button
-              className={`browser-lock${isOpenLine(state.url) ? ' open' : ''}`}
+              className={`browser-lock${isOpenLine(barUrl) ? ' open' : ''}`}
               aria-label="About this site"
               title="This site: connection, permissions, clear its data"
               onClick={(e) => {
@@ -1350,9 +1352,9 @@ export function BrowserPane({
             >
               <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
                 <rect x="3.2" y="7" width="9.6" height="6.4" rx="1.6" />
-                <path d={isOpenLine(state.url) ? 'M5.4 7V4.8a2.6 2.6 0 0 1 5-1' : 'M5.4 7V4.8a2.6 2.6 0 0 1 5.2 0V7'} />
+                <path d={isOpenLine(barUrl) ? 'M5.4 7V4.8a2.6 2.6 0 0 1 5-1' : 'M5.4 7V4.8a2.6 2.6 0 0 1 5.2 0V7'} />
               </svg>
-              {isOpenLine(state.url) && <span>Not secure</span>}
+              {isOpenLine(barUrl) && <span>Not secure</span>}
             </button>
           )}
           <input
@@ -1375,7 +1377,7 @@ export function BrowserPane({
               setTimeout(() => setShowSuggest(false), 120)
               // Revert to the current URL, unless a navigation is in flight (then
               // keep showing where we're headed until it loads).
-              setAddressInput(pendingNavRef.current ?? state.url)
+              setAddressInput(pendingNavRef.current ?? barUrl)
             }}
             onChange={(e) => {
               setAddressInput(e.target.value)
@@ -1536,7 +1538,7 @@ export function BrowserPane({
           )}
         </div>
       )}
-      <BrowserBars paneId={paneId} visible={!!visible} closed={!!state.closed} />
+      <BrowserBars paneId={paneId} visible={!!visible} closed={state.closed} />
       <div
         ref={hostRef}
         className={`browser-host ${!mini && viewport !== 'none' ? 'sim' : ''}`}

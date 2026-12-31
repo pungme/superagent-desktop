@@ -89,18 +89,26 @@ faked: the person signs in in a Brave without the agent.
   - **What opens it again**: only an address Superagent itself loads (address bar, `browser_navigate`; `leavingFor`)
     that is not closed. A link, script or redirect of the closed page leads to a closed page, whatever the site.
   - **What stays closed**: the signed-in site for that chat while the app runs, and each address reached from the
-    closed page (kept as a digest). So Back does not open it either.
+    closed page (kept as a digest). An address the chat had open before the sign-in is not closed by it (S4).
   - **Cost, on purpose**: an agent cannot work on a site behind this kind of sign-in, nor behind a proxy that asks for
     one (every page comes through it). The person's saved-login offers are off in that chat meanwhile.
-- **A closed page's address** (second review, R1/R2) may hold the password too, and Back shows it when the password is
-  long forgotten, so it is not scrubbed but cut: `publicAddress` gives only the site for the address bar, tabs, saved
-  tabs, the phone, `browser:create` and the mini browser. It is never put in the address history. `publicText` does it for
-  log lines. A page is closed from the start of a load to a closed address, so a slow or failed Back shows nothing.
-  `openInTab` closes the address for every caller; the strip, which saves its tabs, hears only the site and main
-  keeps the real one for one load (`opensOn`). After a restart such a tab opens the site's front page. Copy Link, Copy Page URL
-  and Open in Browser still use the real address: the person asked for it, and it is then on their clipboard or in their
-  own browser.
-- **What the person is told** (R3): a line in the prompt, a bar on the closed page (`ClosedBar`), and the computer-use refusal
+- **A closed page's address** (second and third review) may hold the password in any part, the host too, and it is still
+  known when the password is long forgotten. So it is not scrubbed but replaced: `publicAddress` gives only **the site the
+  person signed in to** (`closedBy`; nothing for a proxy) for tabs, saved tabs, the phone, `browser:create`, the mini
+  browser and the computer-use refusal. It is never put in the address history. `publicText` drops every other address
+  from log lines. Only the window's address bar gets the real site (`bar`), which nothing saves. A page is closed from the
+  start of a load to a closed address. `openInTab` closes the address for every caller; main keeps the real one for one
+  load (`opensOn`). After a restart such a tab opens the signed-in site's front page. Copy Link, Copy Page URL and Open in
+  Browser still use the real address.
+- **The tab forgets closed pages** (S1). Before a page is opened to agents, the closed entries and all after the first one
+  leave the tab's history (`forgetPlaces`), so Back cannot reach them; it stays closed and tries again if one will not go.
+  A page of the same site was already handed those addresses (`navigation.entries()`, `navigation.activation.from`), so
+  it is loaded once more before it is opened. The person sees one extra load, only in that case.
+- **A load that ends without a page** (S3: a download, an empty answer, stopped) puts things back as they were, unless the
+  page itself used the sign-in meanwhile. An error page is a page and stays closed.
+- **A name and password typed in the address** (`typed-login.ts`) answer first and open no window; refused, the window
+  comes up. Such a page is **not** closed to agents, as before the window existed.
+- **What the person is told** (R3): a line in the prompt, a bar on the closed page (`ClosedBar`: the site itself, or a page that came from it), and the computer-use refusal
   names each held page's site, chat and project (`heldPages`). In a page too low for the form the prompt grows up and
   down over the space around (`promptBox`); the site's name and buttons never scroll away.
 - **Leaving one signed-in page ends all of them**, because Chromium can only forget every sign-in at once. Keeping them until
@@ -118,7 +126,8 @@ faked: the person signs in in a Brave without the agent.
   quiet for 60 s. The page's own reloads, and an agent's navigation, do not reset it; the address bar and Reload do.
   Every request turned away or dropped gets its answer (the site's 401).
 - **Panes made in the background** (F4) ask once the person opens them: `makePane` wires every pane.
-- **Not covered.** The server knows the password: a hostile one can show it later on another site, or to another chat
+- **Not covered.** What a page stores for its own site (cookies, localStorage, `window.name`, service workers) stays
+  readable to a later page of that site. The server knows the password: a hostile one can show it later on another site, or to another chat
   after the sign-in ended. A script an agent left in a page of the same site before the sign-in could store what the
   server echoes. Files are not browser tools: an agent's shell can read Chromium's profile (cookies, site storage) and,
   if macOS allows it, take its own picture of the screen. A downloaded file's name and contents are

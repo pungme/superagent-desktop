@@ -593,8 +593,10 @@ test('F1: nothing of a signed-in page reaches the agent for as long as it is ope
   expect(await rpc('browser_read_page', {}, mine)).toContain('Local account portal')
   for (const name of ['browser_console', 'browser_network'])
     expect(await rpc(name, {}, mine)).not.toContain('from=late')
-  // And back again: closed.
+  // Back has nowhere to go: the closed pages left the tab. Asked for by its address, one is still closed.
   await rpc('browser_back', {}, mine)
+  expect(await rpc('browser_read_page', {}, mine)).toContain('Local account portal')
+  await rpc('browser_navigate', { url: elsewhere('/public?from=late') }, mine)
   await everything()
   await shell.evaluate((id) => window.cove.browserDestroy(id), id)
 })

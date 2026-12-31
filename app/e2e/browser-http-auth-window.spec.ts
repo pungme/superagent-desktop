@@ -55,8 +55,8 @@ const signIn = async (): Promise<void> => {
   await p.getByLabel('Password', { exact: true }).fill(PASS)
   await p.getByRole('button', { name: 'Sign in', exact: true }).click()
 }
-async function tool(name: string, args: object = {}): Promise<string> {
-  const r = await fetch(`${mcp}?ws=${encodeURIComponent(ws)}&chat=${encodeURIComponent(chat)}`, {
+async function tool(name: string, args: object = {}, as = chat, token = ''): Promise<string> {
+  const r = await fetch(`${mcp}?ws=${encodeURIComponent(ws)}&chat=${encodeURIComponent(as)}&k=${token}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
@@ -113,12 +113,23 @@ test.beforeEach(async () => {
   site = createServer((q, r) => {
     const path = q.url?.split('?')[0]
     const html = { 'content-type': 'text/html', 'cache-control': 'no-store' }
-    if (path === '/hop' || path === '/links') {
+    if (path === '/file' || path === '/never') {
+      if (q.headers.authorization !== HEADER) {
+        r.writeHead(401, { 'WWW-Authenticate': 'Basic realm="r"' })
+        return void r.end('no')
+      }
+      if (path === '/never') return // Never answered: the person stops it.
+      r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="report.bin"' })
+      return void r.end('made-up')
+    }
+    if (path === '/hop' || path === '/links' || path === '/in-host') {
       if (q.headers.authorization !== HEADER) {
         r.writeHead(401, { 'WWW-Authenticate': 'Basic realm="r"' })
         return void r.end('no')
       }
       if (path === '/hop') return void r.writeHead(302, { Location: `${elsewhere}/landing?p=${PASS}` }).end()
+      if (path === '/in-host')
+        return void r.writeHead(302, { Location: `${elsewhere.replace('//', `//${PASS}.`)}/landing` }).end()
       r.writeHead(200, html)
       return void r.end(
         '<!doctype html><title>Team reports</title><body style="font:16px/1.6 -apple-system,sans-serif;margin:40px;color:#223;background:#fff"><h1>Team reports</h1><p>Weekly numbers for the studio, ready to read.</p>'
@@ -188,14 +199,18 @@ test.afterEach(async () => {
   for (const d of [data, project]) if (d) rmSync(d, { recursive: true, force: true })
 })
 
-test('R1: after Back, neither the history, the new-tab page nor a file has the closed address', async () => {
+test('R1: a closed address is in neither the history, the new-tab page nor a file, and Back cannot reach it', async () => {
   await type(base + '/hop')
   await signIn()
   await expect.poll(shown).toBe(`${elsewhere}/landing?p=${PASS}`)
+  // The person still reads in the bar where they are; nothing keeps it.
+  await expect(window.locator('.browser-address:visible')).toHaveValue(new RegExp(`^${elsewhere}/?$`))
   await go(`${elsewhere}/landing?clean`)
   // The password itself is forgotten by now: nothing is left to scrub with.
   await window.waitForTimeout(1500)
-  await window.locator('button[aria-label="Back"]:visible, button[title^="Back"]:visible').first().click()
+  await expect(window.locator('button[aria-label="Back"]:visible, button[title^="Back"]:visible').first()).toBeDisabled()
+  // Typed again, that address is still closed.
+  await type(`${elsewhere}/landing?p=${PASS}`)
   await expect.poll(shown).toBe(`${elsewhere}/landing?p=${PASS}`)
   await window.waitForTimeout(1200)
   expect(await tool('browser_read_page')).toContain(SHUT)
@@ -215,11 +230,6 @@ test('R1: after Back, neither the history, the new-tab page nor a file has the c
   expect(await tool('browser_tabs')).not.toContain(PASS)
   expect(await stored()).not.toContain(PASS)
   expect(files()).not.toContain(PASS)
-  // The address bar of the closed page, too.
-  await window.locator('.cbt-tab:visible').first().click()
-  await window.locator('button[aria-label="Back"]:visible, button[title^="Back"]:visible').first().click()
-  await expect.poll(shown).toBe(`${elsewhere}/landing?p=${PASS}`)
-  await expect(window.locator('.browser-address:visible')).toHaveValue(new RegExp(`^${elsewhere}/?$`))
 })
 
 for (const [label, kind] of [
@@ -303,4 +313,129 @@ test('R3: the person is told before signing in and while the page is open', asyn
   await shot('closed-narrow')
   await go(`${elsewhere}/landing?clean`)
   await expect(notice).toHaveCount(0)
+})
+
+/** Every way a page can read an address beside its own. */
+const NEIGHBOURS = `JSON.stringify({
+  entries: navigation.entries().map((e) => [e.url, e.getState()]),
+  from: navigation.activation?.from?.url ?? null,
+  referrer: document.referrer, opener: String(window.opener), ancestors: [...location.ancestorOrigins],
+  frames: [...document.querySelectorAll('iframe')].map((f) => f.src), name: window.name, state: history.state,
+  perf: performance.getEntries().map((e) => e.name), html: document.documentElement.outerHTML
+})`
+
+test('S1: a page opened after the closed one cannot read its address', async () => {
+  await go(`${elsewhere}/landing?before`)
+  await type(base + '/hop')
+  await signIn()
+  await expect.poll(shown).toBe(`${elsewhere}/landing?p=${PASS}`)
+  await go(`${elsewhere}/landing?clean`)
+  await expect.poll(() => tool('browser_read_page')).toContain('/landing?clean')
+  const said = await tool('browser_evaluate', { expression: NEIGHBOURS })
+  expect(said).toContain('landing?clean')
+  expect(said).not.toContain(PASS)
+  // Back goes to the page from before the sign-in: the closed one is gone from the tab.
+  await window.locator('button[aria-label="Back"]:visible, button[title^="Back"]:visible').first().click()
+  await expect.poll(shown).toBe(`${elsewhere}/landing?before`)
+  expect(await tool('browser_evaluate', { expression: NEIGHBOURS })).not.toContain(PASS)
+})
+
+test('S3: a download from the site, or a load that is stopped, leaves the page as it was', async () => {
+  await type(base + '/links')
+  await signIn()
+  await expect.poll(shown).toBe(base + '/links')
+  await go(`${elsewhere}/landing?clean`)
+  await expect.poll(() => tool('browser_read_page')).toContain('/landing?clean')
+  const notice = window.locator('.browser-bar[role="status"]:visible')
+  await type(base + '/file')
+  await signIn()
+  await expect(window.getByText('report.bin').first()).toBeVisible()
+  await expect.poll(() => tool('browser_read_page')).toContain('/landing?clean')
+  await expect(notice).toHaveCount(0)
+  await expect(window.locator('.browser-address:visible')).toHaveValue(`${elsewhere}/landing?clean`)
+  // A fresh document of the page, then a load that never answers.
+  await window.waitForTimeout(1500)
+  await type(base + '/never')
+  await expect.poll(() => tool('browser_read_page')).toContain('sign')
+  await signIn()
+  await expect.poll(() => tool('browser_read_page')).toContain(SHUT)
+  await app.evaluate(({ webContents }) => {
+    for (const w of webContents.getAllWebContents()) if (w.isLoadingMainFrame()) w.stop()
+  })
+  await expect.poll(() => tool('browser_read_page')).toContain('/landing?clean')
+  await expect(notice).toHaveCount(0)
+  // Reload is that page's own, and does not close it for good.
+  await window.locator('button[aria-label="Reload"]:visible, button[title^="Reload"]:visible').first().click()
+  await window.waitForTimeout(800)
+  expect(await tool('browser_read_page')).toContain('/landing?clean')
+})
+
+test('S3: the error page of a closed site stays closed', async () => {
+  await type(base + '/links')
+  await signIn()
+  await expect.poll(shown).toBe(base + '/links')
+  await go(`${elsewhere}/landing?clean`)
+  await expect.poll(() => tool('browser_read_page')).toContain('/landing?clean')
+  await new Promise<void>((r) => {
+    site.close(() => r())
+    site.closeAllConnections()
+  })
+  await type(`${base}/links?p=${PASS}`)
+  await window.waitForTimeout(1500)
+  expect(await tool('browser_read_page')).toContain(SHUT)
+  expect(await tool('browser_tabs')).not.toContain(PASS)
+})
+
+test('S4: a page shown before the sign-in is open again when it is typed again', async () => {
+  await go(`${elsewhere}/landing?start`)
+  await type(base + '/links')
+  await signIn()
+  await expect.poll(shown).toBe(base + '/links')
+  await window.locator('button[aria-label="Back"]:visible, button[title^="Back"]:visible').first().click()
+  await expect.poll(shown).toBe(`${elsewhere}/landing?start`)
+  await window.waitForTimeout(500)
+  expect(await tool('browser_read_page')).toContain(SHUT)
+  // Not the site they signed in to: the bar does not say it is.
+  await expect(window.locator('.browser-bar[role="status"]:visible')).toContainText('You came here from a site')
+  await shot('came-back')
+  await go(`${elsewhere}/landing?start`)
+  await expect.poll(() => tool('browser_read_page')).toContain('/landing?start')
+})
+
+test('S5: a password used as a host name is not saved or told to any chat', async () => {
+  await type(base + '/in-host')
+  await signIn()
+  await expect.poll(shown).toContain(`${PASS}.localhost`)
+  await window.waitForTimeout(1200)
+  expect(await stored()).not.toContain(PASS)
+  expect(await history()).not.toContain(PASS)
+  expect(files()).not.toContain(PASS)
+  // Any chat may ask for the screen, and hears which site is in the way.
+  const other = await window.evaluate((w) => window.cove.chatCreate(w), ws)
+  const token = await app.evaluate(
+    (_e, [w, c]) => (globalThis as unknown as { __mcpToken: (w: string, c: string) => string }).__mcpToken(w, c),
+    [ws, other]
+  )
+  // Shut now, so this is refused before anyone is asked or any picture is taken.
+  expect(await tool('browser_read_page')).toContain(SHUT)
+  const said = await tool('computer_screenshot', {}, other, token)
+  expect(said).toContain(base)
+  expect(said).not.toContain(PASS)
+  await go(`${elsewhere}/landing?clean`)
+  await window.waitForTimeout(1200)
+  for (const t of ['browser_tabs', 'browser_read_page']) expect(await tool(t)).not.toContain(PASS)
+  expect(files()).not.toContain(PASS)
+})
+
+test('a name and password typed in the address sign in without the window; refused ones bring it up', async () => {
+  await type(`${base.replace('//', `//${USER}:${PASS}@`)}/links`)
+  await expect.poll(shown).toBe(base + '/links')
+  await expect.poll(() => tool('browser_read_page')).toContain('Weekly numbers')
+  expect(promptPage()).toBeUndefined()
+  expect(await tool('browser_tabs')).not.toContain(PASS)
+  await type(`${elsewhere.replace('//', '//local-user:local-wrong-password@')}/links`)
+  await expect.poll(() => !!promptPage()).toBe(true)
+  await signIn()
+  await expect.poll(shown).toBe(elsewhere + '/links')
+  expect(await tool('browser_read_page')).toContain(SHUT)
 })

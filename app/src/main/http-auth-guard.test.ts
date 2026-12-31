@@ -22,7 +22,8 @@ import {
   releaseAuth,
   releaseEverywhere,
   rememberHttpSecret,
-  scrubHttpSecrets
+  scrubHttpSecrets,
+  showAddress
 } from './http-auth-guard'
 
 it('holds every tab of the chat until every page has let go', () => {
@@ -62,12 +63,12 @@ it('keeps a signed-in site closed to its chat only, and addresses reached from i
   expect(isClosedAddress('w::s', 'ws://127.0.0.1:9/x')).toBe(true)
   expect(isClosedAddress('w::s', 'http://127.0.0.1:10/')).toBe(false)
   expect(isClosedAddress('w::z', 'http://127.0.0.1:9/')).toBe(false)
-  closeAddress('w::s', 'http://else.test/?p=x')
+  closeAddress('w::s', 'http://else.test/?p=x', 'http://127.0.0.1:9')
   expect(isClosedAddress('w::s', 'http://else.test/?p=x')).toBe(true)
   expect(isClosedAddress('w::s', 'http://else.test/')).toBe(false)
 })
 it('closes everything rather than forget an address', () => {
-  for (let n = 0; n <= MAX_ADDRESSES; n++) closeAddress('w::many', `http://a.test/${n}`)
+  for (let n = 0; n <= MAX_ADDRESSES; n++) closeAddress('w::many', `http://a.test/${n}`, '')
   expect(isClosedAddress('w::many', 'http://never-seen.test/')).toBe(true)
 })
 it('hides a password in its own chat only, and forgets it with its sign-in', () => {
@@ -91,17 +92,19 @@ it('hides a password in its own chat only, and forgets it with its sign-in', () 
   forgetHttpSecret(two)
   expect(httpSecretCount()).toBe(0)
 })
-it('says only the site of a closed address, with no password remembered', () => {
+it('says only the site signed in to, with no password remembered', () => {
   closeSite('w::p', 'http://127.0.0.1:9')
-  closeAddress('w::p', 'http://else.test/a?p=local-secret')
+  closeAddress('w::p', 'http://local-secret.test/a', 'http://127.0.0.1:9')
   expect(httpSecretCount()).toBe(0)
   expect(publicAddress('w::p', 'http://127.0.0.1:9/x?p=local-secret#y')).toBe('http://127.0.0.1:9/')
-  expect(publicAddress('w::p::t2', 'http://ELSE.test/a?p=local-secret')).toBe('http://else.test/')
+  expect(publicAddress('w::p::t2', 'http://LOCAL-secret.test/a')).toBe('http://127.0.0.1:9/')
   expect(publicAddress('w::p', 'http://else.test/b?q=1')).toBe('http://else.test/b?q=1')
-  expect(publicAddress('w::p', 'http://else.test/b?q=1', true)).toBe('http://else.test/')
+  expect(publicAddress('w::p', 'http://else.test/b?q=1', 'http://127.0.0.1:9')).toBe('http://127.0.0.1:9/')
+  // Behind a proxy there is no site to name.
+  expect(publicAddress('w::p', 'http://else.test/b?q=1', '')).toBe('')
   // A log line cuts addresses short, so there none in that chat is trusted.
-  expect(publicText('w::p', '-105 failed http://u:local-secret@else.test/a?p=local-sec end')).toBe(
-    '-105 failed http://else.test/ end'
+  expect(publicText('w::p', '-105 failed http://u:local-secret@else.test/a?p=local-sec http://127.0.0.1:9/a end')).toBe(
+    '-105 failed http://… http://127.0.0.1:9/ end'
   )
   expect(publicText('w::q', 'http://else.test/a?b')).toBe('http://else.test/a?b')
 })
@@ -112,4 +115,12 @@ it('names the held pages by site and chat, never by address', () => {
   expect(computerMessage(['http://else.test in the chat “Fix login”'])).toContain('“Fix login”')
   releaseAuth('w::n::t2', t)
   expect(heldPages()).toEqual([])
+})
+it('never closes an address agents could read before the sign-in', () => {
+  showAddress('w::o', 'http://start.test/a')
+  closeSite('w::o', 'http://127.0.0.1:9')
+  closeAddress('w::o::t2', 'http://START.test/a', 'http://127.0.0.1:9')
+  closeAddress('w::o', 'http://start.test/b', 'http://127.0.0.1:9')
+  expect(isClosedAddress('w::o', 'http://start.test/a')).toBe(false)
+  expect(isClosedAddress('w::o', 'http://start.test/b')).toBe(true)
 })
