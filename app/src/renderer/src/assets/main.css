@@ -8698,8 +8698,33 @@ html:not(.platform-win):not(.platform-linux)
 }
 
 /* The file changed on disk under unsaved edits: say so, and offer both ways out. */
+/* A narrow pane: the name and close on one row, the buttons under them. */
+.file-viewer {
+  container-type: inline-size;
+}
+@container (max-width: 420px) {
+  .file-viewer-bar {
+    flex-wrap: wrap;
+  }
+  .file-viewer-title {
+    order: -2;
+    flex: 1 1 calc(100% - 60px);
+  }
+  .file-viewer-dot {
+    order: -2;
+  }
+  .file-viewer-close {
+    order: -1;
+  }
+}
+
+.file-viewer.switched {
+  animation: none;
+}
+
 .file-viewer-conflict {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 7px 12px;
@@ -8711,9 +8736,6 @@ html:not(.platform-win):not(.platform-linux)
 }
 .file-viewer-conflict-text {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .file-viewer-conflict button {
   white-space: nowrap;

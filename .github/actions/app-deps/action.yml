@@ -13,7 +13,7 @@ description: Node 22 and app/node_modules, from the cache when the lockfile and 
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       with:
         node-version: 22
     - id: deps
@@ -24,7 +24,7 @@ runs:
         [ "${#key}" -gt 20 ] || { echo "no key for the modules cache"; exit 1; }
         echo "$key" >> "$GITHUB_OUTPUT"
     - id: modules
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: app/node_modules
         key: app-modules-${{ runner.os }}-${{ runner.arch }}-node22-${{ steps.deps.outputs.hash }}
@@ -33,7 +33,7 @@ runs:
       working-directory: app
       run: npm ci
     - if: steps.modules.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: app/node_modules
         key: ${{ steps.modules.outputs.cache-primary-key }}
