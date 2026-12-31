@@ -54,6 +54,10 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
       A hit = no `amount` but `Facts.either`, "Not counted yet", and the page's two buttons. An invoice with a minus: the same.
       Asked before those: a sentence that says it happened (`HAPPENED`) or that the money goes to who reads it (`TO_YOU`: "Sie erhalten … zurück", "we will
       pay … to your account"). Only a condition BEFORE it (`IF`) stops that, never a "may take 5 days" behind it.
+    - **Who gets the money** (`payeeOf`, `withPayee`, in `readPaper`): the model that reads the facts also answers `gets`: company, reader or unclear. Only
+      an exact "company" lets a sum count; anything else, and no answer, makes it `Facts.either`. It never sets a sign or a sum and never ends a question of
+      the rules, so a paper that steers it gets what the rules say. Do not lengthen the phrase lists for a new wording: that is what this is for.
+      No model at all = every paper waits (`unasked`); the next look that gets an answer settles it (`nowRead`).
     - Only then does a name nobody knows count as money spent, with `Facts.remark` 'name' (a quiet line, "I checked it" ends it). 'reminder' is a letter
       that asks again (`REMINDS`, `DUNS`): said on the line and in the table, and its invoice goes before it like before a receipt.
     - A paper that may be money back never pushes its invoice aside, nor the other way (`samePaper`: 'twin').

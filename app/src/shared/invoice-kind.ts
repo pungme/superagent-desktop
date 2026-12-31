@@ -51,7 +51,7 @@ const hints = (l: string): boolean => STRONG.test(l) || WEAK.test(l)
 const PAID_BACK = /refunded|repaid|reimbursed|credited|erstattet|gutgeschr|zurückgezahlt|remboursé|rimborsat|reembolsad|terugbetaald/iu
 /** Only what would happen, or what holds for everybody. */
 const COULD = /(?<!\p{L})(?:if|when|once|unless|may|can|could|cannot|would|in case|im falle|kostenlos|kostenfrei|free of charge|nach agb|wenn|falls|sofern|kann|können|könnte|bei|si|peut|peuvent|puede|può|kan)(?!\p{L})/iu
-const RULES = /(?<!\p{L})(?:within|innerhalb|binnen|see|siehe|visit|contact|request|please|bitte|how to|not|non|never|without|ohne|nicht|keine?r?|any|anytime|eligible|subject to|until|up to|bis|möglich|terms|agb|policy|sous|pas|no(?!\p{L}|[\s.:]*\d))(?!\p{L})|www\.|https?:|\.\p{L}{2,}\/|^\W*(?:all\s+)?(?:refunds|returns|cancellations|overpayments|überzahlungen|credits|credit notes|stornierungen|rückgaben|retouren|erstattungen|gutschriften|remboursements)(?!\p{L})/iu
+const RULES = /(?<!\p{L})(?:within|innerhalb|binnen|see|siehe|visit|contact|request|please|bitte|how to|not|non|never|without|ohne|nicht|keine?r?|any|anytime|eligible|subject to|until|up to|bis|möglich|terms|agb|policy|sous|pas|aucune?|no(?!\p{L}|[\s.:]*\d))(?!\p{L})|www\.|https?:|\.\p{L}{2,}\/|^\W*(?:all\s+)?(?:refunds|returns|cancellations|overpayments|überzahlungen|credits|credit notes|stornierungen|rückgaben|retouren|erstattungen|gutschriften|remboursements)(?!\p{L})/iu
 /** Said before what happened, it did not happen yet. "May take 5 days" behind it changes nothing. */
 const IF = /(?<!\p{L})(?:if|when|once|unless|in case|im falle|wenn|falls|sofern|bei|si|en cas)(?!\p{L})/iu
 /** It happened, or it is said that the money goes to who reads it: whatever else the line says. */
@@ -62,8 +62,14 @@ const TO_YOU = new RegExp([
   String.raw`(?<!\p{L})you(?:['’]ll| will)?\s(?:get|receive)\s.{0,40}(?<!\p{L})back(?!\p{L})|your money (?:is|will|may|goes)`,
   String.raw`(?:wir überweisen|überweisen wir|wir zahlen|zahlen wir|überwiesen wir)(?!\p{L}).{0,60}(?:ihnen|ihr\p{L}* (?:\p{L}+)?konto|aus|zurück)(?!\p{L})|(?:ihnen|ihr\p{L}* (?:\p{L}+)?konto).{0,40}(?:überweisen wir|zahlen wir|überwiesen)(?!\p{L})|(?:auf|an) ihr (?:\p{L}+)?konto (?:überwiesen|ausgezahlt|zurück)`,
   String.raw`schreiben wir.{0,60}\sgut(?!\p{L})|wir schreiben.{0,60}\sgut(?!\p{L})|(?:erhalten|bekommen)(?!\p{L}).{0,60}zurück(?!\p{L})`,
-  String.raw`nous vous (?:virons|versons|remboursons|rendons|restituons)`
+  String.raw`nous vous (?:virons|versons|verserons|remboursons|rembourserons|rendons|restituons)`,
+  // A promise with a day is a promise: "You will be refunded within 10 days".
+  String.raw`(?<!\p{L})you(?:['’]ll| will) (?:be|get|receive)(?!\p{L}).{0,30}(?:refund|reimburs|repaid|credited)|vous (?:serez|avez été) .{0,20}(?:rembours|crédit)|sie (?:werden|bekommen|erhalten)(?!\p{L}).{0,40}(?:erstattet|erstattung|gutgeschrieben)`
 ].join('|'), 'iu')
+/** What is sent has to be money: "We have sent your receipt to your account" says nothing of this sum. */
+const OF_MONEY = /(?<!\p{L})(?:amount|sum|money|balance|difference|payments?|full|pay(?! for)|paid(?! for)|refund\p{L}*|reimburs\p{L}*|repaid|credited|deposit|\p{L}*(?:betrag|summe|geld|guthaben|differenz|zahlung|kaution)|überw\p{L}*|überwiesen|(?:er|zurück)stattet|erstattung|gutgeschrieben|gut|somme|montant|argent|différence|virement|virons|vers(?:er)?ons|rembours\p{L}*|crédit\p{L}*|caution)(?!\p{L})|[€$£]|\d[.,]\d{2}(?!\d)/iu
+/** A deposit that is given back some day is no money of this paper. One that was given back is. */
+const DEPOSIT_LATER = /(?:deposit|kaution|pfand|caution|dépôt de garantie).{0,80}(?<!\p{L})(?:when|after|once|if|at the end|nach|sobald|wenn|bei|après|lorsque|quand|à la fin)(?!\p{L})|(?<!\p{L})(?:when|after|once|if|nach|sobald|wenn|après|quand).{0,80}(?:deposit|kaution|pfand|caution|dépôt de garantie)/iu
 /** What a company is in law: the last word of its name. */
 const LEGAL = String.raw`(?:gmbh(?:\s*&\s*co\.?\s*kg)?|ug|ag|kg|ohg|e\.?\s?k|e\.?\s?v|ltd|limited|llc|llp|inc|corp|plc|pty|s\.?a\.?r\.?l|sas|s\.?a|s\.?r\.?l|s\.?p\.?a|s\.?l|b\.?v|n\.?v|a\.?b|a\.?s|oy|kft|zrt|d\.?o\.?o)`
 const AFTER_LEGAL = new RegExp(String.raw`^(.*(?<!\p{L})${LEGAL}\.?)\s+(?!(?:&|und|and)(?!\p{L}))(\p{L}.*)$`, 'iu')
@@ -112,20 +118,25 @@ function speaksOfBack(lines: string[], sums: Sums): boolean {
     const prev = lines[i - 1] ?? ''
     // A sentence over two lines is read as one, and two on one line as two.
     const joined = (x: string): string => `${/^\p{Ll}/u.test(x) && !/[.:!?]$/.test(prev) ? prev : ''} ${x} ${/^\p{Ll}/u.test(next) && !/[.:!?]$/.test(x) ? next : ''}`.trim()
-    const whole = joined(l)
-    const parts = (x: string): string[] => joined(x).split(/(?<=\p{L}{2}[.!?])\s+/u)
+    const parts = (x: string): string[] => joined(x).split(/(?<=\p{L}{2}[.!?])(?<!(?<!\p{L})(?:nr|no|str|inv|tel|ca)\.)\s+(?=\P{N})/iu)
     const said = (re: RegExp, x: string): boolean => { const m = re.exec(x); return !!m && !IF.test(x.slice(0, m.index + m[0].length)) && !/^\W*(?:overpayments|überzahlungen|refunds|gutschriften|erstattungen)(?!\p{L})/iu.test(x) }
     const all = sums.of(l)
-    if (!(all.length && all.every((a) => !a.cents)) && (parts(raw).some((x) => said(TO_YOU, x)) || (!all.length && parts(l).some((x) => said(HAPPENED, x))))) return true
+    if (!(all.length && all.every((a) => !a.cents)) && (parts(raw).some((x) => OF_MONEY.test(x) && !DEPOSIT_LATER.test(x) && said(TO_YOU, x)) || (!all.length && parts(l).some((x) => said(HAPPENED, x))))) return true
     if (!strong && !WEAK.test(l)) return false
-    const row = sums.of(l).length ? sums.of(l) : /^[\W\d]*(?:[A-Z]{3})?$/.test(next) ? sums.of(next) : []
+    const row = all.length ? all : /^[\W\d]*(?:[A-Z]{3})?$/.test(next) ? sums.of(next) : []
     if (row.length) {
       if (!strong || row.every((a) => !a.cents) || /applied|used|^\W*(?:less|minus|abzgl|abzüglich|moins)(?!\p{L})/iu.test(l)) return false
       return row.some((a) => a.cents === sums.total) || (PAID_BACK.test(l) && !COULD.test(l))
     }
-    if (COULD.test(whole) || /^\W*(?:less|minus|abzgl|abzüglich|moins)(?!\p{L})/iu.test(l)) return false
-    if (strong) return ANY_BACK.test(l) && !/^\W*(?:credit notes|refunds)(?!\p{L})/iu.test(l) ? !/^\W*refund\s+(?:policy|terms)/iu.test(l) && (words(l) < 6 || !RULES.test(whole) || /credit\s+(?:note|memo)(?!s)|gutschrift(?!en)|storno/iu.test(l)) : !RULES.test(whole)
-    return i < 25 && (end < 0 || i < end) && words(l) < 6 && !/\.$/.test(l) && !RULES.test(whole)
+    // Each sentence for itself: "If you have questions, write to us." says nothing of the one behind it.
+    const each = parts(l)
+    return each.some((whole) => {
+      const x = each.length > 1 ? whole : l
+      const strong = STRONG.test(x)
+      if ((!strong && !WEAK.test(x)) || COULD.test(whole) || /^\W*(?:less|minus|abzgl|abzüglich|moins)(?!\p{L})/iu.test(x)) return false
+      if (strong) return ANY_BACK.test(x) && !/^\W*(?:credit notes|refunds)(?!\p{L})/iu.test(x) ? !/^\W*refund\s+(?:policy|terms)/iu.test(x) && (words(x) < 6 || !RULES.test(whole) || /credit\s+(?:note|memo)(?!s)|gutschrift(?!en)|storno/iu.test(x)) : !RULES.test(whole)
+      return i < 25 && (end < 0 || i < end) && words(x) < 6 && !/\.$/.test(x) && !RULES.test(whole)
+    })
   })
 }
 /** "Kundennummer 77", "Order ID MK1": a label and its value. */

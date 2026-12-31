@@ -255,3 +255,87 @@ export const THEIRS_BACK_2: [string, string, string][] = [
 /** Money that goes to the reader, said in a sentence; and sentences that only sound like it. A line on an ordinary invoice. */
 export const TO_READER = ['The balance of 300.00 EUR is being transferred to your account.', 'We are sending 300.00 EUR back to you.', 'We have returned the full amount to your card.', 'You will get 300.00 EUR back.', 'You receive this amount back within a week.', 'Your refund was issued today. If you have questions, contact us.', 'Your refund has been approved, please allow 5 days.', 'Your order was cancelled and refunded. Can we help you further?', 'This sum will be paid back to your credit card.', 'Den Betrag überweisen wir in Kürze auf Ihr Bankkonto.', 'Wir haben Ihnen den Betrag bereits überwiesen.', 'Sie bekommen den Betrag zurück.', 'Wir zahlen Ihnen 300,00 EUR aus.', 'Die Summe wird auf Ihr Konto überwiesen.', 'Die Erstattung wurde veranlasst und kann einige Tage dauern.', 'Nous vous versons cette somme.', 'Votre commande a été annulée.', 'Sie haben zuviel bezahlt.']
 export const NOT_TO_READER = ['Please transfer the amount to our account.', 'We will charge this amount to your card.', 'You have 14 days to cancel.', 'You have the right to cancel this order.', 'We send you every invoice by email.', 'If your order was cancelled, you will get your money back.', 'When a payment is returned to your account we charge 5 EUR.', 'We may contact you about your account.', 'Bitte überweisen Sie den Betrag auf unser Konto.', 'Wir danken Ihnen und bitten Sie, den Betrag zu überweisen.', 'Der Betrag wird von Ihrem Konto abgebucht.', 'Wir buchen den Betrag von Ihrem Konto ab.', 'Falls Sie zu viel gezahlt haben, melden Sie sich.', 'Wenn Sie kündigen, erhalten Sie den Restbetrag zurück.', 'Sie erhalten die Ware in 3 Tagen.', 'Nous vous remercions de votre confiance.', 'Your payment was received. Thank you.', 'Welcome back to your account.', 'Overpayments will be credited to your next invoice', 'Prepaid credits', 'Kreditorennummer: 70012', 'Stornierung bis 3 Tage vorher kostenlos', 'Im Falle einer Stornierung berechnen wir 50 %', 'Storno nach AGB', 'Your subscription was cancelled and ends on 31 December 2026']
+/** The reviewer's sentences of the fourth round, 62 of money back and 44 of ordinary papers. [language, group, sentence] */
+const FREE_BACK: [string, string, string][] = [
+['E', 'plain', 'We have sent 300.00 EUR back to your bank account.'],
+['E', 'plain', 'Your money is on its way back to you.'],
+['E', 'plain', 'This amount has been returned to your original payment method.'],
+['E', 'plain', 'You will receive this amount back within five working days.'],
+['E', 'plain', 'You are owed 300.00 EUR. We will transfer it to your account this week.'],
+['E', 'plain', 'You paid too much last year. The difference goes to your account.'],
+['E', 'plain', 'There is nothing to pay. We owe you 300.00 EUR.'],
+['E', 'cond before', 'If you paid by card, the refund we issued today will show on your next statement.'],
+['E', 'cond before', 'When you returned the goods, we refunded the full amount to your card.'],
+['E', 'cond after', 'We refunded 300.00 EUR to your card today; please write to us if it has not arrived by Friday.'],
+['E', 'cond after', 'Your payment was reversed and the money should reach you by Monday, unless your bank is closed.'],
+['E', 'cond next', 'We have returned your payment. If you have questions, reply to this mail.'],
+['E', 'cond prev', 'If you have questions, reply to this mail. We have returned your payment.'],
+['D', 'plain', 'Wir haben Ihnen 300,00 EUR zurücküberwiesen.'],
+['D', 'plain', 'Das Geld ist auf dem Weg zu Ihnen.'],
+['D', 'plain', 'Sie bekommen 300,00 EUR von uns zurück.'],
+['D', 'plain', 'Der Betrag geht in den nächsten Tagen auf Ihrem Konto ein.'],
+['D', 'plain', 'Sie haben mehr gezahlt als verbraucht. Die Differenz zahlen wir Ihnen aus.'],
+['D', 'plain', 'Bitte nichts überweisen: Wir zahlen Ihnen diesen Betrag.'],
+['D', 'cond before', 'Wenn Sie per Lastschrift zahlen, erstatten wir den Betrag auf dasselbe Konto.'],
+['D', 'cond before', 'Falls sich Ihre Bankverbindung nicht geändert hat, überweisen wir Ihnen die 300,00 EUR bis Freitag.'],
+['D', 'cond after', 'Wir haben Ihnen den Betrag heute erstattet, wenn er bis Montag nicht da ist, melden Sie sich bitte.'],
+['D', 'cond next', 'Ihre Zahlung wurde zurückgebucht. Wenn Sie Fragen haben, rufen Sie uns an.'],
+['D', 'cond prev', 'Wenn Sie Fragen haben, rufen Sie uns an. Ihre Zahlung haben wir zurückgegeben.'],
+['F', 'plain', 'Nous vous avons remboursé 300,00 EUR.'],
+['F', 'plain', 'Vous recevrez cette somme sur votre compte sous dix jours.'],
+['F', 'plain', 'Le montant a été recrédité sur votre carte.'],
+['F', 'plain', 'Nous vous devons 300,00 EUR, versés par virement.'],
+['F', 'plain', 'Vous avez trop payé, la différence vous est rendue.'],
+['F', 'cond before', 'Si vous avez payé par carte, le remboursement effectué ce jour apparaîtra sur votre relevé.'],
+['F', 'cond after', 'Nous avons remboursé votre commande, écrivez-nous si la somme n’arrive pas.'],
+['F', 'cond next', 'Votre paiement vous a été restitué. Si vous avez des questions, écrivez-nous.'],
+['F', 'cond prev', 'Si vous avez des questions, écrivez-nous. Votre paiement vous a été restitué.'],
+]
+const FREE_SPENT: [string, string][] = [
+['E', 'If you are not happy, we will refund your money within 30 days.'],
+['E', '30-day money-back guarantee'],
+['E', 'Your deposit of 100.00 EUR will be returned after the rental ends.'],
+['E', 'Deposit received 50.00 EUR. Thank you.'],
+['E', 'Please transfer this amount to our bank account within 14 days.'],
+['E', 'The amount will be debited from your account on 10 December.'],
+['E', 'We will charge this amount to your card.'],
+['E', 'If you paid too much, we will credit the difference to your next invoice.'],
+['E', 'You will receive your order within five working days.'],
+['E', 'Refunds are paid to the card you used, and may take 5 to 10 days.'],
+['E', 'Late payments may be returned to sender.'],
+['E', 'You have received a discount of 10 %.'],
+['D', 'Bitte überweisen Sie den Betrag auf unser Konto.'],
+['D', 'Der Betrag wird von Ihrem Konto abgebucht.'],
+['D', 'Den Betrag buchen wir am 10.12.2026 von Ihrem Konto ab.'],
+['D', 'Die Kaution von 100,00 EUR erhalten Sie nach der Rückgabe zurück.'],
+['D', 'Bei Nichtgefallen erhalten Sie Ihr Geld zurück.'],
+['D', 'Sie erhalten 2 % Skonto bei Zahlung innerhalb von 10 Tagen.'],
+['D', 'Betrag dankend erhalten.'],
+['D', 'Wir ziehen den Betrag per Lastschrift von Ihrem Konto ein.'],
+['F', 'Satisfait ou remboursé pendant 30 jours.'],
+['F', 'Merci de virer cette somme sur notre compte.'],
+['F', 'Le montant sera prélevé sur votre compte le 10 décembre.'],
+['F', 'La caution vous sera rendue après la location.'],
+['F', 'En cas d’annulation, les acomptes ne sont pas remboursés.'],
+]
+const de = (t: string, l: string): string => `Nettle Energie\nPostfach 12\n20095 Hamburg\n${t}\nRechnungsnummer 4711\nRechnungsdatum 05.12.2026\nVerbrauch 2.100 kWh\n${l}\nGesamtbetrag 300,00 EUR`
+const en = (t: string, l: string): string => `Alder Shop\n12 King Street\nLondon\n${t}\nInvoice number: 13\nInvoice date: 5 December 2026\n${l}\nTotal amount 300.00 EUR`
+const fr = (t: string, l: string): string => `Quarry SARL\n4 rue du Port\n69001 Lyon\n${t}\nFacture n° 118\nDate de facture : 5 décembre 2026\n${l}\nTotal TTC 300,00 EUR`
+const IN: Record<string, (l: string) => string> = {
+  E: (l) => `Alder Cloud\nInvoice\nInvoice number: 13\nInvoice date: 5 December 2026\n${l}\nTotal amount 300.00 EUR`,
+  D: (l) => `Lantern Druck\nRechnung\nRechnungsnummer: 4711\nRechnungsdatum: 05.12.2026\n${l}\nGesamtbetrag 300,00 EUR`,
+  F: (l) => `Quarry SARL\nFacture\nFacture n° 118\nDate de facture : 5 décembre 2026\n${l}\nTotal TTC 300,00 EUR`
+}
+const WHOLE_BACK = [
+  ...['Ihr Guthaben von 300,00 EUR überweisen wir auf Ihr Konto.', 'Das Guthaben erstatten wir Ihnen in den nächsten Tagen.', 'Es ergibt sich eine Rückzahlung von 300,00 EUR.', 'Den Betrag von 300,00 EUR überweisen wir auf folgendes Konto: DE00 1234.', 'Auszahlungsbetrag 300,00 EUR', 'Wir erstatten Ihnen 300,00 EUR.', 'Der Betrag wird Ihnen auf Ihr Konto überwiesen.', 'Sie bekommen Geld zurück: 300,00 EUR'].map((l) => ['Nettle Energie', '300,00', de('Ihre Jahresrechnung', l), l]),
+  ...['We’ve refunded 300.00 EUR to your card.', "We've refunded 300.00 EUR to your card.", 'You’ll be refunded within 10 days.', 'You’ll get a full refund.', 'Refund issued on 5 December 2026', 'Your refund was processed on 5 December 2026.', 'We’re refunding you 300.00 EUR.', 'Your account is 300.00 EUR in credit. We will pay this to your bank account.', 'We’ll send this amount to your bank account.', 'We’re sorry you cancelled. We have returned your payment.', 'We have returned your payment.', 'This amount will be credited to your card.', 'If you paid by card, your refund has been sent to that card.'].map((l) => ['Alder Shop', '300.00', en('Invoice', l), l]),
+  ...['Nous vous remboursons la somme de 300,00 EUR.', 'Vous serez remboursé par virement.', 'Vous recevrez un virement de 300,00 EUR.', 'Ce montant vous sera versé sous dix jours.', 'Nous vous verserons cette somme par virement.', 'Votre remboursement a été effectué ce jour.', 'Le montant sera crédité sur votre compte.', 'Solde créditeur 300,00 EUR'].map((l) => ['Quarry SARL', '300,00', fr('Facture', l), l]),
+]
+const WHOLE_SPENT = [
+  ...['Sie überweisen den Betrag auf unser Konto.', 'Wir buchen den Betrag von Ihrem Konto ab.', 'Garantie: 24 Monate, bei Mängeln erstatten wir den Kaufpreis.', 'Ihre Kaution erstatten wir Ihnen nach dem Auszug.', 'Zahlbar innerhalb von 14 Tagen ohne Abzug.', 'Sie erhalten Ihre Ware zurück, sobald sie repariert ist.', 'Reparatur Ihres Geräts, zurück an Sie per Post'].map((l) => ['Nettle Energie', '300,00', de('Rechnung', l), l]),
+  ...['Full refund if you cancel 48 hours before arrival.', 'You will get your deposit back when you return the keys.', 'We will send this order to your address.', 'Your payment has been received. Thank you.', 'Your card has been charged 300.00 EUR.', 'We will return your device to you by post.', 'Returns: send the goods back to us within 30 days and we will refund you.', 'We have sent the invoice to your account manager.'].map((l) => ['Alder Shop', '300.00', en('Invoice', l), l]),
+  ...['Garantie satisfait ou remboursé', 'Ce montant sera débité de votre compte.', 'Votre dépôt de garantie vous sera restitué à la fin du bail.', 'Vous recevrez votre commande sous dix jours.'].map((l) => ['Quarry SARL', '300,00', fr('Facture', l), l]),
+]
+/** [the sentence, the paper] */
+export const SAID_BACK: [string, string][] = [...FREE_BACK.map(([l, , s]): [string, string] => [s, IN[l](s)]), ...WHOLE_BACK.map((x): [string, string] => [x[3], x[2]])]
+export const SAID_SPENT: [string, string][] = [...FREE_SPENT.map(([l, s]): [string, string] => [s, IN[l](s)]), ...WHOLE_SPENT.map((x): [string, string] => [x[3], x[2]])]

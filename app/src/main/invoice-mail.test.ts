@@ -14,6 +14,9 @@ interface M extends Head { source: string; files?: number }
 const inv = (o: Partial<Parameters<typeof bill>[0]> & { company: string; number: string }, more?: string[]): Buffer => bill({ date: '2026-12-03', net: '20.00', tax: '4.00', total: '24.00', cur: 'EUR', ...o }, more)
 const m = (from: string, subject: string, date: string, files: Buffer[] = [], text = 'Hello'): M => ({ sender: from, subject, date: `${date}T09:00:00.000Z`, rfc: `${from}${subject}${date}`, source: mail({ from, subject, text, files: files.map((data, i) => ({ name: `f${i}.pdf`, data })) }) })
 
+/** A model that says of every paper that the company gets the money, and nothing else. */
+const GETS = async (): Promise<string> => '{"gets":"company"}'
+
 async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}): Promise<{ found: Found[]; pending: string[]; senders: Senders; read: number; cut: boolean; left: string; quiet: string[] }> {
   const found: Found[] = []
   let read = 0
@@ -21,7 +24,7 @@ async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}
     between: async (from, to) => ({ messages: box.filter((x) => x.date > from && x.date < to), cut: false }),
     source: async (h) => (read++, { source: h.source, files: h.files ?? (h.source.match(/filename=/g) ?? []).length }),
     open: words,
-    read: (p, mailed) => readPaper(p, async () => null, mailed),
+    read: (p, mailed) => readPaper(p, GETS, mailed),
     found: (f) => void found.push(f),
     doing: () => {},
     now: () => Date.parse('2026-12-30T12:00:00Z'),
@@ -164,7 +167,7 @@ describe('a stop holds after every wait (R2)', () => {
       const r = await run(box, {}, {
         stopped: () => stopped,
         open: async (b) => { const p = await words(b); if (at === 'open') stopped = true; return p },
-        read: async (p, mailed) => { const f = await readPaper(p, async () => null, mailed); stopped = true; return f }
+        read: async (p, mailed) => { const f = await readPaper(p, GETS, mailed); stopped = true; return f }
       })
       expect([r.found, r.pending]).toEqual([[], []])
     })
@@ -305,7 +308,7 @@ describe('every mail and every paper is filed, named, or put aside by the person
       between: async (from, to) => ({ messages: c.box.filter((x) => x.date > from && x.date < to), cut: false }),
       source: async (h) => ({ source: h.source, files: (h.source.match(/filename=/g) ?? []).length }),
       open: c.open ?? words,
-      read: (x, mailed) => readPaper(x, async () => JSON.stringify({ company: x.text.split('\n')[0] }), mailed),
+      read: (x, mailed) => readPaper(x, async () => JSON.stringify({ company: x.text.split('\n')[0], gets: 'company' }), mailed),
       found: (f) => {
         const to = place({ ...f, name: f.company, from: 'mail' }, lines, Object.values(senders).map((s) => ({ ...s, before: s.months.some((x) => x < '2026-12') })), c.around)
         if (to.end !== 'filed') return 'had'
@@ -343,7 +346,7 @@ it('a receipt that is read before its invoice waits for it, and is filed or name
     const d: MailDeps<M> = {
       between: async (from, to) => ({ messages: box.filter((x) => x.date > from && x.date < to), cut: false }),
       source: async (h) => (h.subject === 'Your invoice' && (await new Promise((go) => setTimeout(go, 60))), { source: h.source, files: (h.source.match(/filename=/g) ?? []).length }),
-      open: words, read: (x, mailed) => readPaper(x, async () => null, mailed),
+      open: words, read: (x, mailed) => readPaper(x, GETS, mailed),
       found: (f) => (filed.push(f.facts.number), 'filed'), where: () => (known && filed.includes('NW-20') ? '2026-12' : undefined),
       doing: () => {}, now: () => Date.parse('2027-01-10T12:00:00Z'), stopped: () => false
     }

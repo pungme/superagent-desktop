@@ -2,7 +2,7 @@ import { app, nativeImage } from 'electron'
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { cleanCompany, openDoubts, REMARK, type Doubt, type Facts } from '../shared/invoice-facts'
+import { cleanCompany, nowRead, openDoubts, REMARK, type Doubt, type Facts } from '../shared/invoice-facts'
 import {
   addressDoubt,
   type Sited,
@@ -532,6 +532,11 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
   const to = place({ ...x, name: x.company, mark }, all.map((r) => lineOf(id, r, page, r.state === 'found' && !!r.file && names.includes(r.file))), knownSites(s, j.month), linesAround(id, j.month, page))
   if (to.end === 'had') {
     const it = all.find((r) => r.id === to.by.id)
+    const read = it?.mark === mark && it.facts && nowRead(it.facts, x.facts)
+    if (read) {
+      putRow(id, j.month, { ...it, facts: read })
+      tellChanged(id, j.month)
+    }
     const other = it && restsOn(id, it, page)
     return other ? ending(it, other) : 'had'
   }
