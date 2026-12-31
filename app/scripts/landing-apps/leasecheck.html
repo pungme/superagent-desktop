@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Lease check</title><style>/* style.css */
+:root{--accent:#a16207}
+.pages{display:flex;gap:7px;margin-top:24px}.pages i{flex:1;max-width:46px;aspect-ratio:.72;border-radius:4px;background:#f3f3f5;box-shadow:inset 0 0 0 1px #dcdce1;display:grid;place-items:center;font-style:normal;font-size:13px;color:var(--soft)}
+.pages i.on{background:#fdf0d5;box-shadow:inset 0 0 0 2px var(--accent);color:#6b4204;font-weight:650}
+li{list-style:none;display:grid;grid-template-columns:62px 1fr;padding:14px 0;border-top:1px solid var(--line)}ul{padding:0;margin-top:26px}
+li b{font-weight:650;display:block}q{color:var(--soft);display:block;margin-top:3px}q::before{content:"“"}q::after{content:"”"}li>span:first-child{color:#8a5a06;font-weight:650;font-size:13px;padding-top:2px}
+</style><main></main><script>
+fetch('work.json').then(r=>r.json()).then(w=>{
+ document.querySelector('main').innerHTML=`<p class="when">${w.when}</p><h1>${w.line}</h1><div class="pages" role="img" aria-label="${w.pages} pages, marked: ${w.points.map(p=>p.page).join(', ')}">${Array.from({length:w.pages},(_,i)=>`<i class="${w.points.some(p=>p.page===i+1)?'on':''}">${i+1}</i>`).join('')}</div><ul>${w.points.map(p=>`<li><span>Page ${p.page}</span><div><b>${p.ask}</b><q>${p.words}</q></div></li>`).join('')}</ul>`
+})</script>

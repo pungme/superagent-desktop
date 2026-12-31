@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Price watch</title><style>/* style.css */
+:root{--accent:#b4430f}
+.row{display:grid;grid-template-columns:120px 1fr;align-items:center;height:62px;border-top:1px solid var(--line)}
+.row b{font-weight:650}.row.us b{color:var(--soft);font-weight:500}
+li{list-style:none;display:grid;grid-template-columns:120px 1fr auto;gap:0;padding:12px 0;border-top:1px solid var(--line)}ul{padding:0}
+</style><main></main><script>
+fetch('work.json').then(r=>r.json()).then(w=>{
+ const x=v=>(v-10)/30*100
+ const row=r=>`<div class="row ${r.us?'us':''}"><b>${r.name}</b><svg width="100%" height="62" role="img" aria-label="${r.name}: ${r.was?r.was+' then ':''}${r.now} euros">
+  <line x1="0" x2="100%" y1="31" y2="31" stroke="#ececf0" stroke-width="2"/>
+  ${r.was?`<line x1="${x(r.was)}%" x2="${x(r.now)}%" y1="31" y2="31" stroke="var(--accent)" stroke-width="4"/><circle cx="${x(r.was)}%" cy="31" r="6" fill="#fff" stroke="var(--accent)" stroke-width="2.5"/><text x="${x(r.was)}%" y="56" text-anchor="middle">€${r.was}</text>`:''}
+  <circle cx="${x(r.now)}%" cy="31" r="9" fill="${r.us?'#8a8b92':r.was?'var(--accent)':'#1c1c1e'}"/><text class="b" x="${x(r.now)}%" y="${r.was?56:17}" text-anchor="middle">€${r.now}</text></svg></div>`
+ document.querySelector('main').innerHTML=`<p class="when">${w.when}</p><h1>${w.line}</h1><h2>Team plan, per person and month</h2>${w.prices.map(row).join('')}<h2>What else changed</h2><ul>${w.changes.map(c=>`<li><b>${c.who}</b><span>${c.what}</span><span class="src">${c.where}</span></li>`).join('')}</ul>`
+})</script>

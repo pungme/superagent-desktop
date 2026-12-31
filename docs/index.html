@@ -1236,13 +1236,16 @@
     .job-icon { display: block; width: 136px; height: 136px; }
     .job h3 { margin-top: 26px; font-family: var(--display); font-size: 24px; line-height: 1.2; font-weight: 600; }
     .job p { margin-top: 6px; font-size: 17px; line-height: 1.47; color: var(--ink-2); max-width: 290px; }
+    .job small { display: block; margin-top: 8px; font-size: 14px; line-height: 1.43; font-weight: 600; }
+    .job .link { display: inline-block; margin-top: 8px; font-size: 17px; }
+    svg.job-icon rect { fill: #f5f5f7; stroke: #c7c7cc; stroke-width: 2; stroke-dasharray: 7 7; } svg.job-icon path { fill: none; stroke: var(--ink); stroke-width: 5; stroke-linecap: round; }
+    .job-store { display: block; width: var(--wide); max-width: 87.5%; margin: 72px auto 0; }
+    .job-store img { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
     .job-pages { width: var(--wide); max-width: 87.5%; margin: 96px auto 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
     .job-pages figure { margin: 0; }
     .job-pages img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08); }
     .job-pages figcaption { margin-top: 14px; font-size: 14px; line-height: 1.43; color: var(--ink-2); }
     .job-pages b { color: var(--ink); font-weight: 600; }
-    .jobs-own { margin-top: 64px; max-width: 720px; }
-    .jobs-own b { color: var(--ink); font-weight: 600; }
     @media (max-width: 734px) {
       .both { grid-template-columns: 1fr; gap: 20px; margin-top: 48px; padding-right: 0; }
       .jobs { grid-template-columns: 1fr 1fr; margin-top: 48px; gap: 40px 20px; }
@@ -1252,7 +1255,10 @@
       .job-pages { width: 94%; max-width: 94%; grid-template-columns: 1fr; margin-top: 64px; gap: 32px; }
       .job-pages img { border-radius: 14px; }
       .job-pages figcaption { padding: 0 3.25%; }
-      .jobs-own { margin-top: 48px; }
+      .job small { font-size: 13px; }
+      .job .link { font-size: 15px; }
+      .job-store { width: 94%; max-width: 94%; margin-top: 48px; }
+      .job-store img { border-radius: 14px; }
     }
     /* The app as it looks today (sizes and colours read off the running app), for the tour's four drawings */
     .n-side { position: absolute; left: 10px; top: 0; bottom: 0; width: 224px; font-size: 13px; color: rgba(0, 0, 0, 0.85); }
@@ -1600,60 +1606,70 @@
       </div>
     </section>
 
-    <!-- WAITS FOR A BUILD: the six ready-made agents (Meetings, Follow-ups, Weekly report, Research, Bills, Release notes)
-         are not in a released app yet. Publish this section only with the first build that has them: the first tag that
-         contains 11589bbe and the new icons (0f071892). Nothing else on the page depends on it: take out everything up to "END" and the page still
-         reads well. The icons (shots/agent-icon-*.svg) must be the same drawings the app shows. -->
+    <!-- WAITS FOR A BUILD: the app's new Apps page (Get, then Open) and these five are not in a released app yet. Publish this
+         section only with the first public build that contains the store (branch ready-apps-store-notes, f0c9e7e9). Nothing
+         else on the page depends on it: take out everything up to "END" and the page still reads well.
+         ANOTHER APP: copy its app-icons/<id>.svg to shots/agent-icon-<id>.svg, add one <li class="job"> before "Your own"
+         (its name, line and promise as in app/src/shared/app-catalog.ts), and take the store's picture again
+         (app/scripts/landing-apps/pictures.ts). The rows fill up by themselves. -->
     <section class="feature jobs-sec" id="ready-made">
       <div class="content">
         <div class="head">
           <p class="eyebrow">Ready-made agents<span class="jp" lang="ja">仕事ごとに、ひとり</span></p>
           <h2>There&rsquo;s an agent for that.</h2>
-          <p class="intro">Give one a job. It works in its own chat, and you see what comes out on its own page.</p>
+          <p class="intro">Get one, give it the thing, and it starts at once. For your bug reports as much as for your invoices.</p>
         </div>
+      </div>
+      <picture class="job-store">
+        <source media="(max-width: 734px)" srcset="shots/apps-store-phone-light-850.webp" width="850" height="734" />
+        <img src="shots/apps-store-light-900.webp" srcset="shots/apps-store-light-900.webp 900w, shots/apps-store-light-1800.webp 1800w" sizes="1140px" width="1800" height="1125" loading="lazy" decoding="async" alt="The Apps page in Superagent, titled Apps that do the work. Monday report stands first with a picture of a finished report, then Meetings, Follow-ups, Bills and Bug triage, each with its icon and a Get button." />
+      </picture>
+      <div class="content">
         <ul class="jobs">
           <li class="job">
+            <img class="job-icon" src="shots/agent-icon-monday-report.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Monday report</h3><p>Your week on one page, written from your projects. Every number shows where it comes from.</p><small>It writes, you send.</small>
+          </li>
+          <li class="job">
             <img class="job-icon" src="shots/agent-icon-meetings.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
-            <h3>Meetings</h3><p>Turns your meeting notes into decisions, to&#8209;dos and open questions.</p>
+            <h3>Meetings</h3><p>Turns rough meeting notes into a recap: what was decided, who does what, what is open.</p><small>Reads only the notes you give it.</small>
           </li>
           <li class="job">
             <img class="job-icon" src="shots/agent-icon-follow-ups.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
-            <h3>Follow-ups</h3><p>Keeps track of who you owe a message, and drafts it. You send it.</p>
-          </li>
-          <li class="job">
-            <img class="job-icon" src="shots/agent-icon-weekly-report.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
-            <h3>Weekly report</h3><p>Writes your weekly report from what you jotted down.</p>
-          </li>
-          <li class="job">
-            <img class="job-icon" src="shots/agent-icon-research.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
-            <h3>Research</h3><p>Looks into a question and answers with its sources.</p>
+            <h3>Follow-ups</h3><p>Writes your next message to everyone who still owes you an answer.</p><small>It writes, you send.</small>
           </li>
           <li class="job">
             <img class="job-icon" src="shots/agent-icon-bills.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
-            <h3>Bills</h3><p>Reads your invoices and keeps track of what is due.</p>
+            <h3>Bills</h3><p>Reads your invoices, and tells you what is due and what looks odd.</p><small>Pays nothing.</small>
           </li>
           <li class="job">
-            <img class="job-icon" src="shots/agent-icon-release-notes.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
-            <h3>Release notes</h3><p>Reads what changed in your project and writes the release notes.</p>
+            <img class="job-icon" src="shots/agent-icon-bug-triage.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Bug triage</h3><p>Reads the bug reports, puts the same ones together and says what to fix first.</p><small>Answers and closes nothing.</small>
+          </li>
+          <li class="job">
+            <svg class="job-icon" viewBox="0 0 136 136" aria-hidden="true"><rect x="2" y="2" width="132" height="132" rx="30"/><path d="M68 48v40M48 68h40"/></svg>
+            <h3>Your own</h3><p>Say what it should do, and an agent builds it for you.</p><a class="link" href="#apps">See a few</a>
           </li>
         </ul>
       </div>
       <div class="job-pages">
         <figure>
-          <img src="shots/agent-page-weekly-report-800.webp" srcset="shots/agent-page-weekly-report-800.webp 800w, shots/agent-page-weekly-report-1588.webp 1588w" sizes="(max-width: 734px) 94vw, 620px" width="1588" height="1331" loading="lazy" decoding="async" alt="The Weekly report agent's page, set like a newspaper: a headline about a new checkout, and what is done, stuck and next. Its bar says it works by itself on Fridays at 3 PM, with a Stop button." />
-          <figcaption><b>Weekly report</b>, set to write every Friday at 3.</figcaption>
+          <img src="shots/agent-monday-first-light-800.webp" srcset="shots/agent-monday-first-light-800.webp 800w, shots/agent-monday-first-light-1560.webp 1560w" sizes="(max-width: 734px) 94vw, 620px" width="1560" height="1170" loading="lazy" decoding="async" alt="Monday report's first screen asks: What happened this week? Two of three projects are ticked, storefront with 23 changes and courier-app with 9, beside a button that says Write my report." />
+          <figcaption><b>Give it the thing.</b> Tick your projects and press one button.</figcaption>
         </figure>
         <figure>
-          <img src="shots/agent-page-release-notes-800.webp" srcset="shots/agent-page-release-notes-800.webp 800w, shots/agent-page-release-notes-1588.webp 1588w" sizes="(max-width: 734px) 94vw, 620px" width="1588" height="1331" loading="lazy" decoding="async" alt="The Release notes agent's page: version 2.4.0 with what is new, better and fixed, and the earlier versions beside it." />
-          <figcaption><b>Release notes</b>, after reading what changed.</figcaption>
+          <picture>
+            <source media="(max-width: 734px)" srcset="shots/agent-monday-done-phone-light-850.webp" width="850" height="638" />
+            <img src="shots/agent-monday-done-light-800.webp" srcset="shots/agent-monday-done-light-800.webp 800w, shots/agent-monday-done-light-1600.webp 1600w" sizes="(max-width: 734px) 94vw, 620px" width="1600" height="1200" loading="lazy" decoding="async" alt="The finished report: Paying works again on every phone, and one in five more orders got through. Three numbers with the week before, what is done, and the project each line comes from. Above it are buttons to send it or save it as a PDF." />
+          </picture>
+          <figcaption><b>Get the work back.</b> Send it, save it as a PDF, or say what to change.</figcaption>
         </figure>
       </div>
       <div class="content">
         <div class="both">
-          <div><h3>Some can work by themselves</h3><p>Follow-ups, Weekly report and Release notes can start on their own at a time you choose. That is off until you switch it on, takes one press to stop, and happens only while Superagent is open.</p></div>
+          <div><h3>Most can work by themselves</h3><p>Pick a day and a time, and the report is there on Monday. That is off until you switch it on, takes one press to stop, and happens while Superagent is open.</p></div>
           <div><h3>You decide what goes out</h3><p>When they work by themselves, they are told to send, pay, post and delete nothing. That is an instruction, not a lock, so look over what they made. What they put in, you can undo.</p></div>
         </div>
-        <p class="intro jobs-own"><b>Need a different one?</b> Say what it should do, and an agent builds it for you. <a class="link" href="#apps">See a few</a></p>
       </div>
     </section>
     <!-- END: waits for a build -->
