@@ -39,7 +39,7 @@ cleans and shows, at every start, what an older version wrote in between.
 `mayKeep(paneId)` is asked on every write from a page and says yes only to ids it knows: a chat that is there and not incognito, a project, an open tab of the Computer. It asks `namesIncognito`
 first, so also after the delete. An incognito chat has its own pane, never the Computer's tabs (`drivesComputer`, incognito-chats.md); under that is a second net, `keepTabPrivate`:
 nothing from a marked `dtab-…` is saved until it is closed (the list `browser.privateTabs` is main's own in `shared/kv-owned.ts`, or the window's stale copy comes back over it).
-`mayStartWith` guards a project's `browserUrl` the same way. The new tab page is a page an agent can read, so it holds no list: the window draws the most visited over it
+`mayStartWith` guards a project's `browserUrl` the same way. An incognito chat reads neither list: no "Recently visited" on its new tab, nothing kept in its address bar's suggestions. The new tab page is a page an agent can read, so it holds no list: the window draws the most visited over it
 (`NewTabPage.tsx`, the look of `EMPTY_PAGE` twice; both fill the pane at normal size, the frame setting is for websites and kept meanwhile). Agents' screenshots cover other apps by window, not parts of ours: an open panel is still seen in them. Agents get neither: no tool, no kv
 row, the panel is `data-agent-off`, and a data copy goes out without `LIBRARY_TABLES`. The star is in the address field; under 360 px, and while an agent's Stop is there, it is not:
 the menus and ⌘D open the same card. Import from another browser: only written up, `.superagent/browser-parity/IMPORT.md`. Tests: `main/browser-library.test.ts`,

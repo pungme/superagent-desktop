@@ -876,7 +876,7 @@ export function BrowserPane({
   const [menuOpen, setMenuOpen] = useState(false)
   const [starOpen, setStarOpen] = useState(false)
   // The person's own pages on a new tab: an agent can read the page itself, so the window draws them over it.
-  const topPages = useTopPages(!!state.empty && !mini)
+  const topPages = useTopPages(!!state.empty && !mini && !incognito)
   const newTab = topPages.length > 0
   const covers = { overlay: overlayOpen, away, occluded, snipping, menu: suggestOpen || menuOpen || starOpen }
   const cover = coverKind({ ...covers, newTab })
@@ -1252,7 +1252,8 @@ export function BrowserPane({
     const seq = ++suggestSeqRef.current
     const primary = interpretOmnibox(text)
     const out: Suggestion[] = []
-    const [hist, marks] = text.trim()
+    // An incognito chat reads neither: what is typed there is matched with nothing the person keeps.
+    const [hist, marks] = text.trim() && !incognito
       ? await Promise.all([
           window.cove.historySearch(text.trim()).catch(() => []),
           window.cove.bookmarkSearch(text.trim()).catch(() => [])
