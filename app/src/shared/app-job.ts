@@ -36,12 +36,13 @@ const LIMIT = /\b(usage limit|hit your [\w-]* ?limit|limit reached|quota|out of 
 /** Why it stopped without finishing, and the one thing that helps. Undefined: it finished. */
 export function troubleOf(
   after: JobEvent[],
-  o: { online: boolean; stopped: boolean; signIn?: { accountId: string; who: string } }
+  o: { online: boolean; stopped: boolean; stoppedAt?: number; signIn?: { accountId: string; who: string } }
 ): AppTrouble | undefined {
   if (o.signIn) return { why: 'signin', text: `${o.signIn.who} is signed out.`, accountId: o.signIn.accountId }
   const end = after.findLast((e) => e.kind === 'turn_end')
   const ended = !!end && read(end).ok !== false
-  if (o.stopped && !ended) return { why: 'stopped', text: 'You stopped it.' }
+  // A turn that is cut off by Stop still ends "well" a moment later: only one that ended before was finished.
+  if (o.stopped && (!ended || (!!o.stoppedAt && end.ts >= o.stoppedAt))) return { why: 'stopped', text: 'You stopped it.' }
   const said = after
     .filter((e) => e.kind === 'notice')
     .map((e) => String(read(e).text ?? ''))

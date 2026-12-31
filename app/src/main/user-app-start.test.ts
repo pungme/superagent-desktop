@@ -83,7 +83,7 @@ describe('starting an app’s agent', () => {
     keep({ things: [{ id: 'a' }, { id: 'bb' }, { id: 'ccc' }] })
     sayDoing(row.id, 'Opening  the checkout', 2000)
     expect(startState(row, () => [], paths, { working: true, online: true, stoppedAt: 0 }, d.get)).toMatchObject({
-      job: { what: 'x', found: '2 things' },
+      job: { what: 'x', found: '2 new things' },
       now: 'Opening the checkout'
     })
   })

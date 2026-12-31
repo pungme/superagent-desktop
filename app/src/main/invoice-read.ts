@@ -166,12 +166,15 @@ export function xmlWords(xml: string): string {
   const el = (path: string[]): string => one(new RegExp(path.map((p) => `<${P}${p}(?:\\s[^>]*)?>`).join('[\\s\\S]*?') + '\\s*([^<]*)<', 'i'))
   const day = (el(['IssueDate']) || el(['IssueDateTime', 'DateTimeString'])).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
   const cur = el(['DocumentCurrencyCode']) || el(['InvoiceCurrencyCode'])
-  const cash = (s: string): string => (/^\d+(\.\d+)?$/.test(s) ? Number(s).toFixed(2) : '')
+  const cash = (s: string): string => (/^-?\d+(\.\d+)?$/.test(s) ? Number(s).toFixed(2) : '')
   const total = cash(el(['TaxInclusiveAmount']) || el(['GrandTotalAmount']))
   const tax = cash(el(['TaxTotal', 'TaxAmount']) || el(['TaxTotalAmount']))
   const number = /<(?:[\w-]+:)?ExchangedDocument[\s>]/.test(xml) ? el(['ExchangedDocument', 'ID']) : el(['ID'])
   const seller = el(['SellerTradeParty', 'Name']) || el(['AccountingSupplierParty', 'RegistrationName']) || el(['AccountingSupplierParty', 'Name'])
-  return [seller, number && `Invoice number ${number}`, day && `Invoice date ${day}`, tax && `VAT ${tax} ${cur}`, total && `Invoice total ${total} ${cur}`].filter(Boolean).join('\n')
+  // It says what it is by its root or its code: 381 and its like are credit notes, 384 corrects an invoice.
+  const code = el(['InvoiceTypeCode']) || el(['ExchangedDocument', 'TypeCode'])
+  const title = new RegExp(`<${P}CreditNote[\\s>]`).test(xml) || /^(81|83|261|381|396|532)$/.test(code) ? 'Credit note' : code === '384' ? 'Corrected invoice' : 'Invoice'
+  return [seller, title, number && `Invoice number ${number}`, day && `Invoice date ${day}`, tax && `VAT ${tax} ${cur}`, total && `Invoice total ${total} ${cur}`].filter(Boolean).join('\n')
 }
 
 /** Asks the model that has no tools; null when there is none or it says nothing usable. */

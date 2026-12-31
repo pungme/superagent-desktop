@@ -2,7 +2,7 @@
  * The mail half of "Get my invoices": which mails, which files in them, whose. No Electron and no Apple Mail:
  * both are handed in, so the tests run it on made-up mailboxes. What it finds goes out one by one (`found`).
  */
-import { isCreditNote, looksLikeInvoice, mayBeInvoice, type Facts } from '../shared/invoice-facts'
+import { looksLikeInvoice, mayBeInvoice, type Facts } from '../shared/invoice-facts'
 import { alsoSpeaksOf, isAd, NOTHING, samePaper, speaksOf, spokenOf, type OpenMail } from '../shared/invoice-mails'
 import { fitOf, isGoBetween, issuerIn, keyOf, maybeAd, mayBill, monthAfter, monthWords, passesOn, remember, sameCompany, senderOf, type Senders } from '../shared/invoices'
 import { kindOf, markOf, type Kind } from './invoice-files'
@@ -190,10 +190,6 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
       const moved = !!issuer && fit !== 'theirs' && fit !== 'like' && (isGoBetween(who.site) || passesOn(m.subject, m.sender))
       const known = moved ? Object.entries(p.senders).sort((a, b) => b[1].months.length - a[1].months.length).find(([, s]) => sameCompany(s, { name: issuer, site: '' })) : undefined
       const to = moved ? { key: known?.[0] ?? keyOf('', issuer), company: known?.[1].name ?? issuer, site: known?.[1].site ?? '' } : { key, company: isGoBetween(who.site) && issuer ? issuer : who.name, site }
-      if (facts.amount !== undefined && isCreditNote(paper.text)) {
-        facts.amount = -facts.amount
-        if (facts.tax !== undefined) facts.tax = -facts.tax
-      }
       // Only its own invoice date puts a paper into another month, or one that was mailed in another month into this one;
       // a day it is due, was ordered or paid does neither.
       if (of !== p.month || (!mailed.startsWith(p.month) && !own)) {

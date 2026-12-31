@@ -45,11 +45,20 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
     Same number with another sum, or a receipt of that sum with no invoice number ('maybe'): both count, with a doubt.
   - `restsOn` asks it anew each time: when the counted one is gone, the other counts again; left out by the person, it is asked about.
     `stepBack` changes the other month, and so does `putRow` when a line another month leans on goes or returns: `changed`, its table is old.
-  - **One guard for every date label** (`settle`): a labelled day is certain only when nothing on the paper speaks against it: a credit note, a reminder,
-    another invoice taken off (`CREDITS`, `REMINDS`, `TAKES_OFF`), a label that names another invoice or says "original", or another day in a later month
-    that could be its own (`couldBeOwn`; `OTHER_DAY` and `DATED_NOT` list what is no own day: due, paid, stay, delivery…). "Credit note date" and
-    "Gutschriftsdatum" are own days. In doubt the paper is filed in the month it came, and `Facts.maybe` names it in the other month too (`OpenMail.papers`);
-    the answer on its line settles both. An unknown word asks once too often, never too little: add ordinary ones to `OTHER_DAY` (`invoice-days.test.ts`).
+  - **What a paper calls itself** (`nameOf`, `shared/invoice-kind.ts`) is the one answer behind the sign of its sum and the trust in its day, asked only
+    in `settle`, so mailed, saved and fetched papers are alike. It knows whole title lines; any other name is 'unknown' and becomes a question. Never
+    add a word there to stop a wrong sum: a missing word costs a press. Add ordinary names (`SORTS`, `ORDINARY`) to ask less.
+    - Sum: title money back = taken off, minus or not; a correction only with its printed minus; an invoice with a minus, or an unknown name = no
+      `amount` but `Facts.either`, "Not counted yet", and the page's two buttons ("Money back" / "Money spent"). An e-invoice says it by root or code.
+    - Known hole: an unknown name without a number, no minus, and below it a line like "Invoice 77" reads as an invoice ("Coworking", "Invoice 41" looks the same).
+  - **A labelled day is certain** only when it is clearly its own: the label stands alone or among labels with their values (`LABELS_BEFORE`,
+    `LABELS_AFTER`), the title is a plain one, no other invoice number is named, and no other printed day in another month could be its own
+    (`couldBeOwn`: all but those a word right before calls another day; the line above only when it is a label, `LABEL_ABOVE`). Where the day is of the
+    month the mail came in, the month is right whatever the label is of, so an unclear label alone is not asked about there.
+    In doubt the paper is filed in the month it came, and `Facts.maybe` names it in the other month too (`OpenMail.papers`); the answer on its line settles both.
+  - **A day the person corrects into another month** moves the paper there at that month's next look (`fetchMoved`, from the old month's folder);
+    its old line says where it is and counts no more.
+  - Measured on #830's papers: 2 questions in an ordinary month of 24 mails; of 900 readings of ordinary papers 30 get a new question about the day (3%), 39 have a date that can be read two ways, none ask about the sum.
   - A hint about a like paper goes when that paper is left out (`Doubt.by`, `near` on the page).
   - Known and left: "It is the same", then "Leave out" on the counted one: the expense counts nowhere. Both are the person's presses, the page says so.
   - **The month of a paper** is proven only by its own invoice date (`Facts.dated`). Any other day (due, ordered, paid) has the doubt "Check the day"

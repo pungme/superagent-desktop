@@ -1011,6 +1011,115 @@ test('a stopped search says how many it found and that it stopped, on the page a
 })
 
 /** #830's probe O2. */
+/** #830's probes T1 and T6, with a name nobody knows and an invoice whose sum has a minus. */
+test('money back is taken off, and a sum that could be either waits for the person (W1)', async () => {
+  const de = (d: string): string => d.split('-').reverse().join('.')
+  const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),
+    letter('Willow Domains <billing@willow.example>', 'Invoice WD-77', day(M, 3), [inv('Willow Domains', 'WD-77', 3, '250.00', '50.00', '300.00')]),
+    letter('Willow Domains <billing@willow.example>', 'Credit memo for invoice WD-77', day(M, 5), [pdf(['Willow Domains', 'CREDIT MEMO', 'Credit memo no. CM-4', `Credit memo date: ${day(M, 5)}`, 'Total amount 300.00 EUR'])]),
+    letter('Lantern Print <billing@lantern.example>', 'Ihre Stornorechnung', day(M, 6), [pdf(['Lantern Print', 'Stornorechnung Nr. 12', `Stornodatum: ${de(day(M, 6))}`, 'zu Rechnung 11', 'Gesamtbetrag 100,00 EUR'])]),
+    letter('Harbor Hosting <billing@harbor.example>', 'Your invoice', day(M, 7), [pdf(['Harbor Hosting', 'Goodwill settlement 9', `Invoice date: ${day(M, 7)}`, 'Total amount 40.00 EUR'])]),
+    letter('Tidewater Phone <billing@tidewater.example>', 'Your invoice', day(M, 8), [pdf(['Tidewater Phone', 'Invoice TP-8', `Invoice date: ${day(M, 8)}`, 'VAT 1.00 EUR', 'Total amount -6.00 EUR'])])], ROUND, { reads: true })
+  const soft = expect.configure({ soft: true })
+  try {
+    await startMonth(t, M)
+    const now = await showMonth(t, M)
+    // 24 + 300 - 300 - 100, and two that count only once the person said what they are.
+    soft(now).toContain('6 invoices found, -€76.00. 2 to check')
+    soft(now).toMatch(/Lantern Print\s+-€100\.00/)
+    soft(now).toMatch(/Willow Domains\s+CM-4\s+-€300\.00/)
+    soft(now).toMatch(/Harbor Hosting\s+Check this: It does not clearly call itself an invoice: 40\.00 may be money back or money spent\. Say which\.\s+Not counted yet/)
+    soft(now).toMatch(/Tidewater Phone\s+Check this: It calls itself an invoice, but its sum has a minus: 6\.00 may be .*\s+Not counted yet/)
+    soft(tableOf(t)).toMatch(/"Lantern Print","","-100\.00"/)
+    soft(tableOf(t)).toMatch(/"Harbor Hosting","[^"]*","","","EUR".*may be money back or money spent/)
+    const { body } = await draftOf(t, 'W1')
+    soft(body).toContain('together EUR -76.00')
+    soft(body).toContain('I still have to check 2 of them')
+    await t.shot('50-W1-cancellation')
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Harbor Hosting').id)`)
+    await t.shot('51-W1-sum-question')
+    const press = (words: string): Promise<unknown> => inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === '${words}').click()`)
+    await press('Money back, -€40.00')
+    soft(await showMonth(t, M)).toContain('-€116.00. 1 to check')
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Tidewater Phone').id)`)
+    await press('Money spent, €6.00')
+    soft(await showMonth(t, M)).toMatch(/-€110\.00/)
+    soft(await showMonth(t, M)).toContain('€1.00 tax')
+    // The person's word holds when it is looked at again.
+    await t.page.waitForTimeout(1200)
+    await startMonth(t, M)
+    soft(await showMonth(t, M)).toMatch(/6 invoices found, -€110\.00\s+Nothing is open\./)
+    soft(tableOf(t)).toMatch(/"Harbor Hosting","[^"]*","-40\.00"/)
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/** #830's probe T7. */
+test('a final invoice whose own day stands under another word is asked about in both months (W2)', async () => {
+  const before = monthAfter(M, -1)
+  const [o, n] = [day(before, 28), day(M, 5)]
+  const say = (d: string, l: string): string => new Date(`${d}T12:00:00Z`).toLocaleDateString(l, { day: 'numeric', month: 'long', year: 'numeric' })
+  const de = (d: string): string => d.split('-').reverse().join('.')
+  const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]), letter(NORTH, 'Your invoice', day(before, 20), [inv('Northwind Cloud', 'NW-20', 20, '20.00', '4.00', '24.00', 'EUR', [], before)]),
+    letter('Harbor Hosting <billing@harbor.example>', 'Final invoice', n, [pdf(['Harbor Hosting', 'Final invoice 90', 'Maintenance services', say(n, 'en-GB'), `First instalment: invoice date ${say(o, 'en-GB')}`, 'Total amount 500.00 EUR'])]),
+    letter('Lantern Print <billing@lantern.example>', 'Ihre Schlussrechnung', n, [pdf(['Lantern Print', 'Schlussrechnung Nr. 91', 'Zahlung per Lastschrift', de(n), `Vorauszahlung: Rechnungsdatum ${de(o)}`, 'Gesamtbetrag 50,00 EUR'])]),
+    letter('Quarry Coworking <billing@quarry.example>', 'Votre facture', n, [pdf(['Quarry Coworking', 'Facture 92', 'Prestation de conseil', say(n, 'fr-FR'), `Premier versement : date de la facture ${say(o, 'fr-FR')}`, 'Total TTC 5,00 EUR'])])], ROUND, { reads: true })
+  const soft = expect.configure({ soft: true })
+  const asked = ['Harbor Hosting', 'Lantern Print', 'Quarry Coworking']
+  try {
+    await startMonth(t, M)
+    const now = await showMonth(t, M)
+    soft(now).toContain('4 invoices found, €579.00. 3 to check')
+    for (const c of asked) soft(now, c).toMatch(new RegExp(`${c}\\s+Check this: 28 \\w+ \\d+ and 5 \\w+ \\d+ could both be its day`))
+    await t.shot('52-W2-this-month')
+    await startMonth(t, before)
+    const old = await showMonth(t, before)
+    soft(old).toContain('1 invoice found, €24.00')
+    soft(old).not.toMatch(WHOLE)
+    for (const c of asked) soft(old, c).toMatch(new RegExp(`${c}\\s+Mail of 5 \\w+: the day on its invoice is not clear: 28 `))
+    await t.shot('53-W2-month-before')
+    // m3: its day is the older one after all. It moves there by itself, and stops counting here.
+    await inApp(t.run.app, t.id, `{ const x = DB.invoices.find((x) => x.name === 'Harbor Hosting'); says(x); x.mine = ['date']; x.date = '${o}'; stale(x.month); save(); redraw() }`)
+    await t.page.waitForTimeout(1200)
+    // Another one is corrected and left out here as well (T5): it counts there all the same.
+    await inApp(t.run.app, t.id, `{ const x = DB.invoices.find((x) => x.name === 'Lantern Print'); says(x); x.mine = ['date']; x.date = '${o}'; leaveOut(x) }`)
+    await t.page.waitForTimeout(1200)
+    soft(await showMonth(t, M)).toContain('It counts there once you look for that month’s invoices.')
+    await startMonth(t, before)
+    const moved = await showMonth(t, before)
+    soft(moved).toMatch(/3 invoices found, €574\.00\s+Nothing is open\.|3 invoices found, €574\.00\s+There may be more: one mail/)
+    soft(moved).toMatch(/28 Nov\s+Harbor Hosting/)
+    soft(moved).not.toMatch(/Harbor Hosting\s+Mail of/)
+    soft(tableOf(t, before)).toMatch(new RegExp(`"${o}","Harbor Hosting","","500\\.00"`))
+    const rest = await showMonth(t, M)
+    soft(rest).toContain('2 invoices found, €29.00. 1 to check')
+    soft(rest).toMatch(/Not counted\s+Harbor Hosting\s+Its invoice is in \w+ \d+\./)
+    // Looked at again, both months stay as they are.
+    await startMonth(t, M)
+    soft(await showMonth(t, M)).toContain('2 invoices found, €29.00. 1 to check')
+    await startMonth(t, before)
+    soft(await showMonth(t, before)).toContain('3 invoices found, €574.00')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/** #830's probe T4. */
+test('a company called Look Again stays in the accountant’s draft (m2)', async () => {
+  const old = day(monthAfter(M, -1), 28)
+  const due = (name: string, no: string): Buffer => pdf([name, `Invoice number: ${no}`, `Payment due ${day(M, 9)}`, 'Total amount 6.00 EUR'])
+  const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]), letter('Look Again Optics <billing@lookagain.example>', 'Your invoice', old, [due('Look Again Optics', 'LA-1')]), letter('Willow Domains <billing@willow.example>', 'Your invoice', old, [due('Willow Domains', 'WD-1')])], ROUND, { reads: true })
+  try {
+    expect(await inApp(t.run.app, t.id, `document.body.innerText`)).toContain('Your invoices of the month, in one folder')
+    await startMonth(t, M)
+    const { body } = await draftOf(t, 'm2')
+    expect(body).toMatch(/Still open: .*Look Again Optics.*Willow Domains|Still open: .*Willow Domains.*Look Again Optics/)
+  } finally {
+    await t.run.app.close()
+  }
+})
+
 test('the bar says which month it is about, and a hint goes with the paper it is about (n1, n2)', async () => {
   const before = monthAfter(M, -1)
   const paper = (m: string, d: number): Buffer => inv('Kestrel Mobile', 'KM-1', d, '20.00', '4.00', '24.00', 'EUR', [], m)

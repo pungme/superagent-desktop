@@ -138,7 +138,7 @@ export function mailFor(mails: OpenMail[], rows: Held[], key: string, number?: s
 }
 
 // ---------- papers ----------
-export interface Line { id: string; key: string; name: string; site: string; state: RowState; mark?: string; facts?: Facts; mail?: string; via?: string; /** Its file is in the folder. */ here: boolean; /** The person left it out. */ out?: boolean; /** Its paper came from an address that is not known for that name. */ strange?: boolean; /** It does not count, because of another line. */ rests?: boolean; /** For one of another month. */ month?: string }
+export interface Line { id: string; key: string; name: string; site: string; state: RowState; mark?: string; facts?: Facts; mail?: string; via?: string; /** Its file is in the folder. */ here: boolean; /** The person left it out. */ out?: boolean; /** Its paper came from an address that is not known for that name. */ strange?: boolean; /** It does not count, because of another line. */ rests?: boolean; /** For one of another month. */ month?: string; /** The person corrected its day into the month that is looked at. */ moved?: boolean }
 export interface Coming { key: string; name: string; site: string; facts: Facts; text: string; mark: string; from: 'mail' | 'site' | 'before'; /** The site of the address it was mailed from; '' when there is none. */ via?: string }
 export type Placed =
   | { end: 'had'; by: Line }
@@ -146,7 +146,9 @@ export type Placed =
 /** How two papers of one company stand. 'same': one invoice, sent again; 'like': the same number and sum, or the same day and sum without two numbers to tell by; 'maybe': an invoice, and a later receipt of that sum which does not say its number. */
 export function samePaper(a: Facts, b: Facts): 'same' | 'twin' | 'like' | 'maybe' | null {
   const [m, n] = [plainNumber(a.number), plainNumber(b.number)]
-  const sum = a.amount !== undefined && a.amount === b.amount && a.cur === b.cur
+  // One whose sum waits for the person's word is still the same paper as the like.
+  const of = (f: Facts): number | undefined => f.amount ?? f.either?.amount
+  const sum = of(a) !== undefined && of(a) === of(b) && a.cur === b.cur
   const day = !!a.date && a.date === b.date
   const [paid, bill] = a.receipt ? [a, b] : [b, a]
   const maybe = sum && !!paid.receipt && !bill.receipt && (paid.date ?? '9') >= (bill.date ?? '') ? 'maybe' : null
@@ -190,16 +192,19 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
       })
   // Which of the two was read first says nothing: one of this month from such an address makes room for this one, and is asked about.
   const shaky = (all: Line[]): Line[] => (address ? [] : all.filter((r) => r.here && r.facts && !r.rests && r.strange && r.via !== via && r.mark !== x.mark && /^(same|like)$/.test(samePaper(r.facts, x.facts) ?? '')))
-  const near = compare(own)
+  // A credit note names the invoice it takes back: that is no second one.
+  const notTaken = (h: { r: Line; is: ReturnType<typeof samePaper> }): boolean => !(h.is === 'twin' && (h.r.facts!.amount ?? 0) * (x.facts.amount ?? 0) < 0)
+  const near = compare(own).filter(notTaken)
   const same = near.find((h) => h.is === 'same' && h.certain)
   if (same) return { end: 'had', by: same.r }
-  // A credit note names the invoice it takes back: that is no second one.
   const theirs = around.filter((r) => r.key === x.key || sameCompany(r, x))
-  const far = compare(theirs).filter((h) => !(h.is === 'twin' && (h.r.facts!.amount ?? 0) * (x.facts.amount ?? 0) < 0))
+  // One the person dated into this month makes room for it here.
+  const moved = theirs.filter((r) => r.mark === x.mark && r.moved)
+  const far = compare(theirs.filter((r) => !moved.includes(r))).filter(notTaken)
   const how = [...near, ...far].filter((h) => h.is)
   const alike = how.filter((h) => h.is === 'same' || h.is === 'like')
   const goes = alike.every((h) => h.certain && goesFirst(x.facts, h.r.facts!))
-  const over = goes ? [...alike.map((h) => h.r), ...shaky(own)] : []
+  const over = goes ? [...moved, ...alike.map((h) => h.r), ...shaky(own)] : []
   const first = goes ? undefined : (alike.find((h) => h.certain) ?? alike[0])
   const beside = first && { line: first.r, sure: alike.every((h) => h.certain) }
   // The line it had, or one that waits for a paper. A line whose own paper has gone waits for that one, not for another,

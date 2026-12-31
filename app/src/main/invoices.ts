@@ -4,7 +4,7 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { z } from 'zod'
-import { cleanCompany, looksLikeInvoice, isCreditNote } from '../shared/invoice-facts'
+import { cleanCompany, looksLikeInvoice } from '../shared/invoice-facts'
 import { dayWords } from '../shared/invoice-mails'
 import { expected, followRefusal, INVOICES_ID, keepsOut, keyOf, fitOf, mayName, monthWords, saysKeepOut, siteOfHost, whose, type Why } from '../shared/invoices'
 import { accountEnv, accountForChat } from './accounts'
@@ -18,10 +18,10 @@ import { csv, kindOf, markOf, nameIt, partName, putFile, savedFiles } from './in
 import { beginMail, goOnMail, type MailDeps, type MailPass } from './invoice-mail'
 import { MAX_FILE } from './invoice-mime'
 import { FolderChanged, inPlace, readIn } from './invoice-place'
-import { openPaper, readPaper, type Ask, type Paper } from './invoice-read'
+import { openPaper, readPaper, type Ask } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, standFor, strangeSite, cutOf, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, standFor, strangeSite, cutForThem, cutOf, fetchMoved, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -261,7 +261,7 @@ async function takeIn(g: Grip, j: Job, reader: Ask): Promise<string[]> {
     const back = rows.find((r) => r.state !== 'found' && r.mark === mark)
     if (!back && (paper.locked || paper.text.trim().length < 20)) { leave('has no words anybody could read.'); continue }
     if (!back && !looksLikeInvoice(paper.text)) { leave('does not look like an invoice.'); continue }
-    const facts = back || gone.some((r) => mayName(paper.text, r)) ? signed(paper, await g.wait(readPaper(paper, reader))) : undefined
+    const facts = back || gone.some((r) => mayName(paper.text, r)) ? await g.wait(readPaper(paper, reader)) : undefined
     const is = back ? { row: back } : whose(paper.text, facts?.company, n, facts ? gone : [])
     if ('why' in is || !facts) { leave('why' in is ? is.why : 'was not read.'); continue }
     const r = is.row
@@ -282,12 +282,6 @@ async function takeIn(g: Grip, j: Job, reader: Ask): Promise<string[]> {
   if (rest.length) aside.push(`${rest.length} more files were not looked at. Move what is not an invoice elsewhere and press Look again.`)
   return aside
 }
-/** A credit note takes away. */
-function signed(paper: Paper, facts: Awaited<ReturnType<typeof readPaper>>): typeof facts {
-  if (facts.amount === undefined || !isCreditNote(paper.text)) return facts
-  return { ...facts, amount: -facts.amount, ...(facts.tax === undefined ? {} : { tax: -facts.tax }) }
-}
-
 export function registerInvoiceTools(server: McpServer, chatId: string): void {
   const id = invoicesAppId(chatId)
   if (!id) return
@@ -337,6 +331,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
       now: Date.now,
       stopped: () => g.over
     }
+    await fetchMoved(g, j, deps.open)
     let pass = passes.get(g.run)
     if (!pass || pass.done) {
       tellMonth(id, 'mail')
@@ -430,7 +425,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (paper.locked || paper.text.trim().length < 20) return no('Nobody can read that file, so nobody can say that it is the right one. It was thrown away. Mark the company with invoices_mark, why yours.')
     if (!looksLikeInvoice(paper.text)) return no('That is not an invoice, so it was thrown away. Look for the invoice itself.')
     if (!mayName(paper.text, r)) return no(`That paper does not name ${r.name}, so it was thrown away. Look for theirs, or mark the company with invoices_mark, why yours.`)
-    const facts = signed(paper, await g.wait(readPaper(paper, readerOf(g))))
+    const facts = await g.wait(readPaper(paper, readerOf(g)))
     if (facts.date && !facts.dated && facts.date.slice(0, 7) !== j.month) return no(`Its day is not called its invoice date, so nobody can say that it is of ${monthWords(j.month)}. It was not kept. Mark the company with invoices_mark, why yours.`)
     if (facts.date && facts.date.slice(0, 7) !== j.month) return no(`That invoice is of ${monthWords(facts.date.slice(0, 7))}, not of ${monthWords(j.month)}, so it was not kept. Find the one of ${monthWords(j.month)}, or mark this company not_found.`)
     const fit = fitOf(paper.text, facts.company, r)
@@ -487,8 +482,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (!/^[^\s@<>,;]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(to) || (to !== recall('accountant', id) && !theySaid(personsWords(chatId), to))) return no('Only an address the person wrote themselves is used. Ask them for it.')
     if (!known(id, j.month).some((k) => k.state === 'found')) return no('There is no invoice for this month yet, so there is nothing to send.')
     const out = await makeSheet(g, j)
-    // Without what the person is told to press: the accountant has no such button.
-    const left = leftOf(id, j.month, mailsToSay(id, j.month)).replace(/ ?[^.!?]*\blook again\b[^.]*\./gi, '').trim()
+    const left = leftOf(id, j.month, mailsToSay(id, j.month), cutForThem(cutOf(id, j.month)))
     const cut = cutOf(id, j.month)
     tellMails(id, j.month)
     tellMonth(id, 'done', { changed: false, zip: out.zip, sheet: out.sheet, cut: !!cut, left: cut, why: out.zip ? '' : TOO_BIG })
