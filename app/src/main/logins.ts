@@ -508,7 +508,7 @@ function stepUser(paneId: string, origin: string): string {
 function noteStepUser(e: Electron.IpcMainEvent, raw: unknown): void {
   const site = siteOfFrame(e.senderFrame)
   const paneId = paneIdOfWebContents(e.sender)
-  if (!site.ok || !paneId || agentActing(paneId) || isSealed(paneId)) return
+  if (!site.ok || !paneId || namesIncognito(paneId) || agentActing(paneId) || isSealed(paneId)) return
   const username = (raw as { username?: unknown } | null)?.username
   if (typeof username !== 'string' || !username) return
   stepUsers.set(paneId, { origin: site.origin, username: username.slice(0, 300), at: Date.now() })
@@ -529,7 +529,8 @@ export function captureLogin(
   const site = siteOfFrame(e.senderFrame)
   if (!site.ok) return
   const paneId = paneIdOfWebContents(e.sender)
-  if (!paneId) return
+  // An incognito chat keeps nothing: not asked there, also not for a changed password.
+  if (!paneId || namesIncognito(paneId)) return
   if (agentActing(paneId) || isSealed(paneId)) return
   const origin = site.origin
   const d = raw as { username?: unknown; password?: unknown }

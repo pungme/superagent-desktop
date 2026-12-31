@@ -40,6 +40,7 @@ and nothing of an ordinary chat may go with it. Measured list: `.superagent/inco
   agent, git or the phone uses `nameForOthers` / `chatForOthers`; plain SQL reads only "Incognito chat". `connectChat` refuses one:
   a Conductor's memory keeps its agents' names and tasks.
 - A saved login's "Always for this project" is not offered or kept there either (`logins.ts`).
+  Nor is "Save this login?" asked there (`captureLogin`); saved logins can still be used.
 - `agentLog` and `paneLog` write only that something happened for an incognito chat: details quote messages and addresses.
 - Change the notice (EasyChat `incognito-notice`) whenever what stays changes.
 - Tests: `main/incognito-names.test.ts`, `main/incognito-login-always.test.ts`, `main/agent-log.test.ts`, `main/incognito-sim-records.test.ts`, `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
