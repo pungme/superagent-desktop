@@ -1,7 +1,9 @@
 import type Database from 'better-sqlite3'
-import { bareAddress, bareSaved, bareText } from '../shared/bare-address'
+import { bareKept, bareSaved, bareSearch, bareText } from '../shared/bare-address'
 
-const MAYBE = "LIKE '%://%@%'"
+/** An address with a login, or a Google search for one (its @ as %40, or %2540 inside another address). */
+const maybe = (column: string): string =>
+  `(${column} LIKE '%://%@%' OR (${column} LIKE '%google.%' AND (${column} LIKE '%!%40%' ESCAPE '!' OR ${column} LIKE '%!%2540%' ESCAPE '!')))`
 
 /**
  * Addresses saved before the name and password were taken out of them lose exactly that: no row
@@ -23,11 +25,13 @@ export function stripStoredPasswords(db: Database.Database): number {
         const taken = db.prepare('SELECT 1 FROM history WHERE url = ?')
         const put = db.prepare('UPDATE history SET url = ?, title = ? WHERE url = ?')
         const rows = db
-          .prepare(`SELECT url, title FROM history WHERE url ${MAYBE} OR title ${MAYBE} ORDER BY rowid`)
+          .prepare(`SELECT url, title FROM history WHERE ${maybe('url')} OR title LIKE '%://%@%' ORDER BY rowid`)
           .all() as { url: string; title: string | null }[]
         for (const { url, title } of rows) {
-          let bare = bareAddress(url)
-          const name = title && bareText(title)
+          let bare = bareKept(url)
+          // The title of a search is the words searched for.
+          const searched = bare !== url && /google\./.test(url)
+          const name = title && (searched ? bareSearch(title) : bareText(title))
           if (bare === url && name === title) continue
           if (bare !== url) while (taken.get(bare)) bare += '#'
           put.run(bare, name, url)
@@ -37,10 +41,10 @@ export function stripStoredPasswords(db: Database.Database): number {
       if (has('workspaces')) {
         const put = db.prepare('UPDATE workspaces SET browserUrl = ? WHERE id = ?')
         const rows = db
-          .prepare(`SELECT id, browserUrl FROM workspaces WHERE browserUrl ${MAYBE}`)
+          .prepare(`SELECT id, browserUrl FROM workspaces WHERE ${maybe('browserUrl')}`)
           .all() as { id: string; browserUrl: string }[]
         for (const { id, browserUrl } of rows) {
-          const bare = bareAddress(browserUrl)
+          const bare = bareKept(browserUrl)
           if (bare !== browserUrl) changed += put.run(bare, id).changes
         }
       }
@@ -48,7 +52,7 @@ export function stripStoredPasswords(db: Database.Database): number {
         const put = db.prepare('UPDATE kv SET value = ? WHERE key = ?')
         const rows = db
           .prepare(
-            `SELECT key, value FROM kv WHERE value ${MAYBE}
+            `SELECT key, value FROM kv WHERE ${maybe('value')}
              AND (key LIKE 'paneUrl:%' OR key LIKE 'browserTabs:%' OR key = 'cove.desktopTabs')`
           )
           .all() as { key: string; value: string }[]

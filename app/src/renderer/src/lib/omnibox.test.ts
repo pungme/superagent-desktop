@@ -8,6 +8,15 @@ describe('interpretOmnibox', () => {
       target: 'https://example.com'
     })
   })
+  it('takes a login typed without http:// for an address, never for a search', () => {
+    expect(interpretOmnibox('made-up:pw-1@localhost:80/x')).toEqual({
+      kind: 'url',
+      target: 'http://made-up:pw-1@localhost:80/x'
+    })
+    expect(interpretOmnibox('made-up:pw-1@example.test')?.kind).toBe('url')
+    for (const s of ['open made-up:pw-1@server now', 'a made-up:pw-1@example.test'])
+      expect(decodeURIComponent(interpretOmnibox(s)!.target)).not.toContain('pw-1')
+  })
   it('adds https to bare domains', () => {
     expect(interpretOmnibox('producthunt.com')).toEqual({
       kind: 'url',

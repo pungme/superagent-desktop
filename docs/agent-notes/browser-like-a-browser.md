@@ -44,9 +44,8 @@ signed in to keeps that sign-in, so typing another name for it has no effect unt
 After the review (same day):
 - **Brave, Chrome, Edge** report the whole address over CDP although `location.href` leaves the login out. Cleaned where it
   leaves `external-browser.ts`: the tab list (every chat sees it), the address over the live picture, a failed load, the
-  command line "Sign in yourself" starts the browser with (the person signs in by hand there). There the page is still
-  loaded as typed, so `document.URL` holds it: `browser_evaluate` and console lines lose the page's own login
-  (`withoutOwnLogin`), but a script that re-encodes it first can still read it.
+  command line "Sign in yourself" starts the browser with (the person signs in by hand there). How the page itself
+  is kept from telling it: next section.
 - The typed login answers only the page's own address (followed inside its site, not to another), never a frame, and goes
   when that load ends: opened, failed, stopped or a download.
 - An address that does not parse (`http://user:a#b@site/`) is not logged. Left as it is: with nothing or only digits before
@@ -55,3 +54,23 @@ After the review (same day):
 - **Traces left**: copies of old rows can stay in unused parts of `cove.db` (seen from about 100 cleaned rows, and any
   older free space), and in the window's localStorage files until Chromium compacts them. No tool shows them; reading the
   files does. No compaction at launch, on purpose.
+
+After the second review (same day):
+- **The page in Brave, Chrome or Edge** is loaded with the bare address too (`ExternalPage.loadURL`); the login answers its
+  site's question over CDP (`Fetch.authRequired`), for the page only, once, never a proxy, another site or a frame. Before
+  an agent's step a tab WE opened that met such an address another way (a link, typed by hand) starts afresh on the same
+  page without its old entries (`shedLogin`, `Page.resetNavigationHistory`). **A tab the person opened is never cleared**:
+  it would lose its Back button. There, only the second line stands.
+- **The second line** (`main/seen-logins.ts`): every login met in an address, until the app quits (memory only, the last
+  200), is taken out of every tool's text answer: the pair always, also encoded. The password alone goes everywhere only
+  when no ordinary text would hold it (over 12 characters, or 8 and more of two kinds). A short or common one ("admin",
+  "1234") goes only where it is a whole quoted value or a line of its own: else a page about an admin area would lose its
+  words, and the gaps would tell the password. So in a person's own tab a script can still get a weak password inside a
+  longer text, or any password letter by letter. A picture has no text to clean: the browser's error page for such an
+  address is not photographed.
+- **`name:password@host` without http://** is an address (`typedLogin`), and no search has a login in it (`bareSearch`: the
+  bar, and "Search Google for" in the page menu). Searches saved before are cleaned like the addresses, only the login
+  leaving (`bareSearched`). Not recognised: a password with a space in it.
+- The page's address comes from its first `did-start-navigation`, as the browser spells it (`|` is `%7C`).
+- `e2e/address-passwords.spec.ts` blocks every outside address (`OFFLINE`) and puts a stand-in in place of all three
+  browsers. Keep both: a probe without them sent a made-up login to Google.

@@ -1,3 +1,5 @@
+import { bareSearch, typedLogin } from '../../../shared/bare-address'
+
 /** How the omnibar interprets a typed string: navigate to a URL, or web-search it. */
 export interface Omnibox {
   kind: 'url' | 'search'
@@ -15,8 +17,12 @@ export function interpretOmnibox(raw: string): Omnibox | null {
   if (!s) return null
   if (SCHEME.test(s)) return { kind: 'url', target: s }
   if (LOCAL.test(s)) return { kind: 'url', target: `http://${s}` }
+  const login = typedLogin(s)
+  if (login) return { kind: 'url', target: login }
   if (DOMAIN.test(s)) return { kind: 'url', target: `https://${s}` }
-  return { kind: 'search', target: `https://www.google.com/search?q=${encodeURIComponent(s)}` }
+  // Whatever it was taken for: a login does not go to a search engine.
+  const words = bareSearch(s)
+  return { kind: 'search', target: `https://www.google.com/search?q=${encodeURIComponent(words)}` }
 }
 
 /** A page from history the typed text most likely means: where Enter goes. */

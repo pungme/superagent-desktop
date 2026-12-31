@@ -1,3 +1,4 @@
+import { scrubSeenLogins } from './seen-logins'
 import {
   anyAuthHeld,
   authAsking,
@@ -197,7 +198,7 @@ function scrubOutputs(server: McpServer, chatId: string | null, paneId: string):
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
     const name = String(args[0])
-    const scrub = (t: string): string => scrubHttpSecrets(scrubForAgent(t), paneId)
+    const scrub = (t: string): string => scrubSeenLogins(scrubHttpSecrets(scrubForAgent(t), paneId))
     /** Why this tool may not run, or its answer not be given, now (http-auth-guard.ts). */
     const authNo = (before: boolean): string | null => {
       if (name.startsWith('computer_')) return anyAuthHeld() ? computerMessage(heldPages().map(whereIs)) : null

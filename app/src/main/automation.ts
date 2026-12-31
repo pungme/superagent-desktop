@@ -856,6 +856,10 @@ export const SCREENSHOT_TIMEOUT_MS = 15_000
 export async function screenshot(paneId: string, opts: Quiet = {}): Promise<string> {
   return withoutStealingFocus(async () => {
     const page = await driver(paneId, opts)
+    // The browser's own error page prints the address: a login in it would be in the picture, where no text is hidden.
+    const at = fullAddress(paneId)
+    if (bareAddress(at) !== at && /^chrome-error:/.test(await page.getURL()))
+      throw new Error('This page did not open, and its address has a password in it, so there is no picture of it.')
     // driver() parks a pane the window is not showing, so it paints (see keepPainting).
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
