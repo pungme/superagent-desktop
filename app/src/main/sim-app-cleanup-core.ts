@@ -17,6 +17,29 @@ export const HANDOFF_LOOK_MS = 15_000
 const SETTLE_MS = 5_000
 const REQUEST_GRACE_MS = 15_000
 export interface AppCleanupDevice { udid: string; shared: boolean; booted: boolean }
+export interface AgentSpan { began: number | null; last: number | null }
+/** A step an agent left running may install a little after its turn, and clocks differ (a phone's message). */
+export const SPAN_SLACK_MS = 60 * 60_000
+/** Could this agent have installed what appeared then? Anything not known: yes. */
+export function couldInstall(span: AgentSpan | undefined, installed: number | null): boolean {
+  if (installed === null || !span) return true
+  if (span.last !== null && span.last + SPAN_SLACK_MS < installed) return false
+  return span.began === null || span.began - SPAN_SLACK_MS <= installed
+}
+/**
+ * When chats began, by their first message, in the order the chats were made. One that seems to begin after a chat
+ * made later than it has lost its first messages (it was cleared): not known.
+ */
+export function knownStarts(chats: { id: string; first: number | null }[]): Map<string, number> {
+  const out = new Map<string, number>()
+  let earliest = Infinity
+  for (const { id, first } of [...chats].reverse()) {
+    if (first === null) continue
+    if (first <= earliest) out.set(id, first)
+    earliest = Math.min(earliest, first)
+  }
+  return out
+}
 export interface AppCleanupDeps {
   now(): number
   /** Includes owners, panes, reservations, waiters, tests and external Simulator.app. Unknown = false. */
@@ -29,6 +52,10 @@ export interface AppCleanupDeps {
   active?(chatId: string): boolean
   /** Every agent `active` says yes to now: the possible owners of an app nobody is known for. Null: cannot be told. */
   about?(): string[] | null
+  /** When this app's folder was made. Null: not known. */
+  installedAt?(bundle: string): Promise<number | null>
+  /** When these agents began and had their last turn. Whoever is missing, or null: not known. */
+  spans?(chatIds: string[]): ReadonlyMap<string, AgentSpan>
   /** A pane still shows it. At a handover only test runners go then, never an app someone may be looking at. */
   viewed?(udid: string): boolean
   simctl(args: string[], signal: AbortSignal): Promise<string>
@@ -211,14 +238,23 @@ export class SimAppCleanup {
       // The record keeps everybody until the answer is in: Superagent may stop meanwhile.
       this.during.set(udid, new Set())
       const apps = inventory(await this.deps.simctl(['listapps', udid], signal))
+      const fresh = Object.entries(apps).flatMap(([id, value]) => {
+        const bundle = (value as { Bundle?: unknown } | null)?.Bundle
+        return typeof bundle === 'string' && bundle && !NEVER_REMOVED.test(id) && this.seen.get(udid)?.get(id)?.bundle !== bundle ? [bundle] : []
+      })
+      const installed = new Map(await Promise.all(
+        fresh.map(async (b) => [b, (await this.deps.installedAt?.(b).catch(() => null)) ?? null] as const)
+      ))
       const had = new Set(this.tenants.get(udid))
       // Installation identity is the container path from simctl, not just the bundle ID. A reinstall
       // changes it and restarts the grace. A real app without one is never removed.
       // Whose it is: known for certain only when it was not there at the look before and somebody had the device
-      // since. Otherwise it may be anybody's who had it, waits for it, or is active at all now.
+      // since. Otherwise it may be anybody's who had it, waits for it, or is active at all now, and who was there
+      // when it was installed: began before, and had a turn since.
       const previous = this.seen.get(udid)
       const inLine = this.deps.waiting?.(udid) ?? []
-      let anybody: Set<string> | null = null
+      let anybody: string[] | null = null
+      let spans: ReadonlyMap<string, AgentSpan> = new Map()
       const observed = new Map<string, SeenApp>()
       for (const [id, value] of Object.entries(apps)) {
         const bundle = value && typeof value === 'object' ? (value as Record<string, unknown>).Bundle : null
@@ -233,9 +269,11 @@ export class SimAppCleanup {
           const about = this.deps.about ? this.deps.about() : this.deps.active ? [SOMEBODY] : []
           // Not to be told now: nothing is decided or written down, the next look tries again.
           if (!about) return []
-          anybody = new Set([...had, ...inLine, ...about])
+          anybody = [...new Set([...had, ...inLine, ...about])]
+          spans = this.deps.spans?.(anybody) ?? spans
         }
-        observed.set(id, { bundle, since: this.deps.now(), by: new Set([...(old?.by ?? []), ...(sure ? had : (anybody ?? []))]), sure })
+        const may = sure ? had : (anybody ?? []).filter((c) => couldInstall(spans.get(c), installed.get(bundle) ?? null))
+        observed.set(id, { bundle, since: this.deps.now(), by: new Set([...(old?.by ?? []), ...may]), sure })
       }
       this.tenants.set(udid, new Set(this.during.get(udid)))
       this.seen.set(udid, observed)

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { APP_GRACE_MS, SimAppCleanup, type AppCleanupDeps } from './sim-app-cleanup-core'
+import { APP_GRACE_MS, SPAN_SLACK_MS, SimAppCleanup, couldInstall, knownStarts, type AgentSpan, type AppCleanupDeps } from './sim-app-cleanup-core'
 
 /** An app whose agent is not known stays while anybody it may belong to is active. */
 const U = '00000000-0000-4000-8000-00000000FA4E' // made up: no such device
@@ -108,4 +108,49 @@ it('who comes during a look is still a possible owner at the next one', async ()
   f.now += 60_000
   await f.look()
   expect(f.removed).toEqual([])
+})
+
+const DAY = 24 * 60 * 60_000
+/** The app was installed on day 21. */
+const installed = 21 * DAY
+it.each<[string, AgentSpan | undefined, boolean]>([
+  ['its last turn was before', { began: DAY, last: installed - DAY }, false],
+  ['it began after', { began: installed + DAY, last: null }, false],
+  ['it worked then', { began: DAY, last: installed + 5 * DAY }, true],
+  ['a step of its last turn ran on a little', { began: DAY, last: installed - SPAN_SLACK_MS + 1 }, true],
+  ['its start is not known', { began: null, last: installed + DAY }, true],
+  ['its last turn is not known', { began: DAY, last: null }, true],
+  ['nothing about it is known', undefined, true]
+])('an old app of unknown owner: %s', async (_name, span, owner) => {
+  expect(couldInstall(span, installed)).toBe(owner)
+  expect(couldInstall(span, null)).toBe(true)
+  // It waits for the person all the time, without a limit.
+  const f = make(undefined, undefined, { installedAt: async () => installed, spans: () => new Map(span && [['A', span]]) })
+  await f.look()
+  f.now += APP_GRACE_MS + 1
+  await f.look()
+  expect(f.removed.sort()).toEqual(owner ? [] : ['a.app', 'a.xctrunner'])
+})
+it.each<[string, AppCleanupDeps['installedAt']]>([['null', async () => null], ['a failed look', () => Promise.reject(new Error('x'))]])(
+  'when it was installed is not known (%s): everybody active may own it', async (_name, installedAt) => {
+    const f = make(undefined, undefined, { installedAt, spans: () => new Map([['A', { began: DAY, last: DAY }]]) })
+    await f.look()
+    f.now += APP_GRACE_MS + 1
+    await f.look()
+    expect(f.removed).toEqual([])
+  }
+)
+it('each app has its own possible owners', async () => {
+  const f = make(undefined, undefined, {
+    installedAt: async (b) => (b.includes('xctrunner') ? DAY : installed),
+    spans: () => new Map([['A', { began: 10 * DAY, last: null }]])
+  })
+  await f.look()
+  f.now += APP_GRACE_MS + 1
+  await f.look()
+  expect(f.removed).toEqual(['a.xctrunner'])
+})
+it('a chat that seems to begin after one made later was cleared: its start is not known', () => {
+  const starts = knownStarts([{ id: 'a', first: 1 }, { id: 'cleared', first: 9 }, { id: 'none', first: null }, { id: 'b', first: 5 }, { id: 'c', first: 7 }])
+  expect([...starts].sort()).toEqual([['a', 1], ['b', 5], ['c', 7]])
 })

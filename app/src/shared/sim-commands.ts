@@ -213,7 +213,7 @@ export function simUseOf(line: string, udid: string): SimUse {
 /** Text a here-document writes somewhere is not run; one that feeds a shell, before or after it, is. */
 const withoutHeredocs = (script: string): string =>
   script.replace(/^(.*)<<-?\s*(['"]?)(\w+)\2(.*)\n[\s\S]*?\n\s*\3(?=\n|$|\))/gm, (all, before: string, _q, _end, after: string) =>
-    /(^|[\s;&|(])(sh|bash|zsh)\b/.test(before) || /\|\s*(\S*\/)?(sh|bash|zsh)\b/.test(after) ? all : `${before}${after}`
+    /(^|[\s;&|(])(sh|bash|zsh)\b/.test(before) || /\|\s*((sudo|env)\s([^|;&]*\s)?)?(\S*\/)?(sh|bash|zsh)\b/.test(after) ? all : `${before}${after}`
   )
 /** What a script runs inside double quotes: `OUT="$(…)"`. `shellCommands` reads those as plain text. */
 function quotedCommands(script: string): string[] {
@@ -277,12 +277,15 @@ function wordsDo(c: string[], udid: string, own: boolean): Does {
   const want = udid.toUpperCase()
   // Given to it: `<UDID>`, `--device=<UDID>`, `platform=iOS Simulator,id=<UDID>`, `{"udid": "<UDID>"}`, `UDID=<UDID> cmd`.
   // Not inside a sentence, a path in the device's folder, or a program's text (`node -e …`).
-  const named = [...c.slice(0, c.length - w.length), ...args.filter((_x, i) => !/^(-e|-c|-p|--eval)$/.test(args[i - 1] ?? ''))].some(
+  const naming = [...c.slice(0, c.length - w.length), ...args.filter((_x, i) => !/^(-e|-c|-p|--eval)$/.test(args[i - 1] ?? ''))].filter(
     (x) =>
       x.toUpperCase().includes(want) &&
       !/\/CoreSimulator\/Devices\//i.test(x) &&
       (!/\s/.test(x) || /^\s*[{[]/.test(x) || /^[\w =,-]*\bid=[0-9A-F-]{36}\S*$/i.test(x))
   )
+  const named = naming.length > 0
+  // `parse.py <UDID>.log`, `--out=shots/<UDID>/a.png`: a file that is called after it, most likely only read or written.
+  const onlyFiles = naming.every((x) => /^(--?[\w-]+=|\w+=)?[^\s=:,{]*[0-9A-F]{12}[^\s=:,/]*(\.\w{1,8}|\/[^\s=:,]*)$/i.test(x))
   const other = args.some((x) => UUID.test(x))
   const here = named || (own && !other)
   if (name === 'simctl') {
@@ -291,10 +294,10 @@ function wordsDo(c: string[], udid: string, own: boolean): Does {
     return named || (here && /^(install|uninstall|launch|install_app_data)$/.test(verb)) ? 'drives' : null
   }
   if (name === 'xcodebuild')
-    return here && args.some((x) => /^(test|test-without-building|install)$/.test(x) && args[args.indexOf(x) - 1] !== '-scheme') ? 'drives' : null
+    return here && args.some((x, i) => /^(test|test-without-building|install)$/.test(x) && args[i - 1] !== '-scheme') ? 'drives' : null
   if (/^(maestro|fastlane|idb|baguette)$/.test(name)) return here ? 'drives' : null
   if (PASSIVE.has(name) || TEXT_TOOLS.test(name)) return null
-  if (named) return 'drives'
+  if (named) return onlyFiles ? 'unclear' : 'drives'
   const may =
     /\.(sh|bash|zsh|command)$/.test(name) ||
     ((SHELLS.has(name) || /^(source|\.)$/.test(w[0])) && args.some((x) => !x.startsWith('-'))) ||

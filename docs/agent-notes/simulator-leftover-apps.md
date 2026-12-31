@@ -38,13 +38,18 @@ shared; the question is open. Never add a device on its name, its owner or its w
   (agents are being resumed): active. `done`, closed and deleted never count.
 - Whose an app is: `SimAppCleanup.tenants` collects everyone who claimed the device since the last look; an app that was
   not there at that look is theirs (`sure`). On the very first look, when nobody claimed the device, or when its saved entry
-  is broken, it may be of anyone who had it, is in line, or is active at all at that moment (`activeAppOwners`); when that
+  is broken, it may be of anyone who had it, is in line, or is active at all at that moment (`activeAppOwners`),
+  **and could have installed it** (`couldInstall`): it began before the app's folder was made and had a turn since, with an
+  hour to spare on both sides. A chat's start is its first message (`appOwnerSpans`); not known, so it counts, for a
+  cleared chat and one that seems to begin after a chat made later. When who is active
   cannot be told, the look decides and saves nothing. Kept in kv `sim.appOwners`, so a restart of Superagent forgets nothing;
   who had the device stays in the record until a look has its answer.
 - The very first look at a handover takes no runner while somebody else waits.
 
-So what was there before this version stays until every agent active at the first look is done, closed or silent for a day:
-that can take long. After that old runners go one per handover and real apps at the first five quiet minutes. Replay of the real iPad's list (29 user apps, 39
+So what was there before this version stays until all its possible owners are done, closed or silent for a day at the same
+moment. Measured on the data of 2026-12-31 00:02 with 132 active agents: 21 to 23 possible owners for an app installed on 21
+December, 28 to 32 for 26 and 27 December, 28 to 52 for 28 and 29 December, 42 to 74 for 30 December. A chat used every day can
+be one of them, so there is no date by which the old ones are gone. After that old runners go one per handover and real apps at the first five quiet minutes. Replay of the real iPad's list (29 user apps, 39
 system apps, no agent active): 15 runners at handovers, the 14 builds when quiet, no system app touched.
 
 ## In use
@@ -71,7 +76,7 @@ only the bundle id ends in `.xctrunner`, the folder does not. Any look that fail
   (`deviceCommand`: also behind `timeout`, `nice`, `xcrun --sdk`, `bundle exec`; reading files, git, unit tests, plain
   builds, screenshots and a UDID in a text go on). A script or runner that does not say what it does (`./ios-run.sh`,
   `npx expo run:ios`, `flutter run`, `npm run ios`, `yarn detox test`) is refused once per command with the reason, then
-  let through. Not seen: a script whose name does not say it (`./run`, `just ios`, `python3 tools/run_app.py`). The way out is one call, **`sim_boot` with the
+  let through; so is one that only gets a file named after the UDID (`shasum <UDID>.zip`). Not seen: a script whose name does not say it (`./run`, `just ios`, `python3 tools/run_app.py`). The way out is one call, **`sim_boot` with the
   UDID, without `share`: Superagent restarts the device itself**. With `share` it restarts only when no other agent has
   the device, and says so otherwise. A restart from a shell alone does not lift the fence.
 

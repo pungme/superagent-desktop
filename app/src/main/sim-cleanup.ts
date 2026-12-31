@@ -1,11 +1,14 @@
 import { setSimAppActivity } from './sim-app-activity'
 import { simHasWaiters, simWaiters, simWanted } from './sim-handoff'
-import { APP_GRACE_MS, SimAppCleanup, sharedAppDevices } from './sim-app-cleanup-core'
+import { APP_GRACE_MS, SimAppCleanup, knownStarts, sharedAppDevices, type AgentSpan } from './sim-app-cleanup-core'
+import { stat } from 'fs/promises'
+import { fileURLToPath } from 'url'
+import { firstMessageAt } from './transcripts'
 import { appCleanupSimctl } from './sim-app-command'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { getChat, getDb, kvGet, kvSet } from './store'
+import { clearedKey, getChat, getDb, kvGet, kvSet } from './store'
 import {
   chatHoldingSimulator,
   chatsOnSimulator,
@@ -1021,6 +1024,33 @@ export function activeAppOwners(now = Date.now()): string[] | null {
     return null
   }
 }
+/** When they began and had their last turn, for whom that is known. Read only when an app of unknown owner turns up. */
+export function appOwnerSpans(chatIds: string[]): Map<string, AgentSpan> {
+  const out = new Map<string, AgentSpan>()
+  try {
+    // rowid: the order they were made in.
+    const rows = getDb().prepare('SELECT id, updatedAt AS at FROM chats ORDER BY rowid').all() as { id: string; at: number }[]
+    const starts = knownStarts(rows.map(({ id }) => ({ id, first: kvGet(clearedKey(id)) ? null : firstMessageAt(id) })))
+    const wanted = new Set(chatIds)
+    for (const { id, at } of rows)
+      if (wanted.has(id)) out.set(id, { began: starts.get(id) ?? null, last: at > 0 && !isAgentBusy(id) && !simWanted(id) ? at : null })
+  } catch (e) {
+    healthLog(`sim app cleanup: when agents worked is not known: ${String(e)}`)
+    out.clear()
+  }
+  return out
+}
+/** When the folder of an installed app was made. A folder changed before it was made was copied here: not known. */
+export async function appInstalledAt(bundle: string): Promise<number | null> {
+  try {
+    const folder = /^.*\/Containers\/Bundle\/Application\/[0-9A-F-]{36}(?=\/)/i.exec(fileURLToPath(bundle))?.[0]
+    if (!folder) return null
+    const s = await stat(folder)
+    return s.birthtimeMs > 0 && s.birthtimeMs <= Date.now() + 1000 && s.mtimeMs >= s.birthtimeMs - 1000 ? s.birthtimeMs : null
+  } catch {
+    return null
+  }
+}
 function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   return new SimAppCleanup({
   now: Date.now,
@@ -1029,6 +1059,8 @@ function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   waiting: simWaiters,
   active: (chatId) => appOwnerActive(chatId),
   about: () => activeAppOwners(),
+  spans: appOwnerSpans,
+  installedAt: appInstalledAt,
   saveApps: (json) => kvSet(APP_OWNERS_KEY, json),
   unused: async (u, handoff) => {
     if (chatsOnSimulator(u).length || (!handoff && (isMirroring(u) || simHasWaiters(u)))) return false
