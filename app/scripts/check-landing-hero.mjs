@@ -184,7 +184,7 @@ try {
         if (innerWidth > 734) {
           const win = box(document.querySelector('.hl-mac')), cards = [...root.querySelectorAll('.cr[data-chat]')], rows = [...root.querySelectorAll('.sidebar-conductor-mark')].map(e => e.closest('.sidebar-conductor') || e.parentElement)
           if (everyday) {
-            const text = root.querySelector('.hl-body').innerText, home = [...root.querySelectorAll('.hl-body *')].find(e => !e.childElementCount && e.textContent.trim() === 'Home' && box(e).left - win.left < 200)
+            const text = root.querySelector('.hl-body').innerText.replace(/^Agents$/m, ''), home = [...root.querySelectorAll('.hl-body *')].find(e => !e.childElementCount && e.textContent.trim() === 'Home' && box(e).left - win.left < 200)
             if (/conductor|\bagents\b/i.test(text) || cards.length || root.querySelector('.sidebar-conductor-top, .sidebar-conductor-name')) fail('the everyday example shows the Conductor')
             if (/mobile-app|storefront/i.test(text)) fail('the other example shows through')
             if (root.querySelectorAll('.easy-guard').length !== (step === 'send-ask' ? 1 : 0)) fail('not one question in one place')

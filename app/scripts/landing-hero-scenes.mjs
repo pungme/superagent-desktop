@@ -75,7 +75,7 @@ export const chats = [
     turns: [
       { id: 'build-work', page: 'stop', does: [['Read', { file_path: '/courier-app/StopView.swift' }], ['Write', { file_path: '/courier-app/DoorPhoto.swift', content: 'x' }], ['Edit', { file_path: '/courier-app/StopView.swift', old_string: 'a', new_string: 'b' }]], says: 'I’m building it:\n\n- “Leave at the door” opens the camera\n- the photo is saved with the stop\n- it also works without signal', then: [cove('sim_install_and_launch'), {}] },
       { id: 'build-asks', page: 'camera', does: [[cove('sim_tap'), { x: 200, y: 640 }]], says: 'It runs. This is the new camera step:' + pic('The camera step', 'camera') + ask({ question: 'Who should get the photo?', options: [{ label: 'The customer, right away', hint: 'With the delivery message' }, { label: 'Only our office', hint: 'Kept with the stop' }] }) },
-      { id: 'build-done', page: 'delivered', press: 'The customer, right away', does: [['Edit', { file_path: '/courier-app/DoorPhoto.swift', old_string: 'a', new_string: 'b' }], ['Bash', { command: 'xcodebuild test' }], [cove('sim_tap'), { x: 200, y: 760 }]], says: 'Done. I tried it once from start to end, and all 31 tests pass:' + pic('Delivered, with the photo', 'delivered') }
+      { id: 'build-done', page: 'delivered', press: 'The customer, right away', does: [['Edit', { file_path: '/courier-app/DoorPhoto.swift', old_string: 'a', new_string: 'b' }], ['Bash', { command: 'xcodebuild test' }], [cove('sim_tap'), { x: 200, y: 760 }]], says: 'Done. I tried it once from start to end:\n\n- the photo goes to Mara with the message\n- without signal it is sent later\n- all 31 tests pass' + pic('Delivered, with the photo', 'delivered') }
     ] },
   { key: 'trip', space: 'Personal', project: 'Trips', title: 'Weekend in Vienna', others: [], pane: 'browser', tab: 'Hotels in Vienna', address: 'staymori.example',
     before: ['Does the night train to Vienna still run in June?', 'Yes, every night. It leaves at 20:10 and arrives at 7:55.'],
@@ -99,8 +99,8 @@ export const chats = [
       ] },
       { id: 'launch-asks', in: [
         { says: '**New in 3.2**\n\n**Works offline.** Everything you wrote is there, on a plane or in a tunnel.\n\n**Search inside photos.** Find the whiteboard by the words on it.\n\n**Opens twice as fast.** Also with 10,000 notes.\n\n**Better on iPad.** Three fixes for the keyboard.' },
-        { says: 'The first two:\n\n> Please add offline! I fly a lot.\n\nIt’s here: 3.2 works without a connection. Safe travels!\n\n> It loses my place when I scroll.\n\nSorry about that. It is fixed in 3.2, out today.', then: ['Edit', { file_path: '/tideline/answers.md', old_string: 'a', new_string: 'b' }] },
-        { says: 'Here it is, 180 words:' + pic('Thursday’s email', 'email') + ask({ question: 'Which subject line?', options: [{ label: 'Tideline works offline', hint: 'Says it plainly' }, { label: 'Your notes, even on a plane', hint: 'More playful' }] }) }
+        { says: 'The first two:\n\n> Please add offline! I fly a lot.\n\nIt’s here: 3.2 works without a connection. Safe travels!\n\n> It loses my place when I scroll.\n\nSorry about that. It is fixed in 3.2, out today. Your notes now open where you left them.', then: ['Edit', { file_path: '/tideline/answers.md', old_string: 'a', new_string: 'b' }] },
+        { says: 'Here it is, 180 words, with a picture at the top:' + pic('Thursday’s email', 'email') + ask({ question: 'Which subject line?', options: [{ label: 'Tideline works offline', hint: 'Says it plainly' }, { label: 'Your notes, even on a plane', hint: 'More playful' }] }) }
       ] },
       { id: 'launch-done', press: 'Your notes, even on a plane', in: [
         null,
