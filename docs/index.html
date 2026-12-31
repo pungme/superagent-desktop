@@ -23,7 +23,7 @@
   <meta name="theme-color" content="#ffffff" />
   <meta property="og:title" content="Superagent — A simpler way to control your agent." />
   <meta property="og:description" content="Say what you need. It does the work on your computer: fix a bug, test a page, review a branch, make a PDF, sort your email, fill in forms. Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. No API key." />
-  <meta property="og:image" content="https://superagent.computer/link-preview-2026-12-30.png" />
+  <meta property="og:image" content="https://superagent.computer/link-preview-2026-12-31.png" />
   <meta property="og:url" content="https://superagent.computer/" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -34,7 +34,7 @@
   <meta property="og:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents on a failing checkout test, dark mode for settings and a slow product search. One asks a question." />
   <meta name="twitter:title" content="Superagent — A simpler way to control your agent." />
   <meta name="twitter:description" content="Say what you need. It does the work on your computer: fix a bug, test a page, review a branch, make a PDF, sort your email, fill in forms. Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. No API key." />
-  <meta name="twitter:image" content="https://superagent.computer/link-preview-2026-12-30.png" />
+  <meta name="twitter:image" content="https://superagent.computer/link-preview-2026-12-31.png" />
   <meta name="twitter:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents on a failing checkout test, dark mode for settings and a slow product search. One asks a question." />
   <meta name="keywords" content="Claude Code GUI, Claude Code desktop app, Codex desktop app, Antigravity, AI coding agent, Mac app, browser automation, iOS Simulator, git worktree, parallel agents" />
   <script type="application/ld+json">
@@ -1136,7 +1136,7 @@
     /* phones: no margin to put it in */
     @media (max-width: 734px) { .rail { display: none; } }
     /* 2026-12 visual pass: real screenshots in device frames, image-led benefit cards */
-    .hero.lead { position: relative; overflow: visible; isolation: isolate; }
+    .hero.lead { position: relative; overflow: visible; overflow-x: clip; isolation: isolate; }
     .hero.lead::before { content: ""; position: absolute; inset: 0 0 auto 0; height: calc(100% + 120px); z-index: -1; pointer-events: none; mask-image: linear-gradient(#000 65%, transparent 100%);
       background: radial-gradient(60% 50% at 18% 72%, rgba(120, 140, 255, 0.20), transparent 70%), radial-gradient(50% 45% at 85% 62%, rgba(255, 150, 190, 0.20), transparent 70%), radial-gradient(45% 40% at 55% 95%, rgba(90, 210, 220, 0.20), transparent 70%); }
     .mock { position: relative; width: min(1140px, 87.5%); margin: 64px auto 0; padding-bottom: 72px; }
@@ -1149,13 +1149,16 @@
     .mock-ex button, .mock-toggle button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--ink-2); padding: 5px 14px; border-radius: 980px; cursor: pointer; white-space: nowrap; }
     .mock-toggle button[aria-pressed="true"] { background: var(--ink); color: #fff; }
     /* The examples: the one that plays fills up, then the next takes over (hero-live.js moves the fill, by transform only) */
-    .mock-ex { visibility: hidden; }
-    .mock.live .mock-ex { visibility: visible; }
+    .mock-nav { display: inline-flex; align-items: center; gap: 6px; visibility: hidden; }
+    .mock.live .mock-nav { visibility: visible; }
+    .mock-go { pointer-events: auto; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); color: var(--ink); cursor: pointer; display: grid; place-items: center; }
+    .mock-go svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .mock-ex button { position: relative; overflow: hidden; }
     .mock-ex button[aria-pressed="true"] { color: var(--ink); background: rgba(0, 0, 0, 0.06); }
     .mock-ex i { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.13); transform: scaleX(0); transform-origin: 0 50%; }
     .mock-ex span { position: relative; }
     .mock-bar button:focus-visible { outline: 2px solid #0071e3; outline-offset: 1px; }
+    @media (min-width: 735px) and (max-width: 1068px) { .mock-ex button, .mock-toggle button { font-size: 12px; padding: 5px 9px; } .mock-bar { gap: 8px; } }
     .mock[data-theme="dark"] .mock-glow { background: linear-gradient(120deg, #312e81, #701a75 55%, #0e7490); }
 
     main > section.why { padding-top: 120px; padding-bottom: 40px; }
@@ -1390,9 +1393,12 @@
     @media (max-width: 734px) {
       .mock { margin-top: 40px; padding-bottom: 96px; width: 94%; }
       .mock-bar { flex-direction: column; align-items: center; gap: 10px; }
-      /* A window this small cannot be read: the iPhone app stands in for it. */
-      .mock-win { display: none; }
-      .mock-phone { position: relative; display: block; left: auto; bottom: auto; width: min(100%, 340px); max-width: none; margin: 0 auto; }
+      /* A window this small shows what it is about; the iPhone in front of it is the one to read. */
+      .mock-phone { position: relative; display: block; left: auto; bottom: auto; width: min(86%, 320px); max-width: none; margin: -44px auto 0; }
+      /* The names become dots; only the one that plays is written out. */
+      .mock-go { width: 40px; height: 40px; }
+      .mock-ex button { padding: 8px 14px; }
+      .mock-ex button[aria-pressed="false"] { padding: 0; width: 26px; } .mock-ex button[aria-pressed="false"] span { position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; margin: -3.5px; border-radius: 4px; overflow: hidden; color: transparent; background: rgba(0, 0, 0, 0.28); }
       main > section.why { padding-top: 80px; }
       .why h2 { font-size: 32px; }
       .why-grid { grid-template-columns: 1fr; gap: 12px; margin-top: 32px; width: 94%; max-width: 94%; }
@@ -1467,7 +1473,7 @@
         <div class="mock-win"><picture class="mock-mac"><img src="shots/hero-conductor-light-2400.webp" srcset="shots/hero-conductor-light-1200.webp 1200w, shots/hero-conductor-light-2400.webp 2400w" sizes="1140px" width="2400" height="1500" loading="lazy" decoding="async" alt="Superagent on a Mac. The Conductor of a project called storefront gave three jobs to three agents, listed beside its chat: slow product search asks whether to add an index or cache the results, the failing checkout test and dark mode for settings are being worked on." /></picture></div>
         <img class="mock-phone" src="shots/hero-conductor-phone-light-680.webp" srcset="shots/hero-conductor-phone-light-340.webp 340w, shots/hero-conductor-phone-light-680.webp 680w" sizes="(max-width: 734px) 340px, 211px" width="680" height="1391" loading="lazy" decoding="async" alt="The same three agents on an iPhone, with the question and its two answers." />
         <div class="mock-bar">
-          <div class="mock-ex" role="group" aria-label="Example shown"><button type="button" aria-pressed="true"><i></i><span>Building software</span></button><button type="button" aria-pressed="false"><i></i><span>Everyday jobs</span></button></div>
+          <div class="mock-nav"><button type="button" class="mock-go" data-go="-1" aria-label="Previous example"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button><div class="mock-ex" role="group" aria-label="Example shown"><button type="button" aria-pressed="true"><i></i><span>Software</span></button><button type="button" aria-pressed="false"><i></i><span>Expenses</span></button><button type="button" aria-pressed="false"><i></i><span>App testing</span></button><button type="button" aria-pressed="false"><i></i><span>Weekend trip</span></button><button type="button" aria-pressed="false"><i></i><span>Launch day</span></button></div><button type="button" class="mock-go" data-go="1" aria-label="Next example"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button></div>
           <div class="mock-toggle" role="group" aria-label="Screenshot appearance"><button type="button" data-t="light" aria-pressed="true">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button></div>
         </div>
         <script>

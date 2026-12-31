@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { projects, steps, settled, everyday } from './landing-hero-scenes.mjs'
+import { projects, steps, settled, everyday, chats } from './landing-hero-scenes.mjs'
 
 const [udid, to, only, screen] = process.argv.slice(2), out = resolve(to), tmp = mkdtempSync(join(tmpdir(), 'hero-ios-'))
 mkdirSync(out, { recursive: true })
@@ -30,7 +30,22 @@ const reading = [{ kind: 'user', id: 'u1', text: p.asks, images: [], from: 'desk
 const asking = [...reading, did('r13'), tool('w', 'Write', `${p.title}.pdf`), did('w'), { kind: 'assistant', id: 'a2', text: p.ready }, tool('m', 'mcp__cove-browser__mail_send', p.mail.to),
   { kind: 'approval', id: 'g', toolName: 'mcp__cove-browser__mail_send', preview: p.preview, approvalKind: 'permission', expiresAt: now + 6e5, line: `Wants to send an email to ${p.mail.to}`, risk: 'sends an email' }]
 const sent = [...asking, { kind: 'approval_end', id: 'g', outcome: 'approved', by: 'desktop' }, did('m'), { kind: 'assistant', id: 'a3', text: p.sent }, { kind: 'turn_end', ok: true, subtype: 'success' }]
-const chat = { receipts: reading, 'send-ask': asking, sent }
+// Each chat step: what has happened so far, and which project and chat it is in.
+const chat = Object.fromEntries(Object.entries({ receipts: reading, 'send-ask': asking, sent }).map(([id, events]) => [id, { events, title: p.title, project: p.project, done: id === 'sent' }]))
+for (const c of chats) {
+  const at = c.phone ?? 0, first = c.chats ? c.chats[at] : c, so = [{ kind: 'user', id: 'u1', text: first.asks, images: [], from: 'desktop' }]
+  let n = 0, open = null
+  const line = ([name, input], ends) => { const id = `x${++n}`; so.push(tool(id, name, input.file_path?.split('/').pop() || input.text || input.command || '')); if (ends) so.push(did(id)); else open = id }
+  for (const t of c.turns) {
+    const one = t.in ? t.in[at] : t
+    if (t.press) so.push({ kind: 'user', id: `u${++n}`, text: t.press, images: [], from: 'desktop' })
+    if (open) { so.push(did(open)); open = null }
+    for (const d of one.does || []) line(d, true)
+    so.push({ kind: 'assistant', id: `a${++n}`, text: one.says })
+    if (one.then) line(one.then); else so.push({ kind: 'turn_end', ok: true, subtype: 'success' })
+    chat[t.id] = { events: [...so], title: first.title, project: c.project, done: !one.then }
+  }
+}
 const docsDir = () => join(sim('get_app_container', udid, app, 'data').toString().trim(), 'Documents')
 const cache = join(sim('get_app_container', udid, app, 'data').toString().trim(), 'Library/Application Support/cache/harness')
 const before = sim('ui', udid, 'appearance').toString().trim()
@@ -53,10 +68,10 @@ try {
     for (const id of Object.keys(chat).filter((x) => !only || only.split(',').includes(x))) {
       const file = join(docsDir(), 'realchat.json')
       try { sim('terminate', udid, app) } catch {}
-      writeFileSync(file, JSON.stringify(chat[id].map((data, n) => ({ seq: n + 1, ts: now - (60 - n) * 1000, chatId: 'c1', data }))))
+      writeFileSync(file, JSON.stringify(chat[id].events.map((data, n) => ({ seq: n + 1, ts: now - (60 - n) * 1000, chatId: 'c1', data }))))
       // -hang.chats: a slow start on a busy Mac makes the app call the chat frozen and say so above it; it starts with no such memory.
       // -withAsk: the demo mode's chat is not at work (its own words are replaced by the file).
-      sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-realChat', '-openChat', 'c1', '-chatTitle', p.title, '-siteName', p.project, '-tab', 'projects', '-sidebar.mode', 'projects', '-permissionMode', 'ask', '-noKeyboard', '-hang.chats', '{}', ...(id === 'sent' ? ['-withAsk'] : []))
+      sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-realChat', '-openChat', 'c1', '-chatTitle', chat[id].title, '-siteName', chat[id].project, '-tab', 'projects', '-sidebar.mode', 'projects', '-permissionMode', 'ask', '-noKeyboard', '-hang.chats', '{}', ...(chat[id].done ? ['-withAsk'] : []))
       await wait(9000) // the chat opens over the start screen; on a busy Mac that takes a while
       sim('io', udid, 'screenshot', join(out, `ios-${id}-${theme}.png`)); rmSync(file, { force: true })
     }

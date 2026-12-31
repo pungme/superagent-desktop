@@ -18,7 +18,7 @@ const server = createServer(async (req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r))
 const url = `http://127.0.0.1:${server.address().port}/`
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', headless: true, args: ['--use-mock-keychain', '--password-store=basic'] })
-const results = []
+const results = [], names5 = [0, 1, 2, 3, 4]
 const identities = {
   Mac: ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36', 'MacIntel', 0, 'mac'],
   Windows: ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36', 'Win32', 0, 'windows'],
@@ -113,10 +113,12 @@ try {
     assert.equal(await page.locator('.headline-words > .active').textContent(), 'control your agent.')
     assert.equal(await page.locator('.mock').getAttribute('data-step'), 'asks')
     const names = page.locator('.mock-ex button'), marked = () => names.evaluateAll(bs => bs.map(b => b.getAttribute('aria-pressed')))
-    assert.deepEqual(await marked(), ['true', 'false'])
-    await names.nth(1).click(); await page.clock.runFor(15000)
-    assert.equal(await page.locator('.mock').getAttribute('data-step'), 'send-ask'); assert.deepEqual(await marked(), ['false', 'true'])
-    assert.equal(await page.evaluate(() => document.querySelector('.mock-ex').getAnimations({ subtree: true }).length), 0, 'a name fills up in reduced motion')
+    assert.deepEqual(await marked(), ['true', 'false', 'false', 'false', 'false'])
+    for (const [k, still] of ['send-ask', 'sim-asks', 'trip-asks', 'launch-asks'].entries()) {
+      await names.nth(k + 1).click(); await page.waitForTimeout(500); await page.clock.runFor(15000)
+      assert.equal(await page.locator('.mock').getAttribute('data-step'), still); assert.deepEqual(await marked(), names5.map((_, n) => String(n === k + 1)))
+    }
+    assert.equal(await page.evaluate(() => document.querySelector('.mock').getAnimations({ subtree: true }).length), 0, 'something moves in reduced motion')
     assert.deepEqual(errors, [])
     await context.close(); results.push('Reduced Motion: still headline, one still per example, only the current name marked')
   })(), (async () => {
@@ -143,6 +145,24 @@ try {
     await names.nth(0).click(); await page.waitForFunction(() => document.querySelector('.mock').dataset.step === 'jobs'); assert.equal(await names.nth(0).getAttribute('aria-pressed'), 'true')
     await context.close(); results.push('Example names: a click switches, the bar fills, all of it waits out of sight')
   })(),
+  (async () => {
+    // The carousel: arrows go round both ways, a neighbour's window can be clicked, and under the pointer it stays on its slide.
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1700 } }), page = await context.newPage(), asked = []
+    page.on('request', r => asked.push(r.url().split('/').pop()))
+    await page.goto(url); await page.waitForFunction(() => document.querySelector('.mock.live'))
+    assert.ok(!asked.some(u => /hero-more|hero-card/.test(u)), 'later slides are fetched before the first one plays')
+    const slide = s => page.waitForFunction(s => document.querySelector('.mock').dataset.slide === s && !document.querySelector('.hl-mac.leave'), s, { timeout: 8000 })
+    const [back, on] = [page.locator('.mock-go').nth(0), page.locator('.mock-go').nth(1)]
+    await back.click(); await slide('launch'); await back.click(); await slide('trip'); await on.click(); await slide('launch'); await on.click(); await slide('software')
+    await page.locator('.hl-card.side').evaluateAll(cs => cs.find(c => c.getBoundingClientRect().left > 700).click()); await slide('expenses')
+    // Clicked twice in a hurry: the last one counts, and the window ends in the middle.
+    await page.evaluate(() => { const b = document.querySelectorAll('.mock-ex button'); b[2].click(); setTimeout(() => b[4].click(), 200); setTimeout(() => b[3].click(), 450) }); await slide('trip'); await page.waitForTimeout(900)
+    assert.equal(await page.evaluate(() => { const a = document.querySelector('.hl-mac').getBoundingClientRect(), b = document.querySelector('.mock-win').getBoundingClientRect(); return Math.abs(a.left - b.left) + Math.abs(a.width - b.width) < 1 }), true, 'the window is not in the middle')
+    await on.click(); await slide('launch'); await page.waitForFunction(() => document.querySelector('.mock').dataset.step === 'launch-done', null, { timeout: 20000 })
+    await page.waitForFunction(() => document.querySelector('.mock').dataset.step !== 'launch-done', null, { timeout: 20000 })
+    assert.equal(await page.locator('.mock').getAttribute('data-step'), 'launch-start', 'it moved on under the pointer')
+    await context.close(); results.push('Carousel: arrows both ways, a click on a neighbour, three clicks in a hurry, stays under the pointer; later slides are fetched after the first plays')
+  })(),
   // One whole loop in real time, every frame, all sizes and themes side by side.
   ...[1440, 1024, 390].flatMap(width => ['light', 'dark'].map(async theme => {
     const context = await browser.newContext({ viewport: { width, height: 1700 }, colorScheme: theme }), page = await context.newPage(), errors = []
@@ -150,6 +170,7 @@ try {
     await page.goto(url)
     const r = await page.evaluate(() => new Promise(done => {
       const mock = document.querySelector('.mock'), phone = document.querySelector('.hl-phone'), root = document.querySelector('.hl-mac').shadowRoot
+      const place = JSON.stringify(phone.getBoundingClientRect()), tall = document.documentElement.scrollHeight
       const out = { frames: 0, steps: [], failures: [], gap: Infinity, hidden: 0 }, box = e => e.getBoundingClientRect()
       const fail = why => { const f = `${mock.dataset.step}: ${why}`; if (!out.failures.includes(f)) out.failures.push(f) }
       const sample = () => {
@@ -157,6 +178,9 @@ try {
         if (out.steps.at(-1) !== step) { if (step === 'jobs' && out.steps.length > 1) return done(out); out.steps.push(step) }
         out.frames++
         if (document.documentElement.scrollWidth > innerWidth) fail('sideways scroll')
+        if (JSON.stringify(box(phone)) !== place) fail('the iPhone moved')
+        if (document.documentElement.scrollHeight !== tall) fail('the page changed its height')
+        const own = { sim: 'courier-app', tri: 'Vienna', lau: 'tideline' }[step.slice(0, 3)]
         if (innerWidth > 734) {
           const win = box(document.querySelector('.hl-mac')), cards = [...root.querySelectorAll('.cr[data-chat]')], rows = [...root.querySelectorAll('.sidebar-conductor-mark')].map(e => e.closest('.sidebar-conductor') || e.parentElement)
           if (everyday) {
@@ -165,6 +189,10 @@ try {
             if (/mobile-app|storefront/i.test(text)) fail('the other example shows through')
             if (root.querySelectorAll('.easy-guard').length !== (step === 'send-ask' ? 1 : 0)) fail('not one question in one place')
             if (home && box(phone).top < box(home).bottom) fail('the iPhone covers the project')
+          } else if (own) {
+            const text = root.querySelector('.hl-body').innerText, side = root.querySelector('.hl-side-page')
+            if (!text.includes(own) || /conductor|storefront|receipts/i.test(text)) fail('not its own project on screen')
+            if (own !== 'tideline' && !side) fail('nothing beside the chat')
           } else if (cards.length < 2 || rows.length !== 2) fail(`the Conductor is not visible: ${cards.length} agents, ${rows.length} projects`)
           for (const c of cards) { const b = box(c); if (b.right > win.right || b.bottom > win.bottom) fail('agent card outside the window') }
           for (const c of rows) { const gap = box(phone).top - box(c).bottom; out.gap = Math.min(out.gap, gap); if (gap < 0) fail('the iPhone covers a Conductor row') }
@@ -173,13 +201,14 @@ try {
           if (['answered', 'all-done'].includes(step) && root.querySelector('.easy-choices button:not([disabled])')) fail('answer buttons stay')
         } else {
           if (!box(phone).width || box(phone).left < 0 || box(phone).right > innerWidth) fail('iPhone outside the page')
+          if (box(document.querySelector('.mock-bar')).right > innerWidth || [...document.querySelectorAll('.mock-nav, .mock-toggle')].some(e => box(e).left < 0 || box(e).right > innerWidth)) fail('the switch is cut')
           if (box(phone).bottom > box(document.querySelector('.mock-bar')).top) fail('iPhone over the switch')
         }
         requestAnimationFrame(sample)
       }
       requestAnimationFrame(sample)
     }))
-    assert.deepEqual(r.failures, [], `${width}/${theme}`); assert.equal(r.steps.length, 8); assert.deepEqual(errors, [])
+    assert.deepEqual(r.failures, [], `${width}/${theme}`); assert.equal(r.steps.length, 17, r.steps.join()); assert.deepEqual(errors, [])
     results.push(`${width}px ${theme}: whole loop, ${r.frames} frames, ${r.steps.length} steps; no overlap${width > 734 ? `, Conductor and agents in every software frame and in no everyday one, iPhone ${r.gap.toFixed(1)}px below the Conductor rows` : ''}, no sideways scroll, no console errors`)
     await context.close()
   }))])

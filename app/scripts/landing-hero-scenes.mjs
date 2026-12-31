@@ -1,6 +1,7 @@
 // The landing hero's story, as data for the real app (landing-hero-app.mjs) and the iPhone app's demo mode.
-// First "storefront", three developer jobs with a Conductor. Then an everyday person's own workspace: one normal chat that makes an
-// expense report and asks once before it sends it, no Conductor. All names and numbers are invented.
+// Five use cases, one slide each. "storefront": three developer jobs with a Conductor. Then normal chats without one: an expense
+// report, a sign-up tried in the simulator, a hotel for a weekend, and three chats side by side on launch day.
+// All names and numbers are invented.
 const me = (id, text) => ({ kind: 'msg', msg: { id, role: 'user', text } })
 const main = (id, text) => ({ kind: 'msg', msg: { id, role: 'assistant', text } })
 const ask = (o) => '\n\n```ask\n' + JSON.stringify(o) + '\n```'
@@ -56,5 +57,48 @@ export const steps = [
   { id: 'tests-pass', project: 0, talk: t2, press: 'Add an index', agents: [testDone, dark(work(3, '3 files changed.', DARK)), slow({ state: 'needs-you', summary: 'Reads every product.', progress: list(2, SLOW), ask: choice })] },
   { id: 'answered', project: 0, talk: t3, agents: [testDone, dark(work(4, 'Publishing a preview link.', DARK)), slow(work(3, 'Writing the migration.', SLOW))] },
   { id: 'all-done', project: 0, talk: t4, agents: [testDone, darkDone, slowDone] }
-  // 'receipts', 'send-ask' and 'sent' follow: the everyday chat, played by landing-hero-capture.mjs
+  // 'receipts', 'send-ask' and 'sent' follow, then the chats below: all played by landing-hero-capture.mjs
+]
+
+// The three slides after that. `pane`: what stands beside the chat, drawn in landing-hero-pages.mjs (the app shows a native view there).
+// `turns`: per step, what the agent does ([tool, input]) and says; a turn's `press` is the answer picked in the app before it.
+const cove = (n) => 'mcp__cove-browser__' + n
+export const chats = [
+  { key: 'testing', space: 'Studio', project: 'courier-app', title: 'Try the sign-up', others: ['Offline stops', 'Faster map'], pane: 'sim',
+    asks: 'Sign up as a new courier in the simulator, and fix what breaks.',
+    turns: [
+      { id: 'sim-try', page: 'signup', does: [[cove('sim_install_and_launch'), {}], [cove('sim_tap'), { x: 200, y: 640 }], [cove('sim_type'), { text: 'Nia Brandt' }]], says: 'The app runs. I’m signing up as Nia, one field at a time.', then: [cove('sim_type'), { text: 'nia@example.com' }] },
+      { id: 'sim-asks', page: 'covered', says: 'Found it: the keyboard covers **Continue**, so a new courier is stuck here.' + ask({ question: 'How should I fix it?', options: [{ label: 'Keep Continue above the keyboard', hint: 'Always in sight' }, { label: 'Let the page scroll', hint: 'Smaller change' }] }) },
+      { id: 'sim-fixed', page: 'stops', press: 'Keep Continue above the keyboard', does: [['Edit', { file_path: '/courier-app/SignUpView.swift', old_string: 'a', new_string: 'b' }], [cove('sim_install_and_launch'), {}], [cove('sim_tap'), { x: 200, y: 520 }]], says: 'Fixed, and tried again from the start: Nia is signed up and sees today’s stops.' }
+    ] },
+  { key: 'trip', space: 'Personal', project: 'Trips', title: 'Weekend in Vienna', others: [], pane: 'browser', tab: 'Hotels in Vienna', address: 'staymori.example',
+    asks: 'Find a quiet hotel in Vienna, 12 to 14 June, under €140 a night with breakfast.',
+    turns: [
+      { id: 'trip-look', page: 'hotels', does: [[cove('browser_navigate'), { url: 'https://staymori.example' }], [cove('browser_type'), { text: 'Vienna' }]], says: 'I’ll look near the centre, but away from the big streets.', then: [cove('browser_read_page'), {}] },
+      { id: 'trip-asks', page: 'picked', says: 'Three fit. All have breakfast and are free to cancel.' + ask({ question: 'Which one should I fill in?', options: [{ label: 'Hotel Amselhof', hint: '€118, rooms to the courtyard' }, { label: 'Pension Lindgrün', hint: '€96, 10 minutes by tram' }, { label: 'Haus Morgenrot', hint: '€134, beside the park' }] }) },
+      { id: 'trip-ready', page: 'booking', press: 'Hotel Amselhof', does: [[cove('browser_click'), { text: 'Reserve' }], [cove('browser_type'), { text: 'Sam Rivera' }]], says: 'It’s filled in: two nights, **€236**, free to cancel until 10 June. I stopped before paying, that press is yours.' }
+    ] },
+  { key: 'launch', space: 'Studio', project: 'tideline', split: true, others: [], phone: 2,
+    chats: [
+      { title: 'Notes', asks: 'Write the release notes for 3.2 from what changed.' },
+      { title: 'Reviews', asks: 'Draft an answer to each of this week’s reviews.' },
+      { title: 'Email', asks: 'Write Thursday’s email to our readers about 3.2.' }
+    ],
+    turns: [
+      { id: 'launch-start', in: [
+        { does: [['Bash', { command: 'git log v3.1..HEAD --oneline' }]], says: '41 changes since 3.1. I’ll keep the six people will notice.', then: ['Read', { file_path: '/tideline/CHANGELOG.md' }] },
+        { does: [['Read', { file_path: '/tideline/reviews.csv' }]], says: '12 reviews this week, 9 of them happy.', then: ['Write', { file_path: '/tideline/answers.md', content: 'x' }] },
+        { does: [['Read', { file_path: '/tideline/last-email.md' }]], says: 'I’ll keep the tone of your last one.', then: ['Write', { file_path: '/tideline/email.md', content: 'x' }] }
+      ] },
+      { id: 'launch-asks', in: [
+        { says: 'The notes are ready:\n\n- Works offline\n- Search inside photos\n- Opens twice as fast\n- Three fixes for iPad' },
+        null,
+        { says: 'It’s written, 180 words.' + ask({ question: 'Which subject line?', options: [{ label: 'Tideline works offline', hint: 'Says it plainly' }, { label: 'Your notes, even on a plane', hint: 'More playful' }] }) }
+      ] },
+      { id: 'launch-done', press: 'Your notes, even on a plane', in: [
+        null,
+        { says: '12 answers are drafted. Two people ask for a refund: I left those to you.' },
+        { does: [['Edit', { file_path: '/tideline/email.md', old_string: 'a', new_string: 'b' }]], says: 'Done. It’s ready for Thursday, with that subject line.' }
+      ] }
+    ] }
 ]
