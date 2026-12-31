@@ -19,6 +19,18 @@ describe('dictationWords', () => {
     expect(w.filter((x) => x.toLowerCase() === 'superagent')).toHaveLength(1)
     expect(w.filter((x) => x === 'TestFlight')).toHaveLength(1)
   })
+  it('leaves incognito chats out, and only those', () => {
+    const w = dictationWords({
+      projects: ['WePush'],
+      chats: [
+        { title: 'Wexlobrand clinic', incognito: 1 },
+        { title: 'Garden plans', incognito: 0 },
+        { title: 'Tulips' }
+      ]
+    })
+    expect(w).not.toContain('Wexlobrand clinic')
+    expect(w).toEqual(expect.arrayContaining(['WePush', 'Garden plans', 'Tulips']))
+  })
   it('stays within its cap with a real-sized store (17+ agents, many chats)', () => {
     const chats = Array.from({ length: 300 }, (_, i) => ({
       title: `Agent work ${i}`,

@@ -41,7 +41,9 @@ and nothing of an ordinary chat may go with it. Measured list: `.superagent/inco
   a Conductor's memory keeps its agents' names and tasks.
 - A saved login's "Always for this project" is not offered or kept there either (`logins.ts`).
   Nor is "Save this login?" asked there (`captureLogin`); saved logins can still be used.
+- Dictating in one is never cleaned up by Claude (`asHeard` in lib/dictation.ts; main refuses its chat id too), so the words go in as heard;
+  and `dictationWords` leaves its name out of what another chat's cleanup is told.
 - `agentLog` and `paneLog` write only that something happened for an incognito chat: details quote messages and addresses.
 - Change the notice (EasyChat `incognito-notice`) whenever what stays changes.
-- Tests: `main/incognito-names.test.ts`, `main/incognito-login-always.test.ts`, `main/agent-log.test.ts`, `main/incognito-sim-records.test.ts`, `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
+- Tests: `main/incognito-names.test.ts`, `main/incognito-login-always.test.ts`, `main/incognito-dictation.test.ts`, `e2e/incognito-dictation.spec.ts`, `main/agent-log.test.ts`, `main/incognito-sim-records.test.ts`, `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
   file; COVE_APP_OUT for an old build), `e2e/incognito-browser.spec.ts` (sign-ins), `e2e/incognito-agent-browser.spec.ts` (what its agent drives, by its real tools), `e2e/incognito-real.spec.ts` (COVE_PERF_DATA, INCOGNITO_SHOTS).

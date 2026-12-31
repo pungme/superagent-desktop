@@ -154,11 +154,18 @@ export interface DictationContext {
   before?: string
   /** The last lines of the conversation. */
   context?: string
+  /** The chat the words go into. */
+  chatId?: string
 }
 
 export interface DictationOptions {
   context?: () => DictationContext
+  /** True where nothing may be sent to be cleaned up (an incognito chat): the words go in as heard. */
+  asHeard?: () => boolean
 }
+
+const cleansUp = (o: DictationOptions): boolean =>
+  !!o.context && !o.asHeard?.() && cleanupSettingOn()
 
 /** The last dictation's two versions, so the cleaned text can be undone. */
 export interface DictationResult {
@@ -261,7 +268,8 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
       raw,
       words: c.words,
       before: c.before ?? '',
-      context: c.context ?? ''
+      context: c.context ?? '',
+      chatId: c.chatId
     })
     if (!call) return Promise.resolve({ text: raw, cleaned: false })
     return call.catch(() => ({ text: raw, cleaned: false }))
@@ -271,7 +279,7 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
   const speculate = useCallback(
     (text: string): void => {
       if (specTimerRef.current) clearTimeout(specTimerRef.current)
-      if (!optsRef.current.context || !cleanupSettingOn()) return
+      if (!cleansUp(optsRef.current)) return
       specTimerRef.current = setTimeout(() => {
         const raw = text.trim()
         if (!recordingRef.current || raw.split(/\s+/).length < 3) return
@@ -400,7 +408,7 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
         raw = cleanTranscript(await transcribe(joined(pieces, total), true))
       }
       if (!raw) return ''
-      if (!optsRef.current.context || !cleanupSettingOn()) return raw
+      if (!cleansUp(optsRef.current)) return raw
       setPartial(raw)
       setState('polishing')
       const spec = specRef.current
