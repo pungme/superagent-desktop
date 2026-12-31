@@ -191,7 +191,7 @@ function Ask({
       {here && own ? (
         <CommandPreview command={a.preview} open />
       ) : (
-        here && open && words.full && <CommandPreview command={words.full} />
+        here && open && words.full && <CommandPreview command={words.full} open={held} />
       )}
       <div className="tr-acts">
         {here && (

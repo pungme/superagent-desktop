@@ -9489,7 +9489,7 @@ export const EasyChat = memo(function EasyChat({
           {/* An upload's line has said where; what is left to see is the files. */}
           <CommandPreview
             key={guardHere.requestId}
-            open={!!guardHere.card?.once}
+            open={!!guardHere.card?.once || guardHere.kind === 'guardrail'}
             command={
               (guardHere.toolName === UPLOAD_TOOL &&
                 describeApproval(guardHere.preview, UPLOAD_TOOL).command) ||

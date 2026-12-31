@@ -47,6 +47,23 @@ describe('the key card', () => {
     expect(button(html, 'key-use-always')).toContain('disabled')
     expect(button(html, 'key-use-deny')).not.toContain('disabled')
   })
+  it('the end that must be seen holds "Runs in …" too, also with text around the key', () => {
+    const rows = draw(ask(['x.py']))
+    expect(rows).toMatch(/<dl[^>]*data-key-end=""/)
+    const a = ask(['x.py'])
+    a.card!.short = shortUse(
+      [{ key: 'k', as: 'env', env: 'K', template: 'Bearer {key}' }],
+      [{ argv: ['/usr/bin/curl', 'https://a.example'], path: '/usr/bin/curl' }],
+      '/p',
+      { home: '/Users/x', code: false }
+    )
+    expect(a.card!.short.rows).toBeUndefined()
+    const html = draw(a)
+    expect(html.match(/data-key-end/g)).toHaveLength(1)
+    const box = html.slice(html.indexOf('data-key-end'))
+    expect(box).toContain('data-testid="key-use-what"')
+    expect(box).toContain('data-testid="key-use-where"')
+  })
   it('a command too long for it says so', () => {
     const html = draw(ask(Array.from({ length: 80 }, (_, i) => `word${i}`)))
     expect(html).toContain('Show all of the command')

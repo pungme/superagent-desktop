@@ -40,3 +40,8 @@ The person, 2026-12-30: "these things, its always feel double that we ask 2 plac
 - While a Decide waits for the list, a lone card of another chat does not open by itself (`want`, 10 s).
 - A request with `card.once` (Inbox, before a mail goes) stands on Today whole, by its name, never folded, as on its own
   card. Open on a chat of no project goes to the Chats page. Tests `today-asks-inbox.test.ts`, `e2e/inbox.spec.ts`.
+
+2026-12-31, after the review of 6bb9107f: every notice to the Conductor says an agent's question already stands in the
+card (`IN_DECISION_CARD`, shared/decisions.ts; `shared/one-question.test.ts` refuses a text that has it relayed). A held
+request shows all its commands, on the card, on Today and in the agent's chat (`CommandPreview open`). With text around
+the key, "Runs in …" belongs to the end that must be seen (`data-key-end` on `.key-what`).

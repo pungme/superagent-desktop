@@ -207,6 +207,41 @@ test('real data: keys, a question and a merge, one after another in one card', a
     await expect(once).toBeEnabled()
     await once.click()
     expect(await long).toContain('--round-0=')
+
+    // Text around the key: "Runs in …" stands under the command, and no yes before that line was in view.
+    const around = (): Promise<string> =>
+      tool(one, 'run_with_key', {
+        what_for: 'Read the shop’s settings.',
+        keys: [{ key: 'openrouter-dev', give_as: 'file', template: 'token: {{key}}' }],
+        commands: [[process.execPath, d.chatScript, 'around', '{key}']]
+      })
+    const wide = around()
+    const where = card.getByTestId('key-use-where')
+    await expect(where).toContainText('Runs in', { timeout: 30_000 })
+    await expect(once).toBeEnabled({ timeout: 15_000 })
+    await pause()
+    await shoot('29-text-around-the-key')
+    // As low as it takes for the command to be in view and that line not.
+    const low = await card.locator('.key-use-body').evaluate((el) => {
+      const top = el.getBoundingClientRect().top
+      const at = (id: string): number => el.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect().bottom - top
+      return { command: at('key-use-what'), where: at('key-use-where') }
+    })
+    expect(low.where).toBeGreaterThan(low.command + 10)
+    await card.getByTestId('key-use-deny').click()
+    expect(await wide).toContain('the person said no')
+    const style = await page.addStyleTag({ content: `.key-use-body{max-height:${Math.ceil(low.command) + 3}px}` })
+    const cut = around()
+    await expect(card.getByTestId('key-use-scroll-hint')).toBeVisible({ timeout: 30_000 })
+    await pause()
+    await expect(once).toBeDisabled()
+    await expect(card.getByTestId('key-use-always')).toBeDisabled()
+    await shoot('30-its-end-not-seen')
+    await card.locator('.key-use-body').evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await expect(once).toBeEnabled()
+    await once.click()
+    expect(await cut).toContain('talked around')
+    await style.evaluate((el) => (el as HTMLElement).remove())
   } finally {
     await d.close()
   }

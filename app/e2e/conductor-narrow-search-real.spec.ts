@@ -215,7 +215,8 @@ test('agents search: reachable at every width of the narrow list', async () => {
     await page.waitForTimeout(800)
 
     // The compact column beside a page, 240–420px.
-    const compact = page.getByTestId('conductor-compact')
+    // Other projects' columns stay mounted, hidden.
+    const compact = page.locator('[data-testid="conductor-compact"]:visible')
     // The person's Conductor may already have its page open (then the column is up).
     if (!(await compact.isVisible())) await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
     await expect(compact).toBeVisible({ timeout: 15_000 })

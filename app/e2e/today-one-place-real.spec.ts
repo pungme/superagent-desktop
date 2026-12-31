@@ -29,7 +29,8 @@ test('real data: Today leads to the one card, and answers other chats with the r
   ).split('\n')
   expect(put).toBeTruthy()
   const otherMain = sql(`SELECT w.conductorChatId FROM workspaces w WHERE w.conductorChatId IS NOT NULL AND w.id != '${d.ws}' AND w.archivedAt IS NULL
-     ORDER BY (SELECT count(*) FROM chats c WHERE c.conductorParentId = w.conductorChatId AND c.conductorClosedAt IS NULL) LIMIT 1`)
+     ORDER BY COALESCE(w.spaceId, 'default') != (SELECT COALESCE(spaceId, 'default') FROM workspaces WHERE id = '${d.ws}'),
+       (SELECT count(*) FROM chats c WHERE c.conductorParentId = w.conductorChatId AND c.conductorClosedAt IS NULL) LIMIT 1`)
   expect(otherMain).toBeTruthy()
   const site = createServer((_req, res) => {
     res.setHeader('Content-Type', 'text/html')
@@ -143,8 +144,15 @@ test('real data: Today leads to the one card, and answers other chats with the r
         return { chips, rows }
       })
     const { chips, rows: below } = await counts()
-    expect(chips).toEqual(below)
-    expect(Object.keys(chips).length).toBeGreaterThan(1)
+    // The chips are the open workspace's Conductors; Needs you lists every workspace's.
+    const here = new Set(
+      sql(`SELECT name FROM workspaces WHERE COALESCE(spaceId, 'default') = (SELECT value FROM kv WHERE key = 'space.active')`).split('\n')
+    )
+    const listed = Object.fromEntries(Object.entries(below).filter(([name]) => here.has(name)))
+    expect(chips).toEqual(listed)
+    expect(Object.keys(below).length).toBeGreaterThan(1)
+    // Two chips wherever the other Conductor is in this workspace too.
+    if (here.has(sql(`SELECT name FROM workspaces WHERE conductorChatId = '${otherMain}'`))) expect(Object.keys(chips).length).toBeGreaterThan(1)
     expect(Math.max(...Object.values(chips))).toBeGreaterThanOrEqual(3)
     expect(await page.locator('.today').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     const box = page.locator('.today-asks')

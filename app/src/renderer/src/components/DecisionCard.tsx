@@ -605,7 +605,8 @@ export function Request({
       </div>
       {open && command && (
         <div className="dec-cmd">
-          <CommandPreview command={command} />
+          {/* Held so the person can check it: nothing of it is folded away. */}
+          <CommandPreview command={command} open={guard} />
         </div>
       )}
       {guard && <GuardNote />}

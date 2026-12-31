@@ -57,10 +57,11 @@ export function ApprovalWhat({
 /**
  * The command an agent asks to run, in monospace: two lines, the rest behind "Show all" (a scroll
  * box when open). The same block on the agent's card, the Conductor's strip and a chat's own
- * request card. `open`: all of it from the start, with nothing to fold (a mail of Inbox's).
+ * request card. `open`: all of it from the start, with nothing to fold (a mail of Inbox's, a held request).
  */
 export function CommandPreview({ command, open = false }: { command: string; open?: boolean }): React.JSX.Element {
-  const [all, setAll] = useState(open)
+  const [shown, setAll] = useState(open)
+  const all = open || shown
   // Long by its text, or because it wraps past two lines in a narrow card: then it folds at a whole
   // line with Show all, never cut through a line at the box's bottom.
   const pre = useRef<HTMLPreElement>(null)

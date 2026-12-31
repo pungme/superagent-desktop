@@ -13,8 +13,7 @@ const LOGIC_ONLY = new Set(['state.ts'])
 const COVERED_ELSEWHERE = new Set([
   'components/ConductorRules.tsx', // Settings → Conductor, sealed page
   'components/LoginsSettings.tsx', // Settings → Logins, sealed page
-  'components/SkillsPanel.tsx', // Settings → Skills, sealed page
-  'components/ConductorPanel.tsx' // Allow / Deny and ask options are PermissionButtons / ConductorCardAsk (marked)
+  'components/SkillsPanel.tsx' // Settings → Skills, sealed page
 ])
 
 function walk(dir: string, out: string[] = []): string[] {

@@ -415,6 +415,8 @@ export function KeyUseCard({
     }
   }, [steady])
   const whole = open || !short?.cut
+  // Text around the key: where it runs stands on a line of its own, under the command.
+  const apart = !open && !!short && !short.rows
   useEffect(() => {
     if (seen || !whole) return
     const look = (): void => {
@@ -470,13 +472,14 @@ export function KeyUseCard({
         <p className="key-says" data-testid="key-use-says">
           <span>{agentName} says:</span> <q>{ask.card?.says}</q>
         </p>
-        <div className="key-what">
+        {/* The end that must be seen before a yes: with "Runs in …" under the command, that line. */}
+        <div className="key-what" data-key-end={apart ? '' : undefined}>
           {/* Opened, everything scrolls in this one box, a whole number of lines tall. */}
           <div className={open ? 'key-scroll' : undefined} data-testid="key-use-scroll">
             {!open && short?.rows ? (
               <UseRows rows={short.rows} />
             ) : (
-              <pre data-testid="key-use-what" data-key-end="">
+              <pre data-testid="key-use-what" data-key-end={apart ? undefined : ''}>
                 {open || !short ? rest.join('\n') : short.what}
               </pre>
             )}
@@ -487,9 +490,9 @@ export function KeyUseCard({
               </div>
             )}
           </div>
-          {!open && short && !short.rows && (
+          {apart && (
             <p className="key-place" data-testid="key-use-where">
-              {short.where}
+              {short?.where}
             </p>
           )}
         </div>

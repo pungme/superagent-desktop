@@ -231,7 +231,8 @@ test('an ask answered on the card settles the Conductor copy; the copy answers t
     expect(
       said(log)
         .slice(mark)
-        .filter((m) => m.includes('Not yet'))
+        // A notice that an agent went idle quotes its question; it is no answer.
+        .filter((m) => m.includes('Not yet') && !/^\[Superagent\] The session "[^"]*" went idle/.test(m))
     ).toEqual(['Not yet'])
     await expect(page.getByTestId('conductor-card-ask')).toHaveCount(0, { timeout: 15_000 })
     await expect(settled0(page).last()).toHaveText(/You chose: Not yet/)

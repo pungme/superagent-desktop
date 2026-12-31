@@ -9,6 +9,10 @@ import type { ChoiceSpec } from './ask-block'
 import { askSig, leadTicket, parseAskRef } from './ask-link'
 import type { ConductorSession } from './conductor'
 
+/** What every notice tells the Conductor about an agent's open question: it is asked once, in the card. */
+export const IN_DECISION_CARD =
+  'already stands in the person’s decision card and on their phone: do not repeat it, whole or reworded'
+
 /** Who asks: enough of the agent to name it, and what it asks. */
 export interface DecisionSource extends Pick<ConductorSession, 'chatId' | 'title' | 'ticket' | 'key' | 'icon'> {
   /** The Conductor's own question or request, not an agent's. */

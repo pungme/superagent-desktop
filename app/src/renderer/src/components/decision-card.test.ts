@@ -42,6 +42,20 @@ describe('a request the injection check held says why, in the one card', () => {
     expect(of(true, false)).not.toContain('data-testid="approval-command"')
     expect(of(false)).not.toContain('data-testid="approval-command"')
   })
+  it('held: every command is in sight, nothing behind Show all; an ordinary one still folds', () => {
+    const of = (guard: boolean): string =>
+      renderToStaticMarkup(
+        createElement(Request, {
+          d: { id: 'a:g1', kind: 'permission', chatId: 'c', title: 'x', ticket: 1, updatedAt: 1,
+            approval: { requestId: 'g1', preview: 'cp -R a b\nrm -rf a\nnpm run build\nnpm run send', toolName: 'Bash' } } as Decision,
+          guard, open: true, onOpen: noop, buttons: null
+        })
+      )
+    expect(of(true)).toMatch(/apx-cmd-wrap open whole/)
+    expect(of(true)).toContain('npm run send')
+    expect(of(true)).not.toContain('Show all')
+    expect(of(false)).toContain('Show all')
+  })
   it('an ordinary permission does not claim it', () => {
     expect(html(false)).not.toContain('could contain instructions')
   })

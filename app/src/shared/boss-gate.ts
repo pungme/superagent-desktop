@@ -15,6 +15,7 @@
 import { isActTool } from './act-now'
 import { extractAsk } from './ask-block'
 import { askRisk } from './ask-answer'
+import { IN_DECISION_CARD } from './decisions'
 import { PERSON_ONLY, isStepMenu } from './settle-first'
 
 const STOP = new Set(
@@ -129,7 +130,7 @@ export const STATUS_NOTE =
 /** The idle notice for an agent already reported N times without the situation changing. */
 export function idleRepeatNote(times: number): string {
   if (times < 2) return ''
-  return ` THIS IS THE ${times === 2 ? 'SECOND' : times === 3 ? 'THIRD' : times + 'TH'} TIME the same agent stopped on the same thing and you passed it on. Do not relay it again. Settle it yourself now: answer it with what the person's saved rules and decisions say (conductor_answer_ask), or tell it to carry on / send it back with the person's words, or close it if it no longer matters. Tell the person in ONE line what you decided. Only a real choice that is the person's (release, deploy, merge to main, delete, mail, tickets, money) still goes to them, once, as an ask block.`
+  return ` THIS IS THE ${times === 2 ? 'SECOND' : times === 3 ? 'THIRD' : times + 'TH'} TIME the same agent stopped on the same thing and you passed it on. Do not relay it again. Settle it yourself now: answer it with what the person's saved rules and decisions say (conductor_answer_ask), or tell it to carry on / send it back with the person's words, or close it if it no longer matters. Tell the person in ONE line what you decided. Only a real choice that is the person's (release, deploy, merge to main, delete, mail, tickets, money) still goes to them, once; an ask block of the agent's ${IN_DECISION_CARD}.`
 }
 
 export interface FinishFacts {
