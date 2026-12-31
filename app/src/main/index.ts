@@ -137,7 +137,7 @@ import { registerDesktopIpc } from './desktop'
 import { registerChatBrowserTabsIpc } from './chat-browser-tabs'
 import { registerDeskIpc } from './desk'
 import { isKeyBoxStep } from '../shared/queued-interrupt'
-import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
+import { startHookServer, registerHookIpc, hookBus, hasPendingGate, closeGates, gateTools } from './hooks'
 import { setFixerStore } from './pr-autofix'
 import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
@@ -252,6 +252,7 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { registerInbox } from './inbox'
 import { catchAppFiles } from './user-app-share'
 
 catchAppFiles()
@@ -818,18 +819,24 @@ app.whenReady().then(async () => {
     !app.isPackaged && process.env.COVE_E2E_FAKE_WORKING === '1' ? () => true : chatIsGenerating
   )
   setStoppedProbe((id) => stoppedRecently(id), stoppedAtOf)
+  // The kept questions first: a card that only ran out could be put up again.
+  const dropQuestions = (chatId: string, closed?: string[]): void => {
+    closed?.push(...gateTools(chatId))
+    dropSecureAsks(chatId)
+    closeGates(chatId)
+  }
   // A cut that takes over goes on with a new message; any other is a Stop.
-  agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
+  agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean; closed?: string[] }) => {
     if (p.chatId && !p.takingOver) {
       untilDoneStopped(p.chatId)
       failedAgentStopped(p.chatId)
       // Its open questions go too: a yes later would start the agent the person stopped.
-      dropSecureAsks(p.chatId)
+      dropQuestions(p.chatId, p.closed)
     }
   })
   // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
   agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
-    dropSecureAsks(p.chatId)
+    dropQuestions(p.chatId)
     // The phone's Stop is then answered with yes, not "no running agent".
     if (failedAgentStopped(p.chatId) && p.heard) p.heard.on = true
     if (untilDoneOf(p.chatId).on) {
@@ -975,6 +982,7 @@ app.whenReady().then(async () => {
   registerConnectorsIpc()
   registerDrafts()
   registerUserApps()
+  registerInbox()
   void watchScreenshots()
   registerFilesIpc()
   registerChatCopyIpc()

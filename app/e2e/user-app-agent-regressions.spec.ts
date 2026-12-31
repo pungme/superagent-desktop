@@ -75,7 +75,7 @@ test('regression: app choice reaches the builder; Change focuses; switching keep
     await page.getByTestId('make-own').click()
     const sheet = page.getByTestId('new-app-sheet')
     await sheet.locator('textarea').fill('Keep a freezer list page:one')
-    const trigger = sheet.getByRole('button', { name: 'Agent for this app', exact: true })
+    const trigger = sheet.getByRole('button', { name: 'What it runs on', exact: true })
     await trigger.click()
     await expect(sheet.getByRole('menuitemradio', { name: /Claude/ })).toBeFocused()
     await page.keyboard.press('ArrowDown')
@@ -228,7 +228,7 @@ for (const theme of ['light','dark']) test(`signed-out agent preserves brief and
     await page.getByTestId('make-own').click()
     const sheet=page.getByTestId('new-app-sheet')
     await sheet.locator('textarea').fill('Keep my freezer list and dates')
-    await expect(sheet.getByRole('button',{name:'Agent for this app',exact:true})).toContainText('Codex')
+    await expect(sheet.getByRole('button',{name:'What it runs on',exact:true})).toContainText('Codex')
     await app.evaluate(({ipcMain})=>{
       ipcMain.removeHandler('env:detect')
       ipcMain.handle('env:detect',()=>({claude:{installed:true,loggedIn:true},codex:{installed:true,loggedIn:false},antigravity:{installed:false,loggedIn:false}}))

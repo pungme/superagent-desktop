@@ -113,6 +113,16 @@ function MenuList({
   const [active, setActive] = useState(-1)
   const [sub, setSub] = useState<number | null>(null)
 
+  // The keyboard goes back to where it was, unless a pick or a click has put it somewhere already.
+  useLayoutEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    const box = ref.current
+    return () => {
+      const at = document.activeElement
+      if (before?.isConnected && (!at || at === document.body || box?.contains(at))) before.focus({ preventScroll: true })
+    }
+  }, [menu])
+
   // Keep it on screen: flip up / left when it would run off the window.
   useLayoutEffect(() => {
     const el = ref.current
@@ -135,6 +145,7 @@ function MenuList({
     }
     setActive(i)
     setSub(null)
+    ref.current?.querySelector<HTMLElement>(`:scope > .ctx-row-wrap > [data-i="${i}"]`)?.focus()
   }
 
   const onKey = (e: React.KeyboardEvent): void => {
@@ -199,7 +210,10 @@ function Rows({
           <div key={i} className="ctx-row-wrap">
             <button
               role="menuitem"
+              data-i={i}
+              tabIndex={-1}
               disabled={it.enabled === false}
+              onFocus={() => setActive(i)}
               className={`ctx-row${i === active ? ' active' : ''}${it.danger ? ' danger' : ''}`}
               onMouseEnter={() => {
                 setActive(i)

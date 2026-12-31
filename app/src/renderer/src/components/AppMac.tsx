@@ -28,7 +28,7 @@ function useOverApps(): void {
 
 const Says = ({ app, why }: { app: string; why: string }): React.JSX.Element => (
   <p className="mac-says">
-    The app “<bdi>{app}</bdi>” says: <q>{why}</q>
+    The agent “<bdi>{app}</bdi>” says: <q>{why}</q>
   </p>
 )
 
@@ -52,7 +52,7 @@ const Files = ({ files, others }: { files: MacAskFile[]; others: string[] }): Re
   <div className="mac-files">
     {files.length > 0 && (
       <p className="mac-warn">
-        The command uses {files.length === 1 ? 'this file of the app' : 'these files of the app'}. An agent may have written {files.length === 1 ? 'it' : 'them'}.
+        The command uses {files.length === 1 ? 'this file of the agent' : 'these files of the agent'}. Claude, Codex or Gemini may have written {files.length === 1 ? 'it' : 'them'}.
       </p>
     )}
     {files.map((f) =>
@@ -72,7 +72,7 @@ const Files = ({ files, others }: { files: MacAskFile[]; others: string[] }): Re
     {others.length > 0 && (
       <details data-testid="mac-others">
         <summary>
-          {others.length} more {others.length === 1 ? 'file' : 'files'} of the app it could use, not shown
+          {others.length} more {others.length === 1 ? 'file' : 'files'} of the agent the command could use, not shown
         </summary>
         <p className="mac-file-not mac-ltr">{others.join(', ')}</p>
       </details>
@@ -149,7 +149,7 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
   const fulls = ask.kind === 'connect' ? ask.helpers.filter((h) => h.kind === 'full') : []
   const others = ask.kind === 'command' ? ask.outside.filter((o) => o !== ask.installed) : []
   const can = ready && seen && (ask.kind === 'command' || !ask.needsFolder || !!folder)
-  const [first, last] = ask.kind === 'connect' ? ['Let the app', `use ${fences.length + fulls.length > 1 ? 'these' : 'this'} on your Mac?`] : ['Let the app', 'run this command?']
+  const [first, last] = ask.kind === 'connect' ? ['Let the agent', `use ${fences.length + fulls.length > 1 ? 'these' : 'this'} on your Mac?`] : ['Let the agent', 'run this command?']
 
   return (
     <div className="sc-scrim">
@@ -184,8 +184,8 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
             <>
               <p className="mac-sub">
                 {ask.changed
-                  ? 'This app was changed since you allowed it, so Superagent asks again.'
-                  : 'Your agent made this app. Superagent does the work and keeps it to this list.'}
+                  ? 'This agent was changed since you allowed it, so Superagent asks again.'
+                  : 'It was built for you here. Superagent does the work and keeps it to this list.'}
               </p>
               <div className="mac-list">
                 {fences.length > 0 && (
@@ -241,12 +241,12 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
               {ask.files.length + ask.others.length > 0 && <Files files={ask.files} others={ask.others} />}
               {ask.installed && (
                 <p className="mac-installed" data-testid="mac-installed">
-                  It starts a program installed on your Mac, not part of the app: <span className="mac-ltr">{ask.installed}</span>
+                  It starts a program installed on your Mac, not part of the agent: <span className="mac-ltr">{ask.installed}</span>
                 </p>
               )}
               {others.length > 0 && (
                 <p className="mac-warn" data-testid="mac-outside">
-                  It also uses {others.length === 1 ? 'this, which is' : 'these, which are'} not part of the app, not shown here, and can still change after your yes:{' '}
+                  It also uses {others.length === 1 ? 'this, which is' : 'these, which are'} not part of the agent, not shown here, and can still change after your yes:{' '}
                   <span className="mac-ltr">{others.join(', ')}</span>
                 </p>
               )}
@@ -254,12 +254,12 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
                 Files outside this copy that the command or its scripts open can still change after your yes.
               </p>
               <div ref={end} />
-              <p className="mac-foot-note">It runs in a private copy of the app’s files, taken when this question opened. Later changes to the app do not reach that copy, and what the command writes in it is thrown away. Disconnecting the app or quitting Superagent ends what it left running, but not a program that detached itself.</p>
+              <p className="mac-foot-note">It runs in a private copy of the agent’s files, taken when this question opened. Later changes to the agent do not reach that copy, and what the command writes in it is thrown away. Disconnecting the agent or quitting Superagent ends what it left running, but not a program that detached itself.</p>
             </>
           )}
         </div>
         <div className="mac-foot">
-          <span>{ask.kind === 'connect' ? 'Take it back any time, above the app.' : seen ? 'This yes is for this one time.' : 'Scroll down to read all of it first.'}</span>
+          <span>{ask.kind === 'connect' ? 'Take it back any time, above its page.' : seen ? 'This yes is for this one time.' : 'Scroll down to read all of it first.'}</span>
           <button className="appsp-bt" data-testid="mac-no" onClick={() => answer(false)}>
             {ask.kind === 'connect' ? 'Not now' : 'Don’t run'}
           </button>
@@ -292,7 +292,7 @@ export function MacButton({ app, words }: { app: UserApp; words: boolean }): Rea
       <button
         className={`uapp-act mac-button ${on ? 'on' : ''}`}
         data-testid="mac-button"
-        title={on ? 'What this app may use of your Mac, and what it did' : 'This app would like to use your Mac'}
+        title={on ? 'What this agent may use of your Mac, and what it did' : 'This agent would like to use your Mac'}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={!!at}
@@ -463,8 +463,8 @@ export function AppConnections(): React.JSX.Element {
   }, [look])
   return (
     <div className="mac-connections" data-testid="mac-connections" {...settingMark('connections.apps')}>
-      <strong>Your apps</strong>
-      <p>Apps your agent made that may use this Mac. Apps from other people never can.</p>
+      <strong>Your agents</strong>
+      <p>Those built for you here that may use this Mac. Agents from other people never can.</p>
       {list?.map((a) => (
         <div className="mac-connected" key={a.id}>
           <AppTile app={a} size={28} />

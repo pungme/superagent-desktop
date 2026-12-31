@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, openFromPage, rig, shoot } from './_user-apps'
+import { inApp, openFromPage, openPage, rig, shoot } from './_user-apps'
 
 /**
  * Apps as the person sees them, on a clone of real data: the sidebar's one row at every width, the
@@ -128,7 +128,7 @@ for (const theme of ['light', 'dark'] as const)
         async () => (await window.cove.userApps.list()).find((a) => a.catalogId === 'follow-ups')!.id
       )
       await openFromPage(page, first)
-      await expect(pane).toBeVisible()
+      await openPage(app, page, first)
       await page.waitForTimeout(1500)
       await shoot(app, page, first, at('ready-one-open'))
       await row.click()

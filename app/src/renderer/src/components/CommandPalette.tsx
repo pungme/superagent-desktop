@@ -50,6 +50,8 @@ import { NavIcon } from './SettingsNavIcon'
 
 /** The most results drawn for a query. */
 const MAX_RESULTS = 50
+/** Never just "Agents": that is the page of the person's own (the agent store), found in the same list. */
+const CONDUCTOR_AGENTS = 'Conductor agents'
 /** Agents shown per section: the best few, the rest are a more exact query away. */
 const MAX_AGENTS = 8
 const MAX_CLOSED = 5
@@ -62,6 +64,8 @@ interface PaletteItem {
   shortcut?: string
   /** Extra text a query can match beyond the visible label. */
   keywords?: string
+  /** The name it had before: typing that ranks it as if it still had it. */
+  was?: string
   /** A project, or a chat's project: shown with that project's icon, the
    *  same one the sidebar shows, so you can tell results apart at a glance. */
   workspace?: Workspace
@@ -125,10 +129,13 @@ async function sendToConductor(c: PaletteConductor, text: string): Promise<void>
 /** How well a plain result fits, on the agents' scale, so sections can be ordered by their best. */
 function plainScore(item: PaletteItem, query: string): number {
   const q = query.trim().toLowerCase()
-  const label = item.label.toLowerCase()
+  const label = nameFor(item, q).toLowerCase()
   if (label.includes(q)) return 500 - label.indexOf(q)
   return fuzzyScore(query, `${item.label} ${item.keywords ?? ''}`) ?? 0
 }
+/** What it is found by: the name it had before, when that is what is being typed. */
+const nameFor = (item: PaletteItem, query: string): string =>
+  item.was?.toLowerCase().startsWith(query.trim().toLowerCase()) ? item.was : item.label
 
 /** Is this element actually on screen (not inside a hidden chat or page)? */
 const shown = (el: Element | null): el is HTMLElement =>
@@ -661,22 +668,23 @@ export function CommandPalette({
       ...apps.map((a) => ({
         id: `app.${a.id}`,
         label: a.name,
-        subtitle: 'App',
+        subtitle: 'Your agent',
         app: a,
         run: () => openApp(a.id)
       })),
       {
         id: 'app.get',
-        label: 'Apps',
-        subtitle: 'Your apps, ready ones to add, and one somebody sent you',
-        keywords: 'apps store add meetings follow-ups report research bills send receive',
+        label: 'Agents',
+        was: 'Apps',
+        subtitle: 'The agent store: yours, ready ones to get, and one somebody sent you',
+        keywords: 'apps app agents agent store your add get meetings follow-ups report research bills send receive',
         run: showApps
       },
       {
         id: 'app.new',
-        label: 'Create an app…',
+        label: 'Create an agent…',
         subtitle: 'Say what it should do, and it is built for you',
-        keywords: 'make new create build app tool',
+        keywords: 'make new create build an app agent tool',
         run: askNewApp
       }
     ],
@@ -721,7 +729,7 @@ export function CommandPalette({
       {
         id: 'cmd.diagnose',
         label: 'Diagnose Superagent',
-        subtitle: 'Your agent reads the logs and finds what went wrong',
+        subtitle: 'Reads the logs and finds what went wrong',
         keywords: 'bug report triage issue crash freeze logs',
         run: () => void window.cove.diagnoseOpen()
       },
@@ -997,9 +1005,9 @@ export function CommandPalette({
       const agents = q ? live : [...live].sort((a, b) => b.agent.updatedAt - a.agent.updatedAt)
       return [
         { title: 'Ask', items: [sendItem(scoped, q)] },
-        { title: 'Agents', items: agents.slice(0, MAX_AGENTS).map((h) => agentItem(h, 'scope')) },
+        { title: CONDUCTOR_AGENTS, items: agents.slice(0, MAX_AGENTS).map((h) => agentItem(h, 'scope')) },
         {
-          title: 'Closed agents',
+          title: 'Closed Conductor agents',
           items: q ? closed.slice(0, MAX_CLOSED).map((h) => agentItem(h, 'scope-closed')) : []
         }
       ].filter((g) => g.items.length > 0)
@@ -1012,7 +1020,7 @@ export function CommandPalette({
           title: 'Conductors',
           items: directory.slice(0, MAX_CONDUCTORS).map((c) => conductorItem(c, 'conductors'))
         },
-        { title: 'Apps', items: [...appItems.slice(0, -2).slice(0, 6), ...appItems.slice(-2)] },
+        { title: 'Your agents', items: [...appItems.slice(0, -2).slice(0, 6), ...appItems.slice(-2)] },
         { title: 'Saved for later', items: savedItems.slice(0, 5) },
         { title: 'Current chat', items: currentChatCommands },
         { title: 'Navigate', items: navigateCommands }
@@ -1025,7 +1033,7 @@ export function CommandPalette({
       .slice(0, 4)
     const { open: live, closed } = searchAgents(directory, q)
     const agents = live.slice(0, MAX_AGENTS)
-    const found = fuzzyFilter(searchableItems, q, (i) => `${i.label} ${i.keywords ?? ''}`)
+    const found = fuzzyFilter(searchableItems, q, (i) => `${nameFor(i, q)} ${i.keywords ?? ''}`)
     const listedPages = new Set(
       found.slice(0, MAX_RESULTS).map((i) => PAGE_ACTIONS[i.id]).filter(Boolean)
     )
@@ -1064,7 +1072,7 @@ export function CommandPalette({
         )
       },
       {
-        g: { title: 'Agents', items: agents.map((h) => agentItem(h, 'agents')) },
+        g: { title: CONDUCTOR_AGENTS, items: agents.map((h) => agentItem(h, 'agents')) },
         s: best(
           agents[0]
             ? (agentScore(agents[0].agent, agents[0].conductor.name, q) ?? undefined)
@@ -1095,7 +1103,7 @@ export function CommandPalette({
     return [
       ...ranked,
       {
-        title: 'Closed agents',
+        title: 'Closed Conductor agents',
         items: shownClosed.map((h) => agentItem(h, 'closed'))
       },
       ...(settingsScore == null ? [settings] : []),
@@ -1375,7 +1383,7 @@ function Footer({
           : item?.setting
             ? matchingLine(item.setting.desc, query)
             : item?.hit
-              ? 'Agent'
+              ? 'Conductor agent'
               : item?.conductor
                 ? 'Conductor'
                 : ''}

@@ -110,7 +110,7 @@ export function carriesCode(command: string[]): boolean {
     })
   })
 }
-export const CODE_IN_COMMAND = 'has code in the command itself. Put it in a file in the app’s folder and run that file'
+export const CODE_IN_COMMAND = 'has code in the command itself. Put it in a file in the agent’s folder and run that file'
 
 export type Read = { ok: true; helpers: MacHelper[] } | { ok: false; why: string }
 
@@ -163,7 +163,7 @@ function readHelper(raw: unknown): MacHelper | string {
   }
   if (raw.kind === 'fenced') {
     if (typeof raw.run !== 'string' || !SCRIPT.test(raw.run))
-      return no('needs "run": a .py, .pl or .sh file in the app’s folder')
+      return no('needs "run": a .py, .pl or .sh file in the agent’s folder')
     return { ...base, kind: 'fenced', run: raw.run }
   }
   if (raw.kind !== 'full') return no('must be "fenced" or "full"')
@@ -193,7 +193,7 @@ export function readRequest(text: string): Read {
   if (!obj(raw)) return { ok: false, why: `${APP_FILE} must hold { "helpers": [ … ] }.` }
   if (raw.helpers === undefined) return { ok: true, helpers: [] }
   if (!Array.isArray(raw.helpers)) return { ok: false, why: `"helpers" in ${APP_FILE} must be a list.` }
-  if (raw.helpers.length > MAC_LIMITS.helpers) return { ok: false, why: `An app can have ${MAC_LIMITS.helpers} helpers at most.` }
+  if (raw.helpers.length > MAC_LIMITS.helpers) return { ok: false, why: `An agent can have ${MAC_LIMITS.helpers} helpers at most.` }
   if (KEYLIKE.test(text)) return { ok: false, why: `${APP_FILE} holds what looks like a key. A helper cannot be given one yet.` }
   const helpers: MacHelper[] = []
   for (const h of raw.helpers) {
@@ -333,4 +333,4 @@ export interface MacConnected {
 export type MacWhy = 'not-connected' | 'refused' | 'stopped' | 'bad-call' | 'failed' | 'busy' | 'not-here'
 export type MacAnswer = { ok: true; text: string; json: boolean } | { ok: false; code: MacWhy; why: string }
 
-export const NOT_FOR_RECEIVED = 'Somebody else made this app, so it cannot use this Mac.'
+export const NOT_FOR_RECEIVED = 'Somebody else made this agent, so it cannot use this Mac.'

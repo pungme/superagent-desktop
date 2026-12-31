@@ -30,7 +30,6 @@ h2 { margin: 0 0 10px; font-size: 15px; font-weight: 750; color: var(--c) }
 form.big { margin-top: 24px; max-width: 760px } .big textarea { display: block; width: 100%; min-height: 96px; border: 0; border-bottom: 3px solid var(--act); background: none; padding: 0 0 10px; font-size: clamp(22px, 6vw, 30px); line-height: 1.25; font-weight: 600; letter-spacing: -.02em; field-sizing: content } .big textarea:focus-visible { outline: 0 } .big textarea::placeholder { color: color-mix(in srgb, var(--dim), #0000 25%) } .big .bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px }
 form.add { display: flex; gap: 6px; margin-top: 24px; border-radius: 12px; border: 1.5px dashed color-mix(in srgb, var(--dim), #0000 40%); padding: 4px 4px 4px 14px } .add input { flex: 1; min-width: 0; height: 40px; border: 0; background: none; font-size: 15px } .add input:focus-visible { outline: 0 } .add:focus-within { border: 1.5px solid var(--act) } .add input:placeholder-shown + .btn { display: none }
 .steps { margin: 34px 0 0; padding: 0; list-style: none; display: grid; gap: 14px; max-width: 760px } .steps li { display: flex; gap: 13px; align-items: flex-start; color: var(--dim); font-size: 15.5px } .steps .n { flex: none; margin-top: 1px }
-.search { display: grid; gap: 8px; max-width: 40em; margin: 22px 0 0 } .search i { height: 11px; border-radius: 4px; background: color-mix(in srgb, var(--ink), #0000 91%) } .search i:last-child { width: 64% }
 </style>
 </head>
 <body>
@@ -87,24 +86,27 @@ const line = el('input'); line.maxLength = 400; line.dataset.key = 'add'; line.p
 const adding = el('form', 'add', line, el('button', 'btn', 'Add'))
 adding.onsubmit = (e) => { e.preventDefault(); const t = line.value.trim(); if (!t) return; const url = /^(https?:\/\/|www\.)\S+$|^[\w-]+(\.[\w-]+)+\/\S*$/.test(t); DB.sources.push({ id: uid(), topic: picked, title: url ? site(t).split('/')[0] : t, where: url ? t : '', take: '', side: 'background' }); save('sources'); line.value = ''; redraw(); line.focus() }
 
+// The agent brings the sources; one of the person's own is folded away.
+const byAdd = byHand('Add a source by hand', adding)
+
 function draw() {
   const box = $('main'), t = DB.topics.find((x) => x.id === picked) || DB.topics.at(-1)
   box.replaceChildren(el('div', '', came(redraw)))
   if (DB.topics.length) {
-    const tabs = el('nav', 'tabs', ...DB.topics.map((x) => { const b = button('', x.question, '', () => pick(x.id)); b.setAttribute('aria-pressed', x === t && !asking); b.dataset.key = 'q' + x.id; return b }), button('', '+ New question', '', () => { asking = true; redraw(); big.focus() }))
+    const tabs = el('nav', 'tabs', ...DB.topics.map((x) => { const b = button('', x.question, '', () => pick(x.id)); b.setAttribute('aria-pressed', x === t && !asking); b.dataset.key = 'q' + x.id; return b }), AGENT ? '' : button('', '+ New question', '', () => { asking = true; redraw(); big.focus() }))
     tabs.setAttribute('aria-label', 'Questions'); box.append(tabs)
   }
   if (!t || asking) {
     big.placeholder = t ? 'What next?' : 'Should we ship from our own warehouse?'
     question.querySelector('.plain').hidden = !t
-    box.append(el('h1', '', 'What do you need to know?'), question)
-    if (!t) box.append(el('ol', 'steps', el('li', 'for', el('span', 'n', 1), 'Write the question as you would ask a colleague.'), el('li', 'against', el('span', 'n', 2), AGENT ? 'Ask your agent to look into it. It files its sources here: what speaks for it, and what against.' : 'File your sources: what speaks for it, and what against.'), el('li', 'background', el('span', 'n', 3), AGENT ? 'It writes an answer where every claim has a number, so you can check it.' : 'Write an answer where every claim has a number, so it can be checked.')))
+    box.append(el('h1', '', AGENT ? 'Ask, and it is looked into.' : 'What do you need to know?'), AGENT ? '' : question)
+    if (!t) box.append(el('ol', 'steps', el('li', 'for', el('span', 'n', 1), 'Write the question as you would ask a colleague.'), el('li', 'against', el('span', 'n', 2), AGENT ? 'Press Return, and it is looked into at once. The sources come in here: what speaks for it, and what against.' : 'File your sources: what speaks for it, and what against.'), el('li', 'background', el('span', 'n', 3), AGENT ? 'Then the answer, where every claim has a number, so you can check it.' : 'Write an answer where every claim has a number, so it can be checked.')))
     return
   }
   picked = t.id; const all = of(t), n = (k) => all.filter((s) => side(s) === k), unread = n('none')
   box.append(fits(el('h1'), .7, t.question))
-  if (t.answer) box.append(answer(t, all)); else box.append(el('div', 'search', el('i'), el('i'), el('i')))
-  const under = el('div', 'under', ask(!all.length ? 'Look into this question and file the sources' : unread.length ? 'Read the sources I added and update the answer' : t.answer ? 'Look for what speaks against this answer' : 'Write the answer from these sources'),
+  if (t.answer) box.append(answer(t, all)); else box.append(el('p', 'answer none', 'No answer yet.'))
+  const under = el('div', 'under', '',
     button('link', 'Edit', 'Edit question and answer', () => sheet('Question', t, [['question', 'Question', 'line', true], ['answer', 'Answer', 'text']], (v) => { Object.assign(t, v); save('topics'); redraw() },
       () => { DB.topics = DB.topics.filter((x) => x !== t); DB.sources = DB.sources.filter((s) => s.topic !== t.id); save(); redraw(); toast('Question and its sources removed', () => { DB.topics.push(t); DB.sources.push(...all); save(); redraw() }) })))
   box.append(under)
@@ -113,7 +115,7 @@ function draw() {
   const sides = el('div', 'sides')
   const part = (k, title, list, wide) => list.length && sides.append(el('section', k + (wide ? ' wide' : ''), el('h2', '', title), el('div', 'cards', ...list.map((s) => card(s, all)))))
   part('none', 'To read', unread, true); part('for', SIDES.for, f); part('against', SIDES.against, g); part('background', SIDES.background, n('background'), true)
-  box.append(sides, adding)
+  box.append(sides, AGENT ? byAdd : adding)
 }
 const redraw = again(draw)
 redraw()

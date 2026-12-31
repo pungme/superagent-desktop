@@ -51,7 +51,7 @@ function sources(
   id: string
 ): { files: Record<string, Uint8Array>; skipped: string[] } | { why: string } {
   const dir = pathsOf(id).files
-  const big = { why: 'This app is too big to send: it can be 5 MB in all, and 2 MB for one file.' }
+  const big = { why: 'This agent is too big to send: it can be 5 MB in all, and 2 MB for one file.' }
   const list = listSource(dir)
   if (list.over) return big
   const files: Record<string, Uint8Array> = {}
@@ -94,11 +94,11 @@ function examine(
   id: string
 ): { check: ShareCheck; files: Record<string, Uint8Array> } | { why: string } {
   const a = userApp(id)
-  if (!a) return { why: 'That app is gone.' }
+  if (!a) return { why: 'That agent is gone.' }
   const got = sources(id)
   if ('why' in got) return got
   const { files, skipped } = got
-  if (!files['index.html']) return { why: 'There is nothing to send yet: the app has no page.' }
+  if (!files['index.html']) return { why: 'There is nothing to send yet: the agent has no page.' }
   flushAllAppData()
   return {
     files,
@@ -129,7 +129,7 @@ export async function saveShare(
 ): Promise<Saved> {
   const a = userApp(id)
   const seen = examine(id)
-  if (!a || 'why' in seen) return { why: 'why' in seen ? seen.why : 'That app is gone.' }
+  if (!a || 'why' in seen) return { why: 'why' in seen ? seen.why : 'That agent is gone.' }
   const { check, files } = seen
   // Looked at again here: the page may have changed since the window showed it.
   if (check.findings.some((f) => !o.seen?.includes(f.what + f.example)))
@@ -139,11 +139,11 @@ export async function saveShare(
     name
       .replace(/[/\\:.]/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim() || 'App'
+      .trim() || 'Agent'
   const options: Electron.SaveDialogOptions = {
-    title: 'Save the app as a file',
+    title: 'Save the agent as a file',
     defaultPath: join(app.getPath('downloads'), `${safe}.${APP_FILE_EXT}`),
-    filters: [{ name: 'Superagent app', extensions: [APP_FILE_EXT] }]
+    filters: [{ name: 'Superagent agent', extensions: [APP_FILE_EXT] }]
   }
   const r = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
   if (r.canceled || !r.filePath) return { cancelled: true }
@@ -184,7 +184,7 @@ export function readShareFile(path: string): Opened {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
     if (!fstatSync(fd).isFile()) return { why: 'The file could not be read.' }
     const body = readBounded(fd, APP_FILE_MAX)
-    if (!body) return { why: 'This file is too big to be an app.' }
+    if (!body) return { why: 'This file is too big to be an agent.' }
     text = body.toString('utf8')
   } catch {
     return { why: 'The file could not be read.' }
@@ -210,9 +210,9 @@ export function readShareFile(path: string): Opened {
 
 export async function chooseShareFile(win: BrowserWindow | null): Promise<Opened> {
   const options: Electron.OpenDialogOptions = {
-    title: 'Open an app somebody sent you',
+    title: 'Open an agent somebody sent you',
     properties: ['openFile'],
-    filters: [{ name: 'Superagent app', extensions: [APP_FILE_EXT] }]
+    filters: [{ name: 'Superagent agent', extensions: [APP_FILE_EXT] }]
   }
   const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
   return r.canceled || !r.filePaths[0] ? null : readShareFile(r.filePaths[0])
@@ -275,7 +275,7 @@ export function cancelReceived(token: string): void {
   waiting.delete(token)
 }
 
-const CLEAN_BRIEF = `This is a copy of one of my apps that I want to send to someone else. Take everything that is mine out of its files: names, amounts, dates, addresses, account numbers, keys, and any list of my own things written into the code or into data files. It must start empty and still work, asking for what it needs. Keep what it does and how it looks. When you are done, say in a few lines what you took out, and anything you were not sure about.`
+const CLEAN_BRIEF = `This is a copy of one of my agents that I want to send to someone else. Take everything that is mine out of its files: names, amounts, dates, addresses, account numbers, keys, and any list of my own things written into the code or into data files. It must start empty and still work, asking for what it needs. Keep what it does and how it looks. When you are done, say in a few lines what you took out, and anything you were not sure about.`
 
 /** A second app with the same pages and none of the entries, for its agent to take the person's data out of. */
 export async function shareCopy(

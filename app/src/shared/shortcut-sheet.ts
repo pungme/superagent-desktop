@@ -163,7 +163,7 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
           ['⌥', '↑'],
           ['⌥', '↓']
         ],
-        label: 'Move an app up / down in the strip',
+        label: 'Move an agent or tool up / down in the strip',
         when: 'with its icon focused, or drag it'
       },
       {

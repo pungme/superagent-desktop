@@ -27,6 +27,8 @@ export interface QuickDeps {
   /** Say it to a turn that has the message already. */
   tell: (note: string) => void
   show: (q: Quick, text: string) => void
+  /** What to say while other messages wait too; null: enough was said already. Left out: the fixed line. */
+  words?: (q: Quick) => string | null
   now?: () => number
   wait?: (ms: number) => Promise<void>
 }
@@ -36,7 +38,8 @@ export const SIDE_ALONE_MS = 8000
 export const QUICK_GIVE_UP_MS = 30_000
 const LOOK_MS = 200
 
-export type QuickEnd = 'none' | 'turn' | 'resent' | 'told'
+/** `quiet`: the message waits, and what there was to say has been said. `nothing`: it asks for nothing. */
+export type QuickEnd = 'none' | 'turn' | 'resent' | 'told' | 'quiet' | 'nothing'
 
 export async function quickReply(d: QuickDeps): Promise<QuickEnd> {
   const now = d.now ?? Date.now
@@ -68,12 +71,16 @@ export async function quickReply(d: QuickDeps): Promise<QuickEnd> {
     await wait(LOOK_MS)
   }
   if (d.settled()) return 'turn'
-  if (got === NOTHING) return 'none'
+  if (got === NOTHING) return 'nothing'
   const q: Quick = got
-  const text = shownText(q, d.state())
+  const fixed = shownText(q, d.state())
+  const text = d.words ? d.words(q) : fixed
+  if (text === null) return 'quiet'
   if (await d.resend(quickNote(q, text), () => d.show(q, text))) return 'resent'
   // An order that began the turn is being worked on: "got it" minutes later would seem to be about something else.
   if (d.opens && q.kind !== 'answer' && (!full || d.working?.() || d.newer())) return 'none'
+  // Read, and "got it" was said for the messages before it: the next words are the turn's.
+  if (q.kind !== 'answer' && text !== fixed) return 'none'
   // It has read it and may be about to answer. Only while it makes room or a step runs can nothing come from
   // it before it reads our word: then the quick answer is shown. Any other time its own answer is on its way.
   for (;;) {
