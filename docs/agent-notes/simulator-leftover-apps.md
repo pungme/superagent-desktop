@@ -3,6 +3,8 @@
 The person, 2026-12-30: "superagent should automatcally remove all leftover apps" (the shared iPad's home screen was
 full of agents' builds and test runners). No setting and no question. Runs at startup and every 15 seconds, and between
 two agents. It never boots a device for it.
+Files: `main/sim-app-cleanup-core.ts`, `main/sim-created.ts`, `main/sim-handoff.ts`, `main/sim-guard.ts`,
+`shared/sim-commands.ts`.
 
 ## Which devices
 
