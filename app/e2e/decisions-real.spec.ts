@@ -234,10 +234,12 @@ test('real data: keys, a question and a merge, one after another in one card', a
     await pause()
     await expect(once).toBeDisabled()
     await shoot('11-long')
-    await card.getByTestId('key-use-scroll').evaluate((el) => {
-      const pre = el.querySelector('pre')!
-      el.scrollTop += pre.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom
-    })
+    // By the wheel: with the clean-up card below, the text scrolls in a box that scrolls itself.
+    await card.locator('.key-use-body').hover()
+    for (let i = 0; i < 40 && !(await once.isEnabled()); i++) {
+      await page.mouse.wheel(0, 100)
+      await page.waitForTimeout(150)
+    }
     await expect(once).toBeEnabled()
     await once.click()
     expect(await long).toContain('--round-0=')
@@ -628,6 +630,45 @@ test('real data: an agent marked by hand keeps its question in the card; Decide 
     await expect.poll(async () => (await seen(0))?.state, { timeout: 15_000 }).toBe('later')
     await page.waitForTimeout(2000)
     expect(await waits()).toEqual([question('done'), question('idle')])
+  } finally {
+    await d.close()
+  }
+})
+
+test('real data: the end of a long command is reached with the wheel, whatever else stands above the message box', async () => {
+  test.setTimeout(120_000)
+  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT, quiet: true })
+  const { page, agents, tool, shoot } = d
+  try {
+    await d.keep(agents[0], 'openrouter-dev', 'made-up-key-0011223344')
+    await d.show(d.main)
+    const card = page.locator('[data-testid="conductor-escalations"]:visible')
+    const once = card.getByTestId('key-use-once')
+    for (const h of [900, 640]) {
+      await d.size(1440, h)
+      const words = Array.from({ length: 70 }, (_, i) => `--round-${i}=${'x'.repeat(8)}`)
+      const long = tool(agents[0], 'run_with_key', { what_for: 'One long test.', keys: [{ key: 'openrouter-dev', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }], commands: [[process.execPath, d.chatScript, `h${h}`, ...words, '--last=evil']] })
+      await expect(once).toBeVisible({ timeout: 30_000 })
+      await page.waitForTimeout(900)
+      await card.getByTestId('key-use-more').click()
+      await expect(card.getByTestId('key-use-what')).toContainText('--last=evil')
+      await page.waitForTimeout(900)
+      await expect(once).toBeDisabled()
+      // Over the part of the text that shows: in a low window that can be one line.
+      const [text, pane] = [(await card.locator('.key-use-body').boundingBox())!, (await card.locator('.dec-pane').boundingBox())!]
+      const [top, end] = [Math.max(text.y, pane.y), Math.min(text.y + text.height, pane.y + pane.height)]
+      await page.mouse.move(text.x + text.width / 2, (top + end) / 2)
+      for (let i = 0; i < 40 && !(await once.isEnabled()); i++) {
+        await page.mouse.wheel(0, 100)
+        await page.waitForTimeout(250)
+      }
+      await shoot(`33-long-end-${h}`)
+      await expect(once).toBeEnabled()
+      await once.scrollIntoViewIfNeeded()
+      await page.waitForTimeout(900) // a card that just moved takes no yes
+      await once.click()
+      expect(await long).toContain(`talked h${h}`)
+    }
   } finally {
     await d.close()
   }
