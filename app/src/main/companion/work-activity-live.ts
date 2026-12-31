@@ -1,0 +1,173 @@
+import { powerMonitor } from 'electron'
+import { z } from 'zod'
+import type { RpcResult } from './rpc'
+import { hasPendingGate, hookBus } from '../hooks'
+import { conductorOfWorker } from '../conductor-store'
+import { getDb, isIncognitoChat, kvDel, kvGet, kvSet } from '../store'
+import { conductorChangedStamp } from '../util'
+import { connLog } from './conn-log'
+import { listDevices } from './devices'
+import { protect, unprotect } from './identity'
+import { generatingChats, logBus } from './log'
+import { watchForSuspend } from './suspend-watch'
+import { WorkActivity, type WorkCount, type WorkPush, type WorkRegistration } from './work-activity'
+
+/** work-activity.ts on this Mac: what is counted, and when it is looked at. */
+
+/** Under `companion.`, which main alone writes (shared/kv-owned.ts) and test copies leave out. */
+const KEY = 'companion.workActivity'
+/** Its first name. The window copied that one and wrote dropped card keys back. */
+const OLD_KEY = 'cove.companion.workActivity'
+/** A look is cheap when nothing changed, and only happens while a phone shows a card. */
+const LOOK_MS = 5_000
+const SURE_MS = 60_000
+
+type ConductorTools = typeof import('../conductor-tools')
+/** Large, and it imports the companion: loaded once, after it. Nothing is counted before. */
+let conductor: Promise<ConductorTools> | null = null
+let tools: ConductorTools | null = null
+let work: WorkActivity | null = null
+
+/**
+ * The Conductors' agents as their cards count them, and every other chat with a turn running
+ * (a project's own chat, the Conductor itself). An incognito chat is never spoken of.
+ */
+export function countWork(
+  tools: Pick<ConductorTools, 'conductorOverview' | 'conductorStateFor'>
+): WorkCount {
+  const c: WorkCount = { needsYou: 0, working: 0, ready: 0 }
+  let needs: { chat: string; request?: string } | undefined
+  let busy: { chat: string } | undefined
+  let steps: { done: number; total: number } | undefined
+  for (const p of tools.conductorOverview()) {
+    c.needsYou += p.needsYou
+    c.working += p.working
+    c.ready += p.ready ?? 0
+    if (!p.needsYou && !p.working) continue
+    for (const s of tools.conductorStateFor(p.workspaceId)?.sessions ?? []) {
+      if (s.status === 'needs-you') needs ??= { chat: s.chatId, request: s.approval?.requestId }
+      if (s.status !== 'working') continue
+      busy ??= { chat: s.chatId }
+      const { done, total } = (s.progress ?? {}) as { done?: number; total?: number }
+      if (total && done !== undefined && done >= 0 && done <= total) steps ??= { done, total }
+    }
+  }
+  for (const [chat] of generatingChats()) {
+    if (isIncognitoChat(chat) || conductorOfWorker(getDb(), chat)) continue
+    if (hasPendingGate(chat)) {
+      c.needsYou++
+      needs ??= { chat }
+    } else {
+      c.working++
+      busy ??= { chat }
+    }
+  }
+  const open = needs ?? busy
+  return {
+    ...c,
+    ...(c.working === 1 && steps ? steps : {}),
+    ...(open ? { chat: open.chat } : {}),
+    ...(needs?.request ? { request: needs.request } : {})
+  }
+}
+
+function saved(): WorkRegistration[] {
+  try {
+    const raw = kvGet(KEY)
+    return raw ? JSON.parse(unprotect(Buffer.from(raw, 'base64')).toString('utf8')) : []
+  } catch {
+    return [] // the keychain said no: the phone registers again when it is opened
+  }
+}
+
+export function startWorkActivity(push: (p: WorkPush) => boolean): void {
+  if (work) return
+  kvDel(OLD_KEY)
+  conductor = import('../conductor-tools')
+  conductor.then(
+    (t) => (tools = t),
+    (e: Error) => connLog(`live activity: ${e.message}`)
+  )
+  const w = (work = new WorkActivity(
+    {
+      count: () => countWork(tools!),
+      push,
+      paired: (id) => listDevices().some((d) => d.id === id),
+      save: (regs) =>
+        kvSet(
+          KEY,
+          regs.length ? protect(Buffer.from(JSON.stringify(regs), 'utf8')).toString('base64') : ''
+        )
+    },
+    saved()
+  ))
+  let stamp = -1
+  let sure = 0
+  let dirty = true
+  const look = (): void => {
+    if (!w.active || !tools) return
+    const s = conductorChangedStamp()
+    const now = Date.now()
+    if (!dirty && s === stamp && now - sure < SURE_MS) return
+    stamp = s
+    sure = now
+    try {
+      dirty = w.look()
+    } catch {
+      dirty = true // the store is busy or going: the next look says it
+    }
+  }
+  logBus.on('busy', () => {
+    // An incognito chat is not counted, so it moves no time either.
+    w.note(generatingChats().some(([chat]) => !isIncognitoChat(chat)))
+    dirty = true
+  })
+  hookBus.on('approval', () => (dirty = true))
+  setInterval(look, LOOK_MS).unref?.()
+  powerMonitor.on('suspend', () => workActivityLeaving())
+  powerMonitor.on('resume', () => w.back())
+  watchForSuspend(() => w.jumped())
+}
+
+/** Superagent quits: said while the relay link is still up. */
+export function workActivityLeaving(): void {
+  try {
+    if (tools) work?.leaving()
+  } catch {
+    // the card says "Last seen" by itself
+  }
+}
+
+const registerParams = z.object({
+  token: z.string().regex(/^[0-9a-fA-F]{32,512}$/),
+  env: z.enum(['production', 'sandbox']),
+  key: z.string().refine((k) => Buffer.from(k, 'base64').length === 32)
+})
+
+/** `activity.*` (workActivity: 1 in WireMachine): the phone's Live Activity. */
+export async function workActivityRpc(
+  method: string,
+  params: unknown,
+  phone: string
+): Promise<RpcResult | null> {
+  if (!method.startsWith('activity.')) return null
+  await conductor?.catch(() => undefined)
+  if (!work || !tools)
+    return { ok: false, error: { code: 'unavailable', message: 'not ready yet' } }
+  switch (method) {
+    case 'activity.facts':
+      return { ok: true, result: work.facts() }
+    case 'activity.register': {
+      const p = registerParams.safeParse(params)
+      if (!p.success || !phone)
+        return { ok: false, error: { code: 'bad-params', message: 'bad activity' } }
+      work.register({ device: phone, ...p.data })
+      return { ok: true }
+    }
+    case 'activity.forget':
+      work.forget(phone, z.object({ token: z.string() }).safeParse(params).data?.token)
+      return { ok: true }
+    default:
+      return null
+  }
+}

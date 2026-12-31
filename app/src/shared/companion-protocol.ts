@@ -449,6 +449,8 @@ export interface WireMachine {
    * `prompts.examples`. A phone with the hello cap 'prompts' hears `{t:'prompts', rev}` on a change.
    */
   promptLibrary?: number
+  /** 1: `activity.facts`, `activity.register`, `activity.forget` (main/companion/work-activity.ts). */
+  workActivity?: number
   /**
    * What this Mac answers of each phone work package (main/companion/<name>-rpc.ts), each with a
    * level of its own. A package at 0, or a Mac from before, is absent: the phone shows nothing of it.
