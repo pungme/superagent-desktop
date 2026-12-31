@@ -20,8 +20,8 @@ vi.mock('./automation', () => ({
   loginPage: async () => ({ url: async () => 'https://shop.example/login', devtoolsOpen: async () => false, clearCache: async () => undefined }),
   sealPane: vi.fn(), unsealPane: vi.fn(), isSealed: () => false, agentActing: () => false, clearSiteCache: vi.fn()
 }))
-vi.mock('./browser', () => ({}))
-vi.mock('./login-hand', () => ({}))
+vi.mock('./browser', () => ({ paneIdOfWebContents: (c: { pane: string }) => c.pane }))
+vi.mock('./login-hand', () => ({ siteOfFrame: () => ({ ok: true, origin: 'https://garden.example' }) }))
 vi.mock('./login-disk', () => ({ findOnDisk: async () => [] }))
 vi.mock('./login-fill', () => ({ fillLogin: async () => ({ ok: true }) }))
 vi.mock('./companion/log', () => ({ record: vi.fn() }))
@@ -68,4 +68,16 @@ it('asks each time and says why; an ordinary chat’s Always is kept as before, 
   expect(plain?.noAlways).toBeUndefined()
   expect(allowedIn()).toEqual(['w1'])
   expect(await signIn('secret')).toBeNull()
+})
+
+it('a sign-in by hand there is not offered for saving, new or changed; in an ordinary chat it is', () => {
+  const offers = (): unknown[] => h.said.filter((x) => x[0] === 'logins:offer').map((x) => (x[1] as { username: string }).username)
+  const typed = (chatId: string, username: string): void =>
+    logins.captureLogin({ sender: { pane: `w1::${chatId}` }, senderFrame: {} } as never, { username, password: 'typed-made-up' })
+  noteIncognito('secret')
+  typed('secret', 'quiet@example.com')
+  typed('secret::tab-2', 'quiet@example.com')
+  expect(offers()).toEqual([])
+  typed('plain', 'open@example.com')
+  expect(offers()).toEqual(['open@example.com'])
 })
