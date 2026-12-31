@@ -109,6 +109,60 @@ describe('one question across its copies (ask ledger)', () => {
     expect(w.sent).toHaveLength(1)
   })
 
+  it('the agent asked something newer: the old card answers nothing', async () => {
+    const w = world()
+    const l = w.make()
+    const RELEASE: ChoiceSpec = { question: 'Release 3.0 to everyone?', options: [{ label: 'Yes' }, { label: 'No' }] }
+    w.chats.w[0].closed = 'superseded'
+    w.chats.w.push({ spec: RELEASE, at: 3000 })
+    w.setOpen(RELEASE)
+    for (const at of [null, 1000]) {
+      const r = await l.answer({ ...card, at }, 'Yes', { via: 'card', deliver: true })
+      expect(r).toMatchObject({ ok: false, view: { state: 'gone' } })
+    }
+    // A phone's answer that waited for the link: the same.
+    expect((await l.answer({ chatId: 'w', at: 1000, spec: OWN }, 'Yes', { via: 'phone', deliver: true })).ok).toBe(false)
+    expect(w.sent).toEqual([])
+    expect((await l.answer({ chatId: 'w', at: 3000, spec: RELEASE, open: true }, 'No', { via: 'card', deliver: true })).ok).toBe(true)
+    expect(w.sent).toEqual([{ chatId: 'w', text: 'No' }])
+  })
+
+  it('answered in words, then pressed on the card that was still up: not a second answer', async () => {
+    const w = world()
+    const l = w.make()
+    w.chats.w[0].closed = 'answer'
+    w.setOpen(undefined)
+    expect((await l.answer({ ...card, at: 1000 }, 'Not yet', { via: 'card', deliver: true })).ok).toBe(false)
+    expect(w.sent).toEqual([])
+  })
+
+  it('a question longer than what a window sends back can still be answered', async () => {
+    const LONG: ChoiceSpec = { ...OWN, question: 'Why? '.repeat(600) }
+    const cut = (s: ChoiceSpec): ChoiceSpec => ({ ...s, question: s.question!.slice(0, 2000) })
+    const sent: string[] = []
+    const l = createAskLedger({
+      load: () => ({ records: {}, links: {} }),
+      save: () => undefined,
+      workersOf: () => null,
+      asksIn: () => [{ spec: LONG, at: 1000 }],
+      openAsk: () => LONG,
+      asSent: cut,
+      deliver: async (_c, t) => (sent.push(t), { ok: true }),
+      changed: () => undefined,
+      now: () => 5000
+    })
+    expect((await l.answer({ chatId: 'w', at: 1000, spec: cut(LONG), open: true }, 'Not yet', { via: 'card', deliver: true })).ok).toBe(true)
+    expect(sent).toEqual(['Not yet'])
+  })
+
+  it('the very same question asked again right after is still that question', async () => {
+    const w = world()
+    const l = w.make()
+    w.chats.w[0].closed = 'superseded'
+    w.chats.w.push({ spec: OWN, at: 3000 })
+    expect((await l.answer({ ...card, at: 1000 }, 'Not yet', { via: 'card', deliver: true })).ok).toBe(true)
+  })
+
   it('two clicks at once (card and copy): exactly one answer is sent', async () => {
     const w = world()
     const l = w.make()

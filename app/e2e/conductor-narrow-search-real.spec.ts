@@ -121,6 +121,15 @@ test('agents search: reachable at every width of the narrow list', async () => {
   const copy = mkdtempSync(join(tmpdir(), 'cove-nsearch-data-'))
   for (const f of ['cove.db', 'cove.db-wal', 'cove.db-shm', 'transcripts.sqlite', 'transcripts.sqlite-wal', 'transcripts.sqlite-shm'])
     if (existsSync(join(DATA!, f))) execFileSync('cp', ['-c', join(DATA!, f), join(copy, f)])
+  // One agent of the project asks, whoever waits today: "needs you" is never empty.
+  const sql = (q: string): string => execFileSync('/usr/bin/sqlite3', [join(copy, 'cove.db'), q], { encoding: 'utf8' }).trim()
+  const asker = sql(`SELECT c.id FROM chats c JOIN workspaces w ON c.conductorParentId = w.conductorChatId
+    WHERE w.name = '${PROJECT.replace(/'/g, "''")}' AND c.conductorClosedAt IS NULL ORDER BY c.updatedAt DESC LIMIT 1`)
+  expect(asker).not.toBe('')
+  const words = 'Two headers are ready.\n\n```ask\n{"question":"Which header should the pricing page get?","options":[{"label":"The short one"},{"label":"The tall one"}]}\n```'
+  sql(`UPDATE chats SET conductorState = NULL, conductorStateBy = NULL WHERE id = '${asker}';
+    INSERT INTO chat_events (chatId, seq, ts, kind, data) SELECT '${asker}', COALESCE(MAX(seq), 0) + 1, ${Date.now()}, 'assistant',
+    '${JSON.stringify({ kind: 'assistant', text: words })}' FROM chat_events WHERE chatId = '${asker}'`)
   const fake = mkdtempSync(join(tmpdir(), 'cove-nsearch-fake-'))
   writeFileSync(join(fake, 'claude'), FAKE)
   chmodSync(join(fake, 'claude'), 0o755)
@@ -215,7 +224,8 @@ test('agents search: reachable at every width of the narrow list', async () => {
     await page.waitForTimeout(800)
 
     // The compact column beside a page, 240–420px.
-    const compact = page.getByTestId('conductor-compact')
+    // Other projects' columns stay mounted, hidden.
+    const compact = page.locator('[data-testid="conductor-compact"]:visible')
     // The person's Conductor may already have its page open (then the column is up).
     if (!(await compact.isVisible())) await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
     await expect(compact).toBeVisible({ timeout: 15_000 })
@@ -243,6 +253,15 @@ test('agents search: reachable at every width of the narrow list', async () => {
         await expect(menu).toHaveValue(f)
         await headerWhole(compact, `col${w} ${f}`)
         if (f !== 'needs') continue
+        // The question and its Decide stand inside the card, in line with its text.
+        const rooms = await compact.locator('.cr-decide:visible').evaluateAll((els) =>
+          els.map((el) => {
+            const [r, c] = [el, el.closest('.cr')!].map((x) => x.getBoundingClientRect())
+            return Math.min(r.left - c.left, c.right - r.right, c.bottom - r.bottom)
+          })
+        )
+        expect(rooms.length).toBeGreaterThan(0)
+        expect(Math.min(...rooms), `room around Decide at col${w}`).toBeGreaterThanOrEqual(6)
         for (const t of ['light', 'dark']) {
           await theme(page, t)
           await compact.screenshot({ path: join(OUT!, `${TAG}-col${w}-needs-${t}.png`) })

@@ -308,6 +308,29 @@ test('stuck in the browser, it sends you to the browser rather than asking to al
   await expect(dot.locator('.dot-tile')).toHaveClass(/dot-working/)
 })
 
+test('the use of a key is not allowed from here: No, or its own card in Superagent', async () => {
+  const panel = dot.getByRole('dialog', { name: 'Ask Superagent' })
+  await event({
+    kind: 'approval',
+    id: 'key-1',
+    toolName: 'mcp__cove-browser__run_with_key',
+    preview: 'Use the key “made-up” in:\n/usr/bin/curl -sS http://127.0.0.1:1/a',
+    approvalKind: 'login',
+    expiresAt: Date.now() + 60_000
+  })
+  await expect(dot.locator('.dot-tile')).toHaveClass(/dot-needs/)
+  await expect(panel.locator('.dot-approval')).toContainText('Use the key')
+  await expect(panel.getByRole('button', { name: 'Allow' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Open in Superagent', exact: true })).toBeVisible()
+  await shoot('5-key')
+  await panel.getByRole('button', { name: 'Not now' }).click()
+  expect(
+    await app.evaluate(() => (globalThis as unknown as { answered: unknown[] }).answered.at(-1))
+  ).toEqual({ id: 'key-1', approve: false })
+  await event({ kind: 'approval_end', id: 'key-1', outcome: 'denied', by: 'desktop' })
+  await expect(dot.locator('.dot-tile')).toHaveClass(/dot-working/)
+})
+
 test('the answer lands by the dot, with a way to the whole conversation', async () => {
   const panel = dot.getByRole('dialog', { name: 'Ask Superagent' })
   // While it is being written it arrives as a reply does in the chat: each

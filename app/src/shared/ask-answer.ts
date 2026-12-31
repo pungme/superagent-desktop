@@ -106,7 +106,7 @@ export function matchPick(quote: string, spec: ChoiceSpec): Pick {
     .trim()
   // "no" alone is fine (an option "No, …"); any other turn-around is not.
   const hedged = NEGATION.test(q) && !spec.options.some((o) => norm(o.label) === norm(q))
-  if (hedged) return { ok: false, why: 'the quote hedges or negates: ask the person again' }
+  if (hedged) return { ok: false, why: 'the quote hedges or negates' }
   const labels = spec.options.map((o) => o.label)
   const whole = pickOne(q, spec)
   if (whole.label && !spec.multiple) {

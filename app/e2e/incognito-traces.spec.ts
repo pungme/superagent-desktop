@@ -196,7 +196,7 @@ async function use(w: typeof SECRET | (typeof PLAIN & { second?: string; dead?: 
       await expect.poll(() => js('document.title')).toBe('Signed in')
       await go(url(SECRET.asks, '/locked'), false)
       await expect
-        .poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().some((w) => /Browser sign-in/.test(w.getTitle()))))
+        .poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().some((w) => !w.isDestroyed() && /Browser sign-in/.test(w.getTitle()))))
         .toBe(true)
       await go(`file://${join(dir('proj'), `${SECRET.file}.svg`)}`)
       await page.locator('.cbt-new:visible').click()

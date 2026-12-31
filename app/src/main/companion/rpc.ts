@@ -295,7 +295,8 @@ const skillsList = z.object({
   provider: z.enum(['claude', 'codex', 'antigravity']).optional(),
   workspaceId: z.string().min(1).optional()
 })
-const conductorGet = z.object({ workspaceId: z.string().min(1) })
+// `decisions`: the feed version the phone reads (WireMachine.conductor 18); an older phone sends none.
+const conductorGet = z.object({ workspaceId: z.string().min(1), decisions: z.number().optional() })
 const projectLook = z.object({
   id: z.string().min(1),
   // A PNG data URI (the phone draws emoji/letters badges itself), or null = back to the folder's own.
@@ -739,10 +740,11 @@ export async function handleRpc(
       case 'conductor.get': {
         const p = conductorGet.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
-        const { conductorStateFor } = await import('../conductor-tools')
+        const { conductorStateFor, phoneDecisionsFor } = await import('../conductor-tools')
         const state = conductorStateFor(p.data.workspaceId)
+        const decisions = state && p.data.decisions ? phoneDecisionsFor(p.data.workspaceId, state) : null
         return state
-          ? { ok: true, result: state }
+          ? { ok: true, result: decisions ? { ...state, decisions } : state }
           : fail('not-found', 'no Conductor in this project')
       }
       case 'conductor.routing': {

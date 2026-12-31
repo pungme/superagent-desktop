@@ -15,6 +15,7 @@
 import { isActTool } from './act-now'
 import { extractAsk } from './ask-block'
 import { askRisk } from './ask-answer'
+import { IN_DECISION_CARD } from './decisions'
 import { PERSON_ONLY, isStepMenu } from './settle-first'
 
 const STOP = new Set(
@@ -129,7 +130,7 @@ export const STATUS_NOTE =
 /** The idle notice for an agent already reported N times without the situation changing. */
 export function idleRepeatNote(times: number): string {
   if (times < 2) return ''
-  return ` THIS IS THE ${times === 2 ? 'SECOND' : times === 3 ? 'THIRD' : times + 'TH'} TIME the same agent stopped on the same thing and you passed it on. Do not relay it again. Settle it yourself now: answer it with what the person's saved rules and decisions say (conductor_answer_ask), or tell it to carry on / send it back with the person's words, or close it if it no longer matters. Tell the person in ONE line what you decided. Only a real choice that is the person's (release, deploy, merge to main, delete, mail, tickets, money) still goes to them, once, as an ask block.`
+  return ` THIS IS THE ${times === 2 ? 'SECOND' : times === 3 ? 'THIRD' : times + 'TH'} TIME the same agent stopped on the same thing and you passed it on. Do not relay it again. Settle it yourself now: answer it with what the person's saved rules and decisions say (conductor_answer_ask), or tell it to carry on / send it back with the person's words, or close it if it no longer matters. Tell the person in ONE line what you decided. Only a real choice that is the person's (release, deploy, merge to main, delete, mail, tickets, money) still goes to them, once; an ask block of the agent's ${IN_DECISION_CARD}.`
 }
 
 export interface FinishFacts {
@@ -263,7 +264,7 @@ export function relayOnlyNote(
     'YOU ONLY RELAYED: that turn answered an agent that stopped or stalled and ended with no step taken (nothing sent, answered, closed, reviewed or started) and no ask for something that is the person\'s. You act on their goal, you do not forward status. Now: read what it waits for, then take the next step now (tell it to carry on with the person\'s own words, ' +
     (selfAnswer ? 'answer its question from their saved decisions, ' : '') +
     'restart or close it, route the fix) and report ONE line of what you did. Only ' +
-    (selfAnswer ? '' : 'a question the agent asks them, ') +
+    
     'a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential or real ambiguity goes to them, as an ask block.'
   )
 }
@@ -288,5 +289,5 @@ export function settleFirstNote(text: string, tools: string[], selfAnswer = fals
   return "YOU RELAYED AN AGENT'S QUESTION WITHOUT CHECKING THE FACTS: that turn put a low-risk question of an agent to the person and looked at nothing. Before you relay any agent question, settle it with what is checkable: conductor_check (is it on origin/main, what is released, does the page answer), git fetch and grep in the repo, the files, the agent's own log (conductor_inspect_session). A question built on a stale checkout or a wrong premise (\"build X?\" when X is already on origin/main) is CORRECTED: send the agent the facts with conductor_send_to_session and tell it to carry on. " +
     (selfAnswer
       ? 'A step that is plainly the next one is decided: send it. Keep the buttons only for a real decision of the person (taste, money, or a release, deploy, merge, delete, mail or ticket step), and then say in the ask what you checked.'
-      : 'Otherwise relay it: the choice is the person\'s. Say in the ask what you checked.')
+      : 'Otherwise leave it: the choice is the person\'s, and the question already stands in their decision card. Say in one line what you checked.')
 }

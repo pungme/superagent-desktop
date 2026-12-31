@@ -76,6 +76,7 @@ import { turnMoment, type ChatRole, type PushAsk } from '../../shared/push-diges
 import { afterLastReply } from '../../shared/conductor-state'
 import { createPushDigest, digestSender } from './push-digest'
 import { dropNotice, markDelivered, takeNotice } from '../push-intent'
+import { isIncognitoSession } from '../incognito-ids'
 import { conductorOfMain, conductorOfWorker, getConductor } from '../conductor-store'
 
 /**
@@ -470,6 +471,8 @@ export function startCompanion(): void {
       expiresAt: number
     }) => {
       const chatId = chatForSession(a.sessionId)
+      // An incognito chat's is answered on this Mac. By its session too: a chat just deleted has no row to find.
+      if (isIncognitoSession(a.sessionId) || (chatId && isIncognitoChat(chatId))) return
       // A key box (keys.ts): the phone hears that one is open, and nothing else. No key is ever typed there.
       if (a.kind === 'key') {
         if (a.again) return
@@ -891,13 +894,18 @@ function noteTurnEnd(
   notice: string | null
 ): void {
   try {
+    // A project's push says several chats' news at once, under one of their ids: never an incognito one's.
+    if (isIncognitoChat(chatId)) return
     const role = chatRole(chatId)
-    if (role === 'worker') return
     const rows = tailChatEvents(chatId, 80)
     const { reply, after } = afterLastReply(rows)
     if (after === 'a new message') return
     const turn = turnMoment({ role, reply, quiet, notice })
-    if (!turn) return
+    if (!turn) {
+      // A worker its Conductor answered went on without the question: it is no longer open.
+      if (role === 'worker' && !quiet) pushDigest.answered(chatId)
+      return
+    }
     // The question's own time rides with its buttons (the Mac refuses a button once the person
     // wrote after it): the last reply's row.
     const askAt = turn.ask ? [...rows].reverse().find((r) => r.kind === 'assistant')?.ts : undefined
@@ -908,7 +916,7 @@ function noteTurnEnd(
       : turn
     // A phone open right now saw the report live; only a question stays until it is answered.
     if (m.kind === 'report' && [...conns.values()].some((c) => c.presenceActive)) return
-    const title = role === 'solo' ? getChat(chatId)?.title?.trim() : undefined
+    const title = role !== 'conductor' ? getChat(chatId)?.title?.trim() : undefined
     pushDigest.note(workspaceId, { ...m, chatId, about: title || undefined, at: Date.now() })
   } catch {
     // a push is a nudge: a chat that cannot be read sends none

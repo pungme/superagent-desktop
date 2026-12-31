@@ -65,7 +65,7 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
     afterwards is not (a script may write beside itself, and that must not cost it its Always). The card says an agent could misuse it.
   - A late Always leaves no one-time yes behind; replacing, deleting or taking back drops unused ones (`dropGrants`).
   - Kept sealed in the vault, with a counter in the Keychain, so an old copy of the vault cannot bring one back.
-  - Only the card in the app's own window gives it, never the phone or the dot. Taken back in Settings -> Logins.
+  - Only the card in the app's own window gives it (the agent's chat, Main's strip, the agents' list), never the phone or the dot. Taken back in Settings -> Logins.
 - **The surroundings are built up, not cleaned** (`keyEnv`): a new empty home per command, PATH, a few names. Never pass
   `process.env` on. It runs in an empty folder unless it is a project tool or `in_project`; then the card names the folder and warns.
 - **`guardArgs`** (`shared/key-guard.ts`): curl, ssh, scp and psql have a list of ALLOWED switches; all others are refused. A list of
@@ -84,11 +84,34 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   the card says "tries to hide". A command the person allows can send or re-code the key: their yes is the wall. Before Save the
   clipboard is readable by any program. An agent set on it can watch a `file` / `env` run, or replace a program in a folder
   the person's account can write to before it asks.
-- A box waits 4 minutes inside the call; after that the agent is told by a message when it is answered. The Conductor's
-  strip, cards and Today offer only Open (`openOnly`). Keys are managed in Settings -> Logins.
+- A box waits 4 minutes inside the call; after that the agent is told by a message when it is answered. For that box the
+  Conductor's strip, cards and Today offer only Open (`openOnly`). Keys are managed in Settings -> Logins.
 - Tests: `shared/keys.test.ts`, `shared/key-guard.test.ts`, `main/key-run.test.ts`, `main/key-files.test.ts`, `main/keys.test.ts` (the review's attacks, with
   the real curl and kubectl); real data `e2e/keys-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS: every project folder a scratch
   one, a made-up cluster, new random keys each run, a force quit, searches everything for the key).
+
+## Allowed in the Conductor, on a short card (2026-12-30)
+
+"this allow thing should be also on the main conductor no? and it could be more compact please"
+
+- **One card, one request**: `KeyUseCard` is drawn in Main's decision card (`DecisionCard`, conductor/decisions-one-by-one.md), or in the chat itself
+  in a project without a Conductor, always from the same `guardrailAsks` object (`keyUseOf`). `guardrail:resolved` clears every copy. The slim column and Today keep Open.
+- **Why `openOnly` stays**: the strip shows one line and ⌘⏎ approves there, and `conductor:answer` checks neither the window nor what was
+  shown. So `conductor:answer` still refuses keys. A yes goes only through `keys:use-answer` (`answerKeyUse` in hooks.ts): the app's own window, one
+  request id, the exact text that was on screen, once. `guardrail:resolve` takes no yes for a key. The dot's window neither (`answerFromDot`): No, or Open.
+- **A press of the mouse only** (`isPointerClick`, review #771): Return or Space on a focused Allow makes a trusted click too, but with `detail` 0;
+  it answers nothing and the card says how else. ⌘⏎ at a key says so as well (`keyAtKeyCard`). Without a mouse: VoiceOver's own click
+  (VO-Command-F5, then VO-Shift-Space), Mouse Keys, or the paired phone. Deny works from the keyboard.
+- **The buttons must have kept their place for 500 ms**, counted anew after any answer in the window, for every card on screen: in the wide list
+  the next card moves up under the pointer. Measured each 100 ms and once more at the press.
+- **The short form** (`shortUse`, shared/keys.ts) is made in main and never sent back as the thing approved. **No part of a path is ever left out**
+  (review #771: a made-up `~/…/bin/kubectl` read like the real one). Only the start is said shorter: `~`, and ‹project› for the project's folder, each
+  standing for one folder, so two files never read the same; a word of the agent's with such a mark is put in quotes. The program is named from `/` or `~`.
+- **The strong warning** also for a program this account could have changed (`main/key-place.ts` `replaceable`: the file, a folder on the way, a link). That
+  is Homebrew's and nvm's too: true, since agents run as the person. The mild one is left for the system's programs.
+- **A yes counts once the end of the command was in view**, also after "Show all of the command", and in a window too low for the card.
+- Opened, one box scrolls, a whole number of 17 px lines tall. Tests: `KeyUseCard.test.ts`, `lib/agent-guard-marks.test.ts`, `main/keys.test.ts`; real
+  data `e2e/decisions-real.spec.ts` (COVE_PERF_DATA, DECISIONS_SHOTS).
 
 ## Answered from the phone (2026-12-27): use of a key, use of a saved login
 

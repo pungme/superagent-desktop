@@ -5,6 +5,7 @@ vi.mock('./conductor-store', () => ({
   conductorOfWorker: (_db: unknown, id: string) => (id === 'w' ? {} : null)
 }))
 
+import { noteIncognito } from './incognito-ids'
 import {
   dropNotice,
   markDelivered,
@@ -57,5 +58,12 @@ describe('notify_person', () => {
     expect(names).toEqual([])
     registerNotifyTool(server, { chatId: 'main' })
     expect(names).toEqual(['notify_person'])
+  })
+
+  it('an incognito chat does not get it either: no phone hears of one', () => {
+    noteIncognito('secret')
+    const names: string[] = []
+    registerNotifyTool({ registerTool: (n: string) => names.push(n) } as never, { chatId: 'secret' })
+    expect(names).toEqual([])
   })
 })

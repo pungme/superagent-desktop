@@ -28,6 +28,7 @@ import {
   tailChatEvents
 } from './store'
 import { doneLine } from '../shared/done-line'
+import type { ShortUse } from '../shared/keys'
 import { describeApproval } from '../shared/approval-words'
 import { copyBeforeWrite } from './copy-on-write'
 import {
@@ -115,6 +116,19 @@ hookBus.setMaxListeners(50)
 // --- Prompt-injection gate: held approvals -------------------------------
 // When a tainted turn tries to run a machine-acting tool, the PreToolUse hook
 // blocks on the app while a human decides. One entry per outstanding prompt.
+export interface ShownCard {
+  requestId: string
+  workspaceId: string
+  /** The chat it shows in. */
+  sessionId: string
+  toolName: string
+  preview: string
+  kind: ApprovalKind
+  card?: ApprovalCard
+  /** A saved login's card: why it has no "Always for this project". */
+  noAlways?: string
+  expiresAt: number
+}
 interface PendingGate {
   sessionId: string
   resolve: (approved: boolean) => void
@@ -132,6 +146,8 @@ interface PendingGate {
   cli: boolean
   kind: ApprovalKind
   expiresAt: number
+  /** What the window was sent, whole: a window loaded anew asks for it (`openCards`). */
+  shown: ShownCard
   /** A yes is for this one thing, never for the turn (ApprovalCard.once). */
   once?: true
 }
@@ -155,7 +171,14 @@ export function onPhoneAllowedMac(fn: () => void): void {
   phoneAllowedMac = fn
 }
 
-/** Whether this waiting request can only be allowed at the Mac. */
+/**
+ * Every request that waits now, exactly as the window was sent it (its id, its whole text, its time): for a
+ * window that was loaded anew. To look at only: an answer still goes through its own way in, which checks it.
+ */
+export function openCards(now = Date.now()): ShownCard[] {
+  return [...pendingGates.values()].filter((g) => g.expiresAt > now).map((g) => g.shown)
+}
+
 /** Any approval of this chat's agent still waits for an answer (the sleeper never stops one then). */
 export function hasPendingGate(chatId: string): boolean {
   for (const g of pendingGates.values())
@@ -209,7 +232,7 @@ export function autoAllowOpenGates(): number {
       macOnly: g.macOnly,
       login: !!g.login
     }
-    if (autoAllowProbe(q) && resolveGate(id, true, false, 'desktop')) n++
+    if (autoAllowProbe(q) && resolveGate(id, true, false, 'desktop', false, true)) n++
   }
   return n
 }
@@ -217,6 +240,34 @@ export function autoAllowOpenGates(): number {
 export function gateIsMacOnly(requestId: string): boolean {
   return pendingGates.get(requestId)?.macOnly ?? false
 }
+
+/**
+ * The person's answer to a key's card in the app's own window (keys:use-answer): in the agent's chat, on
+ * its Conductor card or in Main's strip. `shown` is the text that copy of the card drew: a yes counts
+ * only for exactly what waits here under this id, once, and not after its time. 'gone': there is nothing
+ * left to answer; 'no': it still waits.
+ */
+export function answerKeyUse(
+  requestId: string,
+  shown: string,
+  approve: boolean,
+  always: boolean
+): 'ok' | 'gone' | 'no' {
+  const p = pendingGates.get(requestId)
+  if (!p) return 'gone'
+  if (!isKeyUse(p.toolName) || p.preview !== shown) return 'no'
+  return resolveGate(requestId, approve, approve && always, 'desktop') ? 'ok' : 'no'
+}
+/**
+ * An answer from the dot's window (dot:answer), which shows neither the agent's quote nor the warning of a
+ * key's card and says not what it showed: a No counts, a Yes to the use of a key does not (Open instead).
+ */
+export function answerFromDot(requestId: string, approve: boolean): boolean {
+  const gate = pendingGates.get(requestId)
+  if (approve && (gate?.login || isKeyUse(gate?.toolName ?? ''))) return false
+  return resolveGate(requestId, approve, false, 'desktop')
+}
+const isKeyUse = (toolName: string): boolean => /__run_with_key$/.test(toolName)
 
 /** Use of a key or a saved login: answered at the Mac, or by a phone through resolveSecureGate only. */
 export function gateIsLogin(requestId: string): boolean {
@@ -247,6 +298,8 @@ export interface ApprovalCard {
   always?: string
   /** Why it is not. */
   noAlways?: string
+  /** The same in a few lines (shared/keys.ts `shortUse`); the preview and the note stay the whole of it. */
+  short?: ShortUse
   /**
    * Superagent's own app asks, by this name, after the person's press (Inbox): all of the text is open from the
    * start, and there is no "for this turn", which a yes to one thing of a chat's agent would otherwise give.
@@ -460,7 +513,8 @@ export function requestApprovalOutcome(
       .then(({ agentLog }) =>
         agentLog(
           'approval-card',
-          (getChatIdBySession(sessionId) ?? sessionId).slice(0, 8),
+          // Whole: agentLog cuts it, and knows an incognito chat's session only by all of it.
+          getChatIdBySession(sessionId) ?? sessionId,
           `${kind === 'guardrail' ? 'injection-check' : cli ? 'cli-permission' : 'permission'} tool=${toolName}`
         )
       )
@@ -506,7 +560,19 @@ export function requestApprovalOutcome(
     }
     const timer = setTimeout(() => expire(), timeoutMs)
     const macOnly = MAC_ONLY_TOOLS.has(toolName)
+    const shown: ShownCard = {
+      requestId,
+      workspaceId,
+      sessionId: displaySessionId,
+      toolName,
+      preview,
+      kind,
+      ...(card ? { card } : {}),
+      ...(noAlways ? { noAlways } : {}),
+      expiresAt
+    }
     pendingGates.set(requestId, {
+      shown,
       sessionId,
       resolve,
       close,
@@ -523,16 +589,7 @@ export function requestApprovalOutcome(
     })
     signal?.addEventListener('abort', close, { once: true })
     life?.onOpen?.(requestId)
-    broadcastToWindows('guardrail:ask', {
-      requestId,
-      workspaceId,
-      sessionId: displaySessionId,
-      toolName,
-      preview,
-      kind,
-      ...(card ? { card } : {}),
-      ...(noAlways ? { noAlways } : {})
-    })
+    broadcastToWindows('guardrail:ask', shown)
     hookBus.emit('approval', {
       requestId,
       workspaceId,
@@ -620,7 +677,9 @@ export function resolveGate(
   trustRest: boolean,
   by: 'desktop' | 'ios',
   /** The phone checked its owner (Face ID or passcode) for this very request. */
-  phoneVerified = false
+  phoneVerified = false,
+  /** Auto-allow answered it, not the person. */
+  auto = false
 ): boolean {
   const p = pendingGates.get(requestId)
   if (!p) return false
@@ -640,8 +699,10 @@ export function resolveGate(
   else if (approve && trustRest) trustTurn(p.sessionId)
   p.resolve(!!approve)
   // Whoever didn't answer sees it settle.
-  broadcastToWindows('guardrail:resolved', { requestId })
-  hookBus.emit('approval-end', { requestId, outcome: approve ? 'approved' : 'denied', by })
+  const outcome = approve ? 'approved' : 'denied'
+  const how = auto ? 'auto' : approve && trustRest ? (p.login ? 'always' : 'turn') : undefined
+  broadcastToWindows('guardrail:resolved', { requestId, outcome, by, how })
+  hookBus.emit('approval-end', { requestId, outcome, by, ...(how ? { how } : {}) })
   if (p.macOnly && approve && by !== 'desktop') phoneAllowedMac()
   return true
 }
@@ -659,8 +720,9 @@ export function resolveSecureGate(requestId: string, preview: string, approve: b
   clearTimeout(p.timer)
   p.login(false)
   p.resolve(approve)
-  broadcastToWindows('guardrail:resolved', { requestId })
-  hookBus.emit('approval-end', { requestId, outcome: approve ? 'approved' : 'denied', by: 'ios' })
+  const outcome = approve ? 'approved' : 'denied'
+  broadcastToWindows('guardrail:resolved', { requestId, outcome, by: 'ios' })
+  hookBus.emit('approval-end', { requestId, outcome, by: 'ios' })
   return true
 }
 
@@ -1563,7 +1625,9 @@ export function uninstallHooks(): void {
 }
 
 /** `trusted` (logins.ts): the message comes from the app's own window, its top frame. */
-export function registerHookIpc(trusted: (e: Electron.IpcMainEvent) => boolean): void {
+export function registerHookIpc(
+  trusted: (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => boolean
+): void {
   // Module scope must stay Electron-free (tests import this file): IPC wiring
   // belongs here, at registration time.
   ipcMain.on('notify:prefs', (_e, prefs: { done?: boolean; needsYou?: boolean }) => {
@@ -1574,10 +1638,17 @@ export function registerHookIpc(trusted: (e: Electron.IpcMainEvent) => boolean):
   // of this (tainted) turn so a legitimate browse-then-code flow isn't a tap per
   // command.
   ipcMain.on('guardrail:resolve', (e, requestId: string, approve: boolean, trustRest: boolean) => {
-    // "Always" for a key or a login lasts: only from the card itself, never from a page or the dot.
-    if (approve && trustRest && pendingGates.get(requestId)?.login && !trusted(e)) return
+    // Any yes to a login does: a page or the dot shows none of what it signs in to. A No counts from anywhere.
+    if (approve && pendingGates.get(requestId)?.login && !trusted(e)) return
+    // A yes to the use of a key says what it was for (below); without that it is none.
+    if (approve && isKeyUse(pendingGates.get(requestId)?.toolName ?? '')) return
     resolveGate(requestId, approve, trustRest, 'desktop')
   })
+  ipcMain.handle('keys:use-answer', (e, id: unknown, shown: unknown, yes: unknown, always: unknown) =>
+    trusted(e) ? answerKeyUse(String(id), String(shown), yes === true, always === true) : 'no'
+  )
+  // Only the app's own window: a page or the dot gets nothing.
+  ipcMain.handle('guardrail:pending', (e) => (trusted(e) ? openCards() : []))
   ipcMain.handle('hooks:status', () => hooksInstalled())
   ipcMain.handle('hooks:install', () => installHooks())
   ipcMain.handle('hooks:uninstall', () => {

@@ -22,8 +22,7 @@ const OFF_CLASSES = [
   '.sign-in-card',
   '.sign-in-ask',
   '.aps',
-  '.cr-question',
-  '.cr-qfold',
+  '.dec',
   '.clean-card',
   '.easy-choices:not(.settled):not(.answered):not(.stale)'
 ]

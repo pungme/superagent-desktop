@@ -48,10 +48,17 @@ export interface LedgerDeps {
   asksIn(chatId: string): AskInChat[]
   /** The question the chat's agent waits on right now (its latest words, unanswered). */
   openAsk(chatId: string): ChoiceSpec | undefined
+  /** A question as a window or a phone sends it back: long ones cut, empty options left out. */
+  asSent?(spec: ChoiceSpec): ChoiceSpec
   /** Send the answer to an agent as the person's message. */
   deliver(chatId: string, text: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** These chats' questions changed: windows and phones look again. */
   changed(chatIds: string[]): void
+  /**
+   * The person answered an agent's question. `copied`: the Conductor had put a copy of it in its own chat,
+   * which now shows the answer by itself.
+   */
+  answered?(a: { chatId: string; text: string; via: AskVia; copied: boolean }): void
   now(): number
 }
 
@@ -301,6 +308,28 @@ export function createAskLedger(deps: LedgerDeps): {
     }
   }
 
+  /**
+   * An answer that goes straight to the agent (a card, a phone, a notification) names the question the person
+   * read. If that one is over (answered in words, or the agent asked something newer), a bare "Yes" would
+   * reach the next question instead: it is refused. The very same question asked again, with nothing in
+   * between, is still that question.
+   */
+  const overtaken = (req: AskRequest): boolean => {
+    const sigOf = (s: ChoiceSpec): string => askSig(deps.asSent?.(s) ?? s)
+    const sig = sigOf(req.spec)
+    const now = deps.openAsk(req.chatId)
+    if (now) return sigOf(now) !== sig
+    const all = deps.asksIn(req.chatId)
+    const same = all.filter((a) => sigOf(a.spec) === sig)
+    const at = req.at
+    const near =
+      at == null ? same[same.length - 1] : same.reduce<AskInChat | undefined>((b, a) => (!b || Math.abs(a.at - at) < Math.abs(b.at - at) ? a : b), undefined)
+    if (!near) return false
+    let i = all.indexOf(near)
+    while (all[i].closed === 'superseded' && i + 1 < all.length && sigOf(all[i + 1].spec) === sig) i++
+    return !!all[i].closed
+  }
+
   return {
     viewOf: (req) => resolve(req).view,
     viewsOf: (reqs) => reqs.map((r) => resolve(r).view),
@@ -336,6 +365,7 @@ export function createAskLedger(deps: LedgerDeps): {
       const text = answer.trim()
       // The no-double-answer rule: claimed here, before any await, so two clicks cannot both send.
       if (!text || !mayAnswer(r.view)) return { ok: false, view: r.view }
+      if (!r.sourceKey && (req.open || opts.deliver) && overtaken(req)) return { ok: false, view: { state: 'gone' } }
       const picked = choiceIn(text, req.spec)
       const rec: AskRecord = {
         choice: picked.length ? picked : [text],
@@ -354,7 +384,17 @@ export function createAskLedger(deps: LedgerDeps): {
       save()
       deps.changed(touched)
       const to = r.agentChat ?? (opts.deliver ? req.chatId : null)
-      if (!to) return { ok: true, route: 'self', view: resolve(req).view }
+      const tell = (): void =>
+        deps.answered?.({
+          chatId: r.agentChat ?? req.chatId,
+          text,
+          via: rec.via!,
+          copied: Object.values(d.links).includes(target)
+        })
+      if (!to) {
+        tell()
+        return { ok: true, route: 'self', view: resolve(req).view }
+      }
       let sent: { ok: true } | { ok: false; error: string }
       try {
         sent = await deps.deliver(to, text)
@@ -373,6 +413,7 @@ export function createAskLedger(deps: LedgerDeps): {
         deps.changed(touched)
         return { ok: false, view: resolve(req).view, error: sent.error }
       }
+      tell()
       return { ok: true, route: 'agent', view: resolve(req).view }
     },
     answeredRecord(chatId, spec, since) {

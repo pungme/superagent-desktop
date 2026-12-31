@@ -107,7 +107,7 @@ describe('a paired phone answers', () => {
     expect(await r).toBe('once')
     expect(ends).toEqual([{ requestId: last().id, outcome: 'approved', by: 'ios' }])
     expect(allowed).toEqual(['key'])
-    expect(h.windows.at(-1)).toEqual(['guardrail:resolved', { requestId: last().id }])
+    expect(h.windows.at(-1)).toEqual(['guardrail:resolved', { requestId: last().id, outcome: 'approved', by: 'ios' }])
   })
   it('no is no, without Face ID', async () => {
     const phone = new Phone('iphone-1')

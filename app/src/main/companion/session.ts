@@ -791,7 +791,7 @@ export function machineInfo(): WireMachine {
     // "Control this Mac" from this and from nothing else.
     ...(remoteControlOn() ? { remoteControl: true } : {}),
     // The Conductor methods this build answers (see WireMachine.conductor).
-    conductor: 17,
+    conductor: 18,
     // The prompt library's methods (see WireMachine.promptLibrary).
     promptLibrary: 1,
     // `activity.*`: the phone's Live Activity, kept current while its app is closed.

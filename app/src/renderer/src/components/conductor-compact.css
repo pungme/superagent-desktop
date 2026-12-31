@@ -308,21 +308,6 @@
   background: color-mix(in srgb, #5b8def 6%, var(--bg-panel));
 }
 
-/* An ask on a compact card: the hint sits under its label (side by side it wrapped one word per
-   line in a 170px column), and the block uses the card's width. */
-.cd-tree.cards.compact .cr-question .easy-choice {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-}
-.cd-tree.cards.compact .cr-question .easy-choice > span {
-  flex: none;
-  min-width: 0;
-}
-.cd-compact-col.slim .cd-tree.cards.compact .cr-question {
-  margin-left: 9px;
-  margin-right: 9px;
-}
 /* The narrowest column: the heading a little tighter, so the status dot stays beside its count. */
 .cd-compact-col.slim .cd-list.compact .cd-listhead {
   padding-right: 2px;

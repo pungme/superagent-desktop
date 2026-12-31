@@ -290,7 +290,7 @@ import { keepRunCost, watchRunCosts } from './keep-run-cost'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
-import { PendingApprovals } from './pending-approvals'
+import { PendingApprovals, type PendingApproval } from './pending-approvals'
 import { accountForChat, isLimitReply, listAccounts, pickedByHand, accountSets, setFollowProbe } from './accounts'
 import { saidOfAnother, tookBack } from '../shared/person-intent'
 import { countSet } from './session-fields'
@@ -4000,6 +4000,12 @@ export function watchConductor(
     const c = conductorOfWorker(getDb(), chatId)
     if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
   }
+  /** A request came or went: the Conductor's own stand in the card of decisions too. */
+  const touchAsk = (chatId: string): void => {
+    const own = conductorOfMain(getDb(), chatId)
+    if (own) broadcastToWindows('conductor:changed', { workspaceId: own.workspaceId })
+    else touch(chatId)
+  }
   logBus.on('event', (({
     event
   }: {
@@ -4340,14 +4346,17 @@ export function watchConductor(
       ...(toolName ? { toolName } : {}),
       ...(held ? { held } : {}),
       ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
+      ...(kind === 'guardrail' ? { guard: true } : {}),
       ...(/__(ask_for_key|run_with_key)$/.test(String(toolName ?? '')) ? { openOnly: true } : {}),
       ...(outlives ? { outlives: true } : {}),
+      ...(kind === 'handoff' || kind === 'browser' ? { kind } : {}),
       ...(workspaceId ? { workspaceId } : {})
     })
-    touch(sessionId)
+    touchAsk(sessionId)
   }) as never)
-  hookBus.on('approval-end', (({ requestId, outcome }: { requestId: string; outcome?: string }) => {
+  hookBus.on('approval-end', (({ requestId, outcome, by, how }: ApprovalEnd) => {
     const card = approvals.get(requestId)
+    if (card && (outcome === 'approved' || outcome === 'denied')) noteAnswer(card, outcome, by, how)
     const tool = card?.toolName ?? ''
     const step = `${tool} ${card?.preview ?? ''}`
     const chat = approvals.end(requestId)
@@ -4356,8 +4365,59 @@ export function watchConductor(
     if (chat && (outcome === 'denied' || (outcome === 'expired' && !tool.startsWith('mcp__cove-browser__'))))
       persist?.denied(chat, step, card?.at ?? 0)
     if (chat && outcome === 'approved') persist?.allowed(chat, step)
-    if (chat) touch(chat)
+    if (chat) touchAsk(chat)
   }) as never)
+}
+
+type ApprovalEnd = {
+  requestId: string
+  outcome?: string
+  by?: 'desktop' | 'ios'
+  /** 'always' and 'turn' as the person pressed; 'auto': Auto-allow, no answer of the person's. */
+  how?: 'always' | 'turn' | 'auto'
+}
+
+/**
+ * The person's answer to an agent's prompt, as one line in the Conductor's chat (and in the agent's own,
+ * except for keys and sign-ins, which write their own line there). The card itself goes away.
+ */
+function noteAnswer(
+  card: PendingApproval,
+  outcome: 'approved' | 'denied',
+  by: ApprovalEnd['by'],
+  how: ApprovalEnd['how']
+): void {
+  if (how === 'auto' || /__ask_for_key$/.test(card.toolName ?? '')) return
+  try {
+    const words = answerWords(outcome === 'approved', card.toolName, how, card.kind)
+    if (conductorOfMain(getDb(), card.chatId)) {
+      if (isKeyTool(card.toolName)) return
+      const text = answerLine({ text: words, phone: by === 'ios' })
+      broadcastToWindows('chat:notice', { chatId: card.chatId, text })
+      void import('./companion/log').then(({ record }) => record(card.chatId, { kind: 'notice', text })).catch(() => undefined)
+      return
+    }
+    const main = conductorOfWorker(getDb(), card.chatId)
+    if (!main) return
+    const row = listSessions(getDb(), main.workspaceId).find((r) => r.chatId === card.chatId)
+    const text = answerLine({
+      text: words,
+      phone: by === 'ios',
+      ticket: row?.ticket,
+      title: row?.title
+    })
+    const own = !isKeyTool(card.toolName)
+    broadcastToWindows('chat:notice', { chatId: main.chatId, text })
+    if (own) broadcastToWindows('chat:notice', { chatId: card.chatId, text: text.split(' · ')[0] })
+    void import('./companion/log')
+      .then(({ record }) => {
+        record(main.chatId, { kind: 'notice', text })
+        if (own) record(card.chatId, { kind: 'notice', text: text.split(' · ')[0] })
+      })
+      .catch(() => undefined)
+  } catch {
+    // the store is gone (quitting)
+  }
 }
 
 /**
@@ -4478,7 +4538,13 @@ export function recomputeStates(): number {
 
 function openApproval(chatId: string, root?: string): ConductorSession['approval'] {
   const open = approvals.latest(chatId)
-  if (!open) return undefined
+  return open && approvalView(open, root)
+}
+
+function approvalView(
+  open: PendingApproval,
+  root?: string
+): NonNullable<ConductorSession['approval']> {
   const found = { requestId: open.requestId, preview: open.preview }
   // Said once here, so the phone (and any older window) gets the same words as the cards.
   const words = describeApproval(found.preview, open.toolName, root)
@@ -4493,7 +4559,9 @@ function openApproval(chatId: string, root?: string): ConductorSession['approval
       ? { held: open.held }
       : {}),
     ...(open.turnTrust ? { turnTrust: true } : {}),
-    ...(open.openOnly ? { openOnly: true } : {})
+    ...(open.guard ? { guard: true } : {}),
+    ...(open.openOnly ? { openOnly: true } : {}),
+    ...(open.kind ? { kind: open.kind } : {})
   }
 }
 
@@ -4679,14 +4747,20 @@ function imagesOf(chatId: string, summary = ''): string[] {
 /** The question a session ended its last message with, while the person has not answered it. */
 const askCache = new Map<
   string,
-  { at: number; ask: ChoiceSpec | undefined; images: AskImage[] | undefined }
+  { at: number; ask: ChoiceSpec | undefined; images: AskImage[] | undefined; askAt?: number }
 >()
-function askEntry(chatId: string): { ask: ChoiceSpec | undefined; images: AskImage[] | undefined } {
+function askEntry(chatId: string): {
+  ask: ChoiceSpec | undefined
+  images: AskImage[] | undefined
+  /** When the message with the question was written. */
+  askAt?: number
+} {
   const hit = askCache.get(chatId)
   const now = Date.now()
   if (hit && now - hit.at < 5_000) return hit
   let ask: ChoiceSpec | undefined
   let images: AskImage[] | undefined
+  let askAt: number | undefined
   try {
     let asking = ''
     // The agent's open question by the one rule (shared/ask-link.ts `askThread`): a follow-up or a
@@ -4697,7 +4771,10 @@ function askEntry(chatId: string): { ask: ChoiceSpec | undefined; images: AskIma
     const last = thread[thread.length - 1]
     if (last && !last.closed && !askLedger.answeredRecord(chatId, last.spec, last.at)) {
       ask = pendingAsk(last.text) ?? undefined
-      if (ask) asking = last.text
+      if (ask) {
+        asking = last.text
+        askAt = last.at
+      }
     }
     if (ask) {
       // Only the pictures of the message that asks: never the agent's older ones (2026-12-01, #233).
@@ -4710,7 +4787,7 @@ function askEntry(chatId: string): { ask: ChoiceSpec | undefined; images: AskIma
   } catch {
     // the store is gone (quitting)
   }
-  const entry = { at: now, ask, images }
+  const entry = { at: now, ask, images, askAt }
   askCache.set(chatId, entry)
   return entry
 }
@@ -5970,6 +6047,7 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
           ? undefined
           : (signInAskOf(r.chatId) ?? pendingAskOf(r.chatId)),
       askImages: r.closedAt != null || isGenerating(r.chatId) ? undefined : askImagesOf(r.chatId),
+      askAt: r.closedAt != null || isGenerating(r.chatId) ? undefined : askEntry(r.chatId).askAt,
       ...state,
       updatedAt: r.updatedAt,
       // From the cache, at once; a read in the background tells the windows when it finds more.
@@ -7858,7 +7936,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       description:
         "Answer an agent's OPEN ask block exactly as if the person had clicked that option on its card: the same message goes to the agent, the card is marked answered, and the question closes everywhere (desktop, phone, the asks list). Never for a permission prompt (only the person answers those). " +
         (selfOn ? 'Two modes. ' : '') +
-        'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, ask the person again with an ```ask block; never guess. After it succeeds say in one line which option was sent.' +
+        'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, never guess and never ask it a second time: unless it is answered or gone, the question still stands in their decision card, so say in one line that the answer was not clear and they can pick there. After it succeeds say in one line which option was sent.' +
         (selfOn
           ? ' mode "self": only when a saved decision of the person settles a low-risk, reversible question (their rule, a saved decision, something they wrote, or their earlier answer to the very same question) and that decision NAMES the option. Pass `basis` (rule id, memory key, a verbatim person message, "earlier_answer", or kind "obvious" with the option you recommend and a one-line reason: for an ask whose answer is plain and low-risk, such as leave it / do nothing / carry on, or a cosmetic or reversible choice; only the picked option and the hard-floor classes of the question are checked). It is refused for releases, deploys, merges, deletes, mail, tickets, payments, logins, system or network settings and permissions, for any ask with such an option, when the person is looking at the agent, wrote about it, or has switched self-answering off in Settings. Never a coin flip.'
           : ' It sends only the person\'s own answer: every other open question stays theirs to answer on the card.'),
@@ -9676,6 +9754,7 @@ import { jobFollowUps, staleTitleLines, taskKey, TASK_FOLLOWUPS_KEY, TITLE_ACK_K
 import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
+import { answerLine, answerWords, decisionFeed, isKeyTool, phoneFeed, type DecisionFeed, type PhoneDecisions } from '../shared/decisions'
 import { asksQuickReview, FULL_REVIEW_HINT, QUICK_SWITCH_TEXT, quickReviewNote } from '../shared/quick-review'
 import { PASSED_ON } from '../shared/quick-reply'
 import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
@@ -9762,6 +9841,35 @@ function cachedStateOf(workspaceId: string): ConductorState | null {
   noteConductorReadCost(Date.now() - t0)
   stateCache.set(workspaceId, { at: Date.now(), stamp, state })
   return state
+}
+
+/**
+ * What waits for the person, one after another (shared/decisions.ts), for the card above Main's message box.
+ * Every open prompt of an agent is in it, and the Conductor's own.
+ */
+export function decisionsFor(workspaceId: string, st = cachedStateOf(workspaceId)): DecisionFeed | null {
+  if (!st) return null
+  const m = isGenerating(st.chatId) ? undefined : askEntry(st.chatId)
+  let own: Parameters<typeof decisionFeed>[2]
+  if (m?.ask) {
+    const req = { chatId: st.chatId, at: m.askAt ?? null, spec: m.ask }
+    const view = askLedger.viewOf(req)
+    // A copy of an agent's question is that agent's: it is in the list as its own.
+    if ((view.state === 'open' || view.state === 'aside') && !askLedger.sourceOf(req))
+      own = { ask: m.ask, at: m.askAt, images: m.images }
+  }
+  return decisionFeed(st.chatId, st.sessions, own, (chatId, root) =>
+    approvals.allOf(chatId).map((a) => ({
+      approval: approvalView(a, root ?? getChat(chatId)?.cwd ?? undefined),
+      at: a.at
+    }))
+  )
+}
+
+/** The same list for a phone, each entry with its id, from the very state it is sent with. */
+export function phoneDecisionsFor(workspaceId: string, state: ConductorState): PhoneDecisions | null {
+  const feed = decisionsFor(workspaceId, state)
+  return feed && phoneFeed(feed)
 }
 
 /**
@@ -10407,7 +10515,7 @@ export function sessionMessages(chatId: string, max = 40): InspectMessage[] {
 export function registerConductorIpc(): void {
   // One question wherever it shows (main/asks.ts): the card, the agent's chat, Main's relayed copy.
   setOpenAskProbe(pendingAskOf)
-  setAskChangedProbe(changed)
+  setAskChangedProbe(changed, (chatId) => askCache.delete(chatId))
   // An open Conductor approval holds every automatic nudge to that agent (person-wait.ts).
   addPersonWaitApprovalProbe(hasOpenApprovalFor)
   registerAskIpc()
@@ -10435,10 +10543,15 @@ export function registerConductorIpc(): void {
   })
   ipcMain.handle(
     'conductor:answer',
-    async (_e, ws: string, requestId: string, approve: unknown, trustRest?: unknown) => {
+    async (e, ws: string, requestId: string, approve: unknown, trustRest?: unknown) => {
+      // Only the app's own window has the card these answers come from.
+      const { trusted } = await import('./logins')
+      if (!trusted(e)) return false
       // Only an approval that belongs to a session of this project's Conductor.
       const a = approvals.get(String(requestId))
       if (!a || a.openOnly || !conductorOfWorker(getDb(), a.chatId)) return false
+      // A yes to a saved login is a click on its own card, which says what it signs in to.
+      if (approve === true && isKeyTool(a.toolName)) return false
       const { resolveGate } = await import('./hooks')
       const ok = resolveGate(
         String(requestId),
@@ -10452,6 +10565,7 @@ export function registerConductorIpc(): void {
     }
   )
   ipcMain.handle('conductor:get', (_e, ws: string) => cachedStateOf(String(ws)))
+  ipcMain.handle('conductor:decisions', (_e, ws: string) => decisionsFor(String(ws)))
   ipcMain.handle('conductor:rules', (_e, ws?: string) =>
     conductorRulesFor(typeof ws === 'string' ? ws : undefined)
   )
