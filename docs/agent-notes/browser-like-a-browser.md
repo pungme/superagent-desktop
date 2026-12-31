@@ -14,15 +14,60 @@ frames of other sites and pop-ups get a no. Answers are in the sealed settings (
 window can answer, not in the first 500 ms, and the bar is `data-agent-off`. Electron has no "would ask" state, so a site
 that only looks sees "denied" until the person allows it. The lock in the address bar changes an answer and clears a site.
 
+**An opened PDF or picture** fills the pane whatever the screen size: that is `docMode`, part of `viewport` in `BrowserPane.tsx`, so the
+toolbar leaves the card and stands above it. Never let only the page know (a ref did): from August to 2026-12-31 it lay over the address,
+Back and ✕. A picked screen size holds for that document. A frame shrinks the page by its zoom; a pane that
+fills its place again drops that (`browserLeaveFrameZoom`). Pages are in no window screenshot: use `layers()` in the e2e below.
+
+**Zoom.** The person's is one per site (host, or a local file as a hash of its path; clearing a site takes it along), kept by main (kv `browser:zooms`, `shared/page-zoom.ts`): a tab that moves takes
+the next site's, every chat on it says the same. A screen frame's scale is noted per pane (`frameScale`) and never becomes the person's.
+An incognito chat reads that list but its own
+zooms stay in memory (`incognitoZooms`) and go with the chat. Never read zoom back from Chromium: it has one per site, frames included. `holdZoom` puts the meant one on a page when it is shown, navigates
+or another page goes; never on a hidden page, which would change the one on screen. Two pages of one site on screen AT ONCE (split), one of them
+framed, still share it: Electron has no zoom per page. A PDF is zoomed by Chromium's own viewer: the buttons call it (`main/pdf-zoom.ts`),
+the toolbar says Fit and no number (it changes inside the viewer too), and shows no zoom when the viewer does not answer. Test: `e2e/browser-zoom.spec.ts`.
+
+**A narrow toolbar.** The site button stays at every width, so under 300 px forward and ↗ go (`tiny`) and the buttons stand closer: the address had
+33 px left, and none in the smallest window. Real clicks and keys inside a hidden copy: `e2e/browser-guards.spec.ts` (GUARD_SHOTS).
+
 **Bars** (`BrowserBars.tsx`) are in the flow between toolbar and page: nothing can be drawn over a native view.
 
 **Links and tabs.** The person's click on a new-tab link opens a tab beside theirs (`BrowserTabs.tsx`); an agent's click still loads in its page
 (its tools stay on one tab). `personActedIn` tells them apart. The keyboard goes with the tab (`keyboardMoves`): left with the
 old page, the next ⌘W closed that one. Page keys (`browserKey`) work only while the page has the keyboard.
 
+**Which tab stands for a chat** (`shared/chat-tabs.ts`, `chatTab`): its first tab, or when that is closed the one in front. Opened files and
+addresses, chat links, previews, the file's chip, ⌘R, the pane's ✕ and the phone all go by it: `BrowserTabs` gives that tab `standsFor`, main asks
+`standingTab` / `agentChatTab` (`main/chat-browser-tabs.ts`), which remember a chat's tabs while it is off screen and learn the saved ones at the start
+(`lib/chat-tabs.ts`). Never send anything to "<project>::<chat>" as if it were a page: on 2026-12-31 files opened after the first tab was closed
+went nowhere. An opened file brings its tab to the front and loads once (`handledPreviewSeq`), not again in the next tab that stands in.
+`browserNavigate(id, url, restore)`: only a restore gives way to a page the agent opened in the last 3 s. Before, a file opened just after it was
+dropped without a word. With the app behind others a page appears about 2.5 s late, on purpose (`withoutStealingFocus`); a hidden test is always behind.
+
 **Downloads** (`main/page-downloads.ts`, rules and words `shared/page-downloads.ts`). The person's click saves to Downloads at once. A program, an agent's click or a page
 on its own waits as a row; until the yes it is only `<userData>/browser-downloads/<id>.part`. Files get macOS's quarantine
 mark (Electron sets none). A program is never opened from the row.
+
+One click or key is one download (`createGestures`; a held key is still one, and so is a click that opened a tab): what else the page
+starts asks. No press known (`main/tab-openers.ts` says null): it asks, never "now" instead. At most 8 open per page and 24 in all, but
+what only waits for a yes in other pages never blocks a file the person clicked. What is refused shows as one line, first in that page's list.
+A closed tab ends its page (`browser:destroy`) and what waits or is paused there (`closePaneDownloads`); a download the person agreed
+to runs on, shown in the tabs left in that browser (`browserOf`), where it can be stopped. **A chat's first tab has the chat's own id**, so
+`browser:destroy` means one tab only; a deleted chat is `browser:destroy-workspace` with "<project>::<chat>" (on 2026-12-31 one message did
+both and closing the first tab ended them all). A page that sleeps or is revived keeps its rows (`closePane`). Both in `e2e/browser-closed-tab.spec.ts`. "Save As…" (`saveTo`) belongs to its page and one download, ends
+when the page goes elsewhere or after a minute, and replaces nothing until the file is whole and marked. No mark: not kept, and the row says why.
+
+**Who may call** (`main/pane-caller.ts`). Every channel about a pane, reads too, answers only the main frame of the window that pane is in
+(`speaksFor`), and looks at its arguments. A new channel does the same; `main/browser-guards.test.ts` calls the real handlers.
+
+**This Mac or a site** (`shared/site-address.ts`): `connectionOf` reads the parsed host name, for the lock, the site menu and pop-ups alike.
+Never test how an address begins. The lock stays at every width: it is the one way to a site's permissions.
+
+**Pop-ups** (`main/popup-window.ts`). The window's own page is our bar with the site's address (host and path, never the part after "?"); the
+site is a view under it. Made through `createWindow`, so Electron sends no `did-create-window`; that listener only closes a window without a bar.
+For a Shift-click Electron hands over no page and loads nothing: we make the view in the browser's session, wire it, then load the address.
+
+**Find words** (`lib/find-words.ts`) are kept per project.
 
 **Full screen** (`goFull`). `disableHtmlFullscreenWindowResize` is on; the page fills our window and the window the screen, for the
 person's click only. A line drawn by us names the site; Esc always leaves; a question for the person leaves it first.

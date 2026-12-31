@@ -8993,10 +8993,10 @@ html:not(.platform-win):not(.platform-linux)
   display: none;
 }
 /* The same controls closer together (like the big page's bar, dock-big.css): the room is the address's. */
-.browser-toolbar.snug:not(.tighter) {
+.browser-toolbar.snug {
   gap: 2px;
 }
-.browser-toolbar.snug:not(.tighter) .browser-nav-btn {
+.browser-toolbar.snug .browser-nav-btn {
   width: 24px;
 }
 /* Its hover box reaches 4px out; with the smaller gap that lay 2px over Back. */
@@ -9020,10 +9020,16 @@ html:not(.platform-win):not(.platform-linux)
 .browser-toolbar.tighter .pane-source {
   display: none;
 }
+/* A document is not looked at in a screen of some size: in a tight pane its address has that room. */
+.browser-toolbar.tight.document .browser-viewport,
 .browser-toolbar.tighter .browser-viewport,
 .browser-toolbar.tighter .browser-zoom {
   display: none;
 }
+.browser-toolbar.tiny {
+  padding-inline: 4px;
+}
+/* With the site button always there, forward and ↗ left the address a letter or two. */
 .browser-toolbar.tiny .browser-extra,
 .browser-toolbar.tiny .browser-fwd {
   display: none;
@@ -21035,6 +21041,10 @@ body.cd-resizing * {
   flex-direction: column;
   gap: 8px;
   margin: 4px 0 8px;
+}
+/* In the Conductor's list: the search box's and the cards' edges, clear of the spine. */
+.split-main.conductor .cd-list.cards .cc-notices {
+  margin: 8px 8px 8px var(--gut);
 }
 .cc-card {
   padding: 10px 12px;

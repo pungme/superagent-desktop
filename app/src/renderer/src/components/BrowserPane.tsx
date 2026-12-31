@@ -6,10 +6,7 @@ import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
 import { useStore } from '../state'
 import { enterTarget, interpretOmnibox, topHit } from '../lib/omnibox'
-
-/** Plain http to a real site: others on the way can read it. This Mac's own pages are not that. */
-const isOpenLine = (url: string): boolean =>
-  /^http:\/\//.test(url) && !/^http:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(url)
+import { connectionOf } from '../../../shared/site-address'
 
 interface BrowserPaneProps {
   paneId: string
@@ -52,6 +49,11 @@ interface BrowserPaneProps {
    * it. A browser tab is not a preview of anything: it should fill its window.
    */
   fill?: boolean
+  /**
+   * This tab stands for its chat (shared/chat-tabs.ts): what is opened for the chat loads here, and the
+   * pane's own close button is here.
+   */
+  standsFor?: { basePaneId: string; closable: boolean }
   /** Fill the pane whatever the saved viewport, for now (the big page over the Conductor). */
   forceFill?: boolean
   /** Shown as a mini inside a narrow window of a split: fitted from desktop width, no chrome. */
@@ -150,8 +152,17 @@ const CARD_OMNIBAR_GAP = 10
 // against a floating phone.
 const PANE_RADIUS = 10
 
+/** A local PDF or picture: for reading, not a site to be looked at in a screen of some size. */
+const isDocument = (url: string): boolean =>
+  url.startsWith('file://') && /\.(pdf|png|jpe?g|gif|webp|svg|ico|bmp|avif)$/i.test(url.split(/[?#]/)[0])
+
 /** Per pane, the previewSeq already navigated for — survives remounts. */
 const handledPreviewSeq = new Map<string, number>()
+/** Something was opened under this id that no pane has loaded yet. */
+export const openWaits = (id: string): boolean => {
+  const seq = useStore.getState().previewSeq[id]
+  return !!seq && handledPreviewSeq.get(id) !== seq
+}
 
 /** The width a mini's page lays itself out at (a desktop layout), scaled to fit. */
 export const MINI_LAYOUT_W = 1280
@@ -169,6 +180,7 @@ export function BrowserPane({
   fill = false,
   occluded = false,
   forceFill = false,
+  standsFor,
   positionKey,
   radius = 0,
   mini = false
@@ -176,7 +188,8 @@ export function BrowserPane({
   // paneId is workspace::chat for per-chat views; the workspace is the part
   // before '::'. Used for sidebar/browsing/saved-URL, which are per project.
   const workspaceId = workspaceIdProp ?? paneId.split('::')[0]
-  const previewUrl = useStore((s) => s.previewUrls[paneId])
+  const openId = standsFor?.basePaneId ?? paneId
+  const previewUrl = useStore((s) => s.previewUrls[openId])
   /**
    * The latest requested URL, for the create callback below. `initialUrl` is
    * whatever this pane had last run; when the pane is re-mounted (leaving the
@@ -192,8 +205,9 @@ export function BrowserPane({
    * user clicked a file while the pane was closed" (navigate, whatever the pane
    * still has loaded — this was the 'clicked a PDF, got the old PDF' bug).
    */
-  const previewSeq = useStore((s) => s.previewSeq[paneId] ?? 0)
+  const previewSeq = useStore((s) => s.previewSeq[openId] ?? 0)
   const previewSeqRef = useRef(previewSeq)
+  const openIdRef = useRef(openId)
   // Auto-reload is a per-project preference (the idle-reload logic keys off the
   // workspace), so read/toggle it by workspace, not the per-chat pane id.
   const reloadOnIdle = useStore((s) => s.reloadOnIdle[workspaceId] ?? true)
@@ -279,7 +293,18 @@ export function BrowserPane({
   // picks a mode there; the saved mode is untouched and comes back when it closes.
   const [pickedWhileForced, setPickedWhileForced] = useState(false)
   if (!forceFill && pickedWhileForced) setPickedWhileForced(false)
-  const viewport = forceFill && !pickedWhileForced ? 'none' : savedViewport
+  // A document fills the pane whatever the saved viewport (the miniature desktop is the wrong frame for it),
+  // until the person picks one for it. Part of `viewport`, so the toolbar and the page go by the same thing:
+  // when only the page knew, it lay over the address bar, Back and ✕.
+  const [docMode, setDocMode] = useState(() => isDocument(previewUrlRef.current ?? initialUrl ?? ''))
+  const pageUrlRef = useRef('')
+  const pickedForRef = useRef<string | null>(null)
+  const notePage = useCallback((url: string): void => {
+    pageUrlRef.current = url
+    if (pickedForRef.current !== url) pickedForRef.current = null
+    setDocMode(isDocument(url) && pickedForRef.current === null)
+  }, [])
+  const viewport = docMode || (forceFill && !pickedWhileForced) ? 'none' : savedViewport
   // syncBounds reads the mode through this ref so it can stay stable (deps: paneId
   // only) — otherwise recreating it on every mode change would re-run the pane's
   // setup effect and re-navigate to the initial URL.
@@ -287,17 +312,16 @@ export function BrowserPane({
   // A mini (split view): the page fitted from desktop width, no chrome.
   const miniRef = useRef(mini)
   miniRef.current = mini
-  // A local document (PDF/image opened from the file tree) is for READING — the
-  // miniature simulated desktop is the wrong frame for it, so it fills the pane
-  // regardless of the saved viewport. Picking a viewport manually overrides.
-  const docModeRef = useRef(false)
-  // True while a device mode's fit-to-pane zoom is applied to the page. The
+  // True while a device mode's fit-to-pane zoom may be applied to the page: also on mount, when the
+  // page can still carry the one it had before the pane went away (main knows whose zoom it is). The
   // responsive ("Fit") mode never scales the page — its viewport is the pane's real
   // width — so on entering it (including a document forcing it) that sim zoom is
   // dropped back to 100%. A manual ⌘± zoom is the user's own and is kept.
-  const simZoomedRef = useRef(false)
+  const simZoomedRef = useRef(true)
   const pickViewport = (v: 'none' | 'desktop' | 'mobile' | 'both'): void => {
-    docModeRef.current = false // explicit choice wins over the document default
+    // An explicit choice wins over the document default, for as long as that document is open.
+    pickedForRef.current = pageUrlRef.current
+    setDocMode(false)
     localStorage.setItem(`viewport:${paneId}`, v)
     viewportRef.current = v
     setViewport(v)
@@ -661,7 +685,7 @@ export function BrowserPane({
       window.cove.browserSetBounds(paneId, b)
     }
     // WebContentsView bounds are window-relative CSS pixels.
-    const mode = miniRef.current || docModeRef.current ? 'none' : viewportRef.current
+    const mode = miniRef.current ? 'none' : viewportRef.current
     if (mode !== 'both') {
       setTwinFrame(null)
       window.cove.browserTwinBounds?.(paneId, null, 1)
@@ -685,7 +709,7 @@ export function BrowserPane({
       // zoom-to-width scaling; only the user's own ⌘± zoom applies.
       if (simZoomedRef.current) {
         simZoomedRef.current = false
-        void window.cove.browserZoom(paneId, 'reset').then((z) => setZoom(z))
+        void window.cove.browserLeaveFrameZoom?.(paneId).then(setZoom)
       }
       // The page fills the pane edge to edge: square (Electron can't reliably
       // round a WebContentsView's bottom) and to the full height — no radius, and
@@ -976,10 +1000,7 @@ export function BrowserPane({
       // Remember where this pane is, so a code project's preview can come back
       // after an app restart (browser projects use workspace.browserUrl instead).
       if (/^(https?|file):/.test(s.url)) localStorage.setItem(`paneUrl:${paneId}`, s.url)
-      const isDoc =
-        s.url.startsWith('file://') &&
-        /\.(pdf|png|jpe?g|gif|webp|svg|ico|bmp|avif)$/i.test(s.url.split('?')[0])
-      if (isDoc !== docModeRef.current) docModeRef.current = isDoc
+      notePage(s.url)
       // A fresh load means the page recovered — drop any stale crash overlay.
       if (s.loading) setCrashed(false)
       // Re-assert the simulated size/zoom once a navigation settles (a page load
@@ -1002,13 +1023,14 @@ export function BrowserPane({
       // the next navigation.
       if (currentUrl) {
         setState((prev) => (prev.url ? prev : { ...prev, url: currentUrl }))
+        notePage(currentUrl)
         // …unless an explicit open request arrived while this pane was down.
         // Without this, clicking a PDF with the pane closed remounted it, the
         // old page was "left exactly as it was", and the click did nothing —
         // the old PDF, not the one you clicked.
         const seq = previewSeqRef.current
-        if (seq && handledPreviewSeq.get(paneId) !== seq && previewUrlRef.current) {
-          handledPreviewSeq.set(paneId, seq)
+        if (seq && handledPreviewSeq.get(openIdRef.current) !== seq && previewUrlRef.current) {
+          handledPreviewSeq.set(openIdRef.current, seq)
           window.cove.browserNavigate(paneId, previewUrlRef.current)
         }
         return
@@ -1016,10 +1038,16 @@ export function BrowserPane({
       // A URL to load, or the themed "new tab" empty state — but only for browser
       // projects. A code preview with no URL stays blank (as before) so it never
       // renders an out-of-place "type a URL" page floating over the chat.
-      const target = previewUrlRef.current ?? initialUrl
+      // What another tab already loaded for the chat is not this new tab's page.
+      const asked =
+        openIdRef.current === paneId || handledPreviewSeq.get(openIdRef.current) !== previewSeqRef.current
+      const target = (asked ? previewUrlRef.current : undefined) ?? initialUrl
       if (target) {
-        if (previewSeqRef.current) handledPreviewSeq.set(paneId, previewSeqRef.current)
-        window.cove.browserNavigate(paneId, target)
+        // Opened just now, or only where this pane was last time?
+        const seq = previewSeqRef.current
+        const restore = !(seq && previewUrlRef.current && handledPreviewSeq.get(openIdRef.current) !== seq)
+        if (asked && previewSeqRef.current) handledPreviewSeq.set(openIdRef.current, previewSeqRef.current)
+        window.cove.browserNavigate(paneId, target, restore)
       } else if (!closable) window.cove.browserShowEmpty(paneId)
     })
 
@@ -1036,7 +1064,7 @@ export function BrowserPane({
       offCrash()
       offZoom()
     }
-  }, [paneId, partition, initialUrl, closable, syncBounds, syncBoundsSettled])
+  }, [paneId, partition, initialUrl, closable, syncBounds, syncBoundsSettled, notePage])
 
   // Main detaches panes while the user is in another app (so a loading page
   // can't pull the window forward). When they come back it asks for a re-sync;
@@ -1124,18 +1152,20 @@ export function BrowserPane({
       previewNavReady.current = true
       return
     }
-    if (previewUrl) {
-      if (previewSeq) handledPreviewSeq.set(paneId, previewSeq)
+    // Not again when only the tab that stands for the chat changed.
+    if (previewUrl && !(previewSeq && handledPreviewSeq.get(openId) === previewSeq)) {
+      if (previewSeq) handledPreviewSeq.set(openId, previewSeq)
       window.cove.browserNavigate(paneId, previewUrl)
     }
     // previewSeq is a dependency so clicking the SAME file again still
     // navigates — "already showing that URL" is not the same as showing it,
     // if manual browsing has since moved the page.
-  }, [paneId, previewUrl, previewSeq])
+  }, [paneId, openId, previewUrl, previewSeq])
 
   useEffect(() => {
     previewUrlRef.current = previewUrl
     previewSeqRef.current = previewSeq
+    openIdRef.current = openId
   })
 
   // Mirror the real page URL into the bar — but only on an actual URL change and
@@ -1289,11 +1319,15 @@ export function BrowserPane({
     !!hostRef.current &&
     simFrame.top + simFrame.height + 40 <= hostRef.current.clientHeight
 
+  /** Plain http to a real site: others on the way can read it. This Mac's own pages are not that. */
+  const connection = connectionOf(state.url)
+  const open = connection === 'open'
+
   return (
     <div className={`browser-pane${mini ? ' mini' : ''}`}>
       <div
         ref={toolbarRef}
-        className={`browser-toolbar ${onCard ? 'on-card' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 220 ? ' tiny' : ''}`}
+        className={`browser-toolbar ${onCard ? 'on-card' : ''}${docMode ? ' document' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 300 ? ' tiny' : ''}`}
         style={toolbarStyle}
         data-testid="browser-toolbar"
       >
@@ -1345,11 +1379,11 @@ export function BrowserPane({
           </span>
         </button>
         <div className="browser-omnibox">
-          {/^https?:/.test(state.url) && (
+          {connection && (
             <button
-              className={`browser-lock${isOpenLine(state.url) ? ' open' : ''}`}
-              aria-label="About this site"
-              title="This site: connection, permissions, clear its data"
+              className={`browser-lock${open ? ' open' : ''}`}
+              aria-label={open ? 'About this site, not secure' : 'About this site'}
+              title={`${open ? 'Not secure. ' : ''}This site: connection, permissions, clear its data`}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect()
                 window.cove.browserSiteMenu(paneId, { x: r.left, y: r.bottom + 4 })
@@ -1357,9 +1391,9 @@ export function BrowserPane({
             >
               <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
                 <rect x="3.2" y="7" width="9.6" height="6.4" rx="1.6" />
-                <path d={isOpenLine(state.url) ? 'M5.4 7V4.8a2.6 2.6 0 0 1 5-1' : 'M5.4 7V4.8a2.6 2.6 0 0 1 5.2 0V7'} />
+                <path d={open ? 'M5.4 7V4.8a2.6 2.6 0 0 1 5-1' : 'M5.4 7V4.8a2.6 2.6 0 0 1 5.2 0V7'} />
               </svg>
-              {isOpenLine(state.url) && <span>Not secure</span>}
+              {open && <span>Not secure</span>}
             </button>
           )}
           <input
@@ -1459,7 +1493,7 @@ export function BrowserPane({
           </div>
         )}
         {/* Manual zoom only applies when not simulating a device (the sim owns zoom). */}
-        {viewport === 'none' && (
+        {viewport === 'none' && state.pdf !== 'plain' && (
           <div className="browser-zoom">
             <button className="browser-nav-btn" onClick={() => doZoom('out')} title="Zoom out (⌘−)">
               −
@@ -1467,9 +1501,10 @@ export function BrowserPane({
             <button
               className="browser-zoom-level"
               onClick={() => doZoom('reset')}
-              title="Reset zoom (⌘0)"
+              title={state.pdf ? 'Fit the PDF to the width (⌘0)' : 'Reset zoom (⌘0)'}
             >
-              {Math.round(zoom * 100)}%
+              {/* No number for a PDF: its viewer has its own zoom, also changed inside it. */}
+              {state.pdf ? 'Fit' : `${Math.round(zoom * 100)}%`}
             </button>
             <button className="browser-nav-btn" onClick={() => doZoom('in')} title="Zoom in (⌘+)">
               +
@@ -1501,12 +1536,12 @@ export function BrowserPane({
             ✂
           </button>
         )}
-        {closable && (
+        {(closable || standsFor?.closable) && (
           <button
             // The close for the middle pane, on the pane itself — where a close
             // belongs. Set apart from the nav buttons so it reads as the way out.
             className="browser-nav-btn browser-close-btn"
-            onClick={() => toggleBrowser(workspaceId, true)}
+            onClick={() => toggleBrowser(paneId.split('::')[0], true)}
             title="Close this preview pane"
           >
             ✕

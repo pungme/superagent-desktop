@@ -7,8 +7,9 @@
  */
 export type PictureSize = { w: number; h: number }
 
-/** Base64 of 640 px pictures, ~100 KB each: the last couple of hundred. */
-const MAX_BYTES = 24_000_000
+/** Letters of base64, not the memory a decoded picture takes: 640 px ones are ~100 KB each, so the last
+ *  couple of hundred. */
+export const MAX_BYTES = 24_000_000
 const MAX_SIZES = 4000
 
 const bytes = new Map<string, string>()
@@ -25,9 +26,12 @@ export function keepPicture(key: string, src: string, size: PictureSize | null):
   failed.delete(key)
   held -= bytes.get(key)?.length ?? 0
   bytes.delete(key)
-  bytes.set(key, src)
-  held += src.length
-  while (held > MAX_BYTES && bytes.size > 1) {
+  // One larger than all of it is not kept, its size is.
+  if (src.length <= MAX_BYTES) {
+    bytes.set(key, src)
+    held += src.length
+  }
+  while (held > MAX_BYTES) {
     const [old, data] = bytes.entries().next().value!
     bytes.delete(old)
     held -= data.length

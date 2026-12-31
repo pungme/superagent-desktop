@@ -117,7 +117,7 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
   chmodSync(join(fake, 'claude'), 0o755)
   const urlFile = join(data, 'mcp-url.txt')
   const app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: [join(__dirname, '..', 'out', 'main', 'index.js'), '--use-mock-keychain', '--password-store=basic'],
     env: {
       ...process.env,
       COVE_USER_DATA: data,
