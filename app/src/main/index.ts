@@ -1089,7 +1089,7 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
+    const { startSimHandoff, simHoldLines, waitsForSim, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
       await import('./sim-handoff')
     startSimHandoff(agentBus)
     // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
@@ -1119,6 +1119,7 @@ app.whenReady().then(async () => {
       held: () => reclaim?.held() ?? [],
       simsHeldAll: () => bootedByChat(),
       simHoldLines,
+      waitsForSim,
       freeSim: freeSimulatorOf,
       processes: processesFor,
       stop: (list, pids) => stopListed(list, pids),
