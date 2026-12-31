@@ -110,6 +110,9 @@ test('real data: a pasted kubeconfig is used by kubectl and seen by nobody', asy
   const worker = sql(`SELECT id FROM chats WHERE conductorParentId = '${main}' ORDER BY ticketNumber DESC LIMIT 1`)
   // A finished agent is closed again by itself, and its card goes with it.
   sql(`UPDATE chats SET conductorClosedAt = NULL, conductorState = 'waiting' WHERE id = '${worker}'`)
+  // A question the real day left open would stand before the key in the Conductor's card.
+  sql(`DELETE FROM chat_events WHERE (data LIKE '%\`\`\`ask%' OR data LIKE '%agent_status%') AND chatId IN (SELECT id FROM chats WHERE conductorParentId IS NOT NULL
+       UNION SELECT conductorChatId FROM workspaces WHERE conductorChatId IS NOT NULL)`)
   sql(
     `UPDATE kv SET value = (SELECT COALESCE(spaceId, 'default') FROM workspaces WHERE id = '${ws}') WHERE key = 'space.active'`
   )
@@ -223,7 +226,7 @@ current-context: prod
   // The app asks the system who calls, for 5 s at most; on a crowded Mac that runs out and it refuses,
   // before anything is done.
   const UNKNOWN_CALLER = "only this chat's own agent"
-  const tool = async (chat: string, name: string, args: object = {}, again = 3): Promise<string> => {
+  const tool = async (chat: string, name: string, args: object = {}, again = 8): Promise<string> => {
     const k = await app.evaluate(
       (_e, [w, c]) =>
         (globalThis as unknown as { __mcpToken: (w: string, c: string) => string }).__mcpToken(w, c),
