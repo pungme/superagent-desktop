@@ -1643,6 +1643,8 @@ export function ConductorPanel({
     const peekWhy =
       groupOf(s) === 'waiting' && !s.queued && s.slot?.state !== 'waiting' ? slimReason(s) : null
     const runN = meter && !running.length ? countFromWhy(s.stateWhy) : 0
+    // The wait's own line says "Not tested yet" already: once is enough.
+    const chipSaid = !!s.review?.untested && /^not tested yet/i.test(slimWhy ?? '')
     const hasChips =
       !!nudge ||
       !!s.keepUntilDone ||
@@ -1974,9 +1976,9 @@ export function ConductorPanel({
                     </span>
                   </span>
                 )}
-                {(s.review || (full && hasChips)) && (
+                {((s.review && (!chipSaid || hasChips)) || (full && hasChips)) && (
                   <span className="cr-chips">
-                    <ReviewChip review={s.review} />
+                    {!chipSaid && <ReviewChip review={s.review} />}
                     {s.branch && (
                       <span className="cr-chip" title={s.branch}>
                         <svg
