@@ -41,7 +41,7 @@ import {
   setShownImagesRoot
 } from './shown-images'
 import { pictureThumbnail, tinyThumbnail, type Thumbnail } from './thumbnail'
-import { pictureSize } from './picture-size'
+import { lookAtPicture } from './picture-size'
 import { coalesce } from './coalesce'
 import { noteMadeWith, noteRenamed } from './copy-branch'
 
@@ -439,6 +439,8 @@ export function gitSubrepos(root: string): SubRepo[] {
 // Cap the in-app text viewer so a stray huge/binary file can't lock up the
 // renderer. Bigger files fall back to opening in the OS.
 const MAX_TEXT_BYTES = 2 * 1024 * 1024
+/** The file viewer's own: above 1.5 MB it shows plain text (lib/code-document.ts), so it can hold more. */
+const MAX_VIEW_BYTES = 8 * 1024 * 1024
 
 /** Local branches, the current one flagged, with the worktree that holds each. */
 export function gitBranches(cwd: string): Promise<GitBranch[]> {
@@ -1639,7 +1641,9 @@ export function registerFilesIpc(): void {
   ipcMain.handle('git:subrepos', (_e, root: string) => gitSubrepos(root))
   // Read a text file for the in-app viewer/editor. Returns null if it's missing,
   // too large, or not decodable as UTF-8 text (so the caller can fall back to the OS).
-  ipcMain.handle('files:read', (_e, path: string): string | null => readTextFile(path))
+  ipcMain.handle('files:read', (_e, path: string): string | null =>
+    readTextFile(path, MAX_VIEW_BYTES)
+  )
   /**
    * A picture small enough to sit in the transcript.
    *
@@ -1653,16 +1657,13 @@ export function registerFilesIpc(): void {
     async (_e, given: string, opts?: { base?: string; width?: number; look?: boolean }): Promise<Thumbnail | { size: { w: number; h: number } }> => {
       try {
         const path = localImagePath(given, opts?.base)
+        if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) return null
         // Only whether it (or a kept copy) is still there and how large it is: nothing is decoded.
         if (opts?.look) {
-          if (!path) return { missing: true }
-          const there = await fsp.access(path).then(() => true, () => false)
-          const file = there ? path : keptShownImage(path)
-          if (!file) return { missing: true }
-          const size = await pictureSize(file)
-          return size && { size }
+          const seen = await lookAtPicture(path)
+          const kept = seen && 'missing' in seen ? keptShownImage(path) : null
+          return kept ? await lookAtPicture(kept) : seen
         }
-        if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) return null
         const max = Math.min(Math.max(opts?.width ?? 900, 200), 2400)
         return await pictureThumbnail(path, max)
       } catch {

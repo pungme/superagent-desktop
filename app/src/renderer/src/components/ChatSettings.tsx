@@ -319,11 +319,11 @@ export function ChatSettings({
           {confined ? (
             <div className="chat-setting" data-testid="setting-mode" data-value="confined">
               <div className="chat-setting-head">
-                <span className="chat-setting-name">Only this app</span>
+                <span className="chat-setting-name">Only this agent</span>
               </div>
               <div className="chat-setting-hints">
                 <span className="on">
-                  Somebody else made this app, so its agent is always Claude and works only on this app’s own files
+                  Somebody else made this agent, so it always runs on Claude and works only on its own files
                 </span>
               </div>
             </div>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Monday report">
+<defs><clipPath id="sa-monday-report-clip"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z"/></clipPath><linearGradient id="sa-monday-report-bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#5C95FF"/><stop offset="1" stop-color="#1D3FC4"/></linearGradient><filter id="sa-monday-report-sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#081A5C" flood-opacity=".45"/></filter><linearGradient id="sa-monday-report-p" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#E6ECFB"/></linearGradient><linearGradient id="sa-monday-report-o" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFB84A"/><stop offset="1" stop-color="#FF7A2E"/></linearGradient></defs>
+<g clip-path="url(#sa-monday-report-clip)"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="url(#sa-monday-report-bg)"/>
+<g filter="url(#sa-monday-report-sh)" transform="rotate(7 60 62)"><rect x="33" y="24" width="60" height="76" rx="8" fill="#B9CBFA"/></g>
+<g filter="url(#sa-monday-report-sh)"><rect x="27" y="22" width="60" height="78" rx="8" fill="url(#sa-monday-report-p)"/></g>
+<rect x="36" y="32" width="34" height="6" rx="3" fill="#17235A"/><rect x="36" y="42" width="22" height="4" rx="2" fill="#A9B6DB"/>
+<rect x="37" y="75" width="9" height="15" rx="2.5" fill="#8FB0FF"/><rect x="51" y="66" width="9" height="24" rx="2.5" fill="#4C7DF5"/>
+<g filter="url(#sa-monday-report-sh)"><rect x="65" y="52" width="13" height="38" rx="3.5" fill="url(#sa-monday-report-o)"/></g></g></svg>

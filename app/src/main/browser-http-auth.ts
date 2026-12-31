@@ -16,6 +16,7 @@ import {
   rememberHttpSecret,
   showAddress
 } from './http-auth-guard'
+import { POPUP_BAR } from './popup-window'
 import { basePaneOf, computerActing } from './login-hold'
 import { watchPlace } from './keyboard-owner'
 import { paneForOffer } from './browser'
@@ -53,6 +54,8 @@ interface Entry {
   waiting(): number
   /** The question on screen, or next to come on it. */
   question(): Question | undefined
+  /** Gives the question on screen the keyboard, and not the page below it. */
+  focusQuestion(): void
   /** Shut agents out of this page. `address`: also when somebody comes back to where it is now. */
   close(address: boolean, by: string): void
   /** A page on its way here is not a clean start any more. `page`: the page that is here used the sign-in too. */
@@ -121,6 +124,13 @@ export function shutsAgentsOut(wc: WebContents): boolean {
 export const askedBy = (wc: WebContents): { site: string; n: number } | null => {
   const q = byContents.get(wc.id)?.entry.question()
   return q ? { site: q.site, n: q.n } : null
+}
+/** The window of a page that asks came to the front: what is typed is for the question. False: it asks nothing. */
+export function focusHttpAuth(wc: WebContents): boolean {
+  const entry = byContents.get(wc.id)?.entry
+  if (!entry?.waiting()) return false
+  entry.focusQuestion()
+  return true
 }
 /** Where such a page is going, before there is a page of it to name; '' for one that shuts nobody out. */
 export function shutAddress(wc: WebContents): string {
@@ -427,7 +437,9 @@ export function watchHttpAuth(
       })
       void v.webContents.loadURL(PAGE).catch(() => clear())
     }
-    view.setBounds(popup ? { x: 0, y: 0, width: bounds.width, height: bounds.height } : promptBox(bounds, window.getContentBounds().height))
+    // In a pop-up: below the bar that names the site (popup-window.ts).
+    const over = popup ? { x: 0, y: POPUP_BAR, width: bounds.width, height: Math.max(0, bounds.height - POPUP_BAR) } : bounds
+    view.setBounds(promptBox(over, window.getContentBounds().height))
     const children = window.contentView.children
     if (!attached || children.indexOf(view) < (pane ? children.indexOf(pane.view) : 0))
       window.contentView.addChildView(view)
@@ -439,6 +451,9 @@ export function watchHttpAuth(
     clear,
     waiting: () => queue.length,
     question: () => queue[0],
+    focusQuestion: () => {
+      if (attached && view && !view.webContents.isDestroyed()) view.webContents.focus()
+    },
     close: (address, site) => {
       if (stopped) return
       shut(site, ...(address && !wc.isDestroyed() ? [wc.getURL()] : []))
@@ -557,10 +572,15 @@ export function watchHttpAuth(
   }
   wc.on('did-navigate', (_event, url) => {
     clearFor(url, true)
-    nav = null
-    top = url
     const site = shutBy(url)
     if (site !== null) shut(site)
+    // An earlier page can say so after the next load began: that load goes on, and this page is the one before it.
+    // Its `by` is what holds now, never less: whatever else this could be opens nothing to agents.
+    if (nav && addressKey(url) !== addressKey(top)) nav.before = nav.before && { by, top: url }
+    else {
+      nav = null
+      top = url
+    }
     arrived(url)
     sync()
   })

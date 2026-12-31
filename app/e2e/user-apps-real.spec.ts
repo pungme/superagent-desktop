@@ -37,7 +37,7 @@ test('the sidebar, the sheet and an app open, on real data', async () => {
     FAKE_MAP: JSON.stringify([
       [words.habits, 'habits', 'Your habits are ready.'],
       [words.lisbon, 'lisbon', 'Your trip is ready.'],
-      [words.spending, 'spending', 'Your dashboard is ready. It’s on your Apps page, as **Spending**.'],
+      [words.spending, 'spending', 'Your dashboard is ready. It’s on your Agents page, as **Spending**.'],
       [words.more, 'spendingb', 'Added it next to Left over: **€3,212** since September.']
     ])
   }

@@ -313,6 +313,33 @@ it('K2: a page that says late that it came leaves the question of the load after
   wc.emit('did-redirect-navigation', {}, 'http://bank.test/', false, true)
   expect(askedBy(as(wc))).toBe(null)
 })
+it('a page that says late that it came, before the next load asks: that load still asks, and stays closed if it was', async () => {
+  start('data:text/html,new tab')
+  start(`${SITE}/x`)
+  arrive('data:text/html,new tab')
+  login()
+  expect(askedBy(as(wc))?.site).toBe(SITE)
+  // The load goes on: signed in, it arrives, and what ends then opens nothing.
+  await signIn()
+  arrive(`${SITE}/x`)
+  wc.emit('did-stop-loading')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(authHeld(pane)).toBe(true)
+  // A closed page that comes late is not opened again when the load after it ends without a page.
+  start('http://else.test/one')
+  start('http://else.test/file')
+  arrive('http://else.test/one')
+  wc.emit('did-stop-loading')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(authHeld(pane)).toBe(true)
+})
+it('a page on its way to another site cannot ask for itself when it comes late', () => {
+  start(`${SITE}/one`)
+  start('http://bank.test/')
+  arrive(`${SITE}/one`)
+  expect(login()).toHaveBeenCalledWith()
+  expect(askedBy(as(wc))).toBe(null)
+})
 it('K1: says so when one question takes the place of another', async () => {
   const said = vi.fn()
   wc.close()

@@ -164,8 +164,24 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
   ended is said**: "None any more: …" for a section, watches, promises and withdrawn decisions by name. A new section of the block
   belongs in `here` (`buildStateBlock`). Stale waits and titles always whole. **Claude only**: nobody
   hears of a compaction in Codex or Antigravity, so their blocks stay as they were.
+- **Whole only when the conversation lost it** (2026-12-31, "the conductor compacts too often"; 14 compactions in 3 h 48 min). A Main out of
+  sight sleeps after 2 minutes, and each of its 8 starts sent the whole 48 KB block into a conversation that still had it; so did every
+  message that ended a tidy, at 199k tokens, which drove it into the CLI's own compaction. Now `lastRead` keeps what it was told as of the last
+  turn that read everything (`all-read`); a start that resumes the same conversation and messages taken back `unread` go back to that
+  (`backToRead`), and a compaction that gives way or fails leaves it as it was (`compacting-ends`, `compactingGaveUp`). Compacted after all,
+  another conversation, a process that died while compacting, Codex: whole, as before. A lost resume (`resume-lost`) is noticed
+  only after its first message was written: the whole block goes ahead of that message in the new conversation (`wholeStateFor`). A pause or a Stop
+  between two retries is no `all-read` (`interrupted`, quietEnd). Known remainder: a message whose
+  tidy wins the race against its interrupt has only the changes; the next one is whole.
+- A whole block cuts a promise's long "done when" (`shortPromises`), and a quiet agent (done, later, waiting, stopped) seen whole once stays one
+  short line over compactions too. An agent with a question or a check is always whole, and
+  for "status?" all but the finished ones are. A block with a cut summary says where the rest is.
+- A window's "asleep" stop in the middle of a tidy lets it finish first (`agent:stop`). What was sent meanwhile gets its turn also
+  when the tidy fails (`noteTurn`); if none begins in 5 s the agent stops and the message goes to a new run, once. `TIDY_FROM` is 65% (162k): the
+  numbers are in `shared/tidy.ts`.
+  Replay: `ROOM_TURNS=640 ROOM_OUT=<file> npx vitest run src/main/conductor-room.test.ts` (135 to 108 compactions in the same made-up 41 hours).
 - A compaction forgets the block when it STARTS (`compactingBegan`): the first message sent meanwhile carries the whole one, once.
-- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 60% of the room (150k of `ROOM_MAX`, 250k; less in a smaller window) a Conductor is sent `/compact` between two turns once the person
+- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 65% of the room (162k of `ROOM_MAX`, 250k; less in a smaller window) a Conductor is sent `/compact` between two turns once the person
   was quiet for 3 min and nobody else wrote for one; from 80%, 45 s and no such minute. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
   the conversation stays as it was and the message begins the next turn. If it is not over within 3 s, the quick reply answers and the chat says
   that it waits, also when the CLI has not said `compacting` yet (`making`). The interrupt is never sent twice: a late one would cut the
@@ -181,7 +197,7 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
   up the stopped one too; and if results carry no ids (all recorded ones to a message with an id do) and the CLI never began the stopped
   one, the first failure of the new message that is no network error ends quietly, without a retry.
 - **One that made no room counts as failed, however it ended** (`tidyTries`, per chat, counted before it runs): 5, 15, 30 min apart, and
-  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 60%. Before, one that failed was sent
+  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 65%. Before, one that failed was sent
   again every five seconds.
   agents.log: `tidy`, `tidy-ended`, `tidy-over`, `tidy-limit`. That a real CLI ends `/compact` on `interrupt` is read from its own text ("Compaction canceled."),
   not tried: no real session was allowed in this work.
@@ -293,3 +309,69 @@ Tests: `main/model-recovery-queue.test.ts`, `main/model-recovery-review.test.ts`
 `e2e/conductor-recovery-real.spec.ts` (COVE_PERF_DATA clone, RECOVERY_SHOTS; the retry case now
 ends with a terminal failure too; not rerun in the targeted-tests-only review follow-up),
 `main/recovery-prompt-real.test.ts` (clone, BLOCK_OUT). These use stand-ins, not live agents.
+- **One "Got it" while messages wait, and it holds** (2026-12-30, "why are you not answering!!!!"). A request to Claude had
+  no word for 189 s; every message behind it got its own ORDER_LINE, and "stop" was an order like any other. Now
+  `waitingWords` (shared/quick-reply.ts; `OwedAnswer.told`): the fixed line once, then what runs and how many messages go in
+  together, once per thing that runs, then nothing. `watchSilence` (agent.ts), one watch per
+  run for everything that waits, pictures and files too: a request without a word is ended (`endStep`, why
+  `silent-request`) and made again with everything unread after 20 s, once more after 90 s, then it may take what it takes
+  (words or a step start the count again); one line to the person. Only when the same conversation answered a side question
+  during that request (the quick reply's, or `PROBE`), never while Claude Code retries, never for "thanks!". `silentNote`
+  goes in front: nobody stopped the work, it goes on after the answer. `stopTurn`: a message that says only stop
+  (`saysStop`; also German, French, Thai, Chinese; a number in it makes it an order) ends the turn at once (why `typed-stop`)
+  and is answered by the next one. `stopNote` tells what became of every open call (`stoppedCalls`: only a shell command
+  surely ended). It emits `interrupted` with `typed`, so loops, "Until done", open questions and the phone's queue
+  (`keepPastAnswer`) hear it like the Stop button. Every way to stop ends in main, at `personStopped`
+  (stop-place.ts): the words (`stopTurn`; `holdForNextRun` while the run restarts; ⌘↩ with only "stop" goes the same way)
+  and every Stop button (`takeBackSends`: Mac, phone, dot, `app_stop_chat`, also between two runs; the Mac sends the chat's
+  id too). **One check for all work Superagent sends on by itself** (`stoppedSince`, asked in `sendToAgent`): what the person
+  writes, what they stop and what an agent is given are numbered in one count, never compared by clock. A carry-on keeps the
+  `place` of the work it carries (`lastSend.place`, handed to the window and back), and is dropped when a stop is newer.
+  A new way to carry on passes `place`. How a stop reaches each sender:
+  - limit (`carryOnAfterLimit`, the wait for a reset, `applyAccountMove`), refused sign-in (`startAuthRecovery`,
+    `onAuthRestored`): `resendCarryOn` asks, and `sendToAgent` again when the new run is up.
+  - the window's own (account, model or agent switch, a run that died, an empty turn): silent sends, asked in `sendToAgent`;
+    without a `place` they carry what the chat was given last. Main tells the window (`chat:stopped`), which lets go of
+    them. Pressed by the person ("send it again", Retry with the default model): `place: Infinity`, a new word.
+  - messages waiting for the next run (`passOn`): taken back, also while that run is being started; notices go on.
+  - rows queued on the phone, and the Mac's "send when done": they stay and go in later, but keep the number of when they were
+    written, so they do not end the stop. A row on its way at the Stop goes back into the queue.
+  - "go on" notices (a stalled run, until done, keep going: `isNudge`): their own rules (`stoppedAt`), and `askFromDot`
+    stamps them for the same check.
+  - loops end at `interrupted` and `stopped-idle`; a round on its way is stamped.
+  - `model-recovery.ts` retries inside one run: a Stop cuts that run, and with it the retry.
+  2026-12-31, the table ("a stop, whatever the chat was doing", agent-interrupt.test.ts): every way to stop x what the chat
+  was doing x what comes next. A new way to stop, to carry on or to wait is a new row there first. What it asks for:
+  - A bare "stop" with no turn running (a repair, a reset, two runs) is a stop in every chat (`sendToAgent`); the window tells
+    main at once when it is typed between two runs.
+  - What is written to a run that is about to be replaced (`passes`) and unread when it ends goes to the next one (`stopAgent`).
+    An older message on its way into a run is read before a newer one (`startingWith`).
+  - The wait for a reset keeps the newest carry-on (`scheduleResume`), also when the same run is refused again (`waitsAgain`).
+  - A message that waits in the window has the place of when it was written (`agent:wrote`). A Stop takes back what no agent
+    has read, wherever it waits, and the chat says so: `notReadLine` (`sayNotRead` in main, `takeBackWaiting` in EasyChat).
+  - Words like "sent again", "carries on" are chosen after `stoppedSince` (the window asks `agentStoppedSince`).
+  - The Stop button shows while `generating` or main runs a turn (`mainTurn`), so never "Working" for a turn without it.
+  - Whether a turn runs is read from the run's events in one place, `noteTurn` (agent.ts): it begins with its request
+    (`status: requesting`), not with its first word, and goes on after a `result` when a message no request has carried waits
+    (Claude makes that a turn of its own; 5 s, `NEXT_TURN_MS`, then nothing runs). Before, a waited message's turn without a
+    word counted as idle: a typed "stop" ended nothing and the silent request was not made again. Never set `inTurn` from an
+    event anywhere else; `notDueFor` when such a message is taken back out.
+  - What a stop has overtaken leaves the line in one place, `stillWanted`, before the line goes on (`passOn`, `handOver`): once,
+    named once if no agent has read it (`origin.read`), and it never keeps what stands behind it out. An unread "stop" stays.
+  - The chat names the person's words only (`ownWords`): every note of ours stands in brackets that begin with "Sent before
+    you were interrupted". A message older than a typed stop that is passed on with it gets `BEFORE_STOP`, not "do what it asks".
+  A carry-on written before the Stop is not dropped any more, its run is cut; one that has not said `init` is killed at once
+  (`hardInterrupt`, claude/session.ts), or it read the carry-on in the 0.7 s it was given to end.
+  The stop holds until a turn that read a message the person wrote AFTER it has ended without an error (`turnRead`). A turn
+  that read only a notice of Superagent does not end it. Until then a re-ask says so (`silentAfterStop`) and
+  nothing passed on says "go on" (`withoutGoOn`). A stop, typed or pressed, closes the chat's open permission cards
+  (`closeGates` in hooks.ts, from index.ts), so a later Allow finds nothing; the call that waited is told as "never started",
+  or as unknown when a sub-agent's card may have been the one: helpers at work at the moment of the stop, or another open
+  call that can run tools of its own (all but `runsNoTools`, e.g. Skill). ⌘↩ over a box that says only "stop" never allows
+  an open card (`fieldSaysStop`, approval-keys.ts): the box takes it as a stop.
+  A key box stays open, and the note says so. A stop or a re-ask is never the person's yes. Quick replies and the watch
+  are Claude on this Mac only: a Codex Conductor gets the typed stop, nothing else of this. The person's words go in before Superagent's notices that wait
+  (`aheadOfNews`, `personFirst`, `holdPart`). `goes_on` on the cut turn's result keeps the window at work. A message passed on
+  after a cut is not "THE PERSON IS ASKING THIS AGAIN" (conductor-tools.ts). Tests: `agent-interrupt.test.ts` ("several
+  messages wait"), `main/stop-closes-cards.test.ts`, `main/stop-place.test.ts`, `e2e/conductor-answers.spec.ts` (ANSWERS_SHOTS),
+  real data `e2e/conductor-stop-real.spec.ts` (COVE_PERF_DATA, STOP_SHOTS).

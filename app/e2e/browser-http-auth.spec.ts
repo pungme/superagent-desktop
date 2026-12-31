@@ -522,13 +522,13 @@ test('page-opened popup owns its own authentication prompt', async () => {
       if (w.getParentWindow()) BaseWindow.prototype.showInactive.call(w)
   })
   await sign()
+  // The window's own page is our bar; the site is the view below it.
   await expect
     .poll(() =>
-      app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()
-          .find((w) => !!w.getParentWindow())
-          ?.webContents.getTitle()
-      )
+      app.evaluate(({ BrowserWindow }) => {
+        const w = BrowserWindow.getAllWindows().find((w) => !!w.getParentWindow())
+        return (w?.contentView.children[0] as Electron.WebContentsView | undefined)?.webContents.getTitle()
+      })
     )
     .toBe('Signed in')
   await app.evaluate(({ BrowserWindow }) => {

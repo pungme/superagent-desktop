@@ -36,7 +36,7 @@ it('too much, or an app that is gone, is refused and what waits stays', () => {
   expect(handIn(p, put('x'.repeat(1024 * 1024)))).toMatchObject({ ok: false })
   expect(handIn(p, put('x'.repeat(1000 * 1000)))).toMatchObject({ ok: true })
   expect(handIn(p, put('x'.repeat(1000 * 1000)))).toMatchObject({ ok: true })
-  expect(handIn(p, put('x'.repeat(1000 * 1000)))).toMatchObject({ ok: false, why: expect.stringContaining('open the app') })
+  expect(handIn(p, put('x'.repeat(1000 * 1000)))).toMatchObject({ ok: false, why: expect.stringContaining('open the agent’s page') })
   expect(waiting(p)).toHaveLength(3)
   rmSync(p.files, { recursive: true })
   expect(handIn(p, put('one'))).toMatchObject({ ok: false })

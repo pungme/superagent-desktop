@@ -4,6 +4,7 @@ import type { DownloadAct } from '../../../main/page-downloads'
 import { downloadLine, type DownloadRow } from '../../../shared/page-downloads'
 import { loginIn } from '../../../shared/bare-address'
 import { interpretOmnibox, SEARCH } from '../lib/omnibox'
+import { keepWords, lastWords } from '../lib/find-words'
 import './browser-bars.css'
 
 /**
@@ -185,7 +186,7 @@ function Download({ row: d }: { row: DownloadRow }): React.JSX.Element {
         {d.state === 'going' && <button onClick={() => act('pause')}>Pause</button>}
         {d.state === 'paused' && <button onClick={() => act('resume')}>Resume</button>}
         {moving && <button onClick={() => act('cancel')}>Cancel</button>}
-        {d.state === 'done' && !d.risky && <button onClick={() => act('open')}>Open</button>}
+        {d.state === 'done' && !d.risky && !d.unmarked && <button onClick={() => act('open')}>Open</button>}
         {d.state === 'done' && <button onClick={() => act('show')}>Show in Finder</button>}
         {(d.state === 'done' || d.state === 'failed') && (
           <Close label="Hide" onClick={() => act('hide')} />
@@ -194,9 +195,6 @@ function Download({ row: d }: { row: DownloadRow }): React.JSX.Element {
     </div>
   )
 }
-
-/** The words last looked for, in any page: ⌘G goes on with them, as everywhere on the Mac. */
-let lastWords = ''
 
 function FindBar({
   paneId,
@@ -226,12 +224,13 @@ function FindBar({
   )
   const start = useCallback((): void => {
     setOpen(true)
-    setText(lastWords)
+    const words = lastWords(paneId)
+    setText(words)
     // The page has the keyboard; the field cannot take it from inside the window.
     window.cove.browserFocusShell?.()
     setAsked((n) => n + 1)
-    if (lastWords) look(lastWords)
-  }, [look])
+    if (words) look(words)
+  }, [look, paneId])
   const step = (back: boolean): void => {
     if (!open) start()
     else if (text) look(text, back, true)
@@ -288,8 +287,9 @@ function FindBar({
             placeholder="Find in page"
             aria-label="Find in page"
             spellCheck={false}
+            maxLength={1000}
             onChange={(e) => {
-              lastWords = e.target.value
+              keepWords(paneId, e.target.value)
               setText(e.target.value)
               look(e.target.value)
             }}

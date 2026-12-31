@@ -218,6 +218,8 @@ describe('a chat on Auto (shared/auto-model.ts)', () => {
     expect(run.setModel).toEqual([])
     expect(autoPickOf('a4')?.id).toBe('opus')
     run.host.event(result)
+    // No request had carried it: it has a turn of its own, and that one ends too.
+    run.host.event(result)
     sendToAgent(id, 'go on', [], { from: 'desktop', standalone: true })
     expect(run.setModel).toEqual(['opus'])
     expect(state.sent.filter((s) => s.channel === 'chat:notice').map((s) => s.p.text)).toEqual([

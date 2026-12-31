@@ -65,6 +65,12 @@ beforeEach(() => {
 })
 
 describe('Main keeps its context', () => {
+  it('a message Superagent passes on after it cut a turn is not the person asking again', () => {
+    const ask = 'make the timeline taller on the phone'
+    conductorTurnPrefix('main', ask)
+    expect(conductorTurnPrefix('main', `[Sent before you were interrupted, not answered yet. A later message may replace it.]\n\n${ask}`)).not.toContain('ASKING THIS AGAIN')
+    expect(conductorTurnPrefix('main', ask)).toContain('ASKING THIS AGAIN (2 times')
+  })
   it('puts the newest decisions and preferences in the state block', () => {
     remember(
       h.db as never,

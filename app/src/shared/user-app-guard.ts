@@ -8,7 +8,7 @@ const FILE_TOOL = /^(Read|Edit|MultiEdit|Write|NotebookEdit|Glob|Grep|LS|view_fi
 const SHELL = /^(Bash|run_command|run_terminal_command|shell)$/i
 
 export const APP_DATA_HINT =
-  'Blocked by Superagent: what the person keeps in their apps is not read from the disk. Use apps_check: in the app’s own conversation it answers at once, anywhere else the person is asked first.'
+  'Blocked by Superagent: what the person keeps in their own agents (the Agents page) is not read from the disk. Use apps_check: in the agent’s own conversation it answers at once, anywhere else the person is asked first.'
 
 /** `a/b/../c` made plain; no file system. */
 function plain(path: string): string {
@@ -54,7 +54,7 @@ export function appDataVerdict(
   // From the folder above it.
   if (inside(cwd, root.split('/').slice(0, -2).join('/')) && new RegExp(end(root, 2)).test(text)) return APP_DATA_HINT
   // Up and out of its own folder, or out of any app's.
-  if (/(?:^|[\s=<(/])(?:OWN)?(?:\/?\.\.\/)+(?:data\.json|history\b|[a-z0-9]{12}\b|\*)/.test(text) && (own || inside(cwd, root)))
+  if (/(?:^|[\s=<(/])(?:OWN)?(?:\/?\.\.\/)+(?:data\.json|history\b|inbox\b|[a-z0-9]{12}\b|\*)/.test(text) && (own || inside(cwd, root)))
     return APP_DATA_HINT
   return null
 }

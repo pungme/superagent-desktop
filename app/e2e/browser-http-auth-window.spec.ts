@@ -759,6 +759,82 @@ for (const [way, kinds] of [
       // Over: the notice is back, for the page there is now.
       await expect(window.locator('.browser-bar[role="status"]:visible')).toHaveCount(1)
     })
+/** The small window a page opened: what its bar and its title name, where the question lies, who has the keyboard. */
+const small = (): Promise<{ bar: string; title: string; asksFrom: number; typedInPage: boolean } | null> =>
+  app.evaluate(async ({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows().find((w) => w.getParentWindow())
+    if (!w) return null
+    const [page, question] = w.contentView.children as Electron.WebContentsView[]
+    let typedInPage = false
+    const focus = page.webContents.focus
+    page.webContents.focus = () => void (typedInPage = true)
+    w.emit('focus')
+    page.webContents.focus = focus
+    const bar = await w.webContents.executeJavaScript("document.getElementById('name').textContent + document.getElementById('path').textContent")
+    return { bar, title: w.getTitle(), asksFrom: question?.getBounds().y ?? -1, typedInPage }
+  })
+async function smallShot(name: string): Promise<void> {
+  mkdirSync(SHOTS!, { recursive: true })
+  for (const theme of ['light', 'dark'] as const) {
+    await app.evaluate(({ nativeTheme }, t) => void (nativeTheme.themeSource = t), theme)
+    for (const p of app.windows()) if (p !== window && !p.isClosed()) await p.emulateMedia({ colorScheme: theme })
+    await window.waitForTimeout(600)
+    const parts = await app.evaluate(async ({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((w) => w.getParentWindow())!
+      const { width, height } = w.getContentBounds()
+      const all = [{ x: 0, y: 0, w: width, h: height, png: (await w.webContents.capturePage()).toPNG().toString('base64') }]
+      for (const v of w.contentView.children as Electron.WebContentsView[]) {
+        const b = v.getBounds()
+        all.push({ x: b.x, y: b.y, w: b.width, h: b.height, png: (await v.webContents.capturePage()).toPNG().toString('base64') })
+      }
+      return all
+    })
+    const json = join(SHOTS!, `${name}-${theme}.json`)
+    writeFileSync(json, JSON.stringify(parts))
+    execFileSync('python3', [join(__dirname, '../scripts/_compose-layers.py'), json, join(SHOTS!, `${name}-${theme}.png`)])
+    rmSync(json)
+  }
+}
+for (const kind of ['a slow redirect that hangs', 'a slow redirect that loads', 'a blob: page', 'its own picture'])
+  test(`K1, K2: a hostile page in a small window of its own: ${kind}`, async () => {
+    test.setTimeout(60_000)
+    const { port } = new URL(base)
+    const evil = `http://evil.localhost:${port}/evil`
+    await go(`${evil}?k=none`)
+    await app.evaluate(
+      ({ webContents }, [at, to]) =>
+        void webContents.getAllWebContents().find((w) => w.getURL() === at)!
+          .executeJavaScript(`window.open(${JSON.stringify(to)}, 'w', 'width=520,height=600'); 1`, true),
+      [`${evil}?k=none`, `${evil}?k=${encodeURIComponent(kind)}`]
+    )
+    // Quiet test windows remain transparent and click-through when shown.
+    await expect.poll(async () => !!(await small())).toBe(true)
+    await app.evaluate(({ BrowserWindow, BaseWindow }) => {
+      for (const w of BrowserWindow.getAllWindows()) if (w.getParentWindow()) BaseWindow.prototype.showInactive.call(w)
+    })
+    await expect.poll(asksFor).toBe('evil.localhost')
+    if (SHOTS && kind === 'its own picture') await smallShot('hostile-small-window')
+    const wrong = new Set<string>()
+    let looks = 0
+    for (const end = Date.now() + (/redirect/.test(kind) ? SLOW + 1500 : 1200); Date.now() < end; ) {
+      const asks = await asksFor()
+      const now = await small()
+      if (!asks || !now || (await asksFor()) !== asks) continue
+      looks++
+      if (now.bar !== `${asks}:${port}` || now.title !== now.bar || now.asksFrom !== 38 || now.typedInPage) wrong.add(JSON.stringify({ asks, ...now }))
+    }
+    expect.soft([...wrong], 'the bar names the site that asks, uncovered; keys do not go to the page').toEqual([])
+    expect(looks).toBeGreaterThan(2)
+    if (/redirect/.test(kind)) {
+      expect(await asksFor()).toBe('')
+      expect(logins).toEqual([])
+      if (kind.endsWith('loads')) expect((await small())!.bar).toBe(`bank.localhost:${port}/landing`)
+      return
+    }
+    await signIn()
+    await expect.poll(() => logins).toEqual(['evil.localhost'])
+    expect(await tool('browser_read_page')).toContain(SHUT)
+  })
 test('J1: a load that asks and is stopped: the bar matches the page still on screen', async () => {
   const bar = window.locator('.browser-address:visible')
   await type(`${base}/links`)
@@ -792,7 +868,8 @@ test('words held back in the address bar leave a signed-in page and its notice a
   await held.getByRole('button', { name: 'Close' }).click()
   await expect(held).toHaveCount(0)
   await expect(notice).toHaveCount(1)
-  expect(hits).toEqual([])
+  // The page's own icon may be asked for late.
+  expect(hits.filter((u) => u !== '/favicon.ico')).toEqual([])
   // Signed in with from there: another site, so another page, which is open to the agent.
   await type(`joe:my ${PASS}@localhost:${new URL(base).port}/landing?held`)
   await held.getByRole('button', { name: 'Sign In' }).click()

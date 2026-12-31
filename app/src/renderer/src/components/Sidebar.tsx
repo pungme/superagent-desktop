@@ -973,6 +973,8 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
   // the tab's own id missed every update, so the favicon and site name often
   // never arrived. Listen to both.
   const tabChatId = useStore((s) => s.activeChatId[ws.id])
+  const chatPaneId = tabChatId && `${ws.id}::${tabChatId}`
+  const tabPaneId = useStore((s) => chatPaneId && (s.standIn[chatPaneId] ?? chatPaneId))
   useEffect(() => {
     if (ws.kind !== 'browser') return
     const onState = (s: { url?: string; favicon?: string }): void => {
@@ -983,9 +985,9 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
       }
     }
     const offs = [window.cove.onBrowserState(ws.id, onState)]
-    if (tabChatId) offs.push(window.cove.onBrowserState(`${ws.id}::${tabChatId}`, onState))
+    if (tabPaneId) offs.push(window.cove.onBrowserState(tabPaneId, onState))
     return () => offs.forEach((off) => off())
-  }, [ws.kind, ws.id, tabChatId])
+  }, [ws.kind, ws.id, tabPaneId])
   // A tab with a default name is labelled with the site it's on. New tabs are
   // created as "New Tab"; older ones as "Browser project".
   const defaultTabName = ws.name === 'Browser project' || ws.name === 'New Tab'
@@ -1504,7 +1506,7 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                         const kept = mayClean.filter((_, i) => done[i].stays)
                         if (kept.length)
                           window.alert(
-                            `Not removed, because another chat works there (or the Mac couldn't tell): ${kept.map((w) => branchLabel(w)).join(', ')}.`
+                            `Not removed, because another chat works there, git would not remove it, or the Mac couldn't tell: ${kept.map((w) => branchLabel(w)).join(', ')}.`
                           )
                       })
                     }}

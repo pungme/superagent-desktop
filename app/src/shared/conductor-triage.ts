@@ -13,6 +13,8 @@
  *    when the person says Delete (2026-12-15): what could not be saved is said, never a reason to stay.
  */
 
+import type { FolderStays } from './conductor-bulk-delete'
+
 export type TriageVerdict = 'clear' | 'ask' | 'keep'
 
 export interface TriageItem {
@@ -24,6 +26,8 @@ export interface TriageItem {
   details: string[]
   /** For `ask`: the answer to offer first. */
   recommend?: 'delete' | 'keep'
+  /** Its folder is said to stay: only the chat goes (BulkItem.folderStays). */
+  folderStays?: FolderStays
 }
 
 export type TriageEvent =

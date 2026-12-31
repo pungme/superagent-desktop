@@ -11,6 +11,7 @@ import {
 import {
   dropPage,
   askedBy,
+  focusHttpAuth,
   shutAddress,
   shutsAgentsOut,
   leavesClosedPage,
@@ -27,6 +28,7 @@ import {
   hasKeyboard,
   logKeyboardWith,
   personActedIn,
+  personGesture,
   restoreKeyboard,
   waitForPersonToPause,
   watchPlace
@@ -64,7 +66,9 @@ import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } fro
 import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
-import { getRecentHistory } from './store'
+import { getRecentHistory, isIncognitoChat, kvGet, kvSet } from './store'
+import { parseZooms, withZoom, zoomIn, zoomSite, type Zooms } from '../shared/page-zoom'
+import { isPdfPage, pdfZoom, pdfZoomReady } from './pdf-zoom'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
 import { openInSystemBrowser } from './links'
 import { chatTabs } from './chat-browser-tabs'
@@ -74,9 +78,13 @@ import {
   setSiteGrant,
   siteGrants
 } from './site-permissions'
-import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
 import { loadAddress } from './typed-login'
 import { addressKey, bareAddress, bareLog, bareText, bareTitle, loggedAddress } from '../shared/bare-address'
+import { closeBrowserDownloads, closePaneDownloads, registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
+import { createTabOpeners } from './tab-openers'
+import { isFindText, isId, pointOf, speaksFor, type Caller } from './pane-caller'
+import { openPopupWindow, popupPagePreferences } from './popup-window'
+import { connectionOf } from '../shared/site-address'
 import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
@@ -240,7 +248,8 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
       ...(site ? { asksAt: `${site}/` } : {}),
       asks: shutsAgentsOut(wc),
       ...(asked ? { asking: asked.n } : {}),
-      favicon: empty ? undefined : faviconByPane.get(id)
+      favicon: empty ? undefined : faviconByPane.get(id),
+      pdf: pdfPages.get(id)
     })
   }
 }
@@ -478,17 +487,18 @@ function wireSession(ses: Electron.Session): void {
   }
   guardSession(ses, paneOf, (pane) => leaveFull(pane.id))
   wireDownloads(ses, {
-    byPerson: (pane, wc) => {
-      if (!noAgentNear(pane.id)) return false
-      if (pane.visible && personActedIn(pane.window, pane.id)) return true
-      // Their click opened the tab this file came in.
-      const own = !wc.getURL() && tabOpener.get(paneIdOfWebContents(wc) ?? '')
-      return !!own && Date.now() - own.at < OPENED_MS
+    gestureOf: (pane, wc) => {
+      if (!noAgentNear(pane.id)) return null
+      // Their click opened the tab this file came in: the same click, also for the page they clicked in.
+      const opened = wc.getURL() ? undefined : tabOpener.gestureOf(paneIdOfWebContents(wc) ?? '')
+      const at =
+        opened !== undefined ? opened : pane.visible ? personGesture(pane.window, pane.id) : null
+      return at === null ? null : `${pane.window.id} ${at}`
     },
     paneOf: (wc) => {
       const pane = paneOf(wc) ?? panes.get(popupOpener.get(wc) ?? '') ?? null
       // A link that opened a tab only to be a file: the row goes where the person clicked, the empty tab away.
-      const from = pane && !wc.getURL() ? tabOpener.get(pane.id) : undefined
+      const from = pane && !wc.getURL() ? tabOpener.of(pane.id) : undefined
       const opener = from && panes.get(from.id)
       if (!pane || !opener) return pane
       setImmediate(() => tabsCommand(pane.window, pane.id, 'close'))
@@ -496,10 +506,6 @@ function wireSession(ses: Electron.Session): void {
     }
   })
 }
-
-/** Our own window, the only one that may answer for the person: never a page or a pop-up. */
-const isAppWindow = (e: Electron.IpcMainInvokeEvent): boolean =>
-  [...panes.values()].some((p) => !p.window.isDestroyed() && p.window.webContents === e.sender)
 
 // Sessions that already route PDF saves back to the source file.
 const pdfSaveWired = new WeakSet<Electron.Session>()
@@ -775,9 +781,7 @@ const hasTabs = (id: string): boolean => chatTabs(tabBase(id)).some((t) => t.id 
 
 /** The page a pop-up window came from. */
 const popupOpener = new WeakMap<Electron.WebContents, string>()
-/** The tab a link was opened from, until the new tab has shown a page. */
-const tabOpener = new Map<string, { id: string; at: number }>()
-const OPENED_MS = 10_000
+const tabOpener = createTabOpeners()
 
 function tabsCommand(window: BrowserWindow, id: string, op: string): void {
   if (!window.isDestroyed())
@@ -793,7 +797,7 @@ function openInTab(id: string, url: string, background: boolean): boolean {
   if (!pane || pane.window.isDestroyed() || !hasTabs(id)) return false
   // The tab's name is ours, so what it downloads can be told to belong here.
   const tabId = `${tabBase(id)}::t${Date.now()}-${randomUUID().slice(0, 4)}`
-  tabOpener.set(tabId, { id, at: Date.now() })
+  tabOpener.opened(tabId, id, personGesture(pane.window, id))
   // A closed page picked this address, however the tab is asked for (a click, the page's menu): the tab is
   // closed too, and the strip, which saves its tabs, hears only the site.
   const by = pageClosedBy(pane.view.webContents)
@@ -849,16 +853,15 @@ export function siteMenuTemplate(
 ): Electron.MenuItemConstructorOptions[] {
   const site = siteOf(url)
   if (!site) return [{ label: 'Not a website', enabled: false }]
-  const local = ALLOWED_INSECURE.has(new URL(url).hostname)
-  const secure = url.startsWith('https:')
+  const connection = connectionOf(url)
   return [
     { label: siteName(site), enabled: false },
     {
       label: !loaded
         ? 'This page did not load'
-        : secure
+        : connection === 'secure'
           ? 'The connection is secure'
-          : local
+          : connection === 'local'
             ? 'A page on this Mac'
             : 'Not secure: others can read what you type here',
       enabled: false
@@ -896,6 +899,7 @@ async function clearSite(window: BrowserWindow, id: string, site: string): Promi
   const wc = getPaneWebContents(id)
   if (response !== 0 || !wc) return
   await clearSiteData(wc.session, site)
+  forgetZoom(zoomSite(site))
   if (siteOf(wc.getURL()) === site) wc.reloadIgnoringCache()
 }
 
@@ -907,8 +911,6 @@ export async function clearSiteData(ses: Electron.Session, site: string): Promis
   }
   await ses.clearStorageData({ origin: site })
 }
-
-const ALLOWED_INSECURE = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 /**
  * file:// is reachable only through `browser:navigate`, which our own UI calls
@@ -926,9 +928,7 @@ function isLocalFile(url: string): boolean {
 function isNavigable(url: string): boolean {
   try {
     const u = new URL(url)
-    if (u.protocol === 'https:') return true
-    if (u.protocol === 'http:') return ALLOWED_INSECURE.has(u.hostname) || true // http allowed in v0 spike; tighten in M4
-    return false
+    return u.protocol === 'https:' || u.protocol === 'http:'
   } catch {
     return false
   }
@@ -1358,6 +1358,7 @@ function attachPaneView(pane: BrowserPane): void {
   pane.visible = true
   paneHiddenAt.delete(pane.id)
   touchPane(pane.id)
+  holdZoom(pane.id)
   for (const [w, of] of unseenPopups) {
     if (of !== pane.id) continue
     unseenPopups.delete(w)
@@ -1436,7 +1437,9 @@ function makePane(
     emitPaneState(id, wc, window)
   }
   watchPlace(window, id, wc)
+  watchPdf(id, wc, sendState)
   wc.on('did-navigate', sendState)
+  wc.on('did-navigate', () => holdZoom(id))
   wc.on('did-navigate-in-page', sendState)
   // Google turned the sign-in away because the agent's debugger is attached:
   // take the agent's hands off and try once more; give them back when the
@@ -1512,16 +1515,27 @@ function makePane(
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
-          width,
-          height,
-          parent: window,
-          // A quiet test run (see quiet.ts) shows no windows; read here, not imported,
-          // because quiet.ts touches Electron the moment it is loaded.
-          // Opened by an agent's click, it appears without taking the keyboard (below).
-          show: process.env.COVE_E2E_QUIET !== '1' && !unseen && personActedIn(window, id),
-          autoHideMenuBar: true,
-          title: 'Sign in',
-          webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
+          webPreferences: popupPagePreferences
+        },
+        // Not Electron's bare window: ours, with a bar that says whose page this is (popup-window.ts).
+        createWindow: (options) => {
+          const site = siteOf(wc.getURL())
+          return openPopupWindow({
+            parent: window,
+            width,
+            height,
+            // A quiet test run (see quiet.ts) shows no windows; read here, not imported,
+            // because quiet.ts touches Electron the moment it is loaded.
+            // Opened by an agent's click, it appears without taking the keyboard (below).
+            show: process.env.COVE_E2E_QUIET !== '1' && !unseen && personActedIn(window, id),
+            openedBy: site ? siteName(site) : '',
+            url,
+            partition,
+            contents: (options as { webContents?: Electron.WebContents }).webContents,
+            wire: (child, page, changed) => wirePopup(child, page, url, changed),
+            asks: (page) => askedBy(page)?.site ?? null,
+            focusQuestion: focusHttpAuth
+          })
         }
       }
     }
@@ -1533,13 +1547,13 @@ function makePane(
     }
     return { action: 'deny' }
   })
-  wc.on('did-create-window', (child, details) => {
+  const wirePopup = (child: BrowserWindow, page: Electron.WebContents, url: string, changed: () => void): void => {
     // The same browser the pane is, or Google turns the popup away.
-    applyBrowserIdentity(child.webContents)
-    watchHttpAuth(child.webContents, id, child, 'popup', details.url)
-    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    applyBrowserIdentity(page)
+    watchHttpAuth(page, id, child, 'popup', url, changed)
+    page.setWindowOpenHandler(() => ({ action: 'deny' }))
     popups.add(child)
-    popupOpener.set(child.webContents, id)
+    popupOpener.set(page, id)
     if (!child.isVisible() && process.env.COVE_E2E_QUIET !== '1') {
       if (pane.visible) child.showInactive()
       else unseenPopups.set(child, id)
@@ -1548,10 +1562,15 @@ function makePane(
       popups.delete(child)
       unseenPopups.delete(child)
     })
+  }
+  // Every pop-up is made above, with its bar. One Electron made by itself would name no site: it does not stay.
+  wc.on('did-create-window', (bare) => {
+    paneLog('popup-without-bar', id)
+    bare.destroy()
   })
-  wc.once('did-navigate', () => tabOpener.delete(id))
+  wc.once('did-navigate', () => tabOpener.forget(id))
   wc.once('destroyed', () => {
-    tabOpener.delete(id)
+    tabOpener.forget(id)
     for (const w of popups) if (!w.isDestroyed()) w.close()
     popups.clear()
   })
@@ -1758,22 +1777,120 @@ function bigPaneOf(id: string): boolean {
   return !!bigPane && (id === bigPane || id.startsWith(`${bigPane}::`))
 }
 
-// Track the intended zoom per pane. getZoomFactor() doesn't reflect a just-set
-// value within the same tick, so reading it back would drop rapid +/- clicks.
-const zoomFactors = new Map<string, number>()
+// The zoom each page is meant to have: its screen frame's scale, else the person's for that site (shared/page-zoom.ts).
+// Kept here and never read back from Chromium, which has one zoom per SITE, shared by every page on it, frames
+// included, and kept on disk: what a page really has may be another chat's. holdZoom puts the meant one on it.
+/** Panes in a screen frame (desktop, phone, mini) and its scale. Not the person's zoom; the window forgets it when the pane is unmounted. */
+const frameScale = new Map<string, number>()
+const ZOOMS_KEY = 'browser:zooms'
+let zooms: Zooms | undefined
+/** What an incognito chat zoomed, by its base pane: never written down, gone with the chat. It reads the saved ones. */
+const incognitoZooms = new Map<string, Zooms>()
+function isIncognitoPane(id: string): boolean {
+  const base = tabBase(id)
+  const chat = base.split('::')[1]
+  return incognitoZooms.has(base) || (!!chat && isIncognitoChat(chat))
+}
+
+/** The site a pane's zoom belongs to; also for a sleeping page, which the window asks about before it wakes. */
+function zoomSiteOf(id: string): string {
+  const wc = livePage(panes.get(id))
+  const url = errorUrlByPane.get(id) ?? wc?.getURL() ?? sleepingUrl(id)
+  // The list is written down: of a page agents are shut out of, only the site signed in to is in it.
+  return zoomSite(publicAddress(id, url, (wc ? pageClosedBy(wc) : sleeping.get(id)?.closed) ?? closedBy(id, url)))
+}
+function savedZooms(): Zooms {
+  return (zooms ??= parseZooms(kvGet(ZOOMS_KEY)))
+}
+function saveZoom(site: string, zoom: number): void {
+  zooms = withZoom(savedZooms(), site, zoom)
+  kvSet(ZOOMS_KEY, JSON.stringify(zooms))
+}
+/** The person clears what a site keeps: its zoom goes too, in every chat. */
+function forgetZoom(site: string): void {
+  if (zoomIn(savedZooms(), site) !== undefined) saveZoom(site, 1)
+  for (const [base, own] of incognitoZooms) incognitoZooms.set(base, withZoom(own, site, 1))
+  holdSite(site)
+}
+function holdSite(site: string): void {
+  for (const id of panes.keys()) if (zoomSiteOf(id) === site) holdZoom(id)
+}
+function meantZoom(id: string): number {
+  const site = zoomSiteOf(id)
+  return frameScale.get(id) ?? zoomIn(incognitoZooms.get(tabBase(id)), site) ?? zoomIn(savedZooms(), site) ?? 1
+}
+
+/** The pane fills its place: its frame's scale goes, the person's zoom for the site is back. Returns the zoom on the page. */
+function leaveFrameZoom(id: string): number {
+  frameScale.delete(id)
+  holdZoom(id)
+  return meantZoom(id)
+}
+
+/** The toolbar says the zoom meant, and a page on screen has it, whatever another page on the same site did to it. */
+function holdZoom(id: string): void {
+  const pane = panes.get(id)
+  const wc = livePage(pane)
+  if (!pane || !wc || pane.window.isDestroyed()) return
+  const zoom = meantZoom(id)
+  if (!frameScale.has(id)) pane.window.webContents.send(`browser:zoom:${id}`, zoom)
+  // Not while hidden: that would change the page somebody looks at. Beside its phone twin the two share a site.
+  if (!pane.visible || twin?.forPane === id) return
+  // A PDF's viewer writes its own size there.
+  if (pdfPages.has(id)) return
+  if (Math.abs(wc.getZoomFactor() - zoom) > 0.001) wc.setZoomFactor(zoom)
+}
 
 /** Step/reset the pane's zoom, clamp it, tell the renderer, and return the factor. */
 export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
-  const pane = panes.get(id)
-  const wc = pane?.view.webContents
-  if (!pane || !wc) return 1
-  const cur = zoomFactors.get(id) ?? 1
+  const wc = livePage(panes.get(id))
+  if (!wc) return 1
+  const cur = meantZoom(id)
+  // A PDF is zoomed by its viewer; the page around it has nothing to zoom.
+  if (pdfPages.has(id)) {
+    void pdfZoom(wc, action)
+    return cur
+  }
   let next = action === 'reset' ? 1 : cur + (action === 'in' ? 0.1 : -0.1)
   next = Math.min(3, Math.max(0.3, Math.round(next * 10) / 10))
-  zoomFactors.set(id, next)
   wc.setZoomFactor(next)
-  if (!pane.window.isDestroyed()) pane.window.webContents.send(`browser:zoom:${id}`, next)
+  // In a frame it lasts as long as the frame's scale does.
+  if (frameScale.has(id)) {
+    frameScale.set(id, next)
+    return next
+  }
+  const site = zoomSiteOf(id)
+  if (isIncognitoPane(id)) {
+    // 100% too: it may differ from the saved one.
+    incognitoZooms.set(tabBase(id), { ...incognitoZooms.get(tabBase(id)), [site]: next })
+  } else saveZoom(site, next)
+  holdSite(site)
   return next
+}
+
+/** Pages that are a PDF: 'zoom' once its viewer takes our zoom buttons, 'plain' until then or when it never does. */
+const pdfPages = new Map<string, 'zoom' | 'plain'>()
+function watchPdf(id: string, wc: Electron.WebContents, sendState: () => void): void {
+  let load = 0
+  wc.on('did-navigate', (_e, url) => {
+    load++
+    // A local one is known by its name at once, so the toolbar never shows a number first.
+    if (/^file:.*\.pdf$/i.test(url.split(/[?#]/)[0])) pdfPages.set(id, 'plain')
+    else pdfPages.delete(id)
+  })
+  wc.on('dom-ready', () => {
+    const mine = load
+    const still = (): boolean => load === mine && !wc.isDestroyed()
+    void (async () => {
+      if (!pdfPages.has(id) && !(await isPdfPage(wc))) return
+      if (!still()) return
+      pdfPages.set(id, 'plain')
+      sendState()
+      if (!(await pdfZoomReady(wc, still)) || !still()) return
+      pdfPages.set(id, 'zoom')
+      sendState()
+    })()
+  })
 }
 
 /**
@@ -1803,7 +1920,21 @@ export function ensureBackgroundPane(window: BrowserWindow, paneId: string): voi
   ensureOffscreenPane(window, paneId, SHARED_BROWSER_PARTITION)
 }
 
+/** A page went away: the ones still on screen may have carried its zoom. */
+function holdShownZooms(): void {
+  for (const id of panes.keys()) holdZoom(id)
+}
+
+/** One page is closed for good, a tab of a chat for one. What waits in its bars goes with it. */
 export function destroyBrowserPane(id: string): void {
+  closePane(id)
+  frameScale.delete(id)
+  holdShownZooms()
+  closePaneDownloads(id)
+}
+
+/** The page alone, when it comes back under the same name (asleep, or its renderer died): its rows stay. */
+function closePane(id: string): void {
   sleeping.delete(id)
   opensOn.delete(id)
   const pane = panes.get(id)
@@ -1813,8 +1944,8 @@ export function destroyBrowserPane(id: string): void {
   paneHiddenAt.delete(id)
   lastState.delete(id)
   browserBus.emit('state', { paneId: id, state: null })
-  zoomFactors.delete(id)
   faviconByPane.delete(id)
+  pdfPages.delete(id)
   errorUrlByPane.delete(id)
   detachedWhileAway.delete(id)
   const held = compositingHeld.get(id)
@@ -1864,7 +1995,7 @@ function sleepPane(id: string): void {
     closed: pageClosedBy(wc)
   }
   paneLog('pane-sleep', id, loggedAddress(s.url, 100))
-  destroyBrowserPane(id)
+  closePane(id)
   sleeping.set(id, s)
 }
 
@@ -1944,6 +2075,8 @@ export function destroyWorkspacePanes(workspaceId: string): void {
   for (const id of [...panes.keys(), ...sleeping.keys()]) {
     if (id === workspaceId || id.startsWith(prefix)) destroyBrowserPane(id)
   }
+  for (const id of incognitoZooms.keys()) if (id === workspaceId || id.startsWith(prefix)) incognitoZooms.delete(id)
+  closeBrowserDownloads(workspaceId)
 }
 
 /**
@@ -2105,7 +2238,7 @@ function reviveDeadPane(pane: BrowserPane, url?: string): BrowserPane | null {
   revivedAt.set(id, Date.now())
   const was = url ?? (recent ? undefined : lastState.get(id)?.url)
   paneLog('pane-revived', id, `${recent ? 'again, blank: ' : ''}${was ? loggedAddress(was, 100) : ''}`)
-  destroyBrowserPane(id)
+  closePane(id)
   if (window.isDestroyed()) return null
   createBrowserPane(window, id, partition)
   const fresh = panes.get(id) ?? null
@@ -2493,15 +2626,17 @@ export function registerBrowserIpc(): void {
     const pane = panes.get(id)
     watchdogHidden.delete(id)
     if (pane) hidePane(pane)
+    holdShownZooms()
   })
-  ipcMain.on('browser:navigate', (_e, id: string, rawUrl: string) => {
+  ipcMain.on('browser:navigate', (_e, id: string, rawUrl: string, restore?: boolean) => {
     const wc = getPaneWebContents(id)
     const from = opensOn.get(id)
     const url = from?.url ?? normalizeUrl(rawUrl)
     opensOn.delete(id)
     // The mount's URL restore, arriving after the agent already loaded a page
-    // here — dropping it keeps the agent's page on screen.
-    if (agentLoadedRecently(id) && wc && addressKey(url) !== addressKey(wc.getURL())) {
+    // here — dropping it keeps the agent's page on screen. Only a restore: a file or address somebody
+    // opened just after the agent's page is what they want to see (it was dropped too, without a word).
+    if (restore === true && agentLoadedRecently(id) && wc && addressKey(url) !== addressKey(wc.getURL())) {
       paneLog('navigate-skipped-stale-restore', id, loggedAddress(url, 100))
       return
     }
@@ -2549,36 +2684,45 @@ export function registerBrowserIpc(): void {
     personRetriesHttpAuth(id)
     wc.reloadIgnoringCache()
   })
-  registerSitePermissionsIpc(isAppWindow)
-  registerPageDownloadsIpc(isAppWindow)
+  registerSitePermissionsIpc()
+  registerPageDownloadsIpc(() => [...panes.keys(), ...sleeping.keys()])
+  /** The pane this window may speak for (pane-caller.ts). */
+  const ownPane = (e: Caller, id: unknown): BrowserPane | null => {
+    const pane = isId(id) ? panes.get(id) : undefined
+    return pane && speaksFor(e, pane.window) ? pane : null
+  }
   // Find in page: `next` steps on from the last match, otherwise the words are new.
-  ipcMain.on('browser:find', (_e, id: string, text: string, back: boolean, next: boolean) => {
-    const wc = livePage(panes.get(id))
-    if (!wc) return
-    if (text) wc.findInPage(text, { forward: !back, findNext: !next })
+  ipcMain.on('browser:find', (e, id: unknown, text: unknown, back: unknown, next: unknown) => {
+    const wc = livePage(ownPane(e, id) ?? undefined)
+    if (!wc || !isFindText(text)) return
+    if (text) wc.findInPage(text, { forward: back !== true, findNext: next !== true })
     else wc.stopFindInPage('clearSelection')
   })
-  ipcMain.on('browser:find-stop', (_e, id: string) => {
-    const pane = panes.get(id)
+  ipcMain.on('browser:find-stop', (e, id: unknown) => {
+    const pane = ownPane(e, id)
+    if (!pane) return
     livePage(pane)?.stopFindInPage('keepSelection')
     // The bar had the keyboard; the page they were reading gets it back.
-    if (pane?.visible && !pane.window.isDestroyed()) giveKeyboard(pane.window, id)
+    if (pane.visible) giveKeyboard(pane.window, pane.id)
   })
-  ipcMain.handle('browser:site-menu', (e, id: string, at: { x: number; y: number }) => {
-    const pane = panes.get(id)
-    const wc = livePage(pane)
-    if (!pane || !wc || !isAppWindow(e)) return
+  ipcMain.handle('browser:site-menu', (e, paneId: unknown, where: unknown) => {
+    const pane = ownPane(e, paneId)
+    const wc = livePage(pane ?? undefined)
+    const at = pointOf(where)
+    if (!pane || !wc || !at) return
+    const { id } = pane
     const url = bareAddress(errorUrlByPane.get(id) ?? wc.getURL())
     Menu.buildFromTemplate(
       siteMenuTemplate(url, siteGrants(siteOf(url) ?? ''), {
         set: setSiteGrant,
         clear: (site) => void clearSite(pane.window, id, site)
       }, !errorUrlByPane.has(id))
-    ).popup({ window: pane.window, x: Math.round(at.x), y: Math.round(at.y) })
+    ).popup({ window: pane.window, x: at.x, y: at.y })
   })
   ipcMain.handle('browser:zoom', (_e, id: string, action: 'in' | 'out' | 'reset') =>
     applyZoom(id, action)
   )
+  ipcMain.handle('browser:leave-frame-zoom', (_e, id: string) => leaveFrameZoom(id))
   // Absolute zoom for device simulation (the renderer computes a fit-to-pane
   // factor). Deliberately does NOT broadcast a zoom event — the manual zoom label
   // must keep reflecting the user's own ⌘+/- level, not the simulator's.
@@ -2595,22 +2739,21 @@ export function registerBrowserIpc(): void {
     const wc = pane?.view.webContents
     if (!pane || !wc) return
     const f = Math.min(3, Math.max(0.2, factor))
-    zoomFactors.set(id, f)
+    frameScale.set(id, f)
     wc.setZoomFactor(f)
   })
   ipcMain.on('browser:open-external', (_e, id: string) => {
     const url = getPaneWebContents(id)?.getURL()
     if (url) shell.openExternal(url)
   })
+  // One tab. A chat's first tab has the chat's own id, so this never means the chat: that is destroy-workspace.
   ipcMain.on('browser:destroy', (_e, id: string) => destroyBrowserPane(id))
-  // A closed tab's page is only hidden, and sleeps later. One that shuts agents out would go on doing so
-  // with nobody able to see why, signed in all the while.
+  // The pane's own ✕ only hides its pages, and they sleep later. One that shuts agents out would go on doing so
+  // with nobody able to see why, signed in all the while. (A tab's ✕ takes its page away: browser:destroy.)
   const dropClosed = (id: string): void => {
     const wc = livePage(panes.get(id))
     if (wc ? shutsAgentsOut(wc) : (sleeping.get(id)?.closed ?? null) !== null) destroyBrowserPane(id)
   }
-  ipcMain.on('browser:tab-closed', (_e, id: string) => dropClosed(id))
-  // The pane's own ✕, over all of this chat's tabs: the same.
   ipcMain.on('browser:pane-closed', (_e, base: string) => {
     for (const id of new Set([...panes.keys(), ...sleeping.keys()])) if (tabBase(id) === base) dropClosed(id)
   })

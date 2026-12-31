@@ -11,11 +11,11 @@ export function ReviewChip({ review }: { review?: ReviewInfo | null }): React.JS
   const label = reviewChip(review)
   if (!review || !label) return null
   // Nothing was found wrong, but not all of it was checked: the warning colour, with the reason in words.
-  const unchecked = !review.phase && !!review.nothingListed && !!review.unverified
+  const unchecked = !review.phase && !review.untested && !!review.nothingListed && !!review.unverified
   const why = review.phase ? PHASE_TIP[review.phase] : reviewNote(review)
   return (
     <span
-      className={`rv-chip ${review.resolved ? (review.minorOpen ? 'minor-open' : 'verified') : unchecked ? 'inconclusive' : (review.phase ?? review.state)}`}
+      className={`rv-chip ${review.resolved ? (review.minorOpen ? 'minor-open' : 'verified') : review.untested ? 'untested' : unchecked ? 'inconclusive' : (review.phase ?? review.state)}`}
       data-testid="review-chip"
       data-state={review.state}
       title={(why ? `${why}\n\n` : '') + (review.summary ? review.summary.slice(0, 300) : label)}

@@ -6,7 +6,9 @@ import { buildsShown, type BuildsPage } from '../../../shared/builds'
 import { AppTile } from './AppTile'
 import { AppActions, AppBar, AppPane } from './AppPane'
 import { AppAgentStrip } from './AppAgent'
-import { appOfChat, useUserApps, showApps, changeApp } from '../lib/user-apps'
+import { MeetingsView } from './meetings/MeetingsView'
+import { isMeetingsApp } from '../../../shared/meetings'
+import { appFills as onFirstScreen, appOfChat, useUserApps, showApps, changeApp } from '../lib/user-apps'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { ArchivedChip } from './ArchivedChip'
 import { AutoAllowChip } from './AutoAllow'
@@ -73,7 +75,7 @@ import {
   type BoardView
 } from '../lib/desk-tabs'
 import { showLocalMenu, type LocalItem } from '../lib/local-menu'
-import { agentOf, doneByAgent } from '../../../shared/app-catalog'
+import { agentOf, doneByAgent, runsItself } from '../../../shared/app-catalog'
 
 const BOARD_VIEWS: readonly BoardView[] = ['todo', 'contacts', 'builds']
 const boardName = (v: BoardView): string =>
@@ -245,6 +247,7 @@ export const ChatDesk = memo(function ChatDesk({
   // The conversation of an app the person had made: the app is its desk, always.
   const uapp = useUserApps((s) => (plain && !dock ? appOfChat(s.apps, chatId) : undefined))
   const stripApps = useStripApps()
+  const appShows = useUserApps((s) => s.shows)
   const allApps = useUserApps((s) => s.apps)
   const [stripAppId, setStripAppId] = useState<string | null>(null)
   const stripApp = allApps.find((a) => a.id === stripAppId)
@@ -267,7 +270,9 @@ export const ChatDesk = memo(function ChatDesk({
       changeApp(stripApp.id)
     }
   }, [stripAppAsk, stripApp, visible])
-  const appChatOff = useUserApps((s) => !!uapp && !!s.solo[uapp.id])
+  // Ours, drawn by the window itself: nothing to change in a chat, so its chat stays away.
+  const meets = !!uapp && isMeetingsApp(uapp)
+  const appChatOff = useUserApps((s) => !!uapp && (meets || !!s.solo[uapp.id]))
   const filesOpen = useStore((s) => s.filesOpen[deskKey] ?? savedDesk.filesOpen)
   // A text file open in the in-app viewer takes the content pane over the browser.
   // undefined = untouched this run (fall back to what was open last run);
@@ -570,7 +575,7 @@ export const ChatDesk = memo(function ChatDesk({
   const surface = conductorView ? (
     cdPanel
   ) : uapp ? (
-    <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
+    meets ? <MeetingsView key={uapp.id} app={uapp} visible={paneVisible} /> : !onFirstScreen(uapp, appShows) && <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
   ) : stripApp ? (
     <div className="strip-app-surface">
       <div className="strip-app-head">
@@ -578,19 +583,28 @@ export const ChatDesk = memo(function ChatDesk({
         {stripApps.removed.includes(stripApp.id) && (
           <button onClick={() => setAppAdded(stripApp.id, true)}>Keep in the bar</button>
         )}
-        <button
-          onClick={() => {
-            setStripAppId(null)
-            changeApp(stripApp.id)
-          }}
-        >
-          Change
-        </button>
-        <button aria-label="Close app" onClick={() => setStripAppId(null)}>
+        {!isMeetingsApp(stripApp) && (
+          <button
+            onClick={() => {
+              setStripAppId(null)
+              changeApp(stripApp.id)
+            }}
+          >
+            Change
+          </button>
+        )}
+        <button aria-label="Close agent" onClick={() => setStripAppId(null)}>
           ✕
         </button>
       </div>
-      <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />
+      {isMeetingsApp(stripApp) ? (
+        <div className="mt-strip"><MeetingsView app={stripApp} visible={paneVisible} /></div>
+      ) : (
+        <>
+          {agentOf(stripApp) && <AppAgentStrip app={stripApp} />}
+          {!onFirstScreen(stripApp, appShows) && <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />}
+        </>
+      )}
     </div>
   ) : termOpen && !bigPage && !besideIs('term') ? (
     termEl
@@ -647,23 +661,18 @@ export const ChatDesk = memo(function ChatDesk({
     const frame = requestAnimationFrame(() => {
       next = requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent('cove:command-focus-composer'))
-        const { job } = useUserApps.getState()
-        if (job)
-          window.dispatchEvent(
-            new CustomEvent('cove:insert-reference', { detail: { workspaceId: ws.id, text: job, ifEmpty: true } })
-          )
-        useUserApps.setState({ changing: null, job: null })
+        useUserApps.setState({ changing: null })
       })
     })
     return () => {
       cancelAnimationFrame(frame)
       cancelAnimationFrame(next)
     }
-  }, [changingApp, uapp?.id, visible, focused, ws.id])
+  }, [changingApp, uapp?.id, visible, focused])
   // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
   // app, with nothing of the app over it, until that is answered.
   const [chatAsks, setChatAsks] = useState(false)
-  const appFills = !!uapp && miniWanted && !tileChat && !chatAsks
+  const appFills = !!uapp && ((miniWanted && !tileChat && !chatAsks) || meets)
   const mini = miniWanted && paneOpen && !appFills
   const [miniShows, setMiniShows] = useState<'surface' | 'sim'>('sim')
 
@@ -960,7 +969,7 @@ export const ChatDesk = memo(function ChatDesk({
         },
         ...move,
         {
-          label: stripApps.builtins.includes(id) ? 'Remove from Your apps' : 'Keep in the bar',
+          label: stripApps.builtins.includes(id) ? 'Remove from the bar' : 'Keep in the bar',
           run: () => setAppAdded(id, !stripApps.builtins.includes(id), true)
         }
       ])
@@ -1143,9 +1152,10 @@ export const ChatDesk = memo(function ChatDesk({
     // is no meaningfully different "harder" reload to offer here.
     const onReload = (): void => {
       if (!browserOpen) return
-      window.cove.browserReload(browserPaneId)
+      const paneId = useStore.getState().standIn[browserPaneId] ?? browserPaneId
+      window.cove.browserReload(paneId)
       window.dispatchEvent(
-        new CustomEvent('cove:browser-reload-feedback', { detail: { paneId: browserPaneId } })
+        new CustomEvent('cove:browser-reload-feedback', { detail: { paneId } })
       )
     }
     // The command palette's "Open simulator" / "Toggle todo board": both
@@ -1666,7 +1676,7 @@ export const ChatDesk = memo(function ChatDesk({
             onPointerDown={(e) => chatId && onGripPointerDown(e, { ws: ws.id, chat: chatId })}
           >
             <span className="tile-chat">{activeChat?.title || 'New chat'}</span>
-            <span className="tile-project">{uapp ? 'App' : ws.name}</span>
+            <span className="tile-project">{uapp ? 'Your agent' : ws.name}</span>
           </span>
           {/* Holding ⌘: which key goes here. */}
           <span className="tile-hint" aria-hidden="true">
@@ -1675,7 +1685,7 @@ export const ChatDesk = memo(function ChatDesk({
           <span className="tile-tools">
             {/* The chat's own ⋯ menu lands here (EasyChat, through a portal). */}
             <span className="toolbar-chat-slot" data-chat-slot={chatId ?? ws.id} />
-            {uapp ? (
+            {meets ? null : uapp ? (
               <AppActions
                 app={uapp}
                 chat={miniWanted ? { on: tileChat, set: setTileChat } : undefined}
@@ -2044,7 +2054,7 @@ export const ChatDesk = memo(function ChatDesk({
                           e.preventDefault()
                           showLocalMenu(e.clientX, e.clientY, [
                             ...moveItems(e),
-                            { label: 'Remove from Your apps', run: () => setAppAdded(a.id, false) }
+                            { label: 'Remove from Your agents', run: () => setAppAdded(a.id, false) }
                           ])
                         }}
                       >
@@ -2085,8 +2095,8 @@ export const ChatDesk = memo(function ChatDesk({
               viewButton(boardPicked)}
             <button
               className="toolbar-btn toolbar-icon"
-              aria-label="Add apps"
-              title="Add apps"
+              aria-label="Add agents and tools"
+              title="Add agents and tools"
               onClick={showApps}
             >
               +
@@ -2174,7 +2184,7 @@ export const ChatDesk = memo(function ChatDesk({
                     onChange={setChatPx}
                   />
                 )}
-                {(surface || deskKept) && (
+                {(surface || uapp || deskKept) && (
                   <div
                     className="desk-card"
                     style={
@@ -2191,7 +2201,7 @@ export const ChatDesk = memo(function ChatDesk({
                     {cdPanel && (
                       <Activity mode={conductorView ? 'visible' : 'hidden'}>{cdPanel}</Activity>
                     )}
-                    {!conductorView && uapp?.agent && <AppAgentStrip app={uapp} />}
+                    {!conductorView && uapp?.agent && !meets && <AppAgentStrip app={uapp} />}
                     {!conductorView && surface}
                   </div>
                 )}
@@ -2359,9 +2369,9 @@ export const ChatDesk = memo(function ChatDesk({
                   slotKey={inSplit ? 'tile' : 'desk'}
                   floating={floating}
                   conductorMain={isMain}
-                  hint={uapp ? (doneByAgent(uapp) ? 'Ask your agent…' : 'Change this app…') : undefined}
+                  hint={uapp ? (doneByAgent(uapp) ? 'Ask your agent…' : 'Change this agent…') : undefined}
                   hintShort={uapp && doneByAgent(uapp) ? 'Ask…' : 'Edit…'}
-                  asks={uapp && doneByAgent(uapp) ? (agentOf(uapp)?.does[0] ?? true) : undefined}
+                  asks={uapp && runsItself(uapp) ? { says: `${uapp.name} works by itself, beside this chat. When it wants to send something, the question comes here.` } : uapp && doneByAgent(uapp) ? (agentOf(uapp)?.does[0] ?? true) : undefined}
                   working={uapp?.working}
                   onNeedsYou={uapp ? setChatAsks : undefined}
                 />
