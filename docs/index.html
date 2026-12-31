@@ -1173,7 +1173,7 @@
     .wc-team h3 { font-size: 40px; line-height: 1.1; }
     .wc-team p { font-family: var(--display); font-size: 21px; line-height: 1.38; }
     .wc-team > img, .wc-app > .apps { flex: 1; min-width: 0; margin: 40px; border-radius: 12px; box-shadow: 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
-    /* An app just for you: three apps whose agent does the work (app/scripts/landing-apps). The pictures take turns, three rounds, then rest on
+    /* An agent just for you: three a person had made (app/scripts/landing-apps). The pictures take turns, three rounds, then rest on
        the first; hovering holds them, and reduced motion shows only the first. */
     .wc-app { background: linear-gradient(135deg, #ecfeff, #f0fdf4 55%, #fff7ed); }
     .apps { position: relative; }
@@ -1231,17 +1231,16 @@
     .both { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 56px; padding-right: 56px; align-items: start; }
     .both h3 { font-family: var(--display); font-size: 21px; line-height: 1.3; font-weight: 600; }
     .both p { margin-top: 6px; font-size: 17px; line-height: 1.47; color: var(--ink-2); max-width: 440px; }
-    /* Ready-made agents: their app icons, large, like a home screen */
+    /* Ready-made agents: their icons, large, like a home screen */
     .jobs { list-style: none; margin: 72px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 64px 40px; }
     .job-icon { display: block; width: 136px; height: 136px; }
     .job h3 { margin-top: 26px; font-family: var(--display); font-size: 24px; line-height: 1.2; font-weight: 600; }
     .job p { margin-top: 6px; font-size: 17px; line-height: 1.47; color: var(--ink-2); max-width: 290px; }
     .job small { display: block; margin-top: 8px; font-size: 14px; line-height: 1.43; font-weight: 600; }
-    .job .link { display: inline-block; margin-top: 8px; font-size: 17px; }
-    svg.job-icon rect { fill: #f5f5f7; stroke: #c7c7cc; stroke-width: 2; stroke-dasharray: 7 7; } svg.job-icon path { fill: none; stroke: var(--ink); stroke-width: 5; stroke-linecap: round; }
+    .job-own { margin-top: 56px; font-size: 21px; line-height: 1.38; font-family: var(--display); }
     .job-store { display: block; width: var(--wide); max-width: 87.5%; margin: 72px auto 0; }
     .job-store img { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
-    .job-pages { width: var(--wide); max-width: 87.5%; margin: 96px auto 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .job-pages { width: var(--wide); max-width: 87.5%; margin: 96px auto 0; display: grid; grid-template-columns: 1fr 1fr; gap: 56px 20px; }
     .job-pages figure { margin: 0; }
     .job-pages img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08); }
     .job-pages figcaption { margin-top: 14px; font-size: 14px; line-height: 1.43; color: var(--ink-2); }
@@ -1256,7 +1255,7 @@
       .job-pages img { border-radius: 14px; }
       .job-pages figcaption { padding: 0 3.25%; }
       .job small { font-size: 13px; }
-      .job .link { font-size: 15px; }
+      .job-own { font-size: 19px; margin-top: 40px; }
       .job-store { width: 94%; max-width: 94%; margin-top: 48px; }
       .job-store img { border-radius: 14px; }
     }
@@ -1569,9 +1568,9 @@
           <img src="shots/build-test-2-light-900.webp" srcset="shots/build-test-2-light-900.webp 900w, shots/build-test-2-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1223" loading="lazy" decoding="async" alt="Asked to try guest checkout on a phone size, the agent placed a test order in the page beside the chat, found the Pay button below the edge of the screen, fixed it and ran it again." />
         </article>
         <article class="wc wc-team wc-app" id="apps">
-          <div class="wc-t"><h3>Makes an app just for you.</h3><p>&ldquo;Make an app that reads our rivals&rsquo; pricing pages and shows me what changed.&rdquo; An agent builds it, then does the work in it each time you ask. A lease to check, crash reports to sort: say what you need.</p></div>
+          <div class="wc-t"><h3>Makes an agent just for you.</h3><p>&ldquo;Make an agent that reads our rivals&rsquo; pricing pages and shows me what changed.&rdquo; Superagent builds it, and it does the work each time you ask. A lease to check, crash reports to sort: say what you need.</p></div>
           <div class="apps">
-            <img src="shots/app-pricewatch-light-900.webp" srcset="shots/app-pricewatch-light-900.webp 900w, shots/app-pricewatch-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Price watch, an app made in Superagent, with its chat beside it. The agent read three rivals’ pricing pages: Halden went from €24 to €31 a person, Tidewater from €22 to €19. Two more apps take turns with it: Lease check marks four points in a 14-page lease, and Crash reader finds the change that causes most crashes." />
+            <img src="shots/app-pricewatch-light-900.webp" srcset="shots/app-pricewatch-light-900.webp 900w, shots/app-pricewatch-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Price watch, an agent made in Superagent, with its chat beside it. It read three rivals’ pricing pages: Halden went from €24 to €31 a person, Tidewater from €22 to €19. Two more agents take turns with it: Lease check marks four points in a 14-page lease, and Crash reader finds the change that causes most crashes." />
             <img src="shots/app-leasecheck-light-900.webp" srcset="shots/app-leasecheck-light-900.webp 900w, shots/app-leasecheck-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
             <img src="shots/app-crashreader-light-900.webp" srcset="shots/app-crashreader-light-900.webp 900w, shots/app-crashreader-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
           </div>
@@ -1606,33 +1605,34 @@
       </div>
     </section>
 
-    <!-- WAITS FOR A BUILD: the app's new Apps page (Get, then Open) and these five are not in a released app yet. Publish this
-         section only with the first public build that contains the store (branch ready-apps-store-notes, f0c9e7e9). Nothing
-         else on the page depends on it: take out everything up to "END" and the page still reads well.
-         ANOTHER APP: copy its app-icons/<id>.svg to shots/agent-icon-<id>.svg, add one <li class="job"> before "Your own"
-         (its name, line and promise as in app/src/shared/app-catalog.ts), and take the store's picture again
-         (app/scripts/landing-apps/pictures.ts). The rows fill up by themselves. -->
+    <!-- The agent store, as in Superagent 2.1.38 (app/src/shared/app-catalog.ts; an entry with `left` is no longer offered and does not
+         belong here). ANOTHER AGENT: copy its app-icons/<id>.svg to shots/agent-icon-<id>.svg, add one <li class="job"> (its name, line
+         and promise as in the catalog), and take the store's picture again (app/scripts/landing-apps/pictures.ts). -->
     <section class="feature jobs-sec" id="ready-made">
       <div class="content">
         <div class="head">
           <p class="eyebrow">Ready-made agents<span class="jp" lang="ja">仕事ごとに、ひとり</span></p>
           <h2>There&rsquo;s an agent for that.</h2>
-          <p class="intro">Get one, give it the thing, and it starts at once. For your bug reports as much as for your invoices.</p>
+          <p class="intro">Get one from the agent store, give it the job, and it starts. For your bug reports as much as for your invoices.</p>
         </div>
       </div>
       <picture class="job-store">
-        <source media="(max-width: 734px)" srcset="shots/apps-store-phone-light-850.webp" width="850" height="734" />
-        <img src="shots/apps-store-light-900.webp" srcset="shots/apps-store-light-900.webp 900w, shots/apps-store-light-1800.webp 1800w" sizes="1140px" width="1800" height="1125" loading="lazy" decoding="async" alt="The Apps page in Superagent, titled Apps that do the work. Monday report stands first with a picture of a finished report, then Meetings, Follow-ups, Bills and Bug triage, each with its icon and a Get button." />
+        <source media="(max-width: 734px)" srcset="shots/agents-store-phone-light-1000.webp" width="1000" height="1648" />
+        <img src="shots/agents-store-light-900.webp" srcset="shots/agents-store-light-900.webp 900w, shots/agents-store-light-1800.webp 1800w" sizes="1140px" width="1800" height="1200" loading="lazy" decoding="async" alt="The Agents page in Superagent, titled Agents that do the work. Monday report stands first with a picture of a finished report, then Inbox, Meetings, Follow-ups, Bills and Bug triage, each with its icon and a Get button." />
       </picture>
       <div class="content">
         <ul class="jobs">
           <li class="job">
-            <img class="job-icon" src="shots/agent-icon-monday-report.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
-            <h3>Monday report</h3><p>Your week on one page, written from your projects. Every number shows where it comes from.</p><small>It writes, you send.</small>
+            <img class="job-icon" src="shots/agent-icon-inbox.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Inbox</h3><p>Reads your new Apple Mail and shows who needs an answer, each with a draft.</p><small>Asks you before any mail goes out. Mac only.</small>
           </li>
           <li class="job">
             <img class="job-icon" src="shots/agent-icon-meetings.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
-            <h3>Meetings</h3><p>Turns rough meeting notes into a recap: what was decided, who does what, what is open.</p><small>Reads only the notes you give it.</small>
+            <h3>Meetings</h3><p>Records a meeting, or takes a recording you have. Writes the recap, the decisions and who does what.</p><small>First version. Records only when you press Record.</small>
+          </li>
+          <li class="job">
+            <img class="job-icon" src="shots/agent-icon-monday-report.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Monday report</h3><p>Reads your projects and writes your week on one page, with the source of every number.</p><small>It writes, you send.</small>
           </li>
           <li class="job">
             <img class="job-icon" src="shots/agent-icon-follow-ups.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
@@ -1646,33 +1646,46 @@
             <img class="job-icon" src="shots/agent-icon-bug-triage.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
             <h3>Bug triage</h3><p>Reads the bug reports, puts the same ones together and says what to fix first.</p><small>Answers and closes nothing.</small>
           </li>
-          <li class="job">
-            <svg class="job-icon" viewBox="0 0 136 136" aria-hidden="true"><rect x="2" y="2" width="132" height="132" rx="30"/><path d="M68 48v40M48 68h40"/></svg>
-            <h3>Your own</h3><p>Say what it should do, and an agent builds it for you.</p><a class="link" href="#apps">See a few</a>
-          </li>
         </ul>
       </div>
       <div class="job-pages">
         <figure>
-          <img src="shots/agent-monday-first-light-800.webp" srcset="shots/agent-monday-first-light-800.webp 800w, shots/agent-monday-first-light-1560.webp 1560w" sizes="(max-width: 734px) 94vw, 620px" width="1560" height="1170" loading="lazy" decoding="async" alt="Monday report's first screen asks: What happened this week? Two of three projects are ticked, storefront with 23 changes and courier-app with 9, beside a button that says Write my report." />
-          <figcaption><b>Give it the thing.</b> Tick your projects and press one button.</figcaption>
+          <picture>
+            <source media="(max-width: 734px)" srcset="shots/agent-inbox-phone-light-1000.webp" width="1000" height="1063" />
+            <img src="shots/agent-inbox-light-800.webp" srcset="shots/agent-inbox-light-800.webp 800w, shots/agent-inbox-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Inbox, headed 4 people need you. The first card is from Anna Berg, who asks which weekend you want the hall for, with a finished answer below it and buttons to send it, save it to Drafts or edit it." />
+          </picture>
+          <figcaption><b>Inbox.</b> Who needs you, and an answer ready to read.</figcaption>
         </figure>
         <figure>
           <picture>
-            <source media="(max-width: 734px)" srcset="shots/agent-monday-done-phone-light-850.webp" width="850" height="638" />
-            <img src="shots/agent-monday-done-light-800.webp" srcset="shots/agent-monday-done-light-800.webp 800w, shots/agent-monday-done-light-1600.webp 1600w" sizes="(max-width: 734px) 94vw, 620px" width="1600" height="1200" loading="lazy" decoding="async" alt="The finished report: Paying works again on every phone, and one in five more orders got through. Three numbers with the week before, what is done, and the project each line comes from. Above it are buttons to send it or save it as a PDF." />
+            <source media="(max-width: 734px)" srcset="shots/agent-meetings-phone-light-1000.webp" width="1000" height="1063" />
+            <img src="shots/agent-meetings-light-800.webp" srcset="shots/agent-meetings-light-800.webp 800w, shots/agent-meetings-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Minutes of a meeting called Launch of version 3.2: a short recap, two decisions, three to-dos with the names of Mara and Jonas, and one open question, each with the minute it was said. The transcript stands beside it." />
           </picture>
-          <figcaption><b>Get the work back.</b> Send it, save it as a PDF, or say what to change.</figcaption>
+          <figcaption><b>Meetings.</b> Every point shows the minute it was said.</figcaption>
+        </figure>
+        <figure>
+          <picture>
+            <source media="(max-width: 734px)" srcset="shots/agent-bills-phone-light-1000.webp" width="1000" height="1063" />
+            <img src="shots/agent-bills-light-800.webp" srcset="shots/agent-bills-light-800.webp 800w, shots/agent-bills-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Bills shows €4,049 going out in the next 30 days. Two yellow notes say that hosting went up and that one invoice is late. Below, the bills of each month stand on a receipt." />
+          </picture>
+          <figcaption><b>Bills.</b> What is due, and what looks odd.</figcaption>
+        </figure>
+        <figure>
+          <picture>
+            <source media="(max-width: 734px)" srcset="shots/agent-bug-triage-phone-light-1000.webp" width="1000" height="1063" />
+            <img src="shots/agent-bug-triage-light-800.webp" srcset="shots/agent-bug-triage-light-800.webp 800w, shots/agent-bug-triage-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Bug triage, headed Fix this first: 14 reports, 4 bugs. The app forgets the basket when a call comes in, reported six times, with people’s own words and where in the code it may be." />
+          </picture>
+          <figcaption><b>Bug triage.</b> 14 reports turn out to be four bugs.</figcaption>
         </figure>
       </div>
       <div class="content">
         <div class="both">
-          <div><h3>Most can work by themselves</h3><p>Pick a day and a time, and the report is there on Monday. That is off until you switch it on, takes one press to stop, and happens while Superagent is open.</p></div>
-          <div><h3>You decide what goes out</h3><p>When they work by themselves, they are told to send, pay, post and delete nothing. That is an instruction, not a lock, so look over what they made. What they put in, you can undo.</p></div>
+          <div><h3>Some can work by themselves</h3><p>Pick a time, and the report is there on Monday. That is off until you switch it on, takes one press to stop, and happens while Superagent is open.</p></div>
+          <div><h3>You see what it does</h3><p>You can watch an agent work, and stop it. When one works by itself, it is told to send, pay, post and delete nothing. That is an instruction, not a lock, so look over what it made.</p></div>
         </div>
+        <p class="job-own">Need another one? Say what it should do, and Superagent builds it. <a class="link" href="#apps">See a few</a></p>
       </div>
     </section>
-    <!-- END: waits for a build -->
 
     <section class="statement" id="about">
       <div class="content">

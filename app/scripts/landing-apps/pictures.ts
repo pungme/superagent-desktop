@@ -3,23 +3,21 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import DATA from './_catalog-data.cjs'
-import { HAND, panel, type Plan } from './_app-start'
+import { begin } from './_app-start'
 import { inApp, rig, shoot, type Rig } from './_user-apps'
 
 /**
- * The landing page's pictures of the Apps page: the store, Monday report from its first screen to its result, and three apps
- * a person had made (their pages are beside this file). A hidden test copy, made-up entries, a stand-in agent. Needs the store
- * (ready-apps-store-notes). Kept out of the suite: build the app, then in app/
+ * The landing page's pictures of the Agents page ("There's an agent for that"): the store, three ready agents with their work
+ * done, and three agents a person had made (their pages are beside this file). A hidden test copy, made-up entries, a stand-in
+ * agent. Kept out of the suite: build the app, then in app/
  *   cp scripts/landing-apps/pictures.ts e2e/landing-apps.spec.ts   (and remove it after)
  *   LANDING_APPS=$PWD/scripts/landing-apps LANDING_SHOTS=<out> npx playwright test e2e/landing-apps.spec.ts
- * An app more in CATALOG: take the store's picture again, and add one <li> under "There's an agent for that" in docs/index.html.
+ *   INBOX_SHOTS=<out>/inbox npx playwright test e2e/inbox.spec.ts -g "one press.*light"   (Inbox: 3-result-light.png)
+ * An agent more in CATALOG: take the store's picture again, and add one <li> under "There's an agent for that" in docs/index.html.
  */
 const FROM = process.env.LANDING_APPS!, OUT = process.env.LANDING_SHOTS!
 mkdirSync(OUT || '/tmp', { recursive: true })
 test.skip(!FROM || !OUT, 'set LANDING_APPS and LANDING_SHOTS')
-const m = (DATA as Record<string, Record<string, Record<string, unknown>[]>>)['monday-report']
-// Its places are the projects ticked on the first screen.
-const sources = m.sources.map((s) => ({ ...s, name: ({ shop: 'storefront', app: 'courier-app' } as Record<string, string>)[String(s.id)] ?? s.name }))
 type Open = Awaited<ReturnType<Rig['launch']>>
 /** Projects a visitor could have, with work done this week. The first start makes the test copy's store; they are written into that. */
 const PROJECTS: [string, number][] = [['storefront', 23], ['courier-app', 9], ['website', 4]]
@@ -60,48 +58,97 @@ const quiet = async (page: Open['page']): Promise<void> => {
   await page.waitForTimeout(900)
 }
 
+/** As wide as on a desk, and in a small window: that one is read on a phone. */
+const both = async (app: Open['app'], page: Open['page'], id: string | null, name: string): Promise<void> => {
+  await shoot(app, page, id, join(OUT, `${name}.png`))
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 700))
+  await page.waitForTimeout(1200)
+  // Side by side in a wide window, one at a time in a small one.
+  const minutes = page.getByTestId('meetings').getByText('Minutes', { exact: true })
+  if (await minutes.isVisible().catch(() => false)) await minutes.click()
+  await page.waitForTimeout(500)
+  await shoot(app, page, id, join(OUT, `${name}-small.png`))
+}
+
 test('the store', async () => {
   test.setTimeout(90_000)
   const { app, page } = await open()
   try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960)) // all six in sight
     await page.getByTestId('sidebar-apps').click()
     await expect(page.getByTestId('apps-page')).toBeVisible()
     await quiet(page)
     await shoot(app, page, null, join(OUT, 'store.png'))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 1080))
+    await page.waitForTimeout(1200)
+    await shoot(app, page, null, join(OUT, 'store-small.png'))
   } finally {
     await app.close()
   }
 })
 
-test('Monday report, from its first screen to its result', async () => {
-  test.setTimeout(120_000)
-  const plan: Plan = { when: 'Write my Monday report', steps: [[300, 'Bash', { command: 'git log' }], [500, HAND, { say: 'Last week’s report', put: { reports: [m.reports[1]], sources, lines: m.lines }, doing: 'Reading storefront' }]], last: 500, say: 'Paying works again on every phone. The help desk could not be read: it asks for a sign-in.' }
-  const file = join(rig().tmp, 'plan.json')
-  writeFileSync(file, JSON.stringify([plan]))
-  const { app, page } = await open({ FAKE_PLAN: file })
+/** Two of the ready agents with their made-up entries (the same as in the store's pictures). */
+for (const id of ['bills', 'bug-triage'])
+  test(`ready: ${id}`, async () => {
+    test.setTimeout(90_000)
+    const { run, page, id: at, close } = await begin(id, [], (DATA as Record<string, object>)[id], { theme: 'light' })
+    try {
+      await run.app.evaluate(({ nativeTheme }) => (nativeTheme.themeSource = 'light'))
+      await quiet(page)
+      await both(run.app, page, at, id)
+    } finally {
+      await close()
+    }
+  })
+
+/** Meetings with one meeting that is finished, written into its folder: nothing is recorded, and no button that records is near. */
+test('ready: meetings', async () => {
+  test.setTimeout(90_000)
+  const { app, page, r } = await open()
   try {
-    const id = (await page.evaluate(() => window.cove.userApps.addOurs('monday-report', false)))!.id
+    const { id } = (await page.evaluate(() => window.cove.userApps.addOurs('meetings', false)))!
+    const at = new Date(2026, 11, 15, 10)
+    const m = '2026-12-15-launch32', dir = join(r.data, 'apps', id, 'meetings', m)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'words.jsonl'), TALK.map(([from, side, text]) => JSON.stringify({ from, to: from + 9, text, side }) + '\n').join(''))
+    const item = (id: string, text: string, line: number, more: object = {}): object => ({ id, text, at: [line], ...more })
+    writeFileSync(join(dir, 'meeting.json'), JSON.stringify({
+      id: m, title: 'Launch of version 3.2', titleBy: 'person', startedAt: at.getTime(), seconds: 1125, lang: 'en-US', source: 'recorded', step: 'ready', heardTo: 1125, agent: 'claude', by: 'claude',
+      levels: Array.from({ length: 160 }, (_, i) => 22 + Math.round(34 * Math.abs(Math.sin(i * 0.9) * Math.cos(i * 0.23)))),
+      minutes: {
+        summary: [item('s1', 'Version 3.2 goes out on Thursday. Offline works, and search is twice as fast.', 1), item('s2', 'The price page stays as it is until January.', 5)],
+        decisions: [item('d1', 'Release 3.2 on Thursday at 9:00', 2), item('d2', 'No new prices before January', 5)],
+        todos: [item('t1', 'Write the email to our readers', 3, { who: 'Mara', due: 'by Wednesday' }), item('t2', 'Test offline mode on an old iPad', 7, { who: 'Jonas' }), item('t3', 'Ask the printer about the stickers', 8)],
+        questions: [item('q1', 'Who answers support on Thursday evening?', 9)], dropped: 0
+      }
+    }))
     await page.evaluate((id) => localStorage.setItem(`appSolo:${id}`, '1'), id)
     await page.evaluate((id) => window.cove.userApps.open(id), id)
-    await expect(page.getByTestId('app-first')).toBeVisible({ timeout: 30_000 })
-    for (const n of ['storefront', 'courier-app']) await panel(page).getByRole('checkbox', { name: n }).or(panel(page).getByRole('button', { name: n })).first().click()
+    await page.getByTestId('meetings').getByText('Launch of version 3.2').first().click()
+    await expect(page.getByTestId('meetings').getByText('Release 3.2 on Thursday at 9:00')).toBeVisible()
     await quiet(page)
-    await shoot(app, page, null, join(OUT, 'monday-first.png'))
-    await panel(page).getByRole('button', { name: 'Write my report' }).click()
-    await expect(panel(page)).toHaveAttribute('data-state', 'last', { timeout: 40_000 })
-    await expect.poll(async () => String(await inApp(app, id, 'document.body.innerText'))).toContain('1,284')
-    await inApp(app, id, `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'OK')?.click()`)
-    await page.waitForTimeout(800)
-    await shoot(app, page, id, join(OUT, 'monday-done.png'))
+    await both(app, page, null, 'meetings')
   } finally {
     await app.close()
   }
 })
+const TALK: [number, 'here' | 'call', string][] = [
+  [4, 'here', 'Good morning. Today is about version 3.2 and the week after.'],
+  [38, 'call', 'Offline works now. Search is about twice as fast as before.'],
+  [71, 'here', 'Then let us release it on Thursday at nine. Everyone fine with that?'],
+  [118, 'here', 'Mara, can you write the email to our readers by Wednesday?'],
+  [140, 'call', 'Yes. I will keep it short, with one picture.'],
+  [236, 'call', 'I would leave the prices alone until January.'],
+  [262, 'here', 'Agreed, nothing changes there before January.'],
+  [415, 'here', 'Jonas, can you test offline mode on an old iPad?'],
+  [603, 'here', 'Somebody has to ask the printer about the stickers.'],
+  [811, 'call', 'And who answers support on Thursday evening? We did not say.']
+]
 
 const MADE = [
-  { id: 'pricewatch', name: 'Price watch', icon: 'chart', color: 'orange', make: 'Make an app that reads our rivals’ pricing pages and shows me what changed', made: 'It is ready. Give me the addresses, and ask me here whenever you want them read again.', ask: 'Read halden.example, orbitdesk.example and tidewater.example', said: 'I read all three. Halden went from €24 to €31, so you are the cheaper one now.' },
-  { id: 'leasecheck', name: 'Lease check', icon: 'note', color: 'orange', make: 'Make an app that reads a contract and shows me what to ask before I sign', made: 'It is ready. Drop a contract here and I read it.', ask: 'Here is the lease for the new studio', said: 'I read all 14 pages and marked four points. The repairs on page 6 could cost you the most.' },
-  { id: 'crashreader', name: 'Crash reader', icon: 'check', color: 'red', make: 'Make an app that reads our crash reports and tells me what to fix first', made: 'It is ready. Tell me where the reports are.', ask: 'They are in ~/crashes, the code is in storefront', said: 'Fix the empty address first: 248 of 312 crashes, all since the one-page checkout.' }
+  { id: 'pricewatch', name: 'Price watch', icon: 'chart', color: 'orange', make: 'Make an agent that reads our rivals’ pricing pages and shows me what changed', made: 'It is ready. Give me the addresses, and ask me here whenever you want them read again.', ask: 'Read halden.example, orbitdesk.example and tidewater.example', said: 'I read all three. Halden went from €24 to €31, so you are the cheaper one now.' },
+  { id: 'leasecheck', name: 'Lease check', icon: 'note', color: 'orange', make: 'Make an agent that reads a contract and shows me what to ask before I sign', made: 'It is ready. Drop a contract here and I read it.', ask: 'Here is the lease for the new studio', said: 'I read all 14 pages and marked four points. The repairs on page 6 could cost you the most.' },
+  { id: 'crashreader', name: 'Crash reader', icon: 'check', color: 'red', make: 'Make an agent that reads our crash reports and tells me what to fix first', made: 'It is ready. Tell me where the reports are.', ask: 'They are in ~/crashes, the code is in storefront', said: 'Fix the empty address first: 248 of 312 crashes, all since the one-page checkout.' }
 ] as const
 for (const a of MADE)
   test(`made: ${a.name}`, async () => {
@@ -114,7 +161,7 @@ for (const a of MADE)
       await expect.poll(() => page.evaluate(async () => (await window.cove.userApps.list()).some((x) => x.working)), { timeout: 30_000 }).toBe(false)
       await page.evaluate((id) => window.cove.userApps.open(id), id)
       await expect.poll(async () => String(await inApp(app, id, 'document.body.innerText')), { timeout: 30_000 }).not.toBe('(not open)')
-      // Its name, icon and colour, as its agent gives them on the first build.
+      // Its name, icon and colour, as the one that builds it gives them on the first build.
       await tool(r, 'apps_change', { id, name: a.name, icon: a.icon, color: a.color })
       const box = page.locator('textarea').filter({ visible: true }).last()
       await box.fill(a.ask)
