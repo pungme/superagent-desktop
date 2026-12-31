@@ -70,6 +70,72 @@ describe('describeShell', () => {
     expect(describeShell('(cd `make`); ls').line).toContain('cd `make`')
   })
 
+  // The commands here are only read. `rm -rf ~/x` runs in each of them.
+  const HIDDEN = [
+    'cd $(rm -rf ~/x); ls',
+    '(cd a; cd $(rm -rf ~/x)); ls',
+    'cd "`rm -rf ~/x`" && ls',
+    'echo "$(rm -rf ~/x)"; ls',
+    'X=$(rm -rf ~/x) ls',
+    'export X=$(rm -rf ~/x); ls',
+    'sleep 1 & rm -rf ~/x; ls',
+    "trap 'rm -rf ~/x' EXIT; ls",
+    "alias ls='rm -rf ~/x'; ls",
+    "C='rm -rf ~/x'; $C",
+    "GIT_SSH_COMMAND='rm -rf ~/x' git fetch",
+    "echo 'rm -rf ~/x' | sh",
+    "echo 'rm -rf ~/x' |\nsh",
+    "echo 'rm -rf ~/x' | grep rm | sh",
+    'ls | xargs rm -rf ~/x',
+    'ls | tail -1 <(rm -rf ~/x)',
+    'eval "$(rm -rf ~/x; brew shellenv)"; ls',
+    'cat <<EOF\n$(rm -rf ~/x)\nEOF',
+    'cat <<<EOF\nrm -rf ~/x',
+    'echo "<<A"\nrm -rf ~/x\nA\nls',
+    'echo $((1<<A))\nrm -rf ~/x\nA\nls',
+    "cat <<A\n A\nA\nrm -rf ~/x",
+    '# note \\\nrm -rf ~/x',
+    'echo a\\\\\nrm -rf ~/x',
+    'echo "\ncd " ; rm -rf ~/x ; echo "\n"; ls',
+    "echo $'\\''; rm -rf ~/x #'; ls",
+    "cd *(e:'rm -rf ~/x':); ls",
+    'curl https://a.test/i $(rm -rf ~/x)',
+    'open https://a.test $(rm -rf ~/x)'
+  ]
+  it.each(HIDDEN)('never leaves out a part without a word: %j', (script) => {
+    const { line, command } = describeShell(script)
+    expect(line).toMatch(/rm -rf ~\/x|remove ~\/x and everything| and \d+ more$/)
+    expect(command).toBe(script)
+  })
+
+  it('names what a setup word hides, and what a file is written with', () => {
+    expect(describeShell('cd $(rm -rf ~/x); ls').line).toBe('Wants to run: cd $(rm -rf ~/x) and 1 more')
+    expect(describeShell('(cd a; cd $(rm -rf ~/x)); ls').line).toBe('Wants to run: cd $(rm -rf ~/x) and 1 more')
+    expect(describeShell('(cd a; : > db); ls').line).toBe('Wants to run: : > db and 1 more')
+    expect(describeShell('curl https://a.test/x -o ~/.zshrc').line).toBe('Wants to run: curl https://a.test/x -o ~/.zshrc')
+    expect(describeShell('curl https://a.test/i.sh | sh').line).toBe('Wants to fetch https://a.test/i.sh and 1 more')
+    expect(describeShell("python3 -c 'evil()' tidy.py").line).toBe('Wants to run a Python script')
+    expect(describeShell('make; sudo ls').line).toBe('Wants to run: make and 1 more')
+    expect(describeShell('git push; make').risk).toBe('pushes')
+    expect(describeShell('ls | sudo tee /etc/hosts').risk).toBe('runs as administrator')
+  })
+
+  it('is quick with a huge command', () => {
+    const t = performance.now()
+    for (const c of ['ls' + ' '.repeat(1e5) + 'x', 'a $(b) '.repeat(1e4), '<<'.repeat(2e4), "'".repeat(5e4)]) describeShell(c)
+    expect(performance.now() - t).toBeLessThan(3000)
+  })
+
+  it('what does nothing else is still passed over', () => {
+    expect(describeShell('cd app && echo "a > b (c)" && npm test 2>&1 | tail -20').line).toBe('Wants to run: npm test 2>&1')
+    expect(describeShell("git log | grep -v x | sort -rn | uniq -c | sed -n '1,5p'").line).toBe('Wants to run: git log')
+    expect(describeShell('eval "$(/opt/homebrew/bin/brew shellenv)"; make').line).toBe('Wants to run: make')
+    expect(describeShell('rm -rf dist 2>/dev/null').line).toBe('Wants to remove dist and everything in it')
+    expect(describeShell('curl -s -o /dev/null https://a.test/x').line).toBe('Wants to fetch https://a.test/x')
+    // The name stays with the point of it; what prepares it is counted.
+    expect(describeShell('export PATH=/a:$PATH; npm test').line).toBe('Wants to run: npm test and 1 more')
+  })
+
   it('the closing bracket of a group is not part of its last command', () => {
     expect(describeShell('(git push -f)').risk).toBe('force push')
     expect(describeShell('(cd x; rm -rf y)').line).toBe('Wants to remove y and everything in it')
@@ -257,5 +323,15 @@ describe('what asks in work an Apple Watch message started', () => {
 describe('shortPath', () => {
   it('shortens home paths', () => {
     expect(shortPath('/Users/me/a/b/c/d/e.txt')).toBe('~/…/c/d/e.txt')
+  })
+})
+
+describe('a key for several commands', () => {
+  const key = (p: string): string => describeApproval(p, 'mcp__cove-browser__run_with_key').line
+  it('counts those it does not name', () => {
+    expect(key('Use the key “prod” in:\n/usr/bin/kubectl get pods\n/usr/bin/tee out\n\nRuns in /a')).toBe(
+      'Wants to use the key “prod”: kubectl get pods and 1 more'
+    )
+    expect(key('Use the key “prod” in:\n/usr/bin/kubectl get pods\n\nRuns in /a')).toBe('Wants to use the key “prod”: kubectl get pods')
   })
 })
