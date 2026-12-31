@@ -24,14 +24,23 @@ requests, `main/key-vault.ts` the store, `main/key-files.ts` file destinations, 
 
 An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allowed sent the key to a second address.
 
-- **Every use asks, unless the person pressed "Always allow" on that card** (2026-12-29, "lets please add always allow please"; the
-  first "Always" was removed in this review). It is for ONE command to the letter (`main/key-always.ts`): program, arguments, folder,
+- **Every card offers "Always allow", of one of two kinds** (2026-12-31, "always allow should always be possible"). PINNED, wherever
+  `standingFor` can tell what runs: all the rules below. WIDE (`wideHash`) for everything else (npm run, a script that is itself the
+  program, launchers, forms of kubectl nobody wrote down): exactly this command, folder, key and way of giving it, even when its code or
+  files change. The card says that in one sentence, Settings names the kind, the vault keeps it (`wide`), and `isAllowed` never
+  takes one for the other. A wide yes still counts when the command could later be pinned; a pinned one never becomes wide, the person
+  has to press it on a card that says so. Below, "no Always" means "not pinned". Only without the Keychain there is no button.
+- **TypeScript** (`loaderOf`): node with ONE `--import` / `--require` of the loader file of an installed tsx or ts-node, given as a path. Its
+  real path has to be `…/node_modules/<package>/<known file>` and the whole package counts (`whole`). `--import` is read as an address:
+  `%`, `?`, `#`, `//` are not taken. All other forms are wide. A tsconfig above the script's folder is a setting, not checked.
+- **A use asks unless the person pressed "Always allow" on that card** (2026-12-29, "lets please add always allow please"; the
+  first "Always" was removed in this review). The pinned kind is for ONE command to the letter (`main/key-always.ts`): program, arguments, folder,
   how the key is given, the files it names, and for a script the code in its folder (node_modules, linked folders and usual settings
   files too). Anything changed asks again. It counts for every agent of the project, and the card says so.
-  - **Offered for two things only** (four reviews each found one more program that starts another: `arch python3 x.py`, `lockf`, sqlite3's
+  - **Pinned for two things only** (four reviews each found one more program that starts another: `arch python3 x.py`, `lockf`, sqlite3's
     `.shell`, a kubeconfig with `exec:`). (1) python, node, ruby and perl running a file they are given, wherever the interpreter lives (a
     venv); not `-m`, `-S`, nor a script given another program to start. (2) The short list in `main/key-programs.ts`: kubectl, curl, aws, each only
-    in the forms that start nothing and read no settings from a file. All else is "Allow once" with one sentence why. Never go back to a
+    in the forms that start nothing and read no settings from a file. All else is wide. Never go back to a
     list of bad programs. psql is left out on purpose (`\!`, `\copy … program`, .psqlrc, service files).
   - **Adding a program**: read its documentation for every way it starts a program or takes settings from a file or the environment, refuse
     those forms, and add a row per form to `key-always.test.ts`. kubectl: `--kubeconfig` only as `{key}`, whose content has no exec,
