@@ -216,11 +216,11 @@ test('offline: not started, what was typed stays; then Stop, and start again', a
 for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
   test(`an entry in, then signed out, is not finished, never "not started" (${theme})`, async () => {
     test.setTimeout(90_000)
-    const put = { things: [{ id: 't1', name: 'Budget call' }] }
-    const t = await begin('example', [{ when: 'Count', steps: [[300, HAND, { say: 'One', put }]], last: 800, end: 'auth' }], undefined, { theme })
+    const put = { topics: [{ id: 't1', question: 'Budget call' }] }
+    const t = await begin('research', [{ when: 'Look into this question', steps: [[300, HAND, { say: 'One more', put }]], last: 800, end: 'auth' }], undefined, { theme })
     try {
-      await field(t.page).fill('the budget calls')
-      await panel(t.page).getByRole('button', { name: 'Count it' }).click()
+      await field(t.page).fill('What did the last calls cost?')
+      await field(t.page).press('Enter')
       await expect(panel(t.page)).toHaveAttribute('data-state', 'trouble', { timeout: 40_000 })
       const waits = t.page.getByTestId('app-open-item')
       await expect(waits).toContainText('Budget call')
