@@ -641,12 +641,18 @@ export function noteSimulatorUsed(chatId: string, udid: string): void {
   simOwners.claim(chatId, udid)
 }
 
+/** A device given to an agent that has not used it yet (sim-handoff.ts); set by index.ts. */
+let unused: (udid: string) => boolean = () => false
+export function onSimulatorUnused(fn: (udid: string) => boolean): void {
+  unused = fn
+}
+
 /** This conversation uses its simulator now (a sim tool, a script that may drive it): it stays its own. */
 export function touchSimulator(chatId: string | null | undefined): void {
   const udid = chatId ? simOwners.latestOf(chatId) : null
   const at = simOwners.entries().find(([u]) => u === udid)?.[1].at ?? 0
-  // Written to disk, so not at every tap.
-  if (chatId && udid && Date.now() - at > 20_000) simOwners.claim(chatId, udid)
+  // Written to disk, so not at every tap; the first use of a device it was just given always is.
+  if (chatId && udid && (Date.now() - at > 20_000 || unused(udid))) simOwners.claim(chatId, udid)
 }
 
 /**
