@@ -45,7 +45,7 @@ import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
 import { getRecentHistory, isIncognitoChat, kvGet, kvSet } from './store'
-import { parseZooms, withZoom, zoomSite, type Zooms } from '../shared/page-zoom'
+import { parseZooms, withZoom, zoomIn, zoomSite, type Zooms } from '../shared/page-zoom'
 import { isPdfPage, pdfZoom, pdfZoomReady } from './pdf-zoom'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
 import { openInSystemBrowser } from './links'
@@ -766,6 +766,7 @@ async function clearSite(window: BrowserWindow, id: string, site: string): Promi
   const wc = getPaneWebContents(id)
   if (response !== 0 || !wc) return
   await clearSiteData(wc.session, site)
+  forgetZoom(zoomSite(site))
   if (siteOf(wc.getURL()) === site) wc.reloadIgnoringCache()
 }
 
@@ -1649,10 +1650,25 @@ function isIncognitoPane(id: string): boolean {
 function zoomSiteOf(id: string): string {
   return zoomSite(errorUrlByPane.get(id) ?? livePage(panes.get(id))?.getURL() ?? sleepingUrl(id))
 }
+function savedZooms(): Zooms {
+  return (zooms ??= parseZooms(kvGet(ZOOMS_KEY)))
+}
+function saveZoom(site: string, zoom: number): void {
+  zooms = withZoom(savedZooms(), site, zoom)
+  kvSet(ZOOMS_KEY, JSON.stringify(zooms))
+}
+/** The person clears what a site keeps: its zoom goes too, in every chat. */
+function forgetZoom(site: string): void {
+  if (zoomIn(savedZooms(), site) !== undefined) saveZoom(site, 1)
+  for (const [base, own] of incognitoZooms) incognitoZooms.set(base, withZoom(own, site, 1))
+  holdSite(site)
+}
+function holdSite(site: string): void {
+  for (const id of panes.keys()) if (zoomSiteOf(id) === site) holdZoom(id)
+}
 function meantZoom(id: string): number {
-  zooms ??= parseZooms(kvGet(ZOOMS_KEY))
   const site = zoomSiteOf(id)
-  return frameScale.get(id) ?? incognitoZooms.get(tabBase(id))?.[site] ?? zooms[site] ?? 1
+  return frameScale.get(id) ?? zoomIn(incognitoZooms.get(tabBase(id)), site) ?? zoomIn(savedZooms(), site) ?? 1
 }
 
 /** The pane fills its place: its frame's scale goes, the person's zoom for the site is back. Returns the zoom on the page. */
@@ -1698,11 +1714,8 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
   if (isIncognitoPane(id)) {
     // 100% too: it may differ from the saved one.
     incognitoZooms.set(tabBase(id), { ...incognitoZooms.get(tabBase(id)), [site]: next })
-  } else {
-    zooms = withZoom(zooms ?? {}, site, next)
-    kvSet(ZOOMS_KEY, JSON.stringify(zooms))
-  }
-  for (const other of panes.keys()) if (zoomSiteOf(other) === site) holdZoom(other)
+  } else saveZoom(site, next)
+  holdSite(site)
   return next
 }
 

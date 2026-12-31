@@ -19,7 +19,7 @@ toolbar leaves the card and stands above it. Never let only the page know (a ref
 Back and ✕. A picked screen size holds for that document. A frame shrinks the page by its zoom; a pane that
 fills its place again drops that (`browserLeaveFrameZoom`). Pages are in no window screenshot: use `layers()` in the e2e below.
 
-**Zoom.** The person's is one per site (host, or one local file), kept by main (kv `browser:zooms`, `shared/page-zoom.ts`): a tab that moves takes
+**Zoom.** The person's is one per site (host, or a local file as a hash of its path; clearing a site takes it along), kept by main (kv `browser:zooms`, `shared/page-zoom.ts`): a tab that moves takes
 the next site's, every chat on it says the same. A screen frame's scale is noted per pane (`frameScale`) and never becomes the person's.
 An incognito chat reads that list but its own
 zooms stay in memory (`incognitoZooms`) and go with the chat. Never read zoom back from Chromium: it has one per site, frames included. `holdZoom` puts the meant one on a page when it is shown, navigates

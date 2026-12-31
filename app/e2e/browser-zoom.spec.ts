@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSy
 import { tmpdir } from 'os'
 import { createServer, Server } from 'http'
 import type { AddressInfo } from 'net'
+import { zoomSite } from '../src/shared/page-zoom'
 
 /**
  * A page on screen has the zoom its toolbar says. Chromium has one zoom per site, shared by every page on it and kept
@@ -36,7 +37,7 @@ async function launch(): Promise<void> {
   const urlFile = join(userDataDir, 'mcp-url.txt')
   rmSync(urlFile, { force: true })
   app = await electron.launch({
-    args: ['--use-mock-keychain', '--password-store=basic', join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: ['--use-mock-keychain', '--password-store=basic', '--host-resolver-rules=MAP constructor 127.0.0.1, MAP __proto__ 127.0.0.1', join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
       COVE_USER_DATA: userDataDir,
@@ -457,6 +458,80 @@ test("an incognito chat's zoom is never written down and ends with the chat; it 
   await app.close()
   expect(onDisk('"known.localhost":1.2'), 'the ordinary zoom is saved').toBe(true)
   expect.soft(onDisk('"secret.localhost":1.'), "the incognito chat's site").toBe(false)
-  expect.soft(onDisk('private.svg":1.'), "the incognito chat's file").toBe(false)
+  expect.soft(onDisk(`"${zoomSite(`file://${encodeURI(photo)}`)}":1.`), "the incognito chat's file").toBe(false)
   await launch()
+})
+
+test('a host with a name JavaScript knows is zoomed like any other, also in an incognito chat', async () => {
+  test.setTimeout(60_000)
+  for (const [host, incognito] of [['constructor', false], ['__proto__', false], ['constructor', true], ['__proto__', true]] as const) {
+    const url = siteUrl.replace('127.0.0.1', host) + 'x'
+    await show(await responsiveChat(incognito))
+    await tool('browser_navigate', { url })
+    expect.soft(await settled(url), host).toEqual(at(url, 1))
+    await press('Zoom in')
+    await expect.soft.poll(seen, { timeout: 3000 }).toEqual(at(url, 1.1))
+    await press('Reset zoom')
+  }
+})
+
+test("a local file's zoom is kept without its path", async () => {
+  test.setTimeout(60_000)
+  const photo = join(projectDir, 'tax-paper.svg')
+  writeFileSync(photo, readFileSync(picture))
+  const url = `file://${encodeURI(photo)}`
+  const chat = await responsiveChat()
+  await show(chat)
+  await tool('open_file', { path: photo })
+  await settled(url)
+  await press('Zoom in')
+  await press('Zoom in')
+  await expect.poll(seen).toEqual(at(url, 1.2))
+  await app.close()
+  expect.soft(onDisk('tax-paper.svg":1.'), 'its path in the list').toBe(false)
+  expect.soft(onDisk(`"${zoomSite(url)}":1.2`), 'its hash in the list').toBe(true)
+  await launch()
+  await show(chat)
+  expect(await settled(url), 'still kept').toEqual(at(url, 1.2))
+})
+
+test("clearing a site takes its zoom along, in every chat, and no other site's", async () => {
+  test.setTimeout(60_000)
+  const [gone, stays] = ['gone.localhost', 'stays.localhost'].map((h) => siteUrl.replace('127.0.0.1', h) + 'x')
+  const [plain, hidden] = [await responsiveChat(), await responsiveChat(true)]
+  await show(hidden)
+  await tool('browser_navigate', { url: gone })
+  await settled(gone)
+  for (let i = 0; i < 4; i++) await press('Zoom in')
+  await expect.poll(seen).toEqual(at(gone, 1.4))
+  await show(plain)
+  for (const url of [stays, gone]) {
+    await tool('browser_navigate', { url })
+    await settled(url)
+    await press('Zoom in')
+    await press('Zoom in')
+    await expect.poll(seen).toEqual(at(url, 1.2))
+  }
+  // The person's menu under the lock, and their yes to its question (both native, answered here).
+  await app.evaluate(({ dialog, Menu }) => {
+    dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as never
+    const build = Menu.buildFromTemplate.bind(Menu)
+    Menu.buildFromTemplate = (t) => {
+      const m = build(t)
+      m.popup = () => (m.items.find((i) => i.label.startsWith('Clear What This Site')) as unknown as { click: () => void })?.click()
+      return m
+    }
+  })
+  await window.locator('.browser-lock:visible').evaluate((b: HTMLElement) => b.click())
+  await expect.soft.poll(seen, { timeout: 5000 }).toEqual(at(gone, 1))
+  await show(hidden)
+  expect.soft(await settled(gone), 'the incognito chat').toEqual(at(gone, 1))
+  await show(plain)
+  await tool('browser_navigate', { url: stays })
+  expect.soft(await settled(stays), 'the other site').toEqual(at(stays, 1.2))
+  await app.close()
+  await launch()
+  await show(plain)
+  await tool('browser_navigate', { url: gone })
+  expect.soft(await settled(gone), 'after a restart').toEqual(at(gone, 1))
 })
