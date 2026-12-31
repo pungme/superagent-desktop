@@ -36,7 +36,11 @@ and nothing of an ordinary chat may go with it. Measured list: `.superagent/inco
 - A record that lists chats by id under one key (`sim.owners`, `sim.line`, `sim.joined`, `sim.appOwners`) goes through `hideIncognito` when saved:
   kvSet looks at the key only. `healthLog` does the same with the start of an id. The live lists keep the id.
 - A key's "Always allow" is not offered or kept there (`keys.ts`): it saves the command's words. One given in an ordinary chat still counts.
+- Its name is usually the person's first words, and `getChat` / `listAllChats` give the real one (memory only). Text for a Conductor, another
+  agent, git or the phone uses `nameForOthers` / `chatForOthers`; plain SQL reads only "Incognito chat". `connectChat` refuses one:
+  a Conductor's memory keeps its agents' names and tasks.
+- A saved login's "Always for this project" is not offered or kept there either (`logins.ts`).
 - `agentLog` and `paneLog` write only that something happened for an incognito chat: details quote messages and addresses.
 - Change the notice (EasyChat `incognito-notice`) whenever what stays changes.
-- Tests: `main/agent-log.test.ts`, `main/incognito-sim-records.test.ts`, `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
+- Tests: `main/incognito-names.test.ts`, `main/incognito-login-always.test.ts`, `main/agent-log.test.ts`, `main/incognito-sim-records.test.ts`, `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
   file; COVE_APP_OUT for an old build), `e2e/incognito-browser.spec.ts` (sign-ins), `e2e/incognito-agent-browser.spec.ts` (what its agent drives, by its real tools), `e2e/incognito-real.spec.ts` (COVE_PERF_DATA, INCOGNITO_SHOTS).

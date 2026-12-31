@@ -1,4 +1,4 @@
-import { isKnownIncognito } from './incognito-ids'
+import { chatForOthers, isKnownIncognito } from './incognito-ids'
 import { OWN_TIME_WORDS, scheduleWords } from '../shared/app-schedule'
 import { askToOpen } from './open-request'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -190,7 +190,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       showChat(chat.workspaceId, chat.id)
       return said(`Superagent is now showing "${chat.title ?? 'New chat'}".`)
@@ -292,7 +292,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100), text: z.string().min(1).max(8000) }
     },
     async ({ chatId, text }, extra) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId) return said('That is this conversation: just answer here.', true)
       const o = await mayMessage(`"${chat.title ?? 'New chat'}"`, text.trim(), extra.signal)
@@ -316,7 +316,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       const { stopFromDot } = await import('./companion/rpc')
       const stopped = await stopFromDot(chatId)
@@ -351,7 +351,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100), pinned: z.boolean() }
     },
     async ({ chatId, pinned }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       setChatPinned(chatId, pinned)
       broadcastToWindows('projects:changed', {})
@@ -539,7 +539,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId)
         return said('That is this conversation; it cannot delete itself.', true)

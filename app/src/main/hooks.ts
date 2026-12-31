@@ -302,7 +302,9 @@ export function requestLoginApproval(
   sessionId: string,
   preview: string,
   signal?: AbortSignal,
-  life?: CardLife
+  life?: CardLife,
+  /** Why "Always" is not offered; then a yes is for once, whatever the window answers. */
+  noAlways?: string
 ): Promise<'once' | 'always' | 'deny' | 'expired'> {
   let rest = false
   return requestApprovalOutcome(
@@ -317,8 +319,9 @@ export function requestLoginApproval(
     false,
     signal,
     undefined,
-    life
-  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest ? 'always' : 'once'))
+    life,
+    noAlways
+  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && !noAlways ? 'always' : 'once'))
 }
 
 // A real permission prompt can wait as long as a person might be away from
@@ -409,7 +412,8 @@ export function requestApprovalOutcome(
   cli = false,
   signal?: AbortSignal,
   card?: ApprovalCard,
-  life?: CardLife
+  life?: CardLife,
+  noAlways?: string
 ): Promise<'yes' | 'no' | 'expired'> {
   if (signal?.aborted) return Promise.resolve('expired')
   // Whoever asks (Codex, Antigravity, a tool of ours): nothing hidden or turned round on the card.
@@ -526,7 +530,8 @@ export function requestApprovalOutcome(
       toolName,
       preview,
       kind,
-      ...(card ? { card } : {})
+      ...(card ? { card } : {}),
+      ...(noAlways ? { noAlways } : {})
     })
     hookBus.emit('approval', {
       requestId,

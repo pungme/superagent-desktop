@@ -1,5 +1,6 @@
 import { workMark } from './work-mark'
 import type { JoinedTests } from './sim-handoff'
+import { isKnownIncognito } from './incognito-ids'
 import { JOIN_TOOL_TEXT, JOINED_RUN_STEPS, quietRunText } from '../shared/conductor-simulator'
 import { chatHistoryBus } from './chat-history-bus'
 import { pendingFromEvents, rowsWithAnswers, type ClosedElsewhere } from './pending-person-messages'
@@ -6302,6 +6303,8 @@ export function simWhose(
   return (chatId) => {
     const c = getChat(chatId)
     if (!c || c.workspaceId !== workspaceId) return null
+    // Its name is often the person's first words; a Conductor's messages are kept in its agent's log.
+    if (isKnownIncognito(chatId)) return { name: 'an incognito chat', own: false }
     const title = (c.title || 'Untitled').slice(0, 40)
     const name = namer(chatId)
     // A chat the person opened themselves: this project's, but no agent of the Conductor.

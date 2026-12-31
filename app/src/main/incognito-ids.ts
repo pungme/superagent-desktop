@@ -57,6 +57,11 @@ export function nameForOthers(chatId: string, title: string | null | undefined):
   return ids.has(chatId) ? 'An incognito chat' : title || null
 }
 
+/** A chat's row for text another chat's agent reads (and a card its chat keeps): with that name. */
+export function chatForOthers<T extends { id: string; title: string | null }>(chat: T | undefined): T | undefined {
+  return chat && ids.has(chat.id) ? { ...chat, title: nameForOthers(chat.id, chat.title) } : chat
+}
+
 /** Does a pane id, a key or a log line name an incognito chat? */
 export function namesIncognito(text: string | null | undefined): boolean {
   if (!text) return false

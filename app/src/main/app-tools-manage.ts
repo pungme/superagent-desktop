@@ -1,3 +1,4 @@
+import { chatForOthers } from './incognito-ids'
 import { OWN_TIME_WORDS } from '../shared/app-schedule'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { existsSync, statSync } from 'fs'
@@ -278,7 +279,7 @@ export function registerManageTools(server: McpServer, ctx: ManageToolsContext):
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       broadcastToWindows('app:split', { workspaceId: chat.workspaceId, chatId })
       return said(`${chat.title ? `"${chat.title}"` : 'The conversation'} is opening beside the one on screen.`)
@@ -293,7 +294,7 @@ export function registerManageTools(server: McpServer, ctx: ManageToolsContext):
       inputSchema: { chatId: z.string().min(1).max(100), unread: z.boolean() }
     },
     async ({ chatId, unread }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       broadcastToWindows('chat:mark', { chatId, unread })
       return said(`${chat.title ? `"${chat.title}"` : 'The conversation'} is marked ${unread ? 'unread' : 'read'}.`)

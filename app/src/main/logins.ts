@@ -17,6 +17,7 @@ import {
 } from './automation'
 import { paneIdOfWebContents } from './browser'
 import { registerLoginHand, siteOfFrame } from './login-hand'
+import { isKnownIncognito, namesIncognito } from './incognito-ids'
 import { HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
 import { callerAllowed } from './peer-pid'
 import { findOnDisk } from './login-disk'
@@ -243,6 +244,9 @@ const HANDOVER: Partial<Record<Exclude<FillOutcome, { ok: true }>['code'], strin
     ' Superagent fills only sign-in forms; hand this one to the person with browser_ask_user.'
 }
 
+const NO_ALWAYS_INCOGNITO =
+  'Always for this project is off in an incognito chat: it would keep this site after the chat.'
+
 export function registerLoginTools(
   server: McpServer,
   ctx: {
@@ -342,16 +346,20 @@ export function registerLoginTools(
         if (!vault().allowedAt(meta.id, project, pageAt)) {
           const asker = ctx.chatId ?? ctx.basePane
           const line = askLine(meta, origin!, pageAt)
+          // It would write the site down for good, and an incognito chat leaves nothing.
+          const noAlways =
+            isKnownIncognito(asker) || namesIncognito(ctx.basePane) ? NO_ALWAYS_INCOGNITO : undefined
           const answer = await askSecure(
             {
               chatId: asker,
               workspaceId: project,
               mark: `login ${meta.id} ${meta.updatedAt} ${project} ${pageAt}`,
-              open: (signal, life) => requestLoginApproval(project, asker, line, signal, life),
+              open: (signal, life) => requestLoginApproval(project, asker, line, signal, life, noAlways),
               about: `this: ${line}`,
               thenCall: `Open ${pageAt} if it is not open any more, then call sign_in with “${meta.name}” again.`,
               signed: true,
               onAlways: () => {
+                if (noAlways) return false
                 vault().allow(meta.id, project, pageAt)
                 return vault().allowedAt(meta.id, project, pageAt)
               },
@@ -376,7 +384,7 @@ export function registerLoginTools(
             )
           }
           how = answer
-          if (answer === 'always') vault().allow(meta.id, project, pageAt)
+          if (answer === 'always' && !noAlways) vault().allow(meta.id, project, pageAt)
         }
         const record = vault().get(meta.id)
         if (!record) return text('Not signed in: that login was just removed.')

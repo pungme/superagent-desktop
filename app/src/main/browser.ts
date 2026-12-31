@@ -776,7 +776,7 @@ async function clearSite(window: BrowserWindow, id: string, site: string): Promi
   const wc = getPaneWebContents(id)
   if (response !== 0 || !wc) return
   await clearSiteData(wc.session, site)
-  forgetZoom(zoomSite(site))
+  forgetZoom(id, zoomSite(site))
   if (siteOf(wc.getURL()) === site) wc.reloadIgnoringCache()
 }
 
@@ -1665,8 +1665,13 @@ function saveZoom(site: string, zoom: number): void {
   zooms = withZoom(savedZooms(), site, zoom)
   kvSet(ZOOMS_KEY, JSON.stringify(zooms))
 }
-/** The person clears what a site keeps: its zoom goes too, in every chat. */
-function forgetZoom(site: string): void {
+/** The person clears what a site keeps: its zoom goes too, in every chat. In an incognito one only its own is cleared. */
+function forgetZoom(id: string, site: string): void {
+  if (namesIncognito(id)) {
+    const own = incognitoZooms.get(tabBase(id))
+    if (own) incognitoZooms.set(tabBase(id), withZoom(own, site, 1))
+    return holdSite(site)
+  }
   if (zoomIn(savedZooms(), site) !== undefined) saveZoom(site, 1)
   for (const [base, own] of incognitoZooms) incognitoZooms.set(base, withZoom(own, site, 1))
   holdSite(site)
