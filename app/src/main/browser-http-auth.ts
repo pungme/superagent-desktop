@@ -1,6 +1,7 @@
 import { ipcMain, WebContentsView, type BrowserWindow, type Session, type WebContents } from 'electron'
 import { randomUUID } from 'crypto'
 import { join } from 'path'
+import { addressKey } from '../shared/bare-address'
 import { httpPrompt, PROMPT_LIMITS, promptBox, PromptBudget, type HttpPrompt } from '../shared/http-auth'
 import {
   closeAddress,
@@ -24,6 +25,12 @@ import { takeTypedLogin } from './typed-login'
 type Answer = (username?: string, password?: string) => void
 interface Question {
   info: HttpPrompt
+  /** The site named beside the question: the one that asks; for a proxy, which is no website, the page's ('' for none). */
+  site: string
+  /** Which question this is, for the window; the nonce stays with the question's own page. */
+  n: number
+  /** The load under way asks it itself: it cannot arrive before the answer, so a page that does is an earlier one. */
+  own: boolean
   callbacks: Answer[]
   nonce: string
   attempts: number
@@ -44,6 +51,8 @@ interface Entry {
   /** Drop the questions; every request behind them gets its answer. */
   clear(): void
   waiting(): number
+  /** The question on screen, or next to come on it. */
+  question(): Question | undefined
   /** Shut agents out of this page. `address`: also when somebody comes back to where it is now. */
   close(address: boolean, by: string): void
   /** A page on its way here is not a clean start any more. `page`: the page that is here used the sign-in too. */
@@ -105,8 +114,14 @@ export function shutsAgentsOut(wc: WebContents): boolean {
   const entry = byContents.get(wc.id)?.entry
   return !!entry && (entry.closedBy() !== null || entry.waiting() > 0)
 }
-/** The person is asked for a sign-in for it now. */
-export const asksPerson = (wc: WebContents): boolean => (byContents.get(wc.id)?.entry.waiting() ?? 0) > 0
+/**
+ * The person is asked for a sign-in now, and by which site. The one source for every place that names a site while
+ * the question is on screen: where the page is or is going is the page's to choose, and would vouch for another (K1).
+ */
+export const askedBy = (wc: WebContents): { site: string; n: number } | null => {
+  const q = byContents.get(wc.id)?.entry.question()
+  return q ? { site: q.site, n: q.n } : null
+}
 /** Where such a page is going, before there is a page of it to name; '' for one that shuts nobody out. */
 export function shutAddress(wc: WebContents): string {
   return shutsAgentsOut(wc) ? byContents.get(wc.id)!.entry.goingTo() : ''
@@ -206,6 +221,7 @@ async function endLive(ses: Session): Promise<void> {
 }
 
 let registered = false
+let asked = 0
 const STOPPED_MS = 300
 
 /**
@@ -218,7 +234,7 @@ export function watchHttpAuth(
   window: BrowserWindow,
   kind: 'pane' | 'popup' | 'twin' = 'pane',
   initialUrl?: string,
-  /** This page was shut to agents, or opened to them again; or it began or stopped asking the person. */
+  /** This page was shut to agents, or opened to them again; or the question on screen came, went or is another. */
   changed: () => void = () => {},
   /** It starts closed, by a sign-in to this site: a tab a closed page opened, one that slept, a copy of a closed page. */
   closed: string | null = null
@@ -263,7 +279,7 @@ export function watchHttpAuth(
     /** Challenges answered with a password since this page began; true: the browser forgot it since. */
     signed = new Map<string, boolean>()
   let signedAny = false
-  const shutNow = (): string => `${by}|${queue.length > 0}`
+  const shutNow = (): string => `${by}|${queue[0]?.n ?? ''}`
   let said = shutNow()
   /** Whatever says so (a request, a redirect, a load, another page): it closes, and where it is does too. */
   const shut = (site: string, ...at: string[]): void => {
@@ -311,6 +327,11 @@ export function watchHttpAuth(
     poll = null
     for (const q of old) callAll(q.callbacks)
     sync()
+  }
+  /** On its way to another site, or there: a question of the one before must not lie over it (K2). */
+  const clearFor = (url: string, arrived = false): void => {
+    const site = originOf(url)
+    if (queue.some((q) => q.site !== site && !(arrived && q.own))) clear()
   }
   /** The page that signed in is gone: its password, and the browser's own copy of it, go too. */
   const retire = (): void => {
@@ -417,6 +438,7 @@ export function watchHttpAuth(
     refresh,
     clear,
     waiting: () => queue.length,
+    question: () => queue[0],
     close: (address, site) => {
       if (stopped) return
       shut(site, ...(address && !wc.isDestroyed() ? [wc.getURL()] : []))
@@ -465,6 +487,7 @@ export function watchHttpAuth(
 
   wc.on('did-redirect-navigation', (_event, url, _inPlace, main) => {
     if (!main) return
+    clearFor(url)
     top = url
     const site = shutBy(url)
     if (site !== null || by !== null) shut(site ?? by!, url)
@@ -475,7 +498,8 @@ export function watchHttpAuth(
     // Typed in the address bar: the person has answered already (typed-login.ts).
     const typed = kind === 'twin' ? null : takeTypedLogin(wc, request.url, auth.isProxy)
     if (typed) return callAll([callback], typed.name, typed.password)
-    const info = kind === 'twin' ? null : httpPrompt(request.url, top || wc.getURL(), auth)
+    const page = top || wc.getURL()
+    const info = kind === 'twin' ? null : httpPrompt(request.url, page, auth)
     if (!info) return callAll([callback])
     const before = signed.get(info.key)
     if (before !== undefined) {
@@ -488,7 +512,9 @@ export function watchHttpAuth(
     if (stopped || wc.isDevToolsOpened() || tried >= PROMPT_LIMITS.attempts)
       return callAll([callback])
     const same = queue.find((q) => q.info.key === info.key)
+    const own = !!nav && addressKey(request.url) === addressKey(top)
     if (same) {
+      same.own ||= own
       if (same.callbacks.length >= PROMPT_LIMITS.callbacks) return callAll([callback])
       same.callbacks.push(callback)
       return
@@ -496,7 +522,8 @@ export function watchHttpAuth(
     const waiting = [...entries].reduce((n, e) => n + e.waiting(), 0)
     if (waiting >= PROMPT_LIMITS.waiting || !budget.ask(info.origin, Date.now()))
       return callAll([callback])
-    queue.push({ info, callbacks: [callback], nonce: randomUUID(), attempts: tried, ended: !!before })
+    const site = info.proxy ? (originOf(page) ?? '') : info.origin
+    queue.push({ info, site, own, n: ++asked, callbacks: [callback], nonce: randomUUID(), attempts: tried, ended: !!before })
     sync()
     refresh()
     poll ??= setInterval(refresh, 100)
@@ -529,6 +556,7 @@ export function watchHttpAuth(
     else showAddress(paneId, url)
   }
   wc.on('did-navigate', (_event, url) => {
+    clearFor(url, true)
     nav = null
     top = url
     const site = shutBy(url)

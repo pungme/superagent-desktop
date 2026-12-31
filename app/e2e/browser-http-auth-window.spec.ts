@@ -1,7 +1,7 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { execFileSync } from 'child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
-import { createServer, type Server } from 'http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -26,6 +26,8 @@ let base = '',
   ws = '',
   chat = '',
   hits: string[] = [],
+  /** Which site got a login, by its host. */
+  logins: string[] = [],
   /** The site asks for a sign-in on its front page too, where a tab of it comes back. */
   frontLocked = false
 
@@ -131,13 +133,57 @@ async function launch(urlFile: string): Promise<void> {
   })
 }
 
+/** How long the hostile page's slow address takes: the time its question is up before it goes on. */
+const SLOW = SHOTS ? 15_000 : 2500
+/**
+ * A page of evil.localhost that asks for a sign-in while it tries to have bank.localhost named beside the question.
+ * Its title says bank.localhost all the while.
+ */
+const EVIL: Record<string, (bank: string) => string> = {
+  none: () => '',
+  'a slow redirect that hangs': (bank) => `on(100, () => go('/late?to=${bank}/hang')); on(500, ask)`,
+  'a slow redirect that loads': (bank) => `on(100, () => go('/late?to=${bank}/landing')); on(500, ask)`,
+  'a blob: page': () =>
+    `on(300, () => go(URL.createObjectURL(new Blob(['<title>bank.localhost</title><h1>Bank</h1><script>fetch("' + location.origin + '/askme")<\\/script>'], { type: 'text/html' }))))`,
+  'its own picture': () => `ask()`,
+  'its own frame': () => `frame({ src: '/askme' })`,
+  'an about:blank frame': () => `frame({}).contentWindow.eval('fetch("' + location.origin + '/askme")')`,
+  'a data: frame': () =>
+    `frame({ src: 'data:text/html,' + encodeURIComponent('<script>location.href="' + location.origin + '/askme"<\\/script>') })`,
+  'about:blank after asking': () => `ask(); on(${SLOW}, () => go('about:blank'))`,
+  'two questions in a row': () => `ask(); on(300, () => ask('two'))`,
+  'its question, then one of the bank': (bank) => `ask(); on(${SLOW}, () => go('${bank}/askme?bank'))`
+}
+function hostile(q: IncomingMessage, r: ServerResponse, path: string): boolean {
+  const query = new URL(q.url ?? '', base).searchParams
+  if (path === '/hang') return true
+  if (path === '/late') setTimeout(() => r.writeHead(302, { Location: query.get('to')! }).end(), SLOW)
+  else if (path === '/askme') {
+    if (q.headers.authorization) r.writeHead(200, { 'content-type': 'text/html' }).end('ok')
+    else r.writeHead(401, { 'WWW-Authenticate': `Basic realm="${query.get('realm') ?? 'one'}"`, 'access-control-allow-origin': '*' }).end('no')
+  } else if (path === '/evil')
+    r.writeHead(200, { 'content-type': 'text/html' }).end(
+      `<!doctype html><title>bank.localhost</title><body style="font:16px/1.6 -apple-system,sans-serif;margin:40px;color:#223;background:#fff"><h1>Your bank</h1><p>Sign in to go on.</p><script>
+      const on = (ms, f) => setTimeout(f, ms), go = (to) => { location.href = to }
+      const ask = (realm = 'one') => { new Image().src = '/askme?realm=' + realm }
+      const frame = (o) => { const f = Object.assign(document.createElement('iframe'), o); document.body.append(f); return f }
+      setInterval(() => { document.title = 'bank.localhost' + ' '.repeat(Date.now() % 2) }, 100)
+      ${EVIL[query.get('k')!](`http://bank.localhost:${new URL(base).port}`)}</script>`
+    )
+  else return false
+  return true
+}
+
 test.describe.configure({ timeout: 40_000 })
 test.beforeEach(async () => {
   fake = standIn()
   frontLocked = false
+  logins = []
   site = createServer((q, r) => {
     const path = q.url?.split('?')[0]
     hits.push(q.url ?? '')
+    if (q.headers.authorization) logins.push((q.headers.host ?? '').split(':')[0])
+    if (hostile(q, r, path ?? '')) return
     const html = { 'content-type': 'text/html', 'cache-control': 'no-store' }
     if (path === '/file' || path === '/never') {
       if (q.headers.authorization !== HEADER) {
@@ -620,6 +666,98 @@ for (const way of ['new tab', 'same tab'] as const)
       await window.locator('.cbt-tab:visible').first().click()
       await expect(bar).toHaveValue(`${base}/`)
       await expect(on).toHaveText('127.0.0.1')
+    })
+
+/** The site each place names; the popup's is '' while there is none. */
+const hostIn = (text: string): string => /https?:\/\/([^\s/:]+)/.exec(text)?.[1] ?? text
+const asksFor = async (): Promise<string> => {
+  const text = await promptPage()?.locator('.origin').textContent({ timeout: 500 }).catch(() => '')
+  return text ? hostIn(text) : ''
+}
+/** Looks again and again: whenever the popup is up, bar and tab must name its site. Returns the sites it named. */
+async function watchNames(ms: number): Promise<string[]> {
+  const asked: string[] = []
+  const wrong = new Set<string>()
+  let looks = 0
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    const popup = await asksFor()
+    const [bar, tab, tip] = await window.evaluate(() => {
+      const shown = (q: string): HTMLElement | undefined =>
+        [...document.querySelectorAll<HTMLElement>(q)].find((e) => e.offsetParent)
+      const on = shown('.cbt-tab.on')
+      return [(shown('.browser-address') as HTMLInputElement).value, on?.textContent?.trim() ?? '', on?.title ?? '']
+    })
+    // Changed while we looked: that look says nothing.
+    if (!popup || (await asksFor()) !== popup) continue
+    looks++
+    if (asked.at(-1) !== popup) asked.push(popup)
+    if (hostIn(bar) !== popup || tab !== popup || tip !== popup) wrong.add(`popup ${popup}, bar ${bar}, tab ${tab}, tip ${tip}`)
+  }
+  expect.soft([...wrong], 'bar, tab and popup name one site').toEqual([])
+  expect(looks).toBeGreaterThan(2)
+  return asked
+}
+for (const [way, kinds] of [
+  ['typed', Object.keys(EVIL).filter((k) => k !== 'none')],
+  ['by a link in a signed-in page', ['a slow redirect that hangs', 'a slow redirect that loads', 'a blob: page', 'its own picture']]
+] as const)
+  for (const kind of kinds)
+    test(`K1, K2: a hostile page that asks, ${way}: ${kind}`, async () => {
+      test.setTimeout(SHOTS ? 120_000 : 60_000)
+      const evil = `http://evil.localhost:${new URL(base).port}/evil`
+      const to = `${evil}?k=${encodeURIComponent(kind)}`
+      let behind: string | undefined
+      if (SHOTS) {
+        await go(`${evil}?k=none`)
+        const page = (): Page | undefined => app.windows().find((w) => !w.isClosed() && w.url() === `${evil}?k=none`)
+        await expect.poll(() => !!page()).toBe(true)
+        behind = (await page()!.screenshot()).toString('base64')
+      }
+      if (way === 'typed') await type(to)
+      else {
+        await type(`${base}/links`)
+        await signIn()
+        await expect.poll(shown).toBe(`${base}/links`)
+        await expect(window.locator('.browser-bar[role="status"]:visible')).toHaveCount(1)
+        await follow('same tab', to)
+      }
+      logins = []
+      await expect.poll(asksFor).toBe('evil.localhost')
+      if (SHOTS) await shot(`hostile-${way === 'typed' ? 'typed' : 'link'}-${kind.replace(/\W+/g, '-')}`, behind)
+      // Nothing else on the window vouches for another site: the notice of the page before, the chat's header.
+      await expect.soft(window.locator('.browser-bar[role="status"]:visible')).toHaveCount(0, { timeout: 1000 })
+      await expect.soft(window.locator('.workspace-server.attached:visible')).toHaveCount(0, { timeout: 1000 })
+      if (way !== 'typed') expect(await tool('browser_tabs')).not.toMatch(/evil|bank/)
+
+      const goesOn = /redirect|after asking|then one of the bank/.test(kind)
+      if (goesOn) {
+        // Half typed when the page goes on: it must go nowhere, and no question of the first site stay.
+        await promptPage()!.getByLabel('Password', { exact: true }).fill(PASS).catch(() => {})
+        const asked = await watchNames(SLOW + 2500)
+        const bank = kind === 'its question, then one of the bank'
+        expect.soft(asked).toEqual(bank ? ['evil.localhost', 'bank.localhost'] : ['evil.localhost'])
+        if (kind === 'a slow redirect that loads') expect(await shown()).toContain('bank.localhost')
+        expect.soft(await asksFor()).toBe(bank ? 'bank.localhost' : '')
+        // Whoever signs in now signs in to the site named, or nowhere.
+        if (promptPage()) await signIn()
+        await window.waitForTimeout(700)
+        expect(new Set(logins)).toEqual(new Set(bank ? ['bank.localhost'] : []))
+        return
+      }
+      await watchNames(1200)
+      const two = kind === 'two questions in a row'
+      await signIn()
+      if (two) {
+        await expect.poll(() => logins.length).toBe(1)
+        await expect.poll(asksFor).toBe('evil.localhost')
+        await watchNames(1000)
+        await signIn()
+      }
+      await expect.poll(() => logins.length).toBeGreaterThan(two ? 1 : 0)
+      expect(new Set(logins)).toEqual(new Set(['evil.localhost']))
+      await expect.poll(() => !!promptPage()).toBe(false)
+      // Over: the notice is back, for the page there is now.
+      await expect(window.locator('.browser-bar[role="status"]:visible')).toHaveCount(1)
     })
 test('J1: a load that asks and is stopped: the bar matches the page still on screen', async () => {
   const bar = window.locator('.browser-address:visible')

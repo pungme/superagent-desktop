@@ -1047,6 +1047,8 @@ export const ChatDesk = memo(function ChatDesk({
   ])
   /** The page this project currently has on its pane, whoever opened it. */
   const attachedUrl = useStore((s) => s.pageUrl[ws.id] ?? '')
+  /** A sign-in question is up: no other site is named meanwhile. */
+  const signInAsked = useStore((s) => !!s.pageAsks[ws.id])
   // The URL we last asked the pane to load — synchronous, so it's right even
   // before the pane reports back. Used to tell a document (a PDF/image opened
   // from the tree, file://) apart from a live web/localhost preview.
@@ -1919,7 +1921,7 @@ export const ChatDesk = memo(function ChatDesk({
               )}
             </span>
           )}
-          {ws.kind !== 'browser' && !docName && ports.length === 0 && attachedUrl && (
+          {ws.kind !== 'browser' && !docName && ports.length === 0 && attachedUrl && !signInAsked && (
             <span className="workspace-server attached" title={attachedUrl}>
               <span className="workspace-server-dot" />
               {hostOf(attachedUrl) || 'page'}
@@ -2438,7 +2440,7 @@ export const ChatDesk = memo(function ChatDesk({
                 ? boardName(boardPicked)
                 : openFilePath
                   ? openFilePath.split('/').pop() || 'File'
-                  : docName || hostOf(attachedUrl || paneUrl) || 'Browser'
+                  : docName || (!signInAsked && hostOf(attachedUrl || paneUrl)) || 'Browser'
           }
           onBig={() => zoomTile(tile.index)}
           onClose={(which) => {

@@ -153,6 +153,8 @@ export interface BrowserState {
   bar?: string
   /** The same for the tab, when `url` is another site: shown, never saved or told to agents. */
   tabName?: string
+  /** A sign-in question is on the page: which one, so that another is told apart. */
+  asking?: number
 }
 
 export interface Workspace {

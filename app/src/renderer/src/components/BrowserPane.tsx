@@ -251,6 +251,15 @@ export function BrowserPane({
     setPageUrl(workspaceId, state.url || '')
     return () => setPageUrl(workspaceId, '')
   }, [workspaceId, state.url, setPageUrl])
+  // While a sign-in question is up, only the site that asks is named: the chat's header leaves its label out.
+  const setPageAsks = useStore((s) => s.setPageAsks)
+  const asksHere = !!visible && !!state.asking
+  useEffect(() => {
+    if (!asksHere) return
+    const ws = paneId.split('::')[0]
+    setPageAsks(ws, true)
+    return () => setPageAsks(ws, false)
+  }, [asksHere, paneId, setPageAsks])
   const [crashed, setCrashed] = useState(false)
   const [zoom, setZoom] = useState(1)
   // Host-relative rect of the simulated device screen, so an HTML card can sit
@@ -1140,7 +1149,7 @@ export function BrowserPane({
   useEffect(() => {
     pendingNavRef.current = null
     if (!focusedRef.current) setAddressInput(barUrl)
-  }, [barUrl, state.asks])
+  }, [barUrl, state.asks, state.asking])
 
   // Record real navigations for omnibar autocomplete.
   useEffect(() => {
@@ -1551,7 +1560,7 @@ export function BrowserPane({
         </div>
       )}
       {held && <HeldSearch typed={held} onGo={go} onClose={() => setHeld(null)} />}
-      <BrowserBars paneId={paneId} visible={!!visible} closed={state.closed} />
+      <BrowserBars paneId={paneId} visible={!!visible} closed={state.asking ? undefined : state.closed} />
       <div
         ref={hostRef}
         className={`browser-host ${!mini && viewport !== 'none' ? 'sim' : ''}`}

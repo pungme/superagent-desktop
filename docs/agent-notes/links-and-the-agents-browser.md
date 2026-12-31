@@ -127,7 +127,10 @@ faked: the person signs in in a Brave without the agent.
   typed) and `asksAt` (the site, which names and saves the tab); our own new-tab page (`OUR_PAGE`) is never an address.
   A closed page's tab has its site's name, never its own title.
   **While a sign-in is asked for, the bar and the tab name the site that asks** (J1), also with another page still on
-  screen: `bar` and `tabName` go to the window alone. What is saved and told to agents stays the site signed in to. `browser:state` carries `asks`; `changed()` fires when asking begins or ends too.
+  screen: `bar` and `tabName` go to the window alone. All three take it from the question itself (`askedBy`, K1), never
+  from where the page is, goes or what its title says: a page can start a slow load that redirects to a bank and ask
+  meanwhile. A load that is redirected to or arrives at another site drops the open questions (K2, `clearFor`); a page's
+  `did-navigate` can come after the next load has asked, so that load's `own` question stays. What is saved and told to agents stays the site signed in to. `browser:state` carries `asks`; `changed()` fires when asking begins or ends too.
 - The pane's ✕ is on whichever tab is on screen (`onClosePane`, Y2), not only on the first, which may be closed.
 - A built-in pane with no page answers no script: `driver()` waits a second for one, then says `NO_PAGE` (Y3), not a time-out.
 - Addresses are compared by `addressKey` (`shared/bare-address.ts`) everywhere: without a name and password, `|` as `%7C`.
