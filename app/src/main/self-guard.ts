@@ -100,6 +100,24 @@ export async function readScene(): Promise<SelfScene> {
   }
 }
 
+/**
+ * Where our window shows what the person visited or kept, in screen points: covered in an agent's picture.
+ * A window that is showing and cannot say is covered whole.
+ */
+export async function unseenAreas(): Promise<{ frame: ScreenRect; areas: ScreenRect[] } | null> {
+  const win = getWindow()
+  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return null
+  const b = win.getBounds()
+  const frame = { x: b.x, y: b.y, w: b.width, h: b.height }
+  try {
+    const { report, content } = await readScene()
+    const areas = screenRegions({ ...report, regions: report.unseen ?? [] }, { x: content.x, y: content.y })
+    return areas.length ? { frame, areas } : null
+  } catch {
+    return { frame, areas: [frame] }
+  }
+}
+
 /** Why a click, drag end or scroll at this screen point must not happen in Superagent, or null. */
 export function pointRefusal(
   scene: SelfScene,

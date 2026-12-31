@@ -18,6 +18,8 @@ export interface GuardRect {
 export interface GuardReport {
   /** Regions that are never clicked, pressed, filled or focused: permission and ask cards, sign-in approvals, sealed settings. */
   regions: GuardRect[]
+  /** Lists of what the person visited or kept: covered in an agent's picture. */
+  unseen?: GuardRect[]
   /** A permission, a question or a sign-in waits for the person (or a sealed settings page is open): keys that could answer it are refused. */
   pending: boolean
   /** The keyboard focus is inside a refused region. */
@@ -36,17 +38,23 @@ export function parseGuardReport(raw: unknown): GuardReport | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
   const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-  if (!Array.isArray(r.regions)) return null
-  const regions: GuardRect[] = []
-  for (const g of r.regions.slice(0, 400)) {
-    const o = g as Record<string, unknown>
-    const x = num(o?.x),
-      y = num(o?.y),
-      w = num(o?.w),
-      h = num(o?.h)
-    if (x === null || y === null || w === null || h === null) return null
-    regions.push({ x, y, w, h })
+  const rects = (list: unknown): GuardRect[] | null => {
+    if (!Array.isArray(list)) return null
+    const out: GuardRect[] = []
+    for (const g of list.slice(0, 400)) {
+      const o = g as Record<string, unknown>
+      const x = num(o?.x),
+        y = num(o?.y),
+        w = num(o?.w),
+        h = num(o?.h)
+      if (x === null || y === null || w === null || h === null) return null
+      out.push({ x, y, w, h })
+    }
+    return out
   }
+  const regions = rects(r.regions)
+  const unseen = rects(r.unseen ?? [])
+  if (!regions || !unseen) return null
   const zoom = num(r.zoom)
   const typedAt = num(r.typedAt)
   if (zoom === null || zoom <= 0 || typedAt === null) return null
@@ -57,7 +65,7 @@ export function parseGuardReport(raw: unknown): GuardReport | null {
     typeof r.composer !== 'boolean'
   )
     return null
-  return { regions, pending: r.pending, focusIn: r.focusIn, editable: r.editable, composer: r.composer, typedAt, zoom }
+  return { regions, ...(r.unseen === undefined ? {} : { unseen }), pending: r.pending, focusIn: r.focusIn, editable: r.editable, composer: r.composer, typedAt, zoom }
 }
 
 export interface ScreenRect {

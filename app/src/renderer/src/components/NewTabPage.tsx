@@ -32,6 +32,7 @@ export function useTopPages(on: boolean): Site[] {
  * The new tab with the person's most visited pages, in the look of the page it covers (EMPTY_PAGE, main/browser.ts).
  * Always at normal size, whatever screen the websites are shown on; `zoom` is only the person's own ⌘+ and ⌘−.
  * Drawn by the window, not in the page: an agent reads, scripts and photographs any page it can open.
+ * The list is left out of its pictures of the screen too (data-agent-unseen).
  */
 export function NewTabPage({
   pages,
@@ -56,18 +57,20 @@ export function NewTabPage({
         <h1>New tab</h1>
         <p>Type a URL in the bar above — or ask the agent to open a page for you.</p>
         <h2>Recently visited</h2>
-        {pages.map((p) => (
-          <button
-            key={p.url}
-            title={p.url}
-            onClick={(e) => goTo(p.url, paneId, cmdKey(e))}
-            onAuxClick={(e) => e.button === 1 && goTo(p.url, paneId, true)}
-          >
-            <span className="newtab-fav" />
-            <span className="newtab-title">{p.title || hostOf(p.url)}</span>
-            <span className="newtab-host">{hostOf(p.url)}</span>
-          </button>
-        ))}
+        <div data-agent-unseen="">
+          {pages.map((p) => (
+            <button
+              key={p.url}
+              title={p.url}
+              onClick={(e) => goTo(p.url, paneId, cmdKey(e))}
+              onAuxClick={(e) => e.button === 1 && goTo(p.url, paneId, true)}
+            >
+              <span className="newtab-fav" />
+              <span className="newtab-title">{p.title || hostOf(p.url)}</span>
+              <span className="newtab-host">{hostOf(p.url)}</span>
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   )

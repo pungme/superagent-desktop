@@ -1,4 +1,4 @@
-import { axSelfArgs, keysRefusal, noteOwnKeys, ownKeyEnd, pointRefusal, readScene, type SelfScene } from './self-guard'
+import { axSelfArgs, keysRefusal, noteOwnKeys, ownKeyEnd, pointRefusal, readScene, unseenAreas, type SelfScene } from './self-guard'
 import { dotAvailableFor } from '../shared/dot-gate'
 import { SELF_PERSON_TYPING, personIsTyping } from '../shared/self-guard'
 import { execFile, type ChildProcess } from 'child_process'
@@ -63,7 +63,9 @@ import {
   overlaps,
   mayGlance,
   coverApps,
+  coverAreas,
   coverOthers,
+  windowsInFront,
   type LaidWindow,
   type ScreenArea,
   cleanAppName,
@@ -928,6 +930,41 @@ async function onlyAllowed(
   return { image: nativeImage.createFromBitmap(pixels, { width, height }), hidden }
 }
 
+/** The person's history and bookmarks showing in our window now, and what lies over that window. */
+type OwnLists = { areas: ScreenArea[]; inFront: ScreenArea[] } | null
+async function ownLists(alone = false): Promise<OwnLists> {
+  const seen = await unseenAreas()
+  if (!seen) return null
+  const area = (r: { x: number; y: number; w: number; h: number }): ScreenArea => ({
+    x: r.x,
+    y: r.y,
+    width: r.w,
+    height: r.h
+  })
+  const areas = seen.areas.map(area)
+  if (alone) return { areas, inFront: [] }
+  // The windows cannot be listed: covered as if nothing were in front.
+  const inFront = await layout().then((w) => windowsInFront(w, area(seen.frame)), () => [])
+  return inFront && { areas, inFront }
+}
+
+/** A picture without those lists: as they were before it was taken, and as they are after it. */
+async function withoutOwnLists(
+  image: Electron.NativeImage,
+  area: ScreenArea,
+  before: OwnLists,
+  alone = false
+): Promise<Electron.NativeImage> {
+  const lists = [before, await ownLists(alone)].filter((l) => l !== null)
+  if (!lists.length) return image
+  const { width, height } = image.getSize()
+  const pixels = image.toBitmap({ scaleFactor: 1 })
+  if (pixels.length !== width * height * 4)
+    throw new Error('The picture could not be prepared. computer_read_ui still works.')
+  for (const l of lists) coverAreas(pixels, { width, height, area }, l.areas, l.inFront)
+  return nativeImage.createFromBitmap(pixels, { width, height })
+}
+
 /**
  * Whether a conversation may look at the screen now, by any means: a picture,
  * a closer picture, or the names of its controls. Throws what to tell the
@@ -1513,6 +1550,8 @@ export async function windowPicture(
   // At most SHOT_MAX_WIDTH wide, like a screenshot: enough to read, small to send.
   const scale = Math.min(1, SHOT_MAX_WIDTH / Math.max(win.w, 1))
   const size = { width: Math.round(win.w * scale), height: Math.round(win.h * scale) }
+  const self = isSelfApp(target.app.id)
+  const lists = self ? await ownLists(true) : null
   let image: Electron.NativeImage | null = null
   try {
     const sources = await within(
@@ -1553,6 +1592,7 @@ export async function windowPicture(
     throw new Error(
       `${target.app.name}'s window could not be pictured. Its controls can still be read with computer_read_ui.`
     )
+  if (self) image = await withoutOwnLists(image, { x: win.x, y: win.y, width: win.w, height: win.h }, lists, true)
   // A capture takes seconds: stopped meanwhile, the picture is not handed over.
   if (!hasConsent(owner)) throw new Error('Stopped by the user.')
   touchConsent(owner)
@@ -1650,10 +1690,12 @@ export async function takeZoom(
     height: Math.round(display.bounds.height * scale)
   }
   const before = await layoutBefore(owner)
+  const lists = await ownLists()
   const picture = await aroundShot(() => capture(all.indexOf(display), String(display.id), full))
   const got = picture.image.getSize()
   const k = got.width / shot.width
-  const cut = (await onlyAllowed(owner, picture.image, display.bounds, before)).image.crop({
+  const shown = (await onlyAllowed(owner, picture.image, display.bounds, before)).image
+  const cut = (await withoutOwnLists(shown, display.bounds, lists)).crop({
     x: Math.round(rect.x * k),
     y: Math.round(rect.y * k),
     width: Math.max(1, Math.round(rect.width * k)),
@@ -1704,13 +1746,15 @@ export async function glanceForDot(owner: string): Promise<AgentImage | null> {
     })
     if (!allowed) return null
     const before = await layoutBefore(owner)
+    const lists = await ownLists()
     const picture = await within(
       aroundShot(() => capture(all.indexOf(chosen), String(chosen.id), shotSize(chosen.bounds))),
       8_000,
       'The glance timed out.'
     )
     const seen = await onlyAllowed(owner, picture.image, chosen.bounds, before)
-    return { mediaType: 'image/jpeg', data: seen.image.toJPEG(72).toString('base64') }
+    const image = await withoutOwnLists(seen.image, chosen.bounds, lists)
+    return { mediaType: 'image/jpeg', data: image.toJPEG(72).toString('base64') }
   } catch {
     return null
   }
@@ -1747,6 +1791,7 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   // moment after the windows were first listed, as a capture taken now would.
   const live = owner === '__check__' ? null : streamFor(chosen.id, size)
   const before = await phase('guard', () => layoutBefore(owner))
+  const lists = await phase('guard', () => ownLists())
   // Taken once the listing is done: a frame from during it could still show a
   // secret window that closed while the windows were listed, which neither list has.
   const listedAt = Date.now()
@@ -1766,11 +1811,12 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   const seen = await phase('guard', () =>
     onlyAllowed(owner, picture.image, chosen.bounds, picture.via === 'stream' ? (before ?? []) : before)
   )
+  const image = await phase('guard', () => withoutOwnLists(seen.image, chosen.bounds, lists))
   lastShot.set(owner, shot)
   userTookOver = false
   lastVia = picture.via
   const encodeStart = Date.now()
-  const jpeg = seen.image.toJPEG(72)
+  const jpeg = image.toJPEG(72)
   addPhase('encode', Date.now() - encodeStart)
   return {
     shot,

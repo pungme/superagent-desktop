@@ -177,7 +177,9 @@ function Panel({
         aria-modal="true"
         aria-label={view === 'history' ? 'Browser history' : 'Bookmarks'}
         // The person's own: an agent working the screen does not press, fill or open anything here.
+        // Nor is it in an agent's picture of the screen.
         data-agent-off=""
+        data-agent-unseen=""
         data-testid="browser-library"
         onKeyDown={onKeyDown}
       >

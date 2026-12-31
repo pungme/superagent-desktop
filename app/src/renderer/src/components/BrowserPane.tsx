@@ -1479,7 +1479,7 @@ export function BrowserPane({
           )}
           <BookmarkStar paneId={paneId} url={state.url} title={state.failed ? '' : state.title} onOpenChange={setStarOpen} />
           {showSuggest && suggestions.length > 0 && (
-            <div className="omnibox-suggest" ref={suggestRef} data-agent-off="">
+            <div className="omnibox-suggest" ref={suggestRef} data-agent-off="" data-agent-unseen="">
               {suggestions.map((s, idx) => (
                 <button
                   key={s.target}

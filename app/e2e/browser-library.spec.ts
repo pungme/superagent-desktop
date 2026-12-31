@@ -561,6 +561,43 @@ test('a new tab shows the person their pages, an agent none, and a cleared one l
   await expect(page).toHaveCount(0)
 })
 
+test('an agent’s pictures hold no list: not its tab’s own, and the window says what to cover on the screen', async () => {
+  const unseen = (): Promise<number[][]> =>
+    window.evaluate(() => {
+      type Box = { x: number; y: number; w: number; h: number }
+      return (window as unknown as { __agentGuard: () => { unseen: Box[] } }).__agentGuard().unseen.map((r) => [r.x, r.y, r.w, r.h].map(Math.round))
+    })
+  const box = async (sel: string): Promise<number[]> => {
+    const b = (await window.locator(sel).boundingBox())!
+    return [b.x, b.y, b.width, b.height].map(Math.round)
+  }
+  const picture = async (): Promise<string> => /"data":"([^"]+)"/.exec((await tool('browser_screenshot')).replace(/\\"/g, '"'))?.[1] ?? 'none'
+  await showChat(chatId)
+  await go('/Tomato%20beds')
+  await expect.poll(unseen).toEqual([])
+  await window.waitForTimeout(600)
+  const plain = await picture()
+  expect(plain.length).toBeGreaterThan(1000)
+  await send('cove:menu-browser-history')
+  await expect(window.locator('.blib-row').first()).toBeVisible()
+  await window.waitForTimeout(400)
+  expect(await unseen()).toEqual([await box('[data-testid="browser-library"]')])
+  expect(await picture()).toBe(plain)
+  await send('cove:menu-browser-history')
+  await expect(window.locator('[data-testid="browser-library"]')).toHaveCount(0)
+  // The new tab: the list, not the page round it.
+  await tool('browser_open_tab', {})
+  const list = '[data-testid="new-tab"]:visible [data-agent-unseen]'
+  await expect(window.locator(`${list} button`).first()).toBeVisible()
+  await expect.poll(async () => JSON.stringify(await unseen()) === JSON.stringify([await box(list)])).toBe(true)
+  const withList = await picture()
+  await window.evaluate(() => window.cove.libraryClear('all'))
+  await expect(window.locator('[data-testid="new-tab"]:visible')).toHaveCount(0)
+  await window.waitForTimeout(400)
+  expect(withList.length).toBeGreaterThan(1000)
+  expect(await picture()).toBe(withList)
+})
+
 test('the quick search rows and what the address bar offers are out of an agent’s reach', async () => {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu:command-palette'))
   await expect(window.locator('.cmdk-item').first()).toBeVisible()

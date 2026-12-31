@@ -9,6 +9,7 @@
 //  - `data-agent-fence` … `data-agent-fence-end`  two zero-height markers in the settings page: everything
 //                          between them (down the page, across its width) is a refused region.
 //  - `data-agent-sealed`   a whole settings page (its content area) is a refused region and pending.
+//  - `data-agent-unseen`   what the person visited or kept: covered in an agent's pictures of the screen.
 // The class names below are a second net for cards drawn before the marks existed (a new card forgets
 // its mark; it must not be reachable for that reason).
 
@@ -71,6 +72,23 @@ function regions(): Rect[] {
   return out
 }
 
+/** What of it can be seen: a list scrolled in its box covers no more than the box. */
+function unseen(): Rect[] {
+  const out: Rect[] = []
+  for (const el of document.querySelectorAll('[data-agent-unseen]')) {
+    let r = rectOf(el)
+    for (let p = el.parentElement; r && p; p = p.parentElement) {
+      if (getComputedStyle(p).overflowY === 'visible') continue
+      const b = p.getBoundingClientRect()
+      const [x, y] = [Math.max(r.x, b.left), Math.max(r.y, b.top)]
+      const [w, h] = [Math.min(r.x + r.w, b.right) - x, Math.min(r.y + r.h, b.bottom) - y]
+      r = w > 0 && h > 0 ? { x, y, w, h } : null
+    }
+    if (r) out.push(r)
+  }
+  return out
+}
+
 function pending(): boolean {
   for (const el of document.querySelectorAll(PENDING)) if (rectOf(el)) return true
   // A sealed settings page: every key is refused in it.
@@ -98,6 +116,7 @@ function report(): GuardReport {
   }
   return {
     regions: rs,
+    unseen: unseen(),
     pending: pending(),
     focusIn,
     editable,
