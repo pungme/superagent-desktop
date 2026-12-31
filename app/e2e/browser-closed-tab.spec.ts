@@ -538,3 +538,72 @@ test('a PDF or a picture leaves the address bar, Back and ✕ free, at every wid
   await window.locator('.browser-toolbar:visible .browser-close-btn').evaluate((b: HTMLElement) => b.click())
   await expect.poll(onScreen).toEqual([])
 })
+
+test("a picture seen in a desktop or phone frame is its own size again when the chat is shown again; the person's own zoom stays", async () => {
+  test.setTimeout(100_000)
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((x) => !x.getParentWindow())!
+    win.isFocused = () => true
+    win.setContentSize(1900, 800)
+  })
+  chatId = await window.evaluate((w) => window.cove.chatCreate(w), wsId)
+  const other = await window.evaluate((w) => window.cove.chatCreate(w), wsId)
+  await show(chatId)
+  const path = join(projectDir, 'zoomed.png')
+  writeFileSync(path, Buffer.from(await window.screenshot({ clip: { x: 0, y: 0, width: 300, height: 200 } })))
+  const url = `file://${encodeURI(path)}`
+  await tool('open_file', { path })
+  await expect.poll(onScreen).toEqual([url])
+  /** The page's real zoom, and what the toolbar says (nothing while a frame owns it). */
+  const zoom = async (): Promise<{ page: number; says: string | null }> => ({
+    page: await app.evaluate(({ BrowserWindow }, u) => {
+      const win = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow())!
+      const view = win.contentView.children.find((v) => (v as Electron.WebContentsView).webContents?.getURL() === u)
+      return Math.round(((view as Electron.WebContentsView | undefined)?.webContents.getZoomFactor() ?? 0) * 100) / 100
+    }, url),
+    says: await window.evaluate(
+      () => [...document.querySelectorAll('.browser-zoom-level')].find((e) => e.checkVisibility())?.textContent ?? null
+    )
+  })
+  const press = (title: string): Promise<void> =>
+    window.locator(`.browser-toolbar:visible [title^="${title}"]`).evaluate((b: HTMLElement) => b.click())
+  const leaveAndReturn = async (reload = false): Promise<void> => {
+    await show(other)
+    await expect.poll(onScreen).toEqual([])
+    if (reload) {
+      await window.reload()
+      await window.waitForSelector('.sidebar', { timeout: 20_000 })
+      await show(other)
+      await window.waitForTimeout(500)
+    }
+    await show(chatId)
+    await expect.poll(onScreen).toEqual([url])
+    await window.waitForTimeout(700)
+  }
+  expect(await zoom()).toEqual({ page: 1, says: '100%' })
+
+  for (const [size, reload] of [['Desktop', false], ['Mobile', false], ['Both', false], ['Desktop', true]] as const) {
+    await press(size)
+    await expect.poll(async () => (await zoom()).page).toBeLessThan(0.95)
+    await leaveAndReturn(reload)
+    expect.soft(await zoom(), `${size}, back${reload ? ' after the window loaded again' : ''}`).toEqual({ page: 1, says: '100%' })
+    if (size !== 'Desktop' || reload || !process.env.LIMIT_SHOTS) continue
+    for (const theme of ['light', 'dark'] as const) {
+      await tool('app_set_setting', { setting: 'theme', value: theme })
+      await window.waitForTimeout(500)
+      await layers(`zoom-${process.env.SHOT_TAG ?? 'after'}-${theme}`)
+    }
+  }
+
+  // What the person zoomed to is theirs, and the toolbar says it.
+  await press('Reset zoom')
+  await press('Zoom in')
+  await press('Zoom in')
+  await expect.poll(zoom).toEqual({ page: 1.2, says: '120%' })
+  await leaveAndReturn()
+  expect.soft(await zoom(), 'own zoom, back').toEqual({ page: 1.2, says: '120%' })
+  await leaveAndReturn(true)
+  expect.soft(await zoom(), 'own zoom, back after the window loaded again').toEqual({ page: 1.2, says: '120%' })
+  await press('Reset zoom')
+  await expect.poll(zoom).toEqual({ page: 1, says: '100%' })
+})

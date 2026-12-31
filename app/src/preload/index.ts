@@ -560,6 +560,8 @@ export interface CoveApi {
   /** Esc pressed on the big page (it had the keyboard). */
   onBrowserBigEsc: (cb: (id: string) => void) => () => void
   browserSetZoom: (id: string, factor: number) => void
+  /** The pane fills its place: drops a zoom a screen frame left, keeps the person's own, returns what is on the page. */
+  browserLeaveFrameZoom: (id: string) => Promise<number>
   /** Corner radius of the native view; uniform, so it's chosen per viewport mode. */
   browserSetRadius: (id: string, radius: number) => void
   /** Side-by-side mode: position the mobile twin (null = tear it down). */
@@ -2551,6 +2553,7 @@ const cove: CoveApi = {
   browserBig: (id) => ipcRenderer.send('browser:big', id),
   onBrowserBigEsc: (cb) => subscribe('browser:big-esc', (id) => cb(id as string)),
   browserSetZoom: (id, factor) => ipcRenderer.send('browser:set-zoom-factor', id, factor),
+  browserLeaveFrameZoom: (id) => ipcRenderer.invoke('browser:leave-frame-zoom', id),
   browserSetRadius: (id, radius) => ipcRenderer.send('browser:set-radius', id, radius),
   browserTwinBounds: (id, bounds, zoom) =>
     ipcRenderer.send('browser:twin-bounds', id, bounds, zoom),

@@ -1627,6 +1627,13 @@ function bigPaneOf(id: string): boolean {
 // Track the intended zoom per pane. getZoomFactor() doesn't reflect a just-set
 // value within the same tick, so reading it back would drop rapid +/- clicks.
 const zoomFactors = new Map<string, number>()
+/** Panes whose zoom is a screen frame's (desktop, phone, mini), not the person's. Kept here: the window forgets it when the pane is unmounted. */
+const frameZoomed = new Set<string>()
+
+/** The pane fills its place: a zoom left by a frame goes, the person's own stays. Returns the zoom on the page. */
+function leaveFrameZoom(id: string): number {
+  return frameZoomed.has(id) ? applyZoom(id, 'reset') : (zoomFactors.get(id) ?? 1)
+}
 
 /** Step/reset the pane's zoom, clamp it, tell the renderer, and return the factor. */
 export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
@@ -1637,6 +1644,7 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
   let next = action === 'reset' ? 1 : cur + (action === 'in' ? 0.1 : -0.1)
   next = Math.min(3, Math.max(0.3, Math.round(next * 10) / 10))
   zoomFactors.set(id, next)
+  if (action === 'reset') frameZoomed.delete(id)
   wc.setZoomFactor(next)
   if (!pane.window.isDestroyed()) pane.window.webContents.send(`browser:zoom:${id}`, next)
   return next
@@ -1681,6 +1689,7 @@ function closePane(id: string): void {
   lastState.delete(id)
   browserBus.emit('state', { paneId: id, state: null })
   zoomFactors.delete(id)
+  frameZoomed.delete(id)
   faviconByPane.delete(id)
   errorUrlByPane.delete(id)
   detachedWhileAway.delete(id)
@@ -2413,6 +2422,7 @@ export function registerBrowserIpc(): void {
   ipcMain.handle('browser:zoom', (_e, id: string, action: 'in' | 'out' | 'reset') =>
     applyZoom(id, action)
   )
+  ipcMain.handle('browser:leave-frame-zoom', (_e, id: string) => leaveFrameZoom(id))
   // Absolute zoom for device simulation (the renderer computes a fit-to-pane
   // factor). Deliberately does NOT broadcast a zoom event — the manual zoom label
   // must keep reflecting the user's own ⌘+/- level, not the simulator's.
@@ -2430,6 +2440,7 @@ export function registerBrowserIpc(): void {
     if (!pane || !wc) return
     const f = Math.min(3, Math.max(0.2, factor))
     zoomFactors.set(id, f)
+    frameZoomed.add(id)
     wc.setZoomFactor(f)
   })
   ipcMain.on('browser:open-external', (_e, id: string) => {

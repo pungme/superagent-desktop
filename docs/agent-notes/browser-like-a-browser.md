@@ -16,7 +16,8 @@ that only looks sees "denied" until the person allows it. The lock in the addres
 
 **An opened PDF or picture** fills the pane whatever the screen size: that is `docMode`, part of `viewport` in `BrowserPane.tsx`, so the
 toolbar leaves the card and stands above it. Never let only the page know (a ref did): from August to 2026-12-31 it lay over the address,
-Back and ✕. A picked screen size holds for that document. Pages are in no window screenshot: use `layers()` in the e2e below.
+Back and ✕. A picked screen size holds for that document. A frame shrinks the page by its zoom; main keeps whose zoom is on
+the page (`frameZoomed`), so a pane shown again drops a frame's and keeps the person's (`browserLeaveFrameZoom`). Pages are in no window screenshot: use `layers()` in the e2e below.
 
 **Bars** (`BrowserBars.tsx`) are in the flow between toolbar and page: nothing can be drawn over a native view.
 

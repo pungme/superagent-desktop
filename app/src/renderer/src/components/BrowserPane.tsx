@@ -304,11 +304,12 @@ export function BrowserPane({
   // A mini (split view): the page fitted from desktop width, no chrome.
   const miniRef = useRef(mini)
   miniRef.current = mini
-  // True while a device mode's fit-to-pane zoom is applied to the page. The
+  // True while a device mode's fit-to-pane zoom may be applied to the page: also on mount, when the
+  // page can still carry the one it had before the pane went away (main knows whose zoom it is). The
   // responsive ("Fit") mode never scales the page — its viewport is the pane's real
   // width — so on entering it (including a document forcing it) that sim zoom is
   // dropped back to 100%. A manual ⌘± zoom is the user's own and is kept.
-  const simZoomedRef = useRef(false)
+  const simZoomedRef = useRef(true)
   const pickViewport = (v: 'none' | 'desktop' | 'mobile' | 'both'): void => {
     // An explicit choice wins over the document default, for as long as that document is open.
     pickedForRef.current = pageUrlRef.current
@@ -700,7 +701,7 @@ export function BrowserPane({
       // zoom-to-width scaling; only the user's own ⌘± zoom applies.
       if (simZoomedRef.current) {
         simZoomedRef.current = false
-        void window.cove.browserZoom(paneId, 'reset').then((z) => setZoom(z))
+        void window.cove.browserLeaveFrameZoom?.(paneId).then(setZoom)
       }
       // The page fills the pane edge to edge: square (Electron can't reliably
       // round a WebContentsView's bottom) and to the full height — no radius, and
