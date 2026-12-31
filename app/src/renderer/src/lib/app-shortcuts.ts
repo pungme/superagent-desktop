@@ -16,6 +16,12 @@ import { caretAtEnd, cmdOnly, isComposer, isEditable, overlayOpen, plain, shown 
 /** localStorage: the Conductor's agents column is hidden (⌃⌘A). Read by ChatDesk. */
 export const AGENTS_HIDDEN = 'cove.agentsHidden'
 
+/** On window: open the quick search, as ⌘K does. Any search icon sends it. */
+export const OPEN_SEARCH = 'cove:open-search'
+
+/** On the narrow agents list's search icon: open that list's own box in place (⌘F). */
+export const FIND_AGENTS = 'cove:find-agents'
+
 /** The projects in the sidebar's order (browser tabs are not projects). */
 export function projectIds(): string[] {
   return useStore
@@ -162,10 +168,11 @@ export function find(openPalette: () => void): void {
     search.select()
     return
   }
-  // A narrow agents list shows the search as an icon: open it (it takes the focus itself).
+  // A narrow agents list has no box until it is asked for: open it (it takes the focus itself).
+  // Not a click: clicking the icon opens the quick search.
   const opener = [...document.querySelectorAll<HTMLButtonElement>('.cd-search-open')].find(shown)
   if (opener) {
-    opener.click()
+    opener.dispatchEvent(new CustomEvent(FIND_AGENTS))
     return
   }
   openPalette()
