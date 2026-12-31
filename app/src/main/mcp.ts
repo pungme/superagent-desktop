@@ -1,4 +1,3 @@
-import { scrubSeenLogins } from './seen-logins'
 import {
   anyAuthHeld,
   authAsking,
@@ -198,7 +197,7 @@ function scrubOutputs(server: McpServer, chatId: string | null, paneId: string):
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
     const name = String(args[0])
-    const scrub = (t: string): string => scrubSeenLogins(scrubHttpSecrets(scrubForAgent(t), paneId))
+    const scrub = (t: string): string => scrubHttpSecrets(scrubForAgent(t), paneId)
     /** Why this tool may not run, or its answer not be given, now (http-auth-guard.ts). */
     const authNo = (before: boolean): string | null => {
       if (name.startsWith('computer_')) return anyAuthHeld() ? computerMessage(heldPages().map(whereIs)) : null
@@ -2336,7 +2335,11 @@ function buildServer(
           if (!tab) return said(`There is no tab ${index} — there are ${list.length}.`)
           if (tab.taken)
             return said(`Tab ${index} is another chat's: its agent is working in it. Pick another.`)
-          await switchExternalTab(browserPane(), external, tab.targetId)
+          const page = await switchExternalTab(browserPane(), external, tab.targetId)
+          if (page.targetId !== tab.targetId)
+            return said(
+              `Tab ${index} has had an address with a name and password in it, which you may not see. The page has a tab of its own for you, which is yours now: ${await page.getURL().catch(() => tab.url)}. The user's own tab is as they left it.`
+            )
           return said(`Switched to tab ${index}: ${tab.title || tab.url}. It is yours now.`)
         }
         const tab = tabByNumber(PANE_ID, index)

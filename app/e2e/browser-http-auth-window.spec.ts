@@ -537,6 +537,33 @@ test('an added tab that asks for a sign-in shows the address typed, and keeps on
   await expect(tab('127.0.0.1')).toHaveCount(1)
 })
 
+test('words held back in the address bar leave a signed-in page and its notice alone', async () => {
+  await type(`${base}/links`)
+  await signIn()
+  await expect.poll(shown).toBe(`${base}/links`)
+  const notice = window.locator('.browser-bar[role="status"]:visible')
+  const held = window.locator('.browser-bar[role="alert"]:visible')
+  await expect(notice).toContainText('Agents can’t see this site')
+  hits = []
+  await type(`joe:my ${PASS}@localhost:${new URL(base).port}/landing?held`)
+  await expect(held).toContainText('this looks like a name and password')
+  await expect(notice).toContainText('Agents can’t see this site')
+  expect(await shown()).toBe(`${base}/links`)
+  expect(await tool('browser_read_page')).toContain(SHUT)
+  await shot('held-over-a-closed-page')
+  await held.getByRole('button', { name: 'Close' }).click()
+  await expect(held).toHaveCount(0)
+  await expect(notice).toHaveCount(1)
+  expect(hits).toEqual([])
+  // Signed in with from there: another site, so another page, which is open to the agent.
+  await type(`joe:my ${PASS}@localhost:${new URL(base).port}/landing?held`)
+  await held.getByRole('button', { name: 'Sign In' }).click()
+  await expect.poll(shown).toBe(`${elsewhere}/landing?held`)
+  await expect(held).toHaveCount(0)
+  expect(await stored()).not.toContain(PASS)
+  expect(files()).not.toContain(PASS)
+})
+
 test('the first tab closed, then the pane closed and opened: the other tabs are still there', async () => {
   await go(`${elsewhere}/landing?one`)
   for (const x of ['two', 'three']) {

@@ -86,9 +86,15 @@ describe('an address without the name and password in it', () => {
     ['made-up:pw-1@localhost:80/x', 'http://made-up:pw-1@localhost:80/x'],
     ['made-up:pw-1@127.0.0.1', 'http://made-up:pw-1@127.0.0.1'],
     ['made-up:pw-1@server/x', 'http://made-up:pw-1@server/x'],
-    ['made-up:pw-1@example.test/@me', 'https://made-up:pw-1@example.test/@me'],
-    ['made-up:p#w/1@example.test/x', 'https://made-up:p%23w%2F1@example.test/x'],
-    ['made-up:12#4@example.test', 'https://made-up:12%234@example.test'],
+    // Which site is meant is not certain with a / ? # before the last @; written %2F it is.
+    ['made-up:pw-1@example.test/@me', null],
+    ['made-up:p#w/1@example.test/x', null],
+    ['made-up:12#4@example.test', null],
+    ['made-up:p\\w@example.test', null],
+    ['made-up:q#pw@a.test/x@b.test', null],
+    ['made-up:p%23w%2F1@example.test/x', 'https://made-up:p%23w%2F1@example.test/x'],
+    ['made-up:p@w@example.test', 'https://made-up:p@w@example.test'],
+    ['https:made-up:pw-1@example.test', null],
     ['mailto:a@b.test', null],
     ['localhost:5173/@fs/x', null],
     ['me@example.test', null],
@@ -102,6 +108,9 @@ describe('an address without the name and password in it', () => {
     expect(bareSearch('made-up:pw-1@server')).toBe('server')
     expect(bareSearch('open made-up:pw-1@server please')).toBe('open server please')
     expect(bareSearch('open http://made-up:pw-1@server')).toBe('open http://server')
+    for (const s of ['joe:12345/pw-1@host', 'joe:pw-1%40host', 'CORP/joe:pw-1@host', 'http//joe:pw-1@host'])
+      expect(bareSearch(s)).toBe('host')
+    expect(bareSearch('joe:pw-1@')).toBe('')
     for (const s of ['site:example.test @me', 'mail a@b.test', 'time 10:30 @ home', 'vite localhost:5173/@fs/x'])
       expect(bareSearch(s)).toBe(s)
   })

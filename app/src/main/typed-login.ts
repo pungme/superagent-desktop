@@ -1,5 +1,4 @@
 import type { WebContents } from 'electron'
-import { rememberLogin } from './seen-logins'
 import { bareAddress } from '../shared/bare-address'
 
 /**
@@ -97,7 +96,6 @@ function wire(wc: WebContents): void {
 /** Load an address as typed: signs in with the name and password in it, keeps neither. */
 export function loadAddress(wc: WebContents, url: string): Promise<void> {
   const bare = bareAddress(url)
-  rememberLogin(url)
   typed.delete(wc)
   if (bare !== url) {
     const u = URL.canParse(url) ? new URL(url) : null

@@ -35,6 +35,9 @@ export function addressKey(url: string): string {
   return href.replace(/%([\da-f]{2})/gi, (_all, hex) => String.fromCharCode(parseInt(hex, 16)))
 }
 
+/** An address the browser can open, with a login in it. */
+export const hasLogin = (url: string): boolean => URL.canParse(url) && bareAddress(url) !== url
+
 /** The same for every web address inside a text (a title, an error, a log line); `ssh://git@host` stays. */
 export function bareText(text: string): string {
   return text.includes('@') ? text.replace(/(https?:\/\/)[^\s/?#\\"'<>]*@/gi, '$1') : text
@@ -72,32 +75,102 @@ const NO_NAME = 'mailto|xmpp|sip|site|from|to|intitle|inurl|intext|filetype'
 /** `name:password@host` without http://, also inside other words; not `host:8080/@x` nor `scheme://`. */
 const LOGIN = new RegExp(`(^|\\s)(?!(?:${NO_NAME}):)[^\\s:@/?#]+:(?!//|\\d{1,5}/)\\S+@(?=[^\\s@])`, 'gi')
 
+/** Parts of a search that have a : and an @ and are no login: `site:x.test @me`, 10:30, an address without one. */
+const HARMLESS = new RegExp(
+  '(^|\\s)(?:' +
+    [
+      // Google's own words, but `to:password@host` is somebody called "to".
+      // Nor two @ with a / between them: which site is meant cannot be told.
+      `(?:${NO_NAME}):(?!\\S*(?:@|%40)[^\\s.]*(?:\\s|$))(?!\\S*@\\S*[/?#\\\\]\\S*@)\\S+`,
+      // `from:@nasa`, `site:medium.com/@me`: an @ with nothing before it but a site's path; no other @ after it.
+      `(?:${NO_NAME}):(?:[\\w-]+(?:\\.[\\w-]+)+/(?:[^\\s@%]*/)?)?@[^\\s@%]*(?=\\s|$)(?![^]*(?:@|%40))`,
+      '\\d{1,2}:\\d\\d(?=\\s|$)',
+      'https?://[^\\s:@/?#]+(?=[/?#\\s]|$)\\S*',
+      'localhost:\\d{1,5}/\\S*',
+      // `joe.smith:12/x pw@host` begins as an address with a port does: only with no @ after it but a path's own (/@x).
+      '[\\w-]+(?:\\.[\\w-]+)+:\\d{1,5}/(?![^]*[^\\s/]\\s*(?:@|%40))\\S*'
+    ].join('|') +
+    ')',
+  'gi'
+)
+/**
+ * Words that may hold a login, however it is written (`joe:my pw@host`, `joe:pw%40host`, `CORP/joe:pw@`): a : with an
+ * @ anywhere after it. It takes other words along (an error with a package's name), so the person is asked (omnibox.ts).
+ */
+export const maybeLogin = (words: string): boolean => /:.*(?:@|%40)/s.test(words.replace(HARMLESS, '$1'))
+
 /** Words for a search engine: never a login, whatever it stands between. */
 export function bareSearch(words: string): string {
-  return bareText(words).replace(LOGIN, '$1')
+  const bare = bareText(words).replace(LOGIN, '$1')
+  // One word, so all of it is the login: what is after it stays.
+  return /\s/.test(bare.trim()) || !maybeLogin(bare) ? bare : bare.replace(/^.*(?:@|%40)/s, '')
 }
+
+/**
+ * Words with a login in them that go to a search all the same, or are kept: a saved search's title
+ * (`joe:12345/pw@host - Google Search`), what is selected on a page. Sooner too much gone than too little.
+ */
+export function bareTitle(title: string): string {
+  const bare = bareSearch(title)
+  return maybeLogin(bare) ? bare.replace(/^.*(?:@|%40)/s, '') : bare
+}
+
+/**
+ * A / ? # or \ in a login may be where the site ends, and an @ after it part of the page: `joe:q#pw@a.test/x@b.test`
+ * read one way sends the password to b.test. So a login with one in it goes to no site by itself. Written %2F it can.
+ */
+const MAY_END_SITE = /[/?#\\]/
+/** An address begun without its slashes: `https:joe:pw@host` is not somebody called "https". */
+const BEGUN = /^(?:(?:https?)?\s*:?\s*\/\/|https?\s*:\s*\/?)/i
 
 /** `name:password@host` typed as an address without http://, as one; null when it is something else. */
 export function typedLogin(words: string): string | null {
   const s = words.trim()
-  if (/\s/.test(s) || bareSearch(s) === s || s.includes('://')) return null
-  // A # or / in the password would end the address early: written so that it does not.
+  if (/\s/.test(s) || !s.replace(LOGIN, '').trim() || s.replace(LOGIN, '') === s || BEGUN.test(s)) return null
   const at = s.lastIndexOf('@')
-  const colon = s.indexOf(':')
-  const whole = (scheme: string): string | null => {
-    for (const a of [
-      `${scheme}://${s}`,
-      `${scheme}://${encodeURIComponent(s.slice(0, colon))}:${encodeURIComponent(s.slice(colon + 1, at))}@${s.slice(at + 1)}`
-    ])
-      if (URL.canParse(a) && new URL(a).username) return a
-    return null
-  }
-  const plain = whole('http')
-  if (!plain) return null
+  const plain = `http://${s}`
+  if (MAY_END_SITE.test(s.slice(0, at)) || !URL.canParse(plain)) return null
   // As for an address typed without a login: this Mac and names without a dot are not https.
-  const { hostname } = new URL(plain)
-  const near = !hostname.includes('.') || /^[\d.]+$/.test(hostname)
-  return near ? plain : whole('https')
+  if (isVersion(s.slice(at + 1))) return null
+  // `python:3.12@bookworm`: the same shape as a login, so the person says which (loginIn).
+  if (/^\d+(\.\d+)+$/.test(s.slice(s.indexOf(':') + 1, at)) && !s.slice(at).includes('.')) return null
+  return isNear(new URL(plain).hostname) ? plain : `https://${s}`
+}
+/** `npm:react@18` is a version, not a site. */
+const isVersion = (host: string): boolean => /^[\d.]+$/.test(host) && !/^\d+(\.\d+){3}$/.test(host)
+const isNear = (hostname: string): boolean => !hostname.includes('.') || /^[\d.]+$/.test(hostname)
+
+/**
+ * The login in words that were held back (maybeLogin), as an address that signs in with it: the name and password
+ * written so that no part of them can be taken for the site or the page. Null where the site cannot be told for
+ * certain; then nobody is told to open it.
+ */
+export function loginIn(words: string): string | null {
+  const s = words.trim()
+  if (/[\r\n]/.test(s)) return null
+  // `http//`, `http ://`, `://`, `//`, `http:`: an address begun wrongly.
+  const begun = BEGUN.exec(s)?.[0] ?? ''
+  const rest = s.slice(begun.length)
+  const mark = [...rest.matchAll(/@|%40/g)].filter((m, _i, all) => m[0] === '@' || !all.some((x) => x[0] === '@')).at(-1)
+  if (!mark) return null
+  // ` @ ` between other words (`10:30am @ cafe`) is no login's.
+  if (/^\s.+\s$/s.test(rest.slice(mark.index - 1, mark.index + mark[0].length + 1))) return null
+  const who = rest.slice(0, mark.index)
+  // The @ itself was written %40: so may the rest be.
+  if (MAY_END_SITE.test(mark[0] === '@' ? who : who.replace(/%(2f|3f|23|5c)/gi, '/'))) return null
+  const colon = who.indexOf(':')
+  const name = who.slice(0, colon).trim()
+  const password = who.slice(colon + 1).trim()
+  // Other words before the name, or a second login or address inside: not told apart for certain.
+  if (colon < 0 || !name || !password || /[\s@<>"'(]/.test(name) || (/\s/.test(password) && password.includes('@')))
+    return null
+  const to = rest.slice(mark.index + mark[0].length).trim()
+  const [, host = ''] = /^(\[[\da-f:.]+\]|[\p{L}\p{N}](?:[\p{L}\p{N}.-]*[\p{L}\p{N}])?)(?::\d{1,5})?(?:[/?#]\S*)?$/iu.exec(to) ?? []
+  if (!host || isVersion(host)) return null
+  const at = (scheme: string): string => `${scheme}://${encodeURIComponent(name)}:${encodeURIComponent(password)}@${to}`
+  if (!URL.canParse(at('http'))) return null
+  const scheme = /^https?/i.exec(begun)?.[0].toLowerCase()
+  return at(scheme ?? (isNear(new URL(at('http')).hostname) ? 'http' : 'https'))
 }
 
 /** A saved Google address, from when such a login was searched for; and that page's title. */

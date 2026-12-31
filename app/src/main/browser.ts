@@ -75,8 +75,7 @@ import {
 } from './site-permissions'
 import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
 import { loadAddress } from './typed-login'
-import { rememberLogin } from './seen-logins'
-import { addressKey, bareAddress, bareLog, bareSearch, bareText, loggedAddress } from '../shared/bare-address'
+import { addressKey, bareAddress, bareLog, bareText, bareTitle, loggedAddress } from '../shared/bare-address'
 import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
@@ -194,7 +193,6 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   if (wc.isDestroyed()) return
   const empty = emptyPanes.has(id)
   const errUrl = errorUrlByPane.get(id)
-  rememberLogin(errUrl ?? wc.getURL())
   // The address and title go to the address history, the saved tabs and the new-tab page, which agents can
   // read later: of a page the person signed in to with the browser's own window, only that site leaves here.
   // Our own new-tab page is no address: it is still there while the site typed over it asks for a sign-in.
@@ -718,14 +716,13 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
       )
     } else if (params.selectionText) {
       sep()
-      const query = bareSearch(params.selectionText.trim()).slice(0, 60)
-      template.push(
-        { label: 'Copy', click: () => wc.copy() },
-        {
+      const query = bareTitle(params.selectionText.trim()).trim().slice(0, 60)
+      template.push({ label: 'Copy', click: () => wc.copy() })
+      if (query)
+        template.push({
           label: `Search Google for “${query}”`,
           click: () => wc.loadURL(`https://www.google.com/search?q=${encodeURIComponent(query)}`)
-        }
-      )
+        })
     }
 
     if (!template.length) {
