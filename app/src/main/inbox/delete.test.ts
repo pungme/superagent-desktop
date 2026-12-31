@@ -18,7 +18,8 @@ vi.mock('electron', () => ({
   app: { isReady: () => true, getPath: () => h.root, on: () => undefined },
   ipcMain: { handle: (n: string, f: never) => void h.calls.set(n, f), on: () => undefined },
   shell: { trashItem: async (p: string) => (await h.trash?.(), renameSync(p, join(h.root, 'trash', p.split('/').at(-1)!))) },
-  BrowserWindow: { getAllWindows: () => [] }, dialog: {}, net: { isOnline: () => true }
+  // Classes: deleting also tells Meetings, whose imports look at the windows' own methods.
+  BrowserWindow: class { static getAllWindows = () => [] }, BaseWindow: class {}, Notification: class {}, dialog: {}, net: { isOnline: () => true }
 }))
 vi.mock('../user-app-view', () => ({ appUnsaved: () => false, onAppUnsaved: () => undefined, onAppSaved: () => undefined, setUserAppsRoot: () => undefined, flushAllAppData: () => undefined, reloadApp: () => undefined, forgetApp: () => undefined }))
 vi.mock('../user-app-own', () => ({ dropOwnTime: () => undefined, ownTime: () => null, setAppJob: () => undefined, setInboxJob: () => undefined }))

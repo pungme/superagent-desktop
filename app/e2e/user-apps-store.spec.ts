@@ -12,13 +12,12 @@ const SHOTS = process.env.SHOTS
 // Types into the first form with something to type in, the way a person would, and submits it.
 const USE: Record<string, string[]> = {
   // These take what is new in the box above them only.
-  meetings: [],
   'follow-ups': ['Ana Ruiz, Kontor 9, offer sent', 'Emre Aksoy'],
   'bug-triage': [],
   'monday-report': [],
   bills: ['Figma 45 EUR monthly', 'Studio Kern 1850']
 }
-const NAMES: Record<string, string> = { meetings: 'Meetings', 'follow-ups': 'Follow-ups', 'bug-triage': 'Bug triage', 'monday-report': 'Monday report', bills: 'Bills' }
+const NAMES: Record<string, string> = { 'follow-ups': 'Follow-ups', 'bug-triage': 'Bug triage', 'monday-report': 'Monday report', bills: 'Bills' }
 const fill = (words: string[]): string => `(async () => {
   document.querySelectorAll('details.byhand').forEach((d) => (d.open = true))
   for (const w of ${JSON.stringify(words)}) {
@@ -79,6 +78,8 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await both('03-app-page')
       await page.keyboard.press('Escape')
 
+      // Meetings is only added: it records, and nothing here presses anything in it.
+      await page.evaluate(() => window.cove.userApps.addOurs('meetings', false))
       // Add each of ours and use it.
       const ids: Record<string, string> = {}
       for (const [catalog, words] of Object.entries(USE)) {

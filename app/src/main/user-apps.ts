@@ -1,3 +1,4 @@
+import { isMeetingsApp } from '../shared/meetings'
 import { agentOf, CATALOG } from '../shared/app-catalog'
 import { writeFile } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
@@ -366,6 +367,8 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   const { findSessionByChat, stopAgent } = await import('./agent')
   const s = findSessionByChat(a.chatId)
   if (s) stopAgent(s.id, 'its app was deleted', { final: true })
+  // A recording in it ends, and its files are closed.
+  await (await import('./meetings')).meetingsGone(id)
   // Its helpers stop now, and what was allowed ends, whatever happens to the folder.
   disconnect(id)
   const inbox = (await import('./inbox')).closeInbox(id)
@@ -386,6 +389,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
     } catch (e) {
       if (existsSync(named) && !existsSync(from)) renameSync(named, from)
       inbox?.(false)
+      ;(await import('./meetings')).meetingsBack(id)
       console.error('[user-apps] could not move to the Trash', id, e)
       return { ok: false, why: 'It could not be moved to the Trash, so nothing was deleted.' }
     }
@@ -406,15 +410,20 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   return { ok: true }
 }
 
+/** For the question before it: a recording that would end with it is said. */
+export const recordingEnds = async (id: string): Promise<string> =>
+  (await import('./meetings')).recordingIn(id) ? 'A meeting is being recorded in it right now. The recording stops, and goes to the Trash too.' : ''
+
 async function askAndDelete(win: BrowserWindow | null, id: string): Promise<boolean> {
   const a = userApp(id)
   if (!a) return false
+  const ends = await recordingEnds(id)
   const o: Electron.MessageBoxOptions = {
     type: 'question',
     message: `Move “${a.name}” to the Trash?`,
-    detail: 'The agent goes with everything you entered in it. Its chat moves to Archived.',
+    detail: `${ends && `${ends} `}The agent goes with everything you entered in it. Its chat moves to Archived.`,
     buttons: ['Move to Trash', 'Cancel'],
-    defaultId: 0,
+    defaultId: ends ? 1 : 0,
     cancelId: 1
   }
   const { response } = win ? await dialog.showMessageBox(win, o) : await dialog.showMessageBox(o)
@@ -443,6 +452,8 @@ const CALL_IT =
 export function userAppPrompt(chatId?: string): string {
   const a = userAppOfChat(chatId)
   if (!a) return ''
+  if (isMeetingsApp(a))
+    return 'THIS CONVERSATION BELONGS TO MEETINGS, which Superagent draws and runs itself: there is no page to build or change here, and no tool of yours records, reads or changes a meeting. If the person writes here, tell them in one line that Meetings is opened from the Agents page.'
   const { files } = pathsOf(a.id)
   if (a.origin === 'received')
     return [
