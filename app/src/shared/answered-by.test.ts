@@ -21,7 +21,7 @@ const onlyFor = (messages: ReturnType<typeof turn>, text: string, agent = '#819'
   const other = withPersonWords(watch, messages, to)
   expect(other).not.toContain('their words win')
   expect(other.startsWith(ALSO_WROTE)).toBe(true)
-  expect(other).toContain(`> ${text}\n> (this answers ${agent} only: it is no go for you)`)
+  expect(other).toContain(`> ${text}\n> (This was said to ${agent}, not to you)`)
   expect(withPersonWords(watch, messages)).toBe(watch)
   expect(leftOutNote(messages, watch)).toContain(`"${text}"`)
   expect(pickPersonWords(messages, 'Join main now.', { agent })).toEqual([text])
@@ -64,11 +64,17 @@ describe('a bare go in words is read the same way', () => {
     expect(pickPersonWords(m, 'Merge to main now, the checks are green.', to)).toEqual(['merge it to main'])
   })
   it('knows a go from an order with a subject', () => {
-    for (const t of ['merge it', 'yes, release a beta', 'push it to testflight', 'go ahead', 'Merge into main']) expect(isBareGo(t), t).toBe(true)
+    for (const t of ['merge it', 'yes, merge both', 'go ahead', 'Merge into main']) expect(isBareGo(t), t).toBe(true)
+    // What it is about, unless the question asked just that.
+    for (const t of ['yes, release a beta', 'ok push it to testflight']) {
+      expect(isBareGo(t), t).toBe(false)
+      expect(isBareGo(t, '#819 is on main. Release a beta to TestFlight with it?'), t).toBe(true)
+    }
     for (const t of ['Release a beta', 'push to testflight please', 'release 2.1.38-beta.15 now', 'merge everything', 'merge the header fix', 'do not merge it', 'merge it?', 'stop', 'please thanks']) expect(isBareGo(t), t).toBe(false)
     expect(forbidsStep('Merge origin/main into your branch and push it.')).toBe(false)
     expect(isAgent('#79', '#796 WD-231')).toBe(false)
-    expect(isAgent('#231', '#796 WD-231')).toBe(true)
+    expect(isAgent('#231', '#796 WD-231', true)).toBe(true)
+    expect(isAgent('#231', '#796 WD-231')).toBe(false)
   })
 })
 
@@ -98,14 +104,14 @@ describe('real orders still go along whole', () => {
 it('a held brief keeps the pick marked as no go, and is still known as the same brief', () => {
   const brief = 'Check the Watch guard again and write the findings into the review file of this project, with one line for each point that is still open.'
   const held = withPersonWords(brief, turn(ask(q819, merge, { agent: 819 }), said('Merge into main')), to)
-  expect(held).toContain('no go for you')
+  expect(held).toContain('not to you')
   expect(sameBrief(held, brief)).toBe(true)
 })
 
 it('relayed words count for a message that is nothing else, written before', () => {
   const r = [{ quote: 'the second one', agent: '#819', question: 'Which?', at: 5 }]
   const [a, b, c] = withRelayed([{ text: 'The second one.', at: 4 }, { text: 'the second one', at: 6 }, { text: 'the second one, and stop #796', at: 4 }], r) as { answers?: unknown }[]
-  expect(a.answers).toEqual({ agent: '#819', question: 'Which?' })
+  expect(a.answers).toEqual({ agent: '#819', question: 'Which?', binds: true })
   expect(b.answers).toBeUndefined()
   expect(c.answers).toBeUndefined()
 })
@@ -167,6 +173,161 @@ describe('the send guard counts a go only for the agent it was given to', () => 
     const m = turn(ask('Four fixes: merge and deploy all four?', ['Merge + deploy all four', 'No'], { agent: 819 }), said('Merge + deploy all four'))
     const out = withPersonWords('Merge the iPhone menu fix and deploy it.', m, to)
     expect(out.startsWith(ALSO_WROTE)).toBe(true)
-    expect(out).not.toContain('no go for you')
+    expect(out).not.toContain('not to you')
+  })
+})
+
+// The review of 34628368 (#847): real gos refused, and two that reached the wrong agent.
+describe('whose go it is, case by case', () => {
+  const q756 = '#756 Agents page: merge into main?'
+  const two = [ask(q756, merge, { agent: 756 }), ask(q819, merge, { agent: 819 })]
+  const own = 'The review passed. Now merge your branch into main.'
+  const read = (rows: Row[], closed?: (question: string) => number | undefined) =>
+    rowsWithAnswers(rows.map((r, i) => ({ data: JSON.stringify(r), ts: i + 1 })), closed && ((spec) => closed(spec.question ?? '')))
+      .flatMap(({ d, at, answers }) => (d.kind === 'user' ? [{ text: d.text!, at, replyTo: d.replyTo, answers }] : []))
+  const passes = (said: ReturnType<typeof read>, ref: string | undefined, text = own): boolean => {
+    const all = personMessages(said)
+    const ok = guardSend(text, said, ref).verdict.ok
+    if (ok) expect(guardBrief(text, all.join('\n'), all).ok).toBe(true)
+    return ok
+  }
+
+  describe('1: another agent carries the step out', () => {
+    const go = read([ask('#819 Inbox: merge into main and release a beta with it?', ['Merge it, into this beta', 'Not yet'], { agent: 819 }), said('Merge it, into this beta')])
+    it.each([
+      'The person gave the go for #819: merge it into main.',
+      "Merge #819's branch (16fb3922) into main.",
+      '#819 Inbox passed its review and has the go. Then cut a beta.',
+      'The person just picked:\n\n> Merge it, into this beta\n\nThat is the go to merge 16fb3922, and not #819\'s newer work.\n\n1. Merge it into main.\n2. Then cut the beta.'
+    ])('passes, to an agent and to a new one: %s', (text) => {
+      for (const ref of ['#900 #900', undefined]) expect(passes(go, ref, text)).toBe(true)
+    })
+    it.each([
+      '#819 is on main now. Merge your branch into main.',
+      'The person gave the go for #819. Your branch passed. Merge it into main.',
+      'As with #819: merge #796 into main.',
+      'Merge #819 into main, and #796 with it.',
+      'After #819 landed, merge it into main.',
+      '#819 is already on main. Merge it into main.',
+      'The person gave the go for #819. Merge branch watch-app into main.',
+      'The person gave the go for #8191: merge it into main.',
+      'The review passed. Merge it into main.'
+    ])('widens nothing: %s', (text) => {
+      for (const ref of ['#796 #796', undefined]) expect(passes(go, ref, text)).toBe(false)
+    })
+    it('a ticket key counts as a whole word only', () => {
+      const key = read([ask('WD-23 VAT: merge into main?', merge), said('Merge into main')])
+      expect(passes(key, '#362 #362', 'The go for WD-23: merge it into main.')).toBe(true)
+      expect(passes(key, '#362 #362', 'The go for WD-231: merge it into main.')).toBe(false)
+    })
+  })
+
+  it.each(['yes both', 'yes, merge both', 'yes merge them all', 'yes merge everything', 'merge them both', 'ship them', 'merge these'])(
+    '2: "%s" is for every agent that waits, and for no other',
+    (t) => {
+      const m = turn(...two, said(t))
+      for (const agent of ['#756', '#819']) expect(sortPersonWords(m, own, { agent }).own, agent).toHaveLength(1)
+      expect(withPersonWords(own, m, { agent: '#900' })).toContain('(This was said to #756 and #819, not to you)')
+      if (t === 'yes both' || t === 'ship them') return // no merge in the words themselves: refused on main too
+      for (const ref of ['#756 #756', '#819 #819']) expect(passes(read([...two, said(t)]), ref)).toBe(true)
+      expect(passes(read([...two, said(t)]), '#900 #900')).toBe(false)
+    }
+  )
+  it('2: "both" with three waiting is nobody’s until the person says which', () => {
+    const rows = [ask('#7 Icons: merge into main?', merge), ...two, said('yes, merge both')]
+    for (const ref of ['#7', '#756', '#819']) expect(passes(read(rows), ref)).toBe(false)
+  })
+  it.each(['yes release a beta', 'ok push it to testflight'])('2: "%s" after a merge question is an order, not its answer', (t) => {
+    const cut = t.includes('beta') ? 'Cut a beta from main.' : 'Upload it to TestFlight.'
+    for (const ref of ['#900 #900', undefined]) expect(passes(read([ask(q819, merge, { agent: 819 }), said(t)]), ref, cut)).toBe(true)
+    // The question asked just that: its answer.
+    const asked = read([ask('#819 is on main. Release a beta to TestFlight with it?', ['Yes', 'No'], { agent: 819 }), said(t)])
+    expect(passes(asked, '#900 #900', cut)).toBe(false)
+    expect(passes(asked, '#819 #819', cut)).toBe(true)
+  })
+
+  it('3: words relayed to two agents are a go for both', () => {
+    const said3 = read([main('Two are ready.'), said('merge it')])
+    const relays = ['#819', '#756'].map((agent, i) => ({ quote: 'merge it', agent, question: `${agent}: merge?`, at: 10 + i }))
+    const out = withRelayed(said3, relays)
+    const words = out.map(({ text, answers }) => ({ text, answers }))
+    for (const ref of ['#819 #819', '#756 #756']) expect(passes(out, ref)).toBe(true)
+    expect(passes(out, '#900 #900')).toBe(false)
+    expect(withPersonWords(own, words, { agent: '#819' })).toContain('their words win')
+  })
+  it('3: an order of its own stays an order when it was relayed', () => {
+    const out = withRelayed(read([said('release a beta please')]), [{ quote: 'release a beta please', agent: '#819', question: 'Merge?', at: 9 }])
+    expect(passes(out, '#900 #900', 'Cut a beta from main.')).toBe(true)
+  })
+
+  it('4: a go for agent #231 is none for the agent on ticket WD-231', () => {
+    const rows = [ask('#231 Sidebar: merge into main?', merge, { agent: 231 }), said('Merge into main')]
+    expect(passes(read(rows), '#362 WD-231 (#362)')).toBe(false)
+    expect(withPersonWords(own, turn(...rows), { agent: '#362 WD-231 (#362)' })).toContain('(This was said to #231, not to you)')
+    expect(passes(read(rows), '#231 #231')).toBe(true)
+    // A number the person typed may be either.
+    expect(sortPersonWords(turn(said('merge 231')), own, { agent: '#362 WD-231 (#362)' }).own).toHaveLength(1)
+  })
+
+  it('5: a go typed again never moves to an older question', () => {
+    for (const again of ['Merge into main', 'merge into main', 'merge it']) {
+      const rows = [...two, said('Merge into main'), said(again)]
+      expect(passes(read(rows), '#756 #756'), again).toBe(false)
+      expect(passes(read(rows), '#819 #819'), again).toBe(true)
+      expect(sortPersonWords(turn(...rows), own, { agent: '#756' }).own).toEqual([])
+      const later = [...two, said('Merge into main'), main('Working on it.'), said(again)]
+      expect(passes(read(later), '#756 #756'), again).toBe(false)
+    }
+  })
+  it.each(['merge to main please', 'just merge this to main please', 'yeah you can merge everything'])(
+    'an order with no question before it counts as before, whatever still waits: %s',
+    (t) => {
+      const rows = [...two, said('looks odd on my phone'), main('Fixed on its branch.'), said(t)]
+      for (const ref of ['#124 #124', '#756 #756', undefined]) expect(passes(read(rows), ref)).toBe(true)
+    }
+  )
+  it('2: an old question nobody answered does not make "both" unclear', () => {
+    const rows = [ask('#7 Icons: merge into main?', merge), said('the logo is too small'), ...two, said('yes, merge both')]
+    for (const ref of ['#756', '#819']) expect(passes(read(rows), ref)).toBe(true)
+    expect(passes(read(rows), '#7')).toBe(false)
+  })
+  it('2: "yes to all" does not answer the questions of days ago', () => {
+    const at = [0, 1, 90 * 3600_000, 90 * 3600_000 + 1]
+    const [, last] = pendingFromEvents([two[0], said('looks odd'), two[1], said('yes to all')].map((r, i) => ({ data: JSON.stringify(r), ts: at[i] })))
+    expect(last.answers).toMatchObject({ agent: '#819' })
+    expect(last.answers?.also).toBeUndefined()
+  })
+  it('5: a question answered on its own card is closed here too', () => {
+    const rows = [...two, main('Looking.'), said('Merge into main')]
+    expect(read(rows)[0].answers).toMatchObject({ agent: null, unclear: true })
+    // #756 was answered on its card before the person wrote, so only #819 can be meant.
+    expect(read(rows, (q) => (q === q756 ? 2 : undefined))[0].answers).toMatchObject({ agent: '#819', binds: true })
+    // Closed afterwards, by this very answer: it was open then.
+    expect(read(rows, (q) => (q === q756 ? 9 : undefined))[0].answers).toMatchObject({ unclear: true })
+  })
+  it('two questions in one message with the same button: nobody’s', () => {
+    const both = main([two[0].text, two[1].text].join('\n'))
+    const rows = [both, said('Merge into main')]
+    for (const ref of ['#756 #756', '#819 #819', '#900 #900', undefined]) expect(passes(read(rows), ref)).toBe(false)
+    expect(guardSend(own, read(rows), '#756 #756').verdict).toMatchObject({ why: expect.stringContaining('ask the person which one they mean') })
+    expect(withPersonWords(own, turn(...rows), { agent: '#756' })).toContain("(It is not clear whose question this answered: nobody's go)")
+    expect(passes(read([both, said('Merge into main', q756)]), '#756 #756')).toBe(true)
+  })
+
+  it('a button that names another agent is a go for that one', () => {
+    const rows = [ask('#819 Inbox and the Agents page clash: which one?', ['Merge #819 into main', 'Merge #756 into main instead'], { agent: 819 }), said('Merge #756 into main instead')]
+    expect(passes(read(rows), '#756 #756')).toBe(true)
+    expect(passes(read(rows), '#819 #819')).toBe(false)
+    const once = [ask(q819, ['Merge once #756 is in', 'Not yet'], { agent: 819 }), said('Merge once #756 is in')]
+    expect(passes(read(once), '#819 #819')).toBe(true)
+    expect(passes(read(once), '#756 #756')).toBe(false)
+  })
+  it('"all of the tests pass" in the question does not make it a question for several', () => {
+    const rows = [ask('#819 Inbox: all of the tests pass. Merge into main?', merge, { agent: 819 }), said('Merge into main')]
+    expect(passes(read(rows), '#900 #900')).toBe(false)
+    expect(passes(read(rows), '#819 #819')).toBe(true)
+  })
+  it('a PR number the question spoke of is no agent', () => {
+    expect(turn(ask('#819 Inbox: merge PR 132 into main?', merge, { agent: 819 }), said('merge 132'))[0].answers).toMatchObject({ agent: '#819', binds: true })
   })
 })

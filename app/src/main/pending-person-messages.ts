@@ -1,5 +1,5 @@
 import { answeredBy, type Answered, type PostedAsk } from '../shared/answered-by'
-import { extractAsk } from '../shared/ask-block'
+import { extractAsks, type ChoiceSpec } from '../shared/ask-block'
 import type { PersonMessage as RoutePersonMessage } from '../shared/route-match'
 
 interface Row {
@@ -19,8 +19,11 @@ const fromPerson = (d: Row): boolean =>
   d.source !== 'superagent' &&
   !/^\s*\[(?:(?:Superagent|Conductor)\]|From the .+ Conductor\])/.test(d.text ?? '')
 
+/** When a question Main posted was closed outside Main's chat (main/ask-ledger.ts `closedElsewhere`). */
+export type ClosedElsewhere = (spec: ChoiceSpec, at: number) => number | undefined
+
 /** Main's events, each message of the person with the question it answers (shared/answered-by.ts). */
-export function rowsWithAnswers(events: { data: string; ts: number }[]): { d: Row; at: number; answers?: Answered }[] {
+export function rowsWithAnswers(events: { data: string; ts: number }[], closed?: ClosedElsewhere): { d: Row; at: number; answers?: Answered }[] {
   const out: { d: Row; at: number; answers?: Answered }[] = []
   const asks: PostedAsk[] = []
   let before: string | undefined
@@ -36,9 +39,12 @@ export function rowsWithAnswers(events: { data: string; ts: number }[]): { d: Ro
       if (d.kind === 'assistant' && d.text?.trim()) {
         before = d.text.slice(0, 4000)
         for (const a of asks) a.newest = false
-        const spec = d.text.includes('```ask') ? extractAsk(d.text) : null
-        if (spec) asks.push({ spec, newest: true })
-      } else if (fromPerson(d)) answers = answeredBy({ text: d.text ?? '', replyTo: d.replyTo?.text }, asks, before)
+        for (const spec of d.text.includes('```ask') ? extractAsks(d.text) : []) {
+          // Looked up only when a message may answer it, once.
+          let looked: { at: number | undefined } | undefined
+          asks.push({ spec, newest: true, at: e.ts, ...(closed ? { closedAt: () => (looked ??= { at: closed(spec, e.ts) }).at } : {}) })
+        }
+      } else if (fromPerson(d)) answers = answeredBy({ text: d.text ?? '', replyTo: d.replyTo?.text, at: e.ts }, asks, before)
     } catch {
       // a malformed ask block: the message itself is never lost for it
     }
@@ -48,10 +54,10 @@ export function rowsWithAnswers(events: { data: string; ts: number }[]): { d: Ro
 }
 
 /** Failed turns never consume the human request. */
-export function pendingFromEvents(events: { data: string; ts: number }[]): RoutePersonMessage[] {
+export function pendingFromEvents(events: { data: string; ts: number }[], closed?: ClosedElsewhere): RoutePersonMessage[] {
   let pending: RoutePersonMessage[] = []
   let prevMain: { text: string; at: number } | null = null
-  for (const { d, at, answers } of rowsWithAnswers(events)) {
+  for (const { d, at, answers } of rowsWithAnswers(events, closed)) {
     if (d.kind === 'turn_end' && d.ok !== false && !d.paused) pending = []
     else if (d.kind === 'assistant' && d.text?.trim()) prevMain = { text: d.text.slice(0, 4000), at }
     else if (fromPerson(d))

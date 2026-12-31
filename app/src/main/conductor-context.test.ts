@@ -248,7 +248,7 @@ describe('delegating never smuggles in state changes the person did not ask for'
     h.said = [ask720, 'Merge into main']
     const other = guardDelegation('main', watch, 'watch-1', '#796 #796')
     expect(other.ok && other.text).not.toContain('their words win')
-    expect(other.ok && other.text).toContain('> Merge into main\n> (this answers #720 only: it is no go for you)')
+    expect(other.ok && other.text).toContain('> Merge into main\n> (This was said to #720, not to you)')
     const plain = guardDelegation('main', 'Fix X1 to X3 of the Watch guard on your own branch.', 'watch-3', '#796 #796')
     expect(plain.ok && plain.hidden).not.toContain('Acceptance check')
     const fresh = guardDelegation('main', 'ROLE: reviewer. Read the diff of the fix. Merge nothing into main.')
@@ -270,11 +270,26 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(guardDelegation('main', text, 'watch-4', '#796 #796').ok).toBe(true)
   })
 
+  it('a release agent does the step for the agent the go was for; naming it widens nothing', () => {
+    h.said = [ask720, 'Merge into main']
+    for (const ref of [['hand-1', '#745 #745'], []] as const) {
+      expect(guardDelegation('main', 'The person gave the go for #720: merge it into main.', ...ref).ok).toBe(true)
+      expect(guardDelegation('main', '#720 is on main now. Merge your branch into main.', ...ref).ok).toBe(false)
+    }
+  })
+  it('words relayed to two agents are a go for both', () => {
+    h.said = [{ text: 'merge it', ts: 1 } as never]
+    for (const agent of ['#756', '#819']) noteRelayed('main', { quote: 'merge it', agent, question: `${agent}: merge?`, at: Date.now() })
+    const text = 'Merge your branch into main.'
+    for (const n of ['#756', '#819']) expect(guardDelegation('main', text, `r${n}`, `${n} ${n}`).ok).toBe(true)
+    expect(guardDelegation('main', text, 'r-900', '#900 #900').ok).toBe(false)
+  })
+
   it('words relayed as an agent’s answer stay that agent’s', () => {
     h.said = [{ text: 'the second one', ts: 1 } as never]
     noteRelayed('main', { quote: 'the second one', agent: '#720', question: 'Which spacing?', at: Date.now() })
     const r = guardDelegation('main', 'Set the header spacing.', 'watch-2', '#796')
-    expect(r.ok && r.text).toContain('> the second one\n> (this answers #720 only: it is no go for you)')
+    expect(r.ok && r.text).toContain('> the second one\n> (This was said to #720, not to you)')
   })
 
   it('a merge answered about another agent brings no release instructions (#236 and #254, 2026-12-22)', () => {

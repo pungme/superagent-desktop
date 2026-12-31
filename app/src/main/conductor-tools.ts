@@ -1,6 +1,6 @@
 import { workMark } from './work-mark'
 import { chatHistoryBus } from './chat-history-bus'
-import { pendingFromEvents, rowsWithAnswers } from './pending-person-messages'
+import { pendingFromEvents, rowsWithAnswers, type ClosedElsewhere } from './pending-person-messages'
 import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
 import { MAX_PR_WATCHES, refuseWatch } from '../shared/pr-autofix'
@@ -774,8 +774,18 @@ function personMessages(mainChatId: string): { text: string; ts: number }[] {
  * (shared/route-match.ts `servedMessage`). Superagent's own notices are not the person.
  */
 export function pendingPersonMessages(mainChatId: string): RoutePersonMessage[] {
-  return pendingFromEvents(tailChatEvents(mainChatId, 400))
+  return pendingFromEvents(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId))
 }
+/** A question answered on its agent's card is not open in Main's chat either (shared/answered-by.ts). */
+const closedElsewhere =
+  (mainChatId: string): ClosedElsewhere =>
+  (spec, at) => {
+    try {
+      return askLedger.closedElsewhere({ chatId: mainChatId, at, spec })
+    } catch {
+      return undefined // no store: it counts as open
+    }
+  }
 
 
 /** The deps of `conductor_answer_ask` (main/ask-answerer.ts has the rules; this is the looking-up). */
@@ -6323,7 +6333,7 @@ setAttachmentSink((chatId, text, paths) => {
  * the old 60 events. A tapped option or a quoted reply is a user message too; `guardSend` skips notices.
  */
 function personMessagesOf(mainChatId: string): PersonMessage[] {
-  const said = rowsWithAnswers(tailChatEvents(mainChatId, 400)).flatMap(({ d, at, answers }) =>
+  const said = rowsWithAnswers(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId)).flatMap(({ d, at, answers }) =>
     d.kind === 'user' && d.text ? [{ text: d.text, source: d.source, replyTo: d.replyTo, at, answers }] : []
   )
   return withRelayed(said, relayedWords.get(mainChatId) ?? [])

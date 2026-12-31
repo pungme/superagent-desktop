@@ -1,4 +1,4 @@
-import { forbidsStep, goOf, isBareGo, isStep, type Answered } from './answered-by'
+import { agentsOf, forbidsStep, goOf, isBareGo, isStep, type Answered } from './answered-by'
 import { matchMemory, matchWords, type MemoryRow } from './conductor-state-block'
 
 /**
@@ -148,7 +148,7 @@ export function sortPersonWords(messages: (string | PersonWord)[], brief: string
     .map((m): Sorted => {
       const whose = m.answers && goOf(m.answers, to.agent)
       if (whose === 'theirs') return { ...m, a: 'yes' }
-      if (whose === 'another') return { ...m, a: 'no', put: to.agent === undefined ? 'out' : 'also' }
+      if (whose === 'another' || whose === 'nobody') return { ...m, a: 'no', put: to.agent === undefined ? 'out' : 'also' }
       if (m.answers && isStep(m.text, m.answers)) return { ...m, a: 'no', put: 'also' }
       const a = overlap(m.text, about)
       if (a === 'everyday' && isBareGo(m.text) && forbidsStep(brief)) return { ...m, a: 'no', put: 'also' }
@@ -220,7 +220,11 @@ function repliedTo(text: string): string {
 function quoted(m: PersonWord, max: number, notYours = false): string {
   const t = m.text.length > max ? `${m.text.slice(0, max)}…` : m.text
   const reply = m.replyTo ? repliedTo(m.replyTo) : ''
-  const whose = notYours && m.answers?.agent ? `\n(this answers ${m.answers.agent} only: it is no go for you)` : ''
+  const whose = !notYours || !m.answers
+    ? ''
+    : m.answers.unclear
+      ? "\n(It is not clear whose question this answered: nobody's go)"
+      : `\n(This was said to ${agentsOf(m.answers).join(' and ')}, not to you)`
   return `${reply ? `(in reply to: "${reply}")\n` : ''}${t}${whose}`
     .split('\n')
     .map((l) => `> ${l}`)
