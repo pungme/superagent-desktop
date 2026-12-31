@@ -6,7 +6,7 @@ import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { changedSince, filesNamed } from './asked-files'
-import { askSecure, dropGrants, dropSecureAsks, QUESTION_MS } from './secure-ask'
+import { askSecure, dropGrants, dropSecureAsks, openOn, QUESTION_MS } from './secure-ask'
 import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
@@ -756,7 +756,7 @@ export function registerKeyTools(
         return text('Not run: this chat already has several such questions open. Wait for those.')
       if (answer === 'waiting')
         return text(
-          `Not run yet: nobody has answered. The question stays open on the Mac and on the person's phone, ${Math.round(QUESTION_MS / 60_000)} minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
+          `Not run yet: nobody has answered. The question stays open ${openOn(ctx.chatId)}, ${Math.round(QUESTION_MS / 60_000)} minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
         )
       if (answer === 'deny') {
         audit(ctx.chatId, `🔑 Did not use the key ${names}: you said no to ${short}`)

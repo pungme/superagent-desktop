@@ -81,3 +81,24 @@ it('a sign-in by hand there is not offered for saving, new or changed; in an ord
   typed('plain', 'open@example.com')
   expect(offers()).toEqual(['open@example.com'])
 })
+
+it('nobody answers: the agent hears of the phone in an ordinary chat, never in an incognito one', async () => {
+  expect(ipc('logins:save', { name: 'Late', origins: ['https://shop.example'], username: 'late@example.com', password: 'made-up-late', scope: 'global' })).toMatchObject({ ok: true })
+  noteIncognito('secret')
+  const late = async (chatId: string): Promise<string> => {
+    const tools = new Map<string, (a: object, extra: object) => Promise<{ content: { text: string }[] }>>()
+    logins.registerLoginTools({ registerTool: (n: string, _s: unknown, fn: never) => tools.set(n, fn) } as never, {
+      basePane: `w1::${chatId}`, pane: () => `w1::${chatId}`, chatId, callerPid: async () => 77
+    })
+    vi.useFakeTimers()
+    try {
+      const r = tools.get('sign_in')!({ login: 'Late' }, { signal: new AbortController().signal })
+      await vi.advanceTimersByTimeAsync(hooks.TOOL_WAIT_MS + 1_000)
+      return (await r).content[0].text
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+  expect(await late('secret')).toMatch(/nobody has answered\. The question stays open on the Mac\./)
+  expect(await late('plain')).toContain("on the Mac and on the person's phone")
+})

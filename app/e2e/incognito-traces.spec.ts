@@ -196,7 +196,9 @@ async function use(w: typeof SECRET | (typeof PLAIN & { second?: string; dead?: 
       await expect.poll(() => js('document.title')).toBe('Signed in')
       await go(url(SECRET.asks, '/locked'), false)
       await expect
-        .poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().some((w) => !w.isDestroyed() && /Browser sign-in/.test(w.getTitle()))))
+        // Asked of the windows, never of the main process: that can stop it while it makes or closes a page, and to
+        // read such a page's title there ends the app.
+        .poll(async () => (await Promise.all(app.windows().map((w) => w.title().catch(() => '')))).includes('Browser sign-in'))
         .toBe(true)
       await go(`file://${join(dir('proj'), `${SECRET.file}.svg`)}`)
       await page.locator('.cbt-new:visible').click()

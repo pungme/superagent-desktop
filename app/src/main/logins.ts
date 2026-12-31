@@ -22,7 +22,7 @@ import { HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
 import { callerAllowed } from './peer-pid'
 import { findOnDisk } from './login-disk'
 import { requestLoginApproval, TOOL_WAIT_MS } from './hooks'
-import { askSecure } from './secure-ask'
+import { askSecure, openOn } from './secure-ask'
 import { broadcastToWindows, workspaceIdFromPane } from './util'
 import {
   askLine,
@@ -375,7 +375,7 @@ export function registerLoginTools(
             )
           if (answer === 'waiting')
             return text(
-              "Not signed in yet: nobody has answered. The question stays open on the Mac and on the person's phone. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that."
+              `Not signed in yet: nobody has answered. The question stays open ${openOn(asker, ctx.basePane)}. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
             )
           if (answer === 'deny') {
             audit(ctx.chatId, auditLine(meta, origin!, 'once', 'denied'))

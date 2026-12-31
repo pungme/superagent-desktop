@@ -287,6 +287,29 @@ describe('Always allow', () => {
     expect(await a.call('run_with_key', PLAIN)).toContain('ended with 7')
   })
 
+  it('nobody answers: the phone is named in an ordinary chat, never in an incognito one', async () => {
+    ;(await import('./incognito-ids')).noteIncognito('c1')
+    const late = async (chat: string, pid: number): Promise<string> => {
+      h.pid = pid
+      const a = await agent(chat)
+      if (chat === 'c1') await keep(a)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const r = a.call('run_with_key', PLAIN)
+        for (let i = 0; i < 2000 && !openGate(); i++) await new Promise((ok) => setImmediate(ok))
+        done.add((openGate() as { requestId: string }).requestId)
+        await vi.advanceTimersByTimeAsync(151_000)
+        return await r
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+    const secret = await late('c1', 77)
+    expect(secret).toContain('stays open on the Mac, 15 minutes in all')
+    expect(secret).not.toContain('phone')
+    expect(await late('c2', 88)).toContain("on the Mac and on the person's phone, 15 minutes in all")
+  })
+
   it('a script: asks again when it or the code beside it changes, not for what it writes', async () => {
     const a = await agent()
     await keep(a, TOKEN)
