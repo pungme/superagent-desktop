@@ -311,6 +311,7 @@ import { chatToken } from './mcp-token'
 import { appendChatEvent, clearIncognitoLeftovers, endIncognitoChats, kvByPrefix, purgeIncognitoChats } from './store'
 import { sessionHomes } from './incognito'
 import { alsoBeforeQuit } from './quit-drain'
+import { hideIncognito } from './incognito-ids'
 import { appHotkey, bringAppForward, registerAppHotkey } from './app-hotkey'
 import { askToOpen, registerOpenRequests } from './open-request'
 import {
@@ -1003,7 +1004,7 @@ app.whenReady().then(async () => {
   attachSimOwners(
     {
       load: () => kvGet('sim.owners'),
-      save: (json) => kvSet('sim.owners', json),
+      save: (json) => kvSet('sim.owners', hideIncognito(json)),
       log: healthLog
     },
     (chatId) => !!getChat(chatId),
@@ -1106,9 +1107,9 @@ app.whenReady().then(async () => {
     // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
     startSimLine({
       load: () => kvGet('sim.line') ?? undefined,
-      save: (json) => kvSet('sim.line', json),
+      save: (json) => kvSet('sim.line', hideIncognito(json)),
       loadRuns: () => kvGet('sim.joined') ?? undefined,
-      saveRuns: (json) => kvSet('sim.joined', json),
+      saveRuns: (json) => kvSet('sim.joined', hideIncognito(json)),
       tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
       stopped: stoppedRecently,
       stoppedAt: stoppedAtOf,

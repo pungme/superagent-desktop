@@ -1224,6 +1224,8 @@ export interface ChatCut {
   key: string
 }
 const cutsKey = (chatId: string): string => `chatCuts:${chatId}`
+/** Emptied once: its first message no longer says when it began. */
+export const clearedKey = (chatId: string): string => `chatCleared:${chatId}`
 export function chatCuts(chatId: string): ChatCut[] {
   try {
     return JSON.parse(kvGet(cutsKey(chatId)) ?? '[]') as ChatCut[]
@@ -1642,6 +1644,7 @@ export function clearChat(chatId: string): void {
     ).run(now, chatId)
   })()
   kvDel(cutsKey(chatId))
+  kvSet(clearedKey(chatId), '1')
   tails.forget(chatId)
   tellCleared([chatId])
 }
@@ -1669,6 +1672,7 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
     if (isKnownIncognito(id)) memoryDb().prepare('DELETE FROM chat_events WHERE chatId = ?').run(id)
     void transcriptRequest('clear', id).catch(console.error)
     kvDel(cutsKey(id))
+    kvSet(clearedKey(id), '1')
   }
   tails.forgetAll()
   tellCleared(ids)
@@ -1928,6 +1932,7 @@ export function deleteChat(chatId: string): void {
   kvDel(pendingKey(chatId))
   kvDel(nowKey(chatId))
   kvDel(cutsKey(chatId))
+  kvDel(clearedKey(chatId))
   if (secret) {
     forgetIncognito(chatId)
     emptyJournal()

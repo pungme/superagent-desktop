@@ -78,6 +78,18 @@ export function incognitoIds(): string[] {
   return [...ids]
 }
 
+/**
+ * For a record or a log line that lists chats by id: an incognito one is written as 'incognito', which no chat is
+ * called, so a restart reads it as a chat that is gone. `short`: also the start of an id, as log lines name a chat.
+ */
+export function hideIncognito(text: string, short = false): string {
+  for (const id of ids) {
+    text = text.replaceAll(id, 'incognito')
+    if (short) text = text.replaceAll(id.slice(0, 8), 'incognito')
+  }
+  return text
+}
+
 /** Does a pane id (or a chat id) name an incognito chat that was deleted? Its agent may still be ending. */
 export function namesEndedIncognito(text: string | null | undefined): boolean {
   if (!text) return false
