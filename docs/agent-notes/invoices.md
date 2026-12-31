@@ -52,6 +52,8 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
     - Before anything else counts, one test asks every line of the paper for money back (`speaksOfBack`): `STRONG` words anywhere, `WEAK` ones only as a
       short line of the top. No hit: a row that is not the whole sum or takes something off, 0.00, what only could happen (`COULD`, `RULES`), `NOT_BACK`.
       A hit = no `amount` but `Facts.either`, "Not counted yet", and the page's two buttons. An invoice with a minus: the same.
+      Asked before those: a sentence that says it happened (`HAPPENED`) or that the money goes to who reads it (`TO_YOU`: "Sie erhalten … zurück", "we will
+      pay … to your account"). Only a condition BEFORE it (`IF`) stops that, never a "may take 5 days" behind it.
     - Only then does a name nobody knows count as money spent, with `Facts.remark` 'name' (a quiet line, "I checked it" ends it). 'reminder' is a letter
       that asks again (`REMINDS`, `DUNS`): said on the line and in the table, and its invoice goes before it like before a receipt.
     - A paper that may be money back never pushes its invoice aside, nor the other way (`samePaper`: 'twin').

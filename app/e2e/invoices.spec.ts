@@ -1112,6 +1112,26 @@ test('a credit note beside its own invoice takes nothing from it: both are here,
   }
 })
 
+/** #830's probe B3. */
+test('money back that only a sentence speaks of is asked about, not added (p1, B3)', async () => {
+  const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),
+    letter('Nettle Energie <billing@nettle.example>', 'Ihre Rechnung', day(M, 5), [pdf(['Nettle Energie', 'Ihre Stromrechnung', 'Rechnungsnummer 4711', `Rechnungsdatum ${day(M, 5).split('-').reverse().join('.')}`, 'Sie erhalten 300,00 EUR zurück.', 'Den Betrag überweisen wir auf Ihr Konto.', 'Gesamtbetrag 300,00 EUR'])]),
+    letter('Alder Shop <billing@aldershop.example>', 'Your invoice', day(M, 6), [pdf(['Alder Shop', 'Order summary', 'Invoice number: 13', `Invoice date: ${long(day(M, 6))}`, 'Your refund has been processed and may take 5 to 10 days to appear on your card.', 'Total amount 50.00 EUR'])])], ROUND, { reads: true })
+  const soft = expect.configure({ soft: true })
+  try {
+    await startMonth(t, M)
+    const now = await showMonth(t, M)
+    soft(now).toContain('3 invoices found, €24.00. 2 to check')
+    for (const c of ['Nettle Energie', 'Alder Shop']) soft(now, c).toMatch(new RegExp(`${c}\\s+Check this: It speaks of money back[^\\n]*Say which\\.\\s+Not counted yet`))
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Nettle Energie').id)`)
+    await t.shot('57-B3-money-back-in-a-sentence')
+    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === 'Money back, -€300.00').click()`)
+    soft(await showMonth(t, M)).toContain('-€276.00. 1 to check')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
 /** #830's n1 and n3. */
 test('a name nobody knows counts with a note, and a reminder is never handed on as the invoice (n1, n3)', async () => {
   const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),
@@ -1132,6 +1152,8 @@ test('a name nobody knows counts with a note, and a reminder is never handed on 
     soft(now.split(AGAIN)).toHaveLength(2)
     soft(tableOf(t)).toMatch(/"Notar Vogt","118","95\.00".*It does not call itself an invoice/)
     soft(tableOf(t)).toMatch(/"Quarry Coworking","880","80\.00".*This is a reminder, not the invoice itself\./)
+    // The accountant reads the letter first (p3).
+    soft((await draftOf(t, 'n3')).body).toContain('One file is a reminder, not the invoice itself: Quarry Coworking.')
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Notar Vogt').id)`)
     await t.shot('56-n1-n3-notes')
     await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === 'I checked it').click()`)

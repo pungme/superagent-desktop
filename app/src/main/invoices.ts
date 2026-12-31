@@ -4,7 +4,7 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { z } from 'zod'
-import { cleanCompany, looksLikeInvoice } from '../shared/invoice-facts'
+import { cleanCompany, looksLikeInvoice, REMARK } from '../shared/invoice-facts'
 import { dayWords } from '../shared/invoice-mails'
 import { expected, followRefusal, INVOICES_ID, keepsOut, keyOf, fitOf, mayName, monthWords, saysKeepOut, siteOfHost, whose, type Why } from '../shared/invoices'
 import { accountEnv, accountForChat } from './accounts'
@@ -491,7 +491,8 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     const t = tallyOf(out.rows)
     if (!t.have) return no(`None of the invoices is in the folder any more, so there is nothing to send. ${words(id, j.month)}`)
     const sum = t.sums.map(([c, n]) => `${c} ${n.toFixed(2)}`).join(' and ')
-    const body = `Hello,\n\nattached are my invoices for ${monthWords(j.month)}: ${t.have} ${t.have === 1 ? 'file' : 'files'}${sum ? `, together ${sum}` : ''}, with a table.${t.missing.length ? `\n\nStill missing: ${t.missing.join(', ')}. I will send ${t.missing.length === 1 ? 'it' : 'them'} later.` : ''}${t.doubts ? `\n\nI still have to check ${t.doubts === 1 ? 'one of them' : `${t.doubts} of them`}: the table says which, and why.` : ''}${left ? `\n\nStill open: ${left}` : ''}\n\nBest regards`
+    const dun = out.rows.filter((k) => k.remark === REMARK.reminder).map((k) => k.name)
+    const body = `Hello,\n\nattached are my invoices for ${monthWords(j.month)}: ${t.have} ${t.have === 1 ? 'file' : 'files'}${sum ? `, together ${sum}` : ''}, with a table.${t.missing.length ? `\n\nStill missing: ${t.missing.join(', ')}. I will send ${t.missing.length === 1 ? 'it' : 'them'} later.` : ''}${t.doubts ? `\n\nI still have to check ${t.doubts === 1 ? 'one of them' : `${t.doubts} of them`}: the table says which, and why.` : ''}${dun.length ? `\n\n${dun.length === 1 ? 'One file is a reminder, not the invoice itself' : `${dun.length} files are reminders, not the invoices themselves`}: ${dun.join(', ')}.` : ''}${left ? `\n\nStill open: ${left}` : ''}\n\nBest regards`
     // The last moment to stop it: what Mail was asked for cannot be taken back.
     g.check()
     const zip = inPlace(j.place, () => join(j.folder, j.month, out.zip))

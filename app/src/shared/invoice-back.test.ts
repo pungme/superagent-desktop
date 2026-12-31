@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { settle, type Facts } from './invoice-facts'
 import { place, samePaper, type Line } from './invoice-mails'
-import { OURS_BACK, OURS_SPENT, THEIRS_BACK, THEIRS_SPENT } from './invoice-papers.fixture'
+import { OURS_BACK, OURS_SPENT, NOT_TO_READER, THEIRS_BACK, THEIRS_BACK_2, THEIRS_SPENT, TO_READER } from './invoice-papers.fixture'
 
 /** Read with a model that names the company and the sum rightly, with one that takes the first line for the company, and with none. */
 const readings = (company: string, t: string): Facts[] => {
@@ -15,6 +15,12 @@ const lead = (t: string): string => (t.split('\n').find((l) => /^(Alder|Lantern|
 describe('no money-back paper is added without a question (X1)', () => {
   it.each(THEIRS_BACK)('%s', (_, t) => expect(readings(lead(t), t).map(sum)).not.toContain('counted'))
   it.each(OURS_BACK)('%s: %j', (c, t) => expect(readings(c, t).map(sum)).not.toContain('counted'))
+  it.each(THEIRS_BACK_2)('%s, %s: %j', (_, c, t) => expect(readings(c, t).map(sum)).not.toContain('counted'))
+  // At the foot, under the title and above it.
+  const on = (l: string): string[] => ['Birch Tools', ...['Invoice', 'Invoice number: 118', 'Invoice date: 5 December 2026', 'Total amount 300.00 EUR']].flatMap((_, i, all) => ([1, 2, 5].includes(i + 1) ? [[...all.slice(0, i + 1), l, ...all.slice(i + 1)].join('\n')] : []))
+  it.each(TO_READER)('a sentence that sends the money to the reader asks (p1): %s', (l) => { for (const t of on(l)) expect([t, readings('Birch Tools', t).map(sum)]).toEqual([t, ['asks', 'asks', 'asks']]) })
+  it.each(NOT_TO_READER)('one that does not is no question: %s', (l) => { for (const t of on(l)) expect([t, readings('Birch Tools', t).map(sum)]).toEqual([t, ['counted', 'counted', 'counted']]) })
+  it('a company called like such a paper is asked about, never taken off (p4)', () => { for (const c of ['Avoir', 'VOID', 'Refund']) expect([c, readings(c, `${c}\nInvoice\nInvoice number: 13\nInvoice date: 5 December 2026\nTotal amount 300.00 EUR`).map(sum)]).toEqual([c, ['asks', 'asks', 'asks']]) })
   it('a title beside the name, behind "type", or with a page number is clear, and taken off', () => {
     for (const l of ['Alder Cloud Ltd   CREDIT NOTE\nNumber: CN-13\nInvoice number: INV-1001', 'Alder Cloud Ltd\nDocument type: Credit note\nInvoice number: 13', 'Alder Cloud Ltd\nBelegart: Gutschrift', 'Alder Cloud Ltd Stornorechnung', 'Alder Cloud Ltd\nCredit note Page 1 of 1', 'Songworks GmbH Stornorechnung\nAlder Cloud Ltd', 'Alder Cloud Ltd\nS T O R N O R E C H N U N G'])
       expect([l, ...readings('Alder Cloud Ltd', `${l}\nInvoice date: 5 December 2026\nTotal amount 300.00 EUR`).map(sum)]).toEqual([l, 'taken off', 'taken off', 'taken off'])

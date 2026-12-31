@@ -41,19 +41,29 @@ const LABEL = new RegExp(String.raw`^\W*(?:${ORDINARY}\s+){0,2}(?:${INVOICE}s?|$
 /** A name of one of these on a line that is no title of ours: "Adjustment invoice", "Minderungsrechnung 4". */
 const NAMES_ONE = new RegExp(String.raw`(?:${INVOICE}|${RECEIPT})(?!\p{L})`, 'iu')
 /** Phrases with such a word in them that say nothing of this paper's sum. */
-const NOT_BACK = /(?:merci d['’]|après |pour )avoir(?!\p{L})|credit\W?(?:cards?|terms?|limits?|periods?|insurance|agreement|checks?|rating|unions?|facilit\p{L}*|control|institut\p{L}*|days|transfers?|suisse)(?!\p{L})|kredit(?:karte\p{L}*|institut\p{L}*|limit|rahmen|bank|versicherung)|cartes? de crédit|tarjetas? de crédito|cart[ae] di credito|crédit agricole|non-?refundable|refundable|erstattungsfähig\p{L}*|\p{L}*(?:storno|stornierungs?|rückgabe|widerrufs?|cancellation|refund|return|retouren)[ -]?(?:bedingungen|versicherung|gebühr(?:en)?|frist(?:en)?|recht|frei|fees?|charges?|policy|policies|polic|insurance|terms|deadline|period|flights?|trips?|tickets?|journeys?|address|adresse|labels?|etikett)(?!\p{L})|(?:free|flexible|kostenlose|gratis)\s+(?:cancellation|stornierung|returns?)|stornierbar|revers\p{L}*\W?charge\p{L}*|guthaben\W?(?:karte|aufladung|aufladen|aufgeladen)/giu
+const NOT_BACK = /kreditor\p{L}*|(?:prepaid|api|usage) credits?(?!\p{L}| note)|credits? (?:top-?up|purchase\p{L}*)|(?:subscription|membership|plan|abo\p{L}*|mitgliedschaft|vertrag) (?:was|has been|is|wurde|ist) (?:cancell?ed|storniert)|(?:merci d['’]|après |pour )avoir(?!\p{L})|credit\W?(?:cards?|terms?|limits?|periods?|insurance|agreement|checks?|rating|unions?|facilit\p{L}*|control|institut\p{L}*|days|transfers?|suisse)(?!\p{L})|kredit(?:karte\p{L}*|institut\p{L}*|limit|rahmen|bank|versicherung)|cartes? de crédit|tarjetas? de crédito|cart[ae] di credito|crédit agricole|non-?refundable|refundable|erstattungsfähig\p{L}*|\p{L}*(?:storno|stornierungs?|rückgabe|widerrufs?|cancellation|refund|return|retouren)[ -]?(?:schein|bedingungen|versicherung|gebühr(?:en)?|frist(?:en)?|recht|frei|fees?|charges?|policy|policies|polic|insurance|terms|deadline|period|flights?|trips?|tickets?|journeys?|address|adresse|labels?|etikett)(?!\p{L})|(?:free|flexible|kostenlose|gratis)\s+(?:cancellation|stornierung|returns?)|stornierbar|revers\p{L}*\W?charge\p{L}*|guthaben\W?(?:karte|aufladung|aufladen|aufgeladen)/giu
 /** Said of money that comes back, wherever on a paper it stands. */
-const STRONG = /refund|repa(?:id|yment)|reimburs|charge-?back|money back|(?<!ac)credited|credit\s+(?:note|memo|advice|balance|due|amount|total|invoice)|(?<!\p{L})(?:your|in|total) credit(?!s)|in your favou?r|cancel(?:l?ed|s)(?!\p{L})|reversal|reversed|erstatt|gutschr|gutgeschr|gutzuschr|guthaben|storn|zu ihren gunsten|rück(?:zahl|erstatt|buch|vergüt|rechn|überweis|last)|zurück(?:gezahlt|erstattet|überwiesen)|rembours|(?<!\p{L}|après )avoir(?!\p{L})|en votre faveur|rimbors|note? di credito|reembols|devoluci|nota de (?:crédito|abono)|terugbeta|terugstort|creditnota|creditfactu|restitu|zwrot|kreditnota|kreditfakt|återbetal|tilbagebet|hyvity|jóváír|visszatér|sztorn/iu
+const STRONG = /refund|repa(?:id|yment)|reimburs|charge-?back|money back|(?<!ac)credited|credit\s+(?:note|memo|advice|balance|due|amount|total|invoice)|(?<!\p{L})(?:your|in|total) credit(?!s)|in your favou?r|cancel(?:l?ed|s)(?!\p{L})|reversal|reversed|erstatt|gutschr|gutgeschr|gutzuschr|guthaben|storn|zu ihren gunsten|rück(?:zahl|abwickl|erstatt|buch|vergüt|rechn|überweis|last)|zurück(?:gezahlt|erstattet|überwiesen)|rembours|(?<!\p{L}|après )avoir(?!\p{L})|en votre faveur|trop[- ]perçu|overpa(?:id|yment)|überzahl|zu ?viel (?:ge|be)zahlt|(?<!\p{L})cr note|negative invoice|minus-?rechnung|rimbors|note? di credito|reembols|devoluci|nota de (?:crédito|abono)|terugbeta|terugstort|creditnota|creditfactu|restitu|zwrot|kreditnota|kreditfakt|återbetal|tilbagebet|hyvity|jóváír|visszatér|sztorn/iu
 /** Can say it too, and much else: only a short line on the top of a paper is asked about for one of these. */
-const WEAK = /(?<!ac)credit|crédit|(?<!ak)kredit|gutsch(?!ein)|retour|(?<!\p{L})return|revers|annul|rectif|korrektur(?!les)|korrigier|berichtig|(?<!\p{L})correct|cancel|(?<!\p{L})void|abono|adjust|anpassung|rebate|vergüt|pay-?out|(?<!vor)auszahl|self-?bill|bonus|bonifi|minderung|nachlass|goodwill|kulanz|ausgleich|régulari|regulari|rétrofact|contra(?!c?t)|terug/iu
+const WEAK = /(?<!ac)credit|crédit|(?<!ak)kredit|gutsch(?!ein)|retour|(?<!\p{L})return|revers|annul|rectif|korrektur(?!les)|korrigier|berichtig|(?<!\p{L})correct|cancel|(?<!\p{L})void|abono|adjust|anpassung|rebate|vergüt|pay-?out|(?<!vor)auszahl|self-?bill|bonus|bonifi|minderung|reduction|nachlass|goodwill|kulanz|ausgleich|régulari|regulari|rétrofact|contra(?!c?t)|terug/iu
 const hints = (l: string): boolean => STRONG.test(l) || WEAK.test(l)
 /** A row of these is about the money of this paper when it is all of it. */
 const PAID_BACK = /refunded|repaid|reimbursed|credited|erstattet|gutgeschr|zurückgezahlt|remboursé|rimborsat|reembolsad|terugbetaald/iu
 /** Only what would happen, or what holds for everybody. */
-const COULD = /(?<!\p{L})(?:if|when|once|unless|may|can|could|cannot|would|in case|wenn|falls|sofern|kann|können|könnte|bei|si|peut|peuvent|puede|può|kan)(?!\p{L})/iu
-const RULES = /(?<!\p{L})(?:within|innerhalb|binnen|see|siehe|visit|contact|request|please|bitte|how to|not|non|never|without|ohne|nicht|keine?r?|any|anytime|eligible|subject to|until|up to|bis|möglich|terms|agb|policy|sous|pas|no(?!\p{L}|[\s.:]*\d))(?!\p{L})|www\.|https?:|\.\p{L}{2,}\/|^\W*(?:all\s+)?(?:refunds|returns|cancellations|credits|credit notes|stornierungen|rückgaben|retouren|erstattungen|gutschriften|remboursements)(?!\p{L})/iu
-/** It happened: whatever else the line says. */
-const HAPPENED = /(?<!\p{L})(?:have|has|been|was|were|is on its way|haben|hat|wurden?|avons|a été)(?!\p{L}).{0,60}(?:refund|repaid|reimburs|credited|cancel|revers|erstatt|gutgeschr|storn|zurück|rembours|annul)|refund.{0,20}(?:is on its way|has been|was)/iu
+const COULD = /(?<!\p{L})(?:if|when|once|unless|may|can|could|cannot|would|in case|im falle|kostenlos|kostenfrei|free of charge|nach agb|wenn|falls|sofern|kann|können|könnte|bei|si|peut|peuvent|puede|può|kan)(?!\p{L})/iu
+const RULES = /(?<!\p{L})(?:within|innerhalb|binnen|see|siehe|visit|contact|request|please|bitte|how to|not|non|never|without|ohne|nicht|keine?r?|any|anytime|eligible|subject to|until|up to|bis|möglich|terms|agb|policy|sous|pas|no(?!\p{L}|[\s.:]*\d))(?!\p{L})|www\.|https?:|\.\p{L}{2,}\/|^\W*(?:all\s+)?(?:refunds|returns|cancellations|overpayments|überzahlungen|credits|credit notes|stornierungen|rückgaben|retouren|erstattungen|gutschriften|remboursements)(?!\p{L})/iu
+/** Said before what happened, it did not happen yet. "May take 5 days" behind it changes nothing. */
+const IF = /(?<!\p{L})(?:if|when|once|unless|in case|im falle|wenn|falls|sofern|bei|si|en cas)(?!\p{L})/iu
+/** It happened, or it is said that the money goes to who reads it: whatever else the line says. */
+const HAPPENED = /(?<!\p{L})(?:have|has|been|was|were|haben|hat|wurden?|avons|a été)(?!\p{L}).{0,60}(?:refunded|repaid|reimbursed|credited|cancell?ed|reversed|erstattet|gutgeschr|storniert|zurück(?:gezahlt|erstattet|überwiesen|gebucht)|remboursée?|annulée?)|(?:refund|credit note|erstattung|gutschrift|remboursement)(?!s|en).{0,20}(?:is on its way|has been|was|wurde|a été|processed|issued)/iu
+const TO_YOU = new RegExp([
+  String.raw`(?<!\p{L})we(?:['’]ll| will| have| are)?\s(?:\p{L}+\s){0,3}?(?:pay|paid|paying|transfer\p{L}*|return\p{L}*|wir(?:e|ed|ing)|sen[dt]\p{L}*)\s.{0,40}(?:to you(?!\p{L})|(?:to|into) your (?:\p{L}+ )?(?:account|card)|back)`,
+  String.raw`(?:returned|goes back|go back|going back|paid (?:back|out)|transferred|(?<!welcome )back|refund\p{L}*) (?:to|into|on) your (?:\p{L}+ ){0,2}(?:account|card|payment method)`,
+  String.raw`(?<!\p{L})you(?:['’]ll| will)?\s(?:get|receive)\s.{0,40}(?<!\p{L})back(?!\p{L})|your money (?:is|will|may|goes)`,
+  String.raw`(?:wir überweisen|überweisen wir|wir zahlen|zahlen wir|überwiesen wir)(?!\p{L}).{0,60}(?:ihnen|ihr\p{L}* (?:\p{L}+)?konto|aus|zurück)(?!\p{L})|(?:ihnen|ihr\p{L}* (?:\p{L}+)?konto).{0,40}(?:überweisen wir|zahlen wir|überwiesen)(?!\p{L})|(?:auf|an) ihr (?:\p{L}+)?konto (?:überwiesen|ausgezahlt|zurück)`,
+  String.raw`schreiben wir.{0,60}\sgut(?!\p{L})|wir schreiben.{0,60}\sgut(?!\p{L})|(?:erhalten|bekommen)(?!\p{L}).{0,60}zurück(?!\p{L})`,
+  String.raw`nous vous (?:virons|versons|remboursons|rendons|restituons)`
+].join('|'), 'iu')
 /** What a company is in law: the last word of its name. */
 const LEGAL = String.raw`(?:gmbh(?:\s*&\s*co\.?\s*kg)?|ug|ag|kg|ohg|e\.?\s?k|e\.?\s?v|ltd|limited|llc|llp|inc|corp|plc|pty|s\.?a\.?r\.?l|sas|s\.?a|s\.?r\.?l|s\.?p\.?a|s\.?l|b\.?v|n\.?v|a\.?b|a\.?s|oy|kft|zrt|d\.?o\.?o)`
 const AFTER_LEGAL = new RegExp(String.raw`^(.*(?<!\p{L})${LEGAL}\.?)\s+(?!(?:&|und|and)(?!\p{L}))(\p{L}.*)$`, 'iu')
@@ -98,18 +108,22 @@ function speaksOfBack(lines: string[], sums: Sums): boolean {
   return lines.some((raw, i) => {
     const l = raw.replace(NOT_BACK, ' ').trim()
     const strong = STRONG.test(l)
-    if (!strong && !WEAK.test(l)) return false
     const next = lines[i + 1] ?? ''
+    const prev = lines[i - 1] ?? ''
+    // A sentence over two lines is read as one, and two on one line as two.
+    const joined = (x: string): string => `${/^\p{Ll}/u.test(x) && !/[.:!?]$/.test(prev) ? prev : ''} ${x} ${/^\p{Ll}/u.test(next) && !/[.:!?]$/.test(x) ? next : ''}`.trim()
+    const whole = joined(l)
+    const parts = (x: string): string[] => joined(x).split(/(?<=\p{L}{2}[.!?])\s+/u)
+    const said = (re: RegExp, x: string): boolean => { const m = re.exec(x); return !!m && !IF.test(x.slice(0, m.index + m[0].length)) && !/^\W*(?:overpayments|überzahlungen|refunds|gutschriften|erstattungen)(?!\p{L})/iu.test(x) }
+    const all = sums.of(l)
+    if (!(all.length && all.every((a) => !a.cents)) && (parts(raw).some((x) => said(TO_YOU, x)) || (!all.length && parts(l).some((x) => said(HAPPENED, x))))) return true
+    if (!strong && !WEAK.test(l)) return false
     const row = sums.of(l).length ? sums.of(l) : /^[\W\d]*(?:[A-Z]{3})?$/.test(next) ? sums.of(next) : []
     if (row.length) {
       if (!strong || row.every((a) => !a.cents) || /applied|used|^\W*(?:less|minus|abzgl|abzüglich|moins)(?!\p{L})/iu.test(l)) return false
       return row.some((a) => a.cents === sums.total) || (PAID_BACK.test(l) && !COULD.test(l))
     }
-    // A sentence over two lines is read as one.
-    const prev = lines[i - 1] ?? ''
-    const whole = `${/^\p{Ll}/u.test(l) && !/[.:!?]$/.test(prev) ? prev : ''} ${l} ${/^\p{Ll}/u.test(next) && !/[.:!?]$/.test(l) ? next : ''}`.trim()
     if (COULD.test(whole) || /^\W*(?:less|minus|abzgl|abzüglich|moins)(?!\p{L})/iu.test(l)) return false
-    if (HAPPENED.test(whole)) return true
     if (strong) return ANY_BACK.test(l) && !/^\W*(?:credit notes|refunds)(?!\p{L})/iu.test(l) ? !/^\W*refund\s+(?:policy|terms)/iu.test(l) && (words(l) < 6 || !RULES.test(whole) || /credit\s+(?:note|memo)(?!s)|gutschrift(?!en)|storno/iu.test(l)) : !RULES.test(whole)
     return i < 25 && (end < 0 || i < end) && words(l) < 6 && !/\.$/.test(l) && !RULES.test(whole)
   })
@@ -134,9 +148,13 @@ export interface Named {
 export function nameOf(lines: string[], sums: Sums, days: (l: string) => boolean, company = ''): Named {
   const bare = lines.map((l) => bareOf(l, company))
   // The company's own line stays what it was, unless its title stands beside it.
-  const is = titleOf(lines.map((l, i) => (IS.some(([, re]) => re.test(bare[i])) ? bare[i] : l)), (l) => sums.of(l).length > 0, days, company)
+  let is = titleOf(lines.map((l, i) => (IS.some(([, re]) => re.test(bare[i])) ? bare[i] : l)), (l) => sums.of(l).length > 0, days, company)
+  // A company may be called "Avoir" or "VOID": the word is then no title, but it may be one all the same.
+  const name = lines[0]?.toLowerCase() ?? ''
+  const isName = is.kind === 'back' && /^[\p{L} ]+$/u.test(name) && (company.toLowerCase() === name || lines.slice(1, 25).some((l) => IS[3][1].test(l) && !IS[1][1].test(l))) && IS[1][1].test(name) && !bare.slice(1).some((l) => IS[1][1].test(l))
+  if (isName) is = { kind: 'unknown' }
   const asksAgain = is.kind === 'reminds' || bare.slice(0, 12).some((l) => DUNS.test(l) && !sums.of(l).length)
-  const back = is.kind !== 'back' && is.kind !== 'corrects' && speaksOfBack(bare, sums)
+  const back = isName || (is.kind !== 'back' && is.kind !== 'corrects' && speaksOfBack(bare, sums))
   return { ...is, ...(back ? { back } : {}), ...(asksAgain ? { asksAgain } : {}) }
 }
 /** The first title counts. Before it, or before the first label where there is none, a heading nobody knows makes it unknown. */
