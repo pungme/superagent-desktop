@@ -30,6 +30,7 @@ beforeAll(async () => {
   h.cwd = mkdtempSync(join(tmpdir(), 'watch-gate-'))
   mkdirSync(join(h.cwd, '.git'))
   writeFileSync(join(h.cwd, '.git/HEAD'), 'ref: refs/heads/feature\n')
+  writeFileSync(join(h.cwd, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' } }))
   hookBus.on('approval', (c: Card) => {
     cards.push(c)
     resolveGate(c.requestId, answer, trustRest, 'desktop')
@@ -87,6 +88,16 @@ describe('in a turn an Apple Watch message started', () => {
   it("asks for another program's tool that merges", async () => {
     expect(await claude('', 'mcp__github__merge_pull_request')).toContain('deny')
     expect(await claude('', 'mcp__github__list_releases')).toBe('')
+    for (const t of ['mcp__vercel__promote', 'mcp__supabase__drop_table', 'mcp__github__push_files', 'RemoteTrigger'])
+      expect([t, await claude('', t)]).toEqual([t, expect.stringContaining('deny')])
+  })
+  it('asks when it cannot read the command, and before another agent (W1, W4)', async () => {
+    for (const c of ['$CMD origin main', 'f() { ls; }; f', 'claude -p "release it"', 'bash gone.sh']) {
+      expect([c, await claude(c)]).toEqual([c, expect.stringContaining('deny')])
+      expect([c, await agy(c)]).toEqual([c, expect.stringContaining('deny')])
+    }
+    writeFileSync(join(h.cwd, 'long.sh'), 'ls\n'.repeat(140_000))
+    expect(await claude('bash long.sh')).toContain('deny')
   })
   it('asks Antigravity the same, and a yes does not lift plan mode', async () => {
     expect(await agy('git push origin main')).toContain('deny')
@@ -99,7 +110,8 @@ describe('in a turn an Apple Watch message started', () => {
 })
 
 it('asks nothing in any other turn', async () => {
-  expect(await claude('git push origin main')).toBe('')
+  for (const c of ['git push origin main', '$CMD x', 'f() { ls; }; f', 'claude -p x']) expect([c, await claude(c)]).toEqual([c, ''])
+  expect(await claude('', 'RemoteTrigger')).toBe('')
   noteSend('chat', { watch: true })
   noteSend('chat', { person: true })
   expect(await claude('git push origin main')).toBe('')

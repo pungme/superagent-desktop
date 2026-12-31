@@ -112,3 +112,19 @@ it('in a turn from the Watch a merge asks on a card first, and a no leaves every
     forgetWatchTurnsForTests()
   }
 })
+
+it('asks too when the agent being merged works on a Watch message (W3)', async () => {
+  const { noteSend, forgetWatchTurnsForTests } = await import('./watch-turn')
+  h.merge = { ok: false, reason: 'conflict' }
+  card.ask.mockReset().mockResolvedValue(false)
+  try {
+    await call('conductor_merge_session', { ticket: 101 })
+    expect(card.ask).not.toHaveBeenCalled() // an ordinary turn, an ordinary agent
+    noteSend('build', { watch: true })
+    expect(await call('conductor_merge_session', { ticket: 101 })).toContain('Blocked by Superagent')
+    expect(await call('conductor_close_session', { ticket: 101, how: 'merge' })).toContain('Nothing was closed')
+    expect(card.ask).toHaveBeenCalledTimes(2)
+  } finally {
+    forgetWatchTurnsForTests()
+  }
+})

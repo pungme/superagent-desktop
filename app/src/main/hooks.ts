@@ -1333,7 +1333,7 @@ export function hookCommand(
 const isCove = (e: unknown): boolean => /cove-hook\.(sh|ps1)/.test(JSON.stringify(e))
 
 /** Other programs' tools that merge, ship or delete by their name: looked at in a turn from the Watch. */
-const WATCHED_MCP = 'mcp__(?!cove-browser__).*([Mm]erge|[Dd]eploy|[Rr]elease|[Pp]ublish|[Dd]elete|[Rr]emove).*'
+const WATCHED_MCP = 'mcp__(?!cove-browser__).*([Mm]erge|[Dd]eploy|[Rr]elease|[Pp]ublish|[Pp]romote|[Rr]ollback|[Pp]ush|[Dd]elete|[Rr]emove|[Dd]rop|[Tt]runcate|[Dd]estroy).*|RemoteTrigger'
 
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop', 'SubagentStop']
 

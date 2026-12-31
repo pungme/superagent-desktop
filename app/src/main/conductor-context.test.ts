@@ -177,6 +177,9 @@ describe('a go given by answering an ask block counts for the send guard', () =>
     try {
       const r = guardDelegation('main', brief)
       expect(!r.ok && r.why).toContain('A Watch message is never a go')
+      for (const t of ['put it live', 'Take the site live now.', 'delete the old branch'])
+        expect([t, guardDelegation('main', t).ok]).toEqual([t, false])
+      expect(guardDelegation('main', 'Fix the header. Do not delete the old branch.').ok).toBe(true)
       expect(guardDelegation('main', 'Carry on with the header and run its tests.').ok).toBe(true)
     } finally {
       forgetWatchTurnsForTests()

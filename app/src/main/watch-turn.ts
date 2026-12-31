@@ -1,14 +1,14 @@
-import { existsSync, readFileSync, statSync } from 'fs'
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, isAbsolute, join, resolve } from 'path'
 import { conductorOfWorker } from './conductor-store'
 import { getDb, kvGet, kvSet } from './store'
-import { watchActIn, type WatchAct } from './watch-acts'
+import { UNREAD, watchActIn, type ActEnv, type WatchAct } from './watch-acts'
 
 /**
  * Which chats work on an Apple Watch message. Such a message is never the person's go, so until they
  * write in that chat themself (Mac or iPhone) a command that releases, deploys, merges, pushes to a
- * main branch or deletes asks first (hooks.ts), and a Conductor's brief for one is refused
+ * main branch or deletes, or that cannot be read, asks first (hooks.ts), and a Conductor's brief for one is refused
  * (conductor-tools.ts). A notice or a resume of Superagent's does not end it. What a Conductor orders
  * in such a turn carries it to the agent, also when the brief is held for later. Kept over a restart.
  */
@@ -20,8 +20,6 @@ interface Kept {
   orders: string[]
 }
 let kept: Kept | null = null
-/** When the person last wrote in a chat themself. Lost at a restart: then the check stays on. */
-const wrote = new Map<string, number>()
 
 function state(): Kept {
   if (kept) return kept
@@ -67,7 +65,6 @@ export function noteSend(
   }
   if (m.watch) return on()
   if (m.person) {
-    wrote.set(chatId, Date.now())
     // The turn the Watch started still runs: what they add to it does not make it theirs.
     if (!m.running) off()
     return
@@ -76,21 +73,22 @@ export function noteSend(
   const main = mainOf(chatId)
   const ordered = s.orders.includes(chatId)
   if (ordered) s.orders = s.orders.filter((id) => id !== chatId)
-  if (ordered || isWatchTurn(main)) return on()
-  // Only with the person's own newer words in the Conductor's chat behind it.
-  if (!m.running && main && (wrote.get(main) ?? 0) > (s.turns[chatId] ?? Infinity)) off()
+  // A later order does not end it: what the person wrote to the Conductor may be about something else.
+  if (ordered || isWatchTurn(main)) on()
 }
 
-/** The Conductor gives an agent a brief: it may be delivered long after this turn (a held agent). */
-export function orderFromMain(mainChatId: string, chatId: string): void {
-  if (!isWatchTurn(mainChatId) || state().orders.includes(chatId)) return
+/**
+ * The Conductor gives an agent a brief: it may be delivered long after this turn (a held agent).
+ * `from`: the Conductor's chat, or the agent whose work it is about (a reviewer's).
+ */
+export function orderFromMain(from: string, chatId: string): void {
+  if (!isWatchTurn(from) || state().orders.includes(chatId)) return
   state().orders.push(chatId)
   save()
 }
 
 export function forgetWatchTurnsForTests(): void {
   kept = null
-  wrote.clear()
 }
 
 const MAX_SCRIPT = 400_000
@@ -110,6 +108,27 @@ export function branchIn(dir: string): string | null {
   }
 }
 
+/** The start of a file, never the whole of a big program. */
+const readScript = (since: number) => (path: string): ReturnType<ActEnv['read']> => {
+  let fd: number | null = null
+  try {
+    const st = statSync(path)
+    if (!st.isFile()) return null
+    fd = openSync(path, 'r')
+    const buf = Buffer.alloc(Math.min(st.size, MAX_SCRIPT))
+    const n = readSync(fd, buf, 0, buf.length, 0)
+    return {
+      text: buf.toString('utf8', 0, n),
+      fresh: Math.max(st.mtimeMs, st.birthtimeMs) >= since,
+      ...(st.size > MAX_SCRIPT ? { cut: true } : {})
+    }
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) closeSync(fd)
+  }
+}
+
 /** What this command would do that a Watch message does not allow, or null. */
 export function watchActOf(chatId: string, command: string, cwd: string | undefined): WatchAct | null {
   const since = state().turns[chatId] ?? 0
@@ -117,36 +136,36 @@ export function watchActOf(chatId: string, command: string, cwd: string | undefi
     return watchActIn(command.replace(/(^|[\s=:'"])~(?=\/)/g, `$1${homedir()}`), {
       dir: cwd && isAbsolute(cwd) ? cwd : homedir(),
       branch: branchIn,
-      read: (path) => {
-        try {
-          const st = statSync(path)
-          if (!st.isFile()) return null
-          return { text: readFileSync(path, 'utf8').slice(0, MAX_SCRIPT), fresh: Math.max(st.mtimeMs, st.birthtimeMs) >= since }
-        } catch {
-          return null
-        }
-      }
-    })
+      read: readScript(since)
+    }, { HOME: homedir() })
   } catch {
     // Never read as harmless because reading it failed.
-    return 'releases or deploys'
+    return UNREAD
   }
 }
 
-/** Another program's tool that merges, ships or deletes, by its name. Superagent's own ask themselves. */
+/**
+ * Another program's tool that merges, ships or deletes, by its name. Superagent's own routine tools
+ * ask in themselves (watch-ask.ts); its browser is a limit: a click says nothing of what it presses.
+ */
 export function watchToolAct(toolName: string): WatchAct | null {
+  if (toolName === 'RemoteTrigger') return 'starts another agent'
   if (!toolName.startsWith('mcp__') || toolName.startsWith('mcp__cove-browser__')) return null
   const name = toolName.slice(toolName.indexOf('__', 5) + 2)
+  if (/^(?:get|list|read|search|describe|show|find)(?![a-z])/i.test(name)) return null
   if (/merge/i.test(name)) return 'merges'
-  if (/deploy|release|publish/i.test(name) && !/^(?:get|list|read|search|describe)/i.test(name)) return 'releases or deploys'
-  return /delete|remove/i.test(name) ? 'deletes' : null
+  if (/deploy|release|publish|promote|rollback/i.test(name)) return 'releases or deploys'
+  if (/push/i.test(name)) return 'pushes to a main branch'
+  return /delete|remove|drop|truncate|destroy/i.test(name) ? 'deletes' : null
 }
 
 export const watchWhy = (act: WatchAct): string =>
-  `A message from your Apple Watch started this work, and it ${act}. A Watch message is never a go for that, so it asks you here, each time.`
+  act === UNREAD
+    ? 'A message from your Apple Watch started this work, and Superagent cannot tell what this command does. A Watch message is never a go to release, merge or delete, so it asks you here.'
+    : `A message from your Apple Watch started this work, and it ${act}. A Watch message is never a go for that, so it asks you here, each time.`
 /** In front of a command on its card, so it is there on every screen that shows one. */
 export const WATCH_CARD_LINE = '# Started from your Apple Watch: this needs your yes here.\n'
 export const WATCH_DENY_REASON =
   'Blocked by Superagent: an Apple Watch message started this turn, which is never a go for a release, deploy, merge, ' +
-  'push to a main branch or deletion, and the person did not approve this one. Do not retry it or do it another way. ' +
+  'push to a main branch, deletion, routine, another agent or a command that cannot be checked, and the person did not approve this one. Do not retry it or do it another way. ' +
   'Say plainly what you were about to do and let them decide on their iPhone or Mac.'

@@ -184,7 +184,8 @@ import { selfAnswerOn, setSelfAnswer } from './self-answer-setting'
 import { LEAN_NOTES_KEY } from '../shared/agent-notes'
 import { AutoAllow } from './auto-allow'
 import { autoAllowFloor, autoAllowLine, heldReason } from '../shared/auto-allow'
-import { WATCH_DENY_REASON, isWatchTurn, orderFromMain, watchWhy } from './watch-turn'
+import { WATCH_DENY_REASON, isWatchTurn, orderFromMain } from './watch-turn'
+import { watchYes } from './watch-ask'
 import {
   asksInChat,
   forgetAsksOf,
@@ -810,6 +811,9 @@ function answerDeps(ws: string): AnswerDeps {
     personMessages: (mainChatId) => personMessages(mainChatId).map((m) => ({ text: m.text, at: m.ts })),
     seenAt: (chatId) => seenOf(chatId),
     answer: async (chatId, spec, text, how) => {
+      // It arrives as the person's words, which would end the check of an agent on a Watch message.
+      if (how.via === 'auto' && isWatchTurn(chatId))
+        return { ok: false, error: 'an Apple Watch message started its work, so only the person answers it' }
       const r = await askLedger.answer({ chatId, at: null, spec, open: true }, text, {
         via: how.via,
         deliver: true,
@@ -2534,6 +2538,10 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
   const info = getConductor(db, r.workspaceId)
   const project = getWorkspace(r.workspaceId)
   if (!info || !project) return { ok: false, text: 'That project has no Conductor.' }
+  // Asked for in a Watch turn, or about an agent that is in one: the reviewer is under the same check.
+  const fromWatch = [info.chatId, r.author].find((c) => isWatchTurn(c))
+  const refused = fromWatch && r.how ? watchRefusal(r.how) : null
+  if (refused) return { ok: false, text: refused }
   extraRunning(r.workspaceId) // an extra review that died gives its author's card back first
   const rows = listSessions(db, r.workspaceId, { includeClosed: true })
   const author = r.author ? rows.find((x) => x.chatId === r.author) : undefined
@@ -2654,6 +2662,7 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
     ui,
     title
   })
+  if (fromWatch) orderFromMain(fromWatch, chatId)
   // A busy Mac holds a reviewer like any other agent: it is made, and its brief goes when there is room.
   const room = roomNow(activeAgents(r.workspaceId))
   const ahead = spawnQueue.held(r.workspaceId).length
@@ -2669,7 +2678,9 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
     }
   }
   noteConductorSend(chatId, brief)
-  const sent = await askFromDot(chatId, brief)
+  const sent = fromWatch
+    ? await askFromDot(chatId, brief, [], undefined, 'conductor')
+    : await askFromDot(chatId, brief)
   changed(r.workspaceId)
   if (!sent.ok) {
     setReview(db, holder, author?.review ?? null)
@@ -6390,6 +6401,26 @@ export function noteClaims(chatId: string, text: string, now = Date.now()): stri
   return note
 }
 
+/** Two ways to say it that the usual guard leaves to the agent; in a Watch turn they are not sent either. */
+const WATCH_STEP =
+  /\b(?:put|make|take|get|bring|push|go|going)\b[^.?!\n]{0,30}\blive\b|\b(?:delete|remove|wipe|drop|erase)\b[^.?!\n]{0,30}\b(?:branch(?:es)?|databases?|tables?|data|tags?|repos?|repositor(?:y|ies)|buckets?|accounts?)\b/i
+const NOT_THAT = /\b(?:not|never|don'?t|without|no)\b[^.?!\n]{0,20}$/i
+/**
+ * An Apple Watch message started the Conductor's turn: why this brief is not sent, or null. What the
+ * person wrote before it was for something else, so it does not count.
+ */
+function watchRefusal(text: string): string | null {
+  const alone = guardBrief(text, '', [])
+  const m = WATCH_STEP.exec(text)
+  const step = !alone.ok ? `${alone.match.what} ("${alone.match.phrase}")` : m && !NOT_THAT.test(text.slice(0, m.index)) ? `"${m[0]}"` : null
+  return (
+    step &&
+    `Not sent: the message includes ${step}, and an Apple Watch message started this turn. ` +
+      'A Watch message is never a go, and what the person wrote before it does not count for this one. ' +
+      'Send the work without that step, or ask the person with an ```ask block: they answer on their iPhone or Mac.'
+  )
+}
+
 /**
  * A message to a session must not change anything outside Superagent unless the person asked for it
  * (in Main, lately). Returns the refusal, or the text to send (with a hands-off line when it touches a
@@ -6413,18 +6444,8 @@ export function guardDelegation(
   const asked = compared.join('\n')
   const verdict = guardBrief(text, asked, compared)
   if (!verdict.ok) return verdict
-  // An Apple Watch message started this turn: what the person wrote before it was for something else.
-  if (isWatchTurn(mainChatId)) {
-    const alone = guardBrief(text, '', [])
-    if (!alone.ok)
-      return {
-        ok: false,
-        why:
-          `Not sent: the message includes ${alone.match.what} ("${alone.match.phrase}"), and an Apple Watch message started this turn. ` +
-          'A Watch message is never a go, and what the person wrote before it does not count for this one. ' +
-          'Send the work without that step, or ask the person with an ```ask block: they answer on their iPhone or Mac.'
-      }
-  }
+  const watch = isWatchTurn(mainChatId) ? watchRefusal(text) : null
+  if (watch) return { ok: false, why: watch }
   // What Superagent adds is for the agent, never drawn as the person's words (2026-12-01: every
   // follow-up showed "As in your brief: end with one status line…" in the agent's chat). The
   // standing rules (status line, ask blocks, agent_status, progress, light checks) are in the
@@ -7179,20 +7200,18 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
    * has no room, a held brief released first, a finished agent reopened. `redirect` is the line a
    * spawn that Superagent turned into this send adds ("instead of starting a new agent: …").
    */
-  /** In a turn an Apple Watch message started, landing or throwing away an agent's work asks each time. */
-  const watchYes = async (how: 'merge' | 'discard', label: string, commits?: number): Promise<boolean> => {
-    if (!isWatchTurn(ctx.chatId)) return true
+  /**
+   * In a turn an Apple Watch message started, landing or throwing away an agent's work asks each time;
+   * so does landing the work of an agent that is in one, whoever asks for it.
+   */
+  const settleYes = (how: 'merge' | 'discard', agent: string, label: string, commits?: number): Promise<boolean> => {
     const what = commits ? ` (${commits} commit${commits === 1 ? '' : 's'})` : ''
-    const { requestApproval } = await import('./hooks')
-    return requestApproval(
+    return watchYes(
+      [ctx.chatId, ...(how === 'merge' ? [agent] : [])],
       ws,
-      ctx.chatId!,
-      'mcp__cove-browser__conductor_merge_session',
+      'conductor_merge_session',
       how === 'merge' ? `Merge ${label} into the main branch${what}` : `Throw away the changes of ${label}${what}`,
-      'guardrail',
-      undefined,
-      false,
-      { why: watchWhy(how === 'merge' ? 'merges' : 'deletes') }
+      how === 'merge' ? 'merges' : 'deletes'
     )
   }
   const sendRouted = async (
@@ -8136,7 +8155,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         }
       }
       let stays: string | undefined
-      if ((how === 'merge' || how === 'discard') && chat?.cwd && !(await watchYes(how, label, git.unmerged)))
+      if ((how === 'merge' || how === 'discard') && chat?.cwd && !(await settleYes(how, s.chatId, label, git.unmerged)))
         return said(`Nothing was closed. ${WATCH_DENY_REASON}`, true, s.chatId)
       if (how === 'merge' && chat?.cwd) {
         const wsRow = getWorkspace(ws)
@@ -8662,7 +8681,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         return said(`${label} has nothing to merge.`)
       const wsRow = getWorkspace(ws)
       if (!wsRow) return said('That project is gone.', true)
-      if (!(await watchYes('merge', label))) return said(WATCH_DENY_REASON, true, s.chatId)
+      if (!(await settleYes('merge', s.chatId, label))) return said(WATCH_DENY_REASON, true, s.chatId)
       const { mergeCopy } = await import('./chat-copy')
       const r = await whileMerging(ws, () =>
         mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })

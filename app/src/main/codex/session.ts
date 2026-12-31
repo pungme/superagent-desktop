@@ -17,7 +17,7 @@ import { workspaceMcpUrl } from '../mcp'
 import { toolPreview } from '../guardrail'
 import { requestApproval, reportAgentLifecycle } from '../hooks'
 import { WATCH_CARD_LINE, isWatchTurn, watchActOf, watchToolAct, watchWhy } from '../watch-turn'
-import type { WatchAct } from '../watch-acts'
+import { UNREAD, type WatchAct } from '../watch-acts'
 import { computerShellVerdict } from '../computer-guard'
 import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } from '../agent-backend'
 
@@ -148,6 +148,8 @@ export function startCodexSession(
   const asksNothing = threadOptions.approvalPolicy === 'never'
   /** This turn asks only because of that. */
   let raised = false
+  /** The files each file change of this turn deletes, by its id. */
+  const fileChanges = new Map<string, string[]>()
   const onRequest = (req: CodexServerRequest): void => {
     const p = req.params
     const watchTurn = isWatchTurn(opts.chatId)
@@ -213,7 +215,17 @@ export function startCodexSession(
       case 'item/fileChange/requestApproval':
       case 'applyPatchApproval': {
         if (raised) {
-          req.respond({ decision: 'accept' })
+          // One that deletes a file asks, and so does one whose files were not named.
+          const old = p.fileChanges as Record<string, { type?: string }> | undefined
+          const gone = old
+            ? Object.keys(old).filter((f) => 'delete' in old[f] || old[f].type === 'delete')
+            : fileChanges.get(String(p.itemId ?? ''))
+          const act: WatchAct | null = !watchTurn || gone?.length === 0 ? null : gone ? 'deletes' : UNREAD
+          if (!act) req.respond({ decision: 'accept' })
+          else
+            void askWatch('Edit', gone ? `Delete ${gone.join(', ')}` : 'Apply a file change', act).then((ok) =>
+              req.respond({ decision: ok ? 'accept' : 'decline' })
+            )
           return
         }
         const root = typeof p.grantRoot === 'string' ? p.grantRoot : ''
@@ -367,6 +379,15 @@ export function startCodexSession(
       const usage = usageFromCodex(params.rateLimits)
       if (usage) host.usage?.(usage)
     }
+    const item = params.item as { type?: string; id?: string; changes?: { path?: string; kind?: { type?: string } | string }[] } | undefined
+    if (method === 'item/started' && item?.type === 'fileChange' && item.id && item.changes)
+      fileChanges.set(
+        item.id,
+        item.changes
+          .filter((c) => (typeof c.kind === 'string' ? c.kind : c.kind?.type) === 'delete')
+          .map((c) => String(c.path ?? 'a file'))
+      )
+    if (method === 'turn/completed') fileChanges.clear()
     const events = translator.handle(method, params)
     for (const event of events) {
       const limit = limitFromEvent(event)

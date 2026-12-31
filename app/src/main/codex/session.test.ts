@@ -248,7 +248,7 @@ it('a turn from the Watch asks in full access too, only for what it may not do, 
     backend.send('carry on', [], [])
     await settle()
     expect(client.turnStart).toHaveBeenLastCalledWith('original-thread', expect.any(Array), 'untrusted')
-    expect(await ask('npm test')).toEqual({ decision: 'accept' })
+    expect(await ask('npx vitest run')).toEqual({ decision: 'accept' })
     expect(requestApproval).not.toHaveBeenCalled()
     expect(await ask('git push origin main')).toEqual({ decision: 'decline' })
     expect(vi.mocked(requestApproval).mock.calls[0][4]).toBe('guardrail')
@@ -262,4 +262,33 @@ it('a turn from the Watch asks in full access too, only for what it may not do, 
   // Asked although it should not: a card, as always.
   await ask('npm test')
   expect(requestApproval).toHaveBeenCalled()
+})
+
+it('a file change of a turn from the Watch asks when it deletes, or when it was not seen (W7)', async () => {
+  const { client, backend } = run('m')
+  await settle()
+  client.emit('notification', 'turn/completed', { turn: { id: 'turn-1' } })
+  const ask = async (itemId: string): Promise<unknown> => {
+    const respond = vi.fn()
+    client.emit('request', { method: 'item/fileChange/requestApproval', params: { itemId }, respond, respondError: vi.fn() })
+    await vi.waitFor(() => expect(respond).toHaveBeenCalled())
+    return respond.mock.calls[0][0]
+  }
+  const seen = (id: string, type: string): void =>
+    void client.emit('notification', 'item/started', { item: { type: 'fileChange', id, changes: [{ path: '/p/a.ts', kind: { type }, diff: '' }] } })
+  vi.mocked(requestApproval).mockReset().mockResolvedValue(false)
+  watch.on = true
+  try {
+    backend.send('carry on', [], [])
+    await settle()
+    seen('edit', 'update')
+    seen('gone', 'delete')
+    expect(await ask('edit')).toEqual({ decision: 'accept' })
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(await ask('gone')).toEqual({ decision: 'decline' })
+    expect(await ask('never-seen')).toEqual({ decision: 'decline' })
+    expect(requestApproval).toHaveBeenCalledTimes(2)
+  } finally {
+    watch.on = false
+  }
 })

@@ -1,5 +1,6 @@
 import { isWatchMessage, watchMessageAllowed } from './watch-message'
 import { carriesWatchMessage } from '../shared/watch-message'
+import { isLoopRound } from '../shared/loop'
 import { noteSend } from './watch-turn'
 import { confinedFolder, receivedChatScope } from './user-app-guard'
 import { isBeingDeleted, noteStopping } from './chat-stop'
@@ -1848,7 +1849,7 @@ export function sendToAgent(
   if (session.chatId)
     noteSend(session.chatId, {
       watch: carriesWatchMessage(text),
-      person: personTyped && !origin.notifyOwner,
+      person: personTyped && !origin.notifyOwner && !isLoopRound(text),
       conductor: origin.via === 'conductor',
       running: turnRunning
     })

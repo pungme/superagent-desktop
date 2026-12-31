@@ -54,9 +54,10 @@ it('a latest reply that ends in a plain question blocks (R3)', () => {
     return watchMessageAllowed('main', 'garden')
   }
   for (const text of ['Tests pass. Shall I release it now?', 'Release it now? 🙂', '**Soll ich es jetzt veröffentlichen?**', 'Which one?\n1. Beta\n2. Stable',
-    'Merge it?\n\nProgress: 3/7 steps', 'Should I delete the old branch? It has 3 commits.'])
+    'Merge it?\n\nProgress: 3/7 steps', 'Should I delete the old branch? It has 3 commits.',
+    'Ready. Say the word and I will release it.', 'Tell me if I may merge.', 'I need your go for the release.', 'Waiting on your go to release.', 'All built.\n\nNEEDS YOU: a go for the release', 'Sag mir Bescheid, dann veröffentliche ich es.'])
     expect([text, says(text)]).toEqual([text, false])
-  for (const text of ['Done. The tests pass.', 'Why did it fail? The mock was stale. Fixed.', '```sh\nwhat?\n```\nThat is the output.'])
+  for (const text of ['Done. The tests pass.', 'Fixed. Let me know if you need anything else.', 'Done.\n\nWAITING ON CI', 'Why did it fail? The mock was stale. Fixed.', '```sh\nwhat?\n```\nThat is the output.'])
     expect([text, says(text)]).toEqual([text, true])
   expect(says('Shall I release it now?', [{ kind: 'user', text: 'no, wait' }])).toBe(true)
   expect(says('Shall I release it now?', [{ kind: 'user', text: '[Superagent] A job ended.', source: 'superagent' }])).toBe(false)

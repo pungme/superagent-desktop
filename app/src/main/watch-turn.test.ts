@@ -29,12 +29,12 @@ it('goes along with a brief of the Conductor, also one that is held until later'
   noteSend('worker', { conductor: true })
   expect(isWatchTurn('worker')).toBe(true)
 })
-it("the Conductor lifts it only with the person's newer words behind it", () => {
+it("ends only on the person's words to that agent, not on what the Conductor sends next (W5)", () => {
   noteSend('worker', watch)
-  noteSend('worker', { conductor: true })
-  expect(isWatchTurn('worker')).toBe(true)
   vi.setSystemTime(2000)
   noteSend('main', person)
   noteSend('worker', { conductor: true })
+  expect(isWatchTurn('worker')).toBe(true)
+  noteSend('worker', person)
   expect(isWatchTurn('worker')).toBe(false)
 })
