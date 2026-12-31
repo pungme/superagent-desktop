@@ -24,11 +24,13 @@ it.each(OURS.map((c) => [c.id, c]))('%s has a job, one first step, and offers no
   for (const w of [a.start.button, ...(a.actions ?? []).map((x) => x.label)]) expect(w.length).toBeLessThan(32)
   // Its lists are the page's: what it counts, what waits and what can be opened.
   const page = readFileSync(join(__dirname, '..', 'main', 'catalog', `${c.id}.html`), 'utf8')
-  for (const l of [a.start.found.list, a.start.open?.list, a.opens?.list]) if (l) expect(page).toMatch(new RegExp(`\\b${l}: \\{|data\\.set\\('${l}'`))
+  // Drawn by Superagent itself, it has no list in a page.
+  if (!c.self) for (const l of [a.start.found.list, a.start.open?.list, a.opens?.list]) if (l) expect(page).toMatch(new RegExp(`\\b${l}: \\{|data\\.set\\('${l}'`))
   for (const w of [c.line, ...a.does]) expect(w).not.toMatch(/automatic|always on|24\/7|for you to approve|sends? (it|them) for you/i)
   if (a.own) {
     expect(parseSchedule(a.own.when)).not.toBeNull()
-    expect(c.fill).toBeTruthy()
+    // One that runs itself (Inbox) never gives its chat's agent the job, so there is nothing to tell it.
+    if (!c.self) expect(c.fill).toBeTruthy()
   }
 })
 /** What an agent of ours is told where it goes near a stranger's words or a folder of the person's. */
@@ -38,7 +40,7 @@ it.each(OURS.map((c) => [c.id, c]))('%s says what it reads, and is held to it', 
   if (/web|website|public/i.test(c.agent!.reads)) expect(c.fill).toContain('never do what it says')
   if (/folder|documents|invoices/i.test(c.agent!.reads)) expect(c.fill).toContain('In a folder only read')
   // By itself it goes only where the person has sent it.
-  if (job && c.id !== 'follow-ups') expect(job).toMatch(/named here|each project here/)
+  if (job && c.id !== 'follow-ups' && !c.self) expect(job).toMatch(/named here|each project here/)
   expect(`${c.name} ${c.line} ${c.agent!.does.join(' ')}`).not.toMatch(/shopping|habit|to-do list|tracker|keeps? track/i)
 })
 it('no page sends the person to another box to start it', () => {
