@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { dayWord } from '../../../shared/builds'
 import type { AppleLink } from '../../../shared/apple-builds'
-import type { AppleConnectResult, AppleKeyOffer, AppleP8Result } from '../../../shared/apple-key'
+import type { AppleConnectResult, AppleKeysHere, AppleP8Result } from '../../../shared/apple-key'
 
 /**
  * The Builds page's connection to App Store Connect, in place: one quiet line until there is a key, the
@@ -11,9 +11,15 @@ import type { AppleConnectResult, AppleKeyOffer, AppleP8Result } from '../../../
 
 const KEYS_PAGE = 'https://appstoreconnect.apple.com/access/integrations/api'
 
-export function AppleConnect({ workspaceId }: { workspaceId: string }): React.JSX.Element {
+export function AppleConnect({
+  workspaceId,
+  onNote
+}: {
+  workspaceId: string
+  onNote: (note: string) => void
+}): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  if (open) return <Form workspaceId={workspaceId} onClose={() => setOpen(false)} />
+  if (open) return <Form workspaceId={workspaceId} onNote={onNote} onClose={() => setOpen(false)} />
   return (
     <p className="bx-apple" data-agent-off="" data-testid="apple-offer">
       GitHub only knows that it was built.{' '}
@@ -29,12 +35,15 @@ type Problem = Extract<AppleConnectResult, { ok: false }>
 
 function Form({
   workspaceId,
+  onNote,
   onClose
 }: {
   workspaceId: string
+  /** Connected, but the file is still where it was. The page says it: this form is gone by then. */
+  onNote: (note: string) => void
   onClose: () => void
 }): React.JSX.Element {
-  const [offers, setOffers] = useState<AppleKeyOffer[]>([])
+  const [here, setHere] = useState<AppleKeysHere | null>(null)
   const [file, setFile] = useState<Chosen | null>(null)
   const [keyId, setKeyId] = useState('')
   const [issuerId, setIssuerId] = useState('')
@@ -45,7 +54,9 @@ function Form({
 
   useEffect(() => {
     let live = true
-    void window.cove.appleOffers(workspaceId).then((o) => live && setOffers(o))
+    void window.cove.appleOffers(workspaceId)
+      .catch((): AppleKeysHere => ({ offers: [] }))
+      .then((h) => live && setHere(h))
     return () => {
       live = false
       void window.cove.appleLetGo()
@@ -59,7 +70,8 @@ function Form({
     setFile(r)
     if (r.keyId) setKeyId(r.keyId)
   }
-  // Once it worked the page has its statuses, and this form is gone with the next look at it.
+  // Once it worked the page says it is connected and takes this form away; the wait only spares a flash of
+  // the line that was here before.
   const run = async (what: () => Promise<AppleConnectResult>): Promise<void> => {
     if (busy) return
     setBusy(true)
@@ -67,11 +79,15 @@ function Form({
     const r = await what().catch(
       (): Problem => ({ ok: false, error: 'That did not work. Try again.' })
     )
-    if (r.ok) return onClose()
+    if (r.ok) {
+      if (r.note) onNote(r.note)
+      setTimeout(onClose, 300)
+      return
+    }
     setBusy(false)
     setProblem(r)
   }
-  const ready = !!file && !!keyId.trim() && !busy
+  const ready = !!here && !!file && !!keyId.trim() && !busy
   const connect = (): void => {
     if (ready)
       void run(() =>
@@ -87,7 +103,7 @@ function Form({
       data-agent-off=""
       data-testid="apple-form"
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || busy) return
+        if (e.key !== 'Escape') return
         e.stopPropagation()
         onClose()
       }}
@@ -99,7 +115,7 @@ function Form({
           Create one in App Store Connect
         </a>
       </p>
-      {offers.map((o) => (
+      {here?.offers.map((o) => (
         <p key={o.id} style={{ marginTop: 6 }}>
           <button
             className="bx-link"
@@ -182,13 +198,20 @@ function Form({
       <p style={{ marginTop: 9 }}>
         Kept encrypted on this Mac and used only to read build status. Agents never get it.
       </p>
+      {here?.now && (
+        <p style={{ marginTop: 9 }} data-testid="apple-replaces">
+          {here.now.shared
+            ? `This replaces the key ${here.now.keyId} here. It stays saved for the other projects that use it.`
+            : `This replaces the key ${here.now.keyId} and deletes it from this Mac.`}
+        </p>
+      )}
       {problem && (
         <p className="bx-error" role="alert" data-testid="apple-error">
           {problem.error}
         </p>
       )}
       <div className="bx-buttons">
-        <button type="button" disabled={busy} onClick={onClose}>
+        <button type="button" onClick={onClose}>
           Cancel
         </button>
         <button
@@ -209,22 +232,24 @@ function Form({
 export function AppleFoot({
   workspaceId,
   link,
-  now
+  now,
+  onNote
 }: {
   workspaceId: string
   link: AppleLink
   now: number
+  onNote: (note: string) => void
 }): React.JSX.Element {
   const [sure, setSure] = useState(false)
   const [again, setAgain] = useState(false)
   const [failed, setFailed] = useState(false)
-  if (again) return <Form workspaceId={workspaceId} onClose={() => setAgain(false)} />
+  if (again) return <Form workspaceId={workspaceId} onNote={onNote} onClose={() => setAgain(false)} />
   const rejected = link.problem === 'refused' || link.problem === 'forbidden'
   return (
     <p className="bx-apple bx-foot" data-agent-off="" data-testid="apple-foot">
       {link.checkedAt
         ? `Status from App Store Connect, ${dayWord(link.checkedAt, now)}. `
-        : 'Connected to App Store Connect. '}
+        : `Connected to App Store Connect. ${link.asking ? 'Asking Apple… ' : ''}`}
       {rejected && (
         <>
           <button className="bx-link" onClick={() => setAgain(true)}>

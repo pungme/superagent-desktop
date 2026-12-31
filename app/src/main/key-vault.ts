@@ -36,20 +36,6 @@ export interface KeyRecord {
   }[]
 }
 
-/**
- * A key Superagent uses itself and hands to no agent: the App Store Connect key behind the Builds page
- * (apple-key.ts). Kept apart from `keys`, so nothing that looks one up by name for an agent can find it.
- */
-export interface OwnKey {
-  id: string
-  keyId: string
-  issuerId?: string
-  value: string
-  /** The projects whose page uses it. */
-  workspaceIds: string[]
-  createdAt: number
-}
-
 const ALLOWED_MAX = 50
 /**
  * Which rule offered an "Always" (key-always.ts, key-programs.ts). Raise it when the rule gets stricter:
@@ -61,16 +47,9 @@ interface VaultFile {
   gen: number
   keys: KeyRecord[]
   asks: KeyAsk[]
-  /** Absent in a file from before 2026-12-31. */
-  own?: OwnKey[]
 }
 
 const MAGIC = 'superagent-keys'
-
-const without = (own: OwnKey[], workspaceId: string): OwnKey[] =>
-  own
-    .map((k) => ({ ...k, workspaceIds: k.workspaceIds.filter((w) => w !== workspaceId) }))
-    .filter((k) => k.workspaceIds.length)
 
 export class KeyVault {
   private data: VaultFile | null = null
@@ -106,7 +85,7 @@ export class KeyVault {
       const p = text ? (JSON.parse(text) as { magic?: string } & VaultFile) : null
       if (p && p.magic === MAGIC && Array.isArray(p.keys)) {
         const gen = typeof p.gen === 'number' ? p.gen : 0
-        this.data = { gen, keys: p.keys, asks: p.asks ?? [], own: p.own ?? [] }
+        this.data = { gen, keys: p.keys, asks: p.asks ?? [] }
         if ((typeof kept === 'number' && gen < kept) || (kept === null && gen > 0)) {
           for (const k of this.data.keys) delete k.allowed
           if (typeof kept === 'number') this.data.gen = kept
@@ -225,79 +204,6 @@ export class KeyVault {
     return true
   }
 
-  // --- Superagent's own keys: never listed for a project, found by name or given to a command ---
-
-  /** With its value: for app-store-connect.ts only. */
-  ownFor(workspaceId: string): OwnKey | null {
-    return this.load()?.own?.find((k) => k.workspaceIds.includes(workspaceId)) ?? null
-  }
-
-  /** Without values. */
-  ownList(): Omit<OwnKey, 'value'>[] {
-    return (this.load()?.own ?? []).map(({ value: _value, ...k }) => k)
-  }
-
-  /** This project uses this key from now on, and no other. */
-  putOwn(workspaceId: string, k: Pick<OwnKey, 'keyId' | 'issuerId' | 'value'>): void {
-    const d = this.load()
-    if (!d) throw new Error('The Keychain key for saved keys is not available')
-    this.setOwn((own) => {
-      const others = own.filter((x) => x.keyId !== k.keyId)
-      const same = own.find((x) => x.keyId === k.keyId)
-      return [
-        ...without(others, workspaceId),
-        {
-          id: same?.id ?? randomUUID(),
-          keyId: k.keyId,
-          ...(k.issuerId ? { issuerId: k.issuerId } : {}),
-          value: k.value,
-          workspaceIds: [...new Set([...(same?.workspaceIds ?? []), workspaceId])],
-          createdAt: this.now()
-        }
-      ]
-    })
-  }
-
-  /** This project too uses a key another one has. */
-  shareOwn(id: string, workspaceId: string): boolean {
-    if (!this.load()?.own?.some((k) => k.id === id)) return false
-    this.setOwn((own) =>
-      without(
-        own.filter((k) => k.id !== id),
-        workspaceId
-      ).concat(
-        own
-          .filter((k) => k.id === id)
-          .map((k) => ({ ...k, workspaceIds: [...new Set([...k.workspaceIds, workspaceId])] }))
-      )
-    )
-    return true
-  }
-
-  /** The last project that lets go of a key deletes it. */
-  dropOwnFor(workspaceId: string): void {
-    if (this.ownFor(workspaceId)) this.setOwn((own) => without(own, workspaceId))
-  }
-
-  /** Deletes it for every project; the ones that used it. */
-  removeOwn(id: string): string[] {
-    const k = this.load()?.own?.find((x) => x.id === id)
-    if (k) this.setOwn((own) => own.filter((x) => x.id !== id))
-    return k?.workspaceIds ?? []
-  }
-
-  private setOwn(to: (own: OwnKey[]) => OwnKey[]): void {
-    const d = this.data!
-    const was = d.own ?? []
-    d.own = to(was)
-    try {
-      this.save()
-    } catch (e) {
-      d.own = was
-      throw e
-    }
-  }
-
   /** "Always" can be told from an older copy here. */
   guarded(): boolean {
     this.load()
@@ -406,7 +312,6 @@ export class KeyVault {
   /** What to look for in text bound for an agent. Never loads: this runs on every tool call. */
   hidden(): string[] {
     if (!this.data) return []
-    const all = [...this.data.keys, ...(this.data.own ?? [])]
-    return (this.forms ??= hiddenForms(all.flatMap((k) => secretParts(k.value))))
+    return (this.forms ??= hiddenForms(this.data.keys.flatMap((k) => secretParts(k.value))))
   }
 }

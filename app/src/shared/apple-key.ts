@@ -15,10 +15,23 @@ export interface AppleConnectInput {
   trash: boolean
 }
 export type AppleConnectResult =
-  { ok: true } | { ok: false; error: string; field?: 'file' | 'keyId' | 'issuerId' }
+  /** `note`: connected, but not all that was asked for was done (the file is still where it was). */
+  | { ok: true; note?: string }
+  | { ok: false; error: string; field?: 'file' | 'keyId' | 'issuerId' }
 
 /** A key another project already uses. */
 export interface AppleKeyOffer {
   id: string
   projects: string[]
+}
+
+/** What the form has to know first. */
+export interface AppleKeysHere {
+  offers: AppleKeyOffer[]
+  /** The key this project uses now, which connecting replaces. */
+  now?: {
+    keyId: string
+    /** Another project uses it too, so it stays there. Else it is deleted. */
+    shared: boolean
+  }
 }

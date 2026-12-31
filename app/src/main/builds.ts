@@ -397,13 +397,15 @@ function bare(page: BuildsPage): BuildsPage {
 /**
  * The page with the status at Apple of its TestFlight rows. Without an answer the rows keep what they had,
  * and `apple.checkedAt` says from when; a row that is new since then has none, so it reads "Built".
+ * `first` gets the page as it is before Apple is asked, which may take half a minute.
  */
 export async function withApple(
   page: BuildsPage,
   had: BuildsPage | null,
   path: string,
   key: AppleKey | null | 'locked',
-  now = Date.now()
+  now = Date.now(),
+  how: { signal?: AbortSignal; first?: (page: BuildsPage) => void } = {}
 ): Promise<BuildsPage> {
   const plain = bare(page)
   const mine = appleRepos(plain)
@@ -430,10 +432,11 @@ export async function withApple(
     const old = before.get(r.repo)
     return !old || (!old.noApp && r.past.some((b) => isRow(b) && !old.rows.get(b.sha)))
   })
-  if (last?.ok && now - last.at < APPLE_MS && now >= last.at && !missing)
+  if (last?.ok && !last.asking && now - last.at < APPLE_MS && now >= last.at && !missing)
     return { ...plain, repos: keep(), apple: last }
   try {
     if (key === 'locked') throw new AppleError('locked')
+    how.first?.({ ...plain, repos: keep(), apple: last ?? { at: now, ok: true, asking: true } })
     const paths = new Map(projectRepos(path).map((p) => [basename(p), p]))
     const said = await readApple(
       key,
@@ -443,7 +446,8 @@ export async function withApple(
           slug: paths.has(r.repo) ? await githubSlug(paths.get(r.repo)!) : null,
           rows: [...new Map([...r.out, ...r.past].filter(isRow).map((b) => [b.sha, b])).values()]
         }))
-      )
+      ),
+      how.signal
     )
     return {
       ...plain,
@@ -475,7 +479,17 @@ export async function withApple(
 // --- what is kept -----------------------------------------------------------
 
 const pages = new Map<string, BuildsPage | null>()
-const reading = new Map<string, Promise<BuildsPage | null>>()
+/** A look under way. Only the one that is in `reading` may write what it found. */
+interface Look {
+  /** Ends when all is known. */
+  whole: Promise<BuildsPage | null>
+  /** GitHub's part is on the page. */
+  github: Promise<void>
+  stop: AbortController
+}
+const reading = new Map<string, Look>()
+/** How long one who waits for the page (an agent's tool, the phone) waits for Apple after GitHub's part. */
+const APPLE_WAIT_MS = 8_000
 
 function kept(workspaceId: string): BuildsPage | null {
   if (!pages.has(workspaceId)) {
@@ -492,7 +506,8 @@ function kept(workspaceId: string): BuildsPage | null {
 }
 
 function old(p: BuildsPage | null, now: number): boolean {
-  if (!p) return true
+  // `asking` and nobody asks: the app was quit meanwhile.
+  if (!p || p.apple?.asking) return true
   const runs = p.repos.flatMap((r) => r.running ?? [])
   const soon = !p.checked || runs.length > 0 || p.apple?.ok === false
   const life = p.checked && runs.some((r) => !r.queued) ? RUNNING_MS : soon ? RETRY_MS : IDLE_MS
@@ -504,45 +519,79 @@ const same = (a: BuildsPage | null, b: BuildsPage): boolean =>
   a.checked === b.checked &&
   !!a.apple === !!b.apple &&
   a.apple?.problem === b.apple?.problem &&
+  a.apple?.asking === b.apple?.asking &&
   JSON.stringify(a.repos) === JSON.stringify(b.repos)
 
-/** A new look now, or the one that is under way. */
+function keepPage(workspaceId: string, page: BuildsPage): void {
+  const was = kept(workspaceId)
+  pages.set(workspaceId, page)
+  kvSet(`builds.${workspaceId}`, JSON.stringify(page))
+  if (!same(was, page)) broadcastToWindows('builds:changed', { workspaceId })
+}
+
+/** A new look now, or the one that is under way: GitHub's part goes on the page first, then Apple's. */
 export function lookAtBuilds(workspaceId: string): Promise<BuildsPage | null> {
+  return look(workspaceId)?.whole ?? Promise.resolve(null)
+}
+
+function look(workspaceId: string): Look | null {
   const going = reading.get(workspaceId)
   if (going) return going
   const path = getWorkspacePath(workspaceId)
-  if (!path) return Promise.resolve(null)
-  const had = kept(workspaceId)
-  const p = readProject(path, had)
-    .then(async (read) => {
-      const key = appleKeyOf(workspaceId)
-      const page = await withApple(read, had, path, key)
-      return key && !appleKeyOf(workspaceId) ? bare(page) : page // disconnected meanwhile
-    })
-    .then((page) => {
-      pages.set(workspaceId, page)
-      kvSet(`builds.${workspaceId}`, JSON.stringify(page))
-      if (!same(had, page)) broadcastToWindows('builds:changed', { workspaceId })
-      return page
-    })
-    .catch(() => had)
-    .finally(() => reading.delete(workspaceId))
-  reading.set(workspaceId, p)
-  return p
+  if (!path) return null
+  const stop = new AbortController()
+  let githubDone = (): void => undefined
+  const github = new Promise<void>((done) => (githubDone = done))
+  const mine = (): boolean => reading.get(workspaceId) === me
+  const put = (page: BuildsPage): void => {
+    if (mine()) keepPage(workspaceId, page)
+  }
+  const run = async (): Promise<BuildsPage | null> => {
+    try {
+      const had = kept(workspaceId)
+      const read = await readProject(path, had)
+      // The key was changed: the look that took this one's place asks with the new one.
+      if (mine())
+        put(
+          await withApple(read, had, path, appleKeyOf(workspaceId), Date.now(), {
+            signal: stop.signal,
+            first: (page) => {
+              put(page)
+              githubDone()
+            }
+          })
+        )
+    } catch {
+      // What is kept stays.
+    }
+    githubDone()
+    if (!mine()) return reading.get(workspaceId)?.whole ?? kept(workspaceId)
+    reading.delete(workspaceId)
+    return kept(workspaceId)
+  }
+  // Started a moment later, so `me` is there and in `reading` before anything of it runs.
+  const me: Look = { github, stop, whole: Promise.resolve().then(run) }
+  reading.set(workspaceId, me)
+  return me
 }
 
-/** The key came, went or changed: what another key said goes, and Apple is asked anew. */
-export async function appleKeyChanged(workspaceId: string): Promise<BuildsPage | null> {
-  await reading.get(workspaceId)
+/**
+ * The key came, went or changed: a look that asks with the old one ends and writes nothing more, what the old
+ * one said goes, and a new look starts. Waits for nobody.
+ */
+export function appleKeyChanged(workspaceId: string): void {
+  reading.get(workspaceId)?.stop.abort()
+  reading.delete(workspaceId)
   const had = kept(workspaceId)
-  if (had?.apple) {
+  if (had) {
     const page = bare(had)
-    pages.set(workspaceId, page)
-    kvSet(`builds.${workspaceId}`, JSON.stringify(page))
-    // The look that follows finds nothing different from this, and so would tell nobody.
-    broadcastToWindows('builds:changed', { workspaceId })
+    const asks = !!appleKeyOf(workspaceId) && appleRepos(page).length > 0
+    keepPage(workspaceId, {
+      ...page,
+      ...(asks ? { apple: { at: Date.now(), ok: true, asking: true as const } } : {})
+    })
   }
-  return lookAtBuilds(workspaceId)
+  look(workspaceId)
 }
 
 /** What is known now; null before the first look ended. An old answer starts a new look behind it. */
@@ -555,7 +604,19 @@ export function buildsOf(workspaceId: string): BuildsPage | null {
 /** For one who can wait (an agent's tool, the phone): the kept page while it is fresh, else a new look. */
 export async function buildsNow(workspaceId: string): Promise<BuildsPage | null> {
   const page = kept(workspaceId)
-  return old(page, Date.now()) ? lookAtBuilds(workspaceId) : page
+  if (!old(page, Date.now())) return page
+  const l = look(workspaceId)
+  if (!l) return null
+  let timer: NodeJS.Timeout | undefined
+  const enough = l.github.then(
+    () => new Promise<void>((done) => {
+        timer = setTimeout(done, APPLE_WAIT_MS)
+        timer.unref?.()
+      })
+  )
+  await Promise.race([l.whole, enough])
+  clearTimeout(timer)
+  return kept(workspaceId)
 }
 
 let sweeping = false

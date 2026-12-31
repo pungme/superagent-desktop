@@ -1,6 +1,6 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { randomUUID } from 'crypto'
-import { readFileSync, statSync } from 'fs'
+import { existsSync, lstatSync, readFileSync, statSync } from 'fs'
 import { basename, isAbsolute } from 'path'
 import { AppleError, readP8, tryAppleKey, type AppleKey } from './app-store-connect'
 import { appleKeyChanged, setAppleKeySource } from './builds'
@@ -11,14 +11,14 @@ import { tidyValue, visible } from '../shared/keys'
 import type {
   AppleConnectInput,
   AppleConnectResult,
-  AppleKeyOffer,
+  AppleKeysHere,
   AppleP8Result
 } from '../shared/apple-key'
 
 /**
  * Connecting a project's Builds page to App Store Connect. The .p8 file is chosen or dropped in the window,
  * but read here: the window gets its name and never its text. It is held in memory until Connect, tried
- * once at Apple, and kept in keys.vault among Superagent's own keys (key-vault.ts), which no agent's tool
+ * once at Apple, and kept in own-keys.vault (own-key-vault.ts), which no agent's tool
  * can list, name or use. Nothing here logs, and no answer or error carries any of the key.
  */
 
@@ -26,9 +26,10 @@ const P8_MAX = 16 * 1024
 /** A file chosen and then forgotten is let go. */
 const HELD_MS = 15 * 60_000
 
-let held: { id: string; pem: string; path: string; timer: NodeJS.Timeout } | null = null
+let held: { id: string; pem: string; path: string; timer: NodeJS.Timeout; gone: AbortController } | null = null
 function letGo(): void {
   if (held) clearTimeout(held.timer)
+  held?.gone.abort()
   held = null
 }
 
@@ -49,7 +50,7 @@ export function takeP8(path: unknown): AppleP8Result {
   const id = randomUUID()
   const timer = setTimeout(letGo, HELD_MS)
   timer.unref?.()
-  held = { id, pem, path, timer }
+  held = { id, pem, path, timer, gone: new AbortController() }
   const file = basename(path)
   // Apple names the file after the key; a second download is "AuthKey_X (1).p8".
   const keyId = /^AuthKey_([A-Z0-9]{6,20})\b/.exec(file)?.[1]
@@ -83,7 +84,7 @@ export async function connectApple(raw: AppleConnectInput): Promise<AppleConnect
   const key: AppleKey = { keyId, ...(issuerId ? { issuerId } : {}), pem: mine.pem }
   if (!ownKeys()) return no(PROBLEM.locked)
   try {
-    await tryAppleKey(key)
+    await tryAppleKey(key, mine.gone.signal)
   } catch (e) {
     return no(PROBLEM[e instanceof AppleError ? e.problem : 'silent'])
   }
@@ -101,21 +102,46 @@ export async function connectApple(raw: AppleConnectInput): Promise<AppleConnect
     return no('The key could not be saved.')
   }
   letGo()
-  if (raw.trash === true) await toTrash([mine.path], [mine.pem])
+  const note = raw.trash === true ? await fileToTrash(mine.path, mine.pem) : undefined
   ownKeysChanged()
-  await appleKeyChanged(workspaceId)
-  return { ok: true }
+  appleKeyChanged(workspaceId)
+  return { ok: true, ...(note ? { note } : {}) }
 }
 
-/** Keys other projects have, so nobody needs the .p8 twice: Apple lets it be downloaded once. */
-export function offersFor(workspaceId: string): AppleKeyOffer[] {
-  return (ownKeys()?.ownList() ?? [])
+/** Moves the .p8 to the Trash; what to say when it is not there afterwards. */
+async function fileToTrash(path: string, pem: string): Promise<string | undefined> {
+  const file = `“${visible(basename(path))}”`
+  const readable = 'Agents can still read it: move it to the Trash yourself.'
+  let link: boolean
+  try {
+    link = lstatSync(path).isSymbolicLink()
+  } catch {
+    return `Connected, but ${file} is no longer where you chose it, so it was not moved to the Trash.`
+  }
+  // Moving the link would leave the key, and look as if it had gone.
+  if (link)
+    return `Connected, but ${file} is only a link, so nothing was moved to the Trash. The key’s real file is still on this Mac. ${readable}`
+  await toTrash([path], [pem])
+  return existsSync(path)
+    ? `Connected, but ${file} could not be moved to the Trash. ${readable}`
+    : undefined
+}
+
+/** Keys other projects have, so nobody needs the .p8 twice (Apple lets it be downloaded once), and this one's. */
+export function keysHere(workspaceId: string): AppleKeysHere {
+  const all = ownKeys()?.ownList() ?? []
+  const now = all.find((k) => k.workspaceIds.includes(workspaceId))
+  const offers = all
     .filter((k) => !k.workspaceIds.includes(workspaceId))
     .map((k) => ({
       id: k.id,
       projects: k.workspaceIds.flatMap((w) => getWorkspaceName(w) ?? [])
     }))
     .filter((k) => k.projects.length)
+  return {
+    offers,
+    ...(now ? { now: { keyId: now.keyId, shared: now.workspaceIds.length > 1 } } : {})
+  }
 }
 
 export function registerAppleKeyIpc(): void {
@@ -128,7 +154,7 @@ export function registerAppleKeyIpc(): void {
       : null
   })
   onOwnKeyDeleted((ids) => {
-    for (const id of ids) void appleKeyChanged(id)
+    for (const id of ids) appleKeyChanged(id)
   })
   const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => R): void =>
     ipcMain.handle(channel, (e, ...args) => {
@@ -147,8 +173,8 @@ export function registerAppleKeyIpc(): void {
   handle('apple:take', (path: string) => takeP8(path))
   handle('apple:let-go', () => letGo())
   handle('apple:connect', (input: AppleConnectInput) => connectApple(input))
-  handle('apple:offers', (workspaceId: string) => offersFor(String(workspaceId)))
-  handle('apple:share', async (workspaceId: string, id: string): Promise<AppleConnectResult> => {
+  handle('apple:offers', (workspaceId: string) => keysHere(String(workspaceId)))
+  handle('apple:share', (workspaceId: string, id: string): AppleConnectResult => {
     try {
       if (!getWorkspacePath(workspaceId) || !ownKeys()?.shareOwn(String(id), workspaceId))
         return { ok: false, error: 'That key is no longer there.' }
@@ -156,10 +182,10 @@ export function registerAppleKeyIpc(): void {
       return { ok: false, error: 'It could not be saved.' }
     }
     ownKeysChanged()
-    await appleKeyChanged(workspaceId)
+    appleKeyChanged(workspaceId)
     return { ok: true }
   })
-  handle('apple:disconnect', async (workspaceId: string): Promise<boolean> => {
+  handle('apple:disconnect', (workspaceId: string): boolean => {
     const vault = ownKeys()
     if (!vault) return false
     try {
@@ -168,7 +194,7 @@ export function registerAppleKeyIpc(): void {
       return false
     }
     ownKeysChanged()
-    await appleKeyChanged(workspaceId)
+    appleKeyChanged(workspaceId)
     return true
   })
 }

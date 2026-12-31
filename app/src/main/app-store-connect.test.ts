@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPublicKey, generateKeyPairSync, verify } from 'crypto'
+import { createServer } from 'http'
+import type { AddressInfo } from 'net'
+import { gzipSync } from 'zlib'
 import { AppleError, readApple, readP8, tokenFor, tryAppleKey, type AppleKey, type AppleWant } from './app-store-connect'
 
 /** A stand-in for App Store Connect. The key is made here; nothing goes to Apple. */
@@ -10,13 +13,14 @@ const sha = (c: string): string => c.repeat(40)
 const parse = (t: string): Record<string, unknown> => JSON.parse(Buffer.from(t, 'base64url').toString())
 
 interface Run { sha: string; builds?: string[]; pr?: boolean; progress?: string }
-interface Made { number?: string; version?: string; platform?: string; app?: string; internal?: string; external?: string; store?: string; processing?: string }
+interface Made { uploaded?: string; number?: string; version?: string; platform?: string; app?: string; internal?: string; external?: string; store?: string; processing?: string }
 let world: {
   repos: Record<string, string[]>
   runs: Record<string, Run[]>
   builds: Record<string, Made>
   answer?: (url: URL) => Response | Error | null
   pageSize: number
+  sameApp?: boolean
 }
 let asked: { url: URL; init: RequestInit }[]
 const json = (o: unknown, status = 200): Response => new Response(JSON.stringify(o), { status })
@@ -35,7 +39,7 @@ function apple(url: URL): Response {
     return page(
       Object.entries(world.repos).map(([id, repos]) => ({
         type: 'ciProducts', id,
-        relationships: { app: ref('apps', `app-${id}`), primaryRepositories: { data: repos.map((r) => ({ type: 'scmRepositories', id: r })) } }
+        relationships: { app: ref('apps', world.sameApp ? 'app-p1' : `app-${id}`), primaryRepositories: { data: repos.map((r) => ({ type: 'scmRepositories', id: r })) } }
       })),
       Object.entries(world.repos).flatMap(([id, repos]) => [
         { type: 'apps', id: `app-${id}`, attributes: { name: `App ${id}` } },
@@ -59,7 +63,7 @@ function apple(url: URL): Response {
     return page(
       all.map(([id, b]) => ({
         type: 'builds', id,
-        attributes: { version: b.number ?? '1', uploadedDate: '2026-12-31T11:00:00Z', expired: false, processingState: b.processing ?? 'VALID' },
+        attributes: { version: b.number ?? '1', uploadedDate: b.uploaded ?? '2026-12-31T11:00:00Z', expired: false, processingState: b.processing ?? 'VALID' },
         relationships: { preReleaseVersion: ref('preReleaseVersions', id), buildBetaDetail: ref('buildBetaDetails', id), appStoreVersion: b.store ? ref('appStoreVersions', id) : { data: null } }
       })),
       all.flatMap(([id, b]) => [
@@ -93,7 +97,7 @@ describe('what goes to Apple', () => {
   it('only GET, only to Apple, each with a two minute token good for that one request', async () => {
     world.runs.p1 = [{ sha: sha('a'), builds: ['b1'] }]
     world.builds.b1 = {}
-    await readApple(key, want({ sha: sha('a') }, { sha: sha('b'), number: 7 }))
+    await readApple(key, want({ sha: sha('a') }, { sha: sha('b'), titled: { number: 7, at: 0 } }))
     expect(asked).toHaveLength(4)
     const pub = createPublicKey(key.pem)
     const tokens = new Set<string>()
@@ -138,6 +142,7 @@ describe('what goes to Apple', () => {
 })
 
 describe('which build is whose', () => {
+  const MADE = Date.parse('2026-12-31T10:00:00Z')
   it('by the commit its Xcode Cloud run was made from, never by its place or its day', async () => {
     world.runs.p1 = [
       { sha: sha('d'), builds: ['x'], pr: true },
@@ -161,11 +166,43 @@ describe('which build is whose', () => {
       ios: { number: '272' }, mac: { number: '272', platform: 'MAC_OS' },
       other: { number: '273', app: 'app-zz' }
     }
-    expect(await words(want({ sha: sha('a'), number: 271 }, { sha: sha('b'), number: 272 }, { sha: sha('c'), number: 273 }))).toEqual({
+    expect(await words(want({ sha: sha('a'), titled: { number: 271, at: MADE } }, { sha: sha('b'), titled: { number: 272, at: MADE } }, { sha: sha('c'), titled: { number: 273, at: MADE } }))).toEqual({
       a: '1.0.6 (271): With internal testers',
       b: '-: Built, not found at Apple',
       c: '-: Built, not found at Apple'
     })
+  })
+  /** Security review, 2026-12-31: "1.0 (5), Live on the App Store" on a build uploaded two years later. */
+  it('an old build with the same number is not the new commit’s', async () => {
+    const row = (version?: string): AppleWant[] => want({ sha: sha('a'), titled: { number: 5, at: MADE, ...(version ? { version } : {}) } })
+    world.builds = { old: { number: '5', version: '1.0', uploaded: '2025-01-01T00:00:00Z', store: 'READY_FOR_DISTRIBUTION' } }
+    expect(await words(row())).toEqual({ a: '-: Built, not found at Apple' })
+    // Its own upload has come: that one, though the number is there twice.
+    world.builds.new = { number: '5', version: '1.1.0' }
+    expect(await words(row())).toEqual({ a: '1.1.0 (5): With internal testers' })
+    expect(await words(row('1.1'))).toEqual({ a: '1.1.0 (5): With internal testers' })
+    expect(await words(row('1.2'))).toEqual({ a: '-: Built, not found at Apple' })
+  })
+  it('a build Xcode Cloud made from another commit is not this one’s, whatever its number', async () => {
+    world.runs.p1 = [{ sha: sha('b'), builds: ['x'] }]
+    world.builds = { x: { number: '5' } }
+    expect(await words(want({ sha: sha('a'), titled: { number: 5, at: MADE } }))).toEqual({ a: '-: Built, not found at Apple' })
+    world.runs.p1 = [{ sha: sha('a'), builds: ['x'], pr: true }]
+    expect(await words(want({ sha: sha('a'), titled: { number: 5, at: MADE } }))).toEqual({ a: '-: Built, not found at Apple' })
+  })
+  it('more runs than are read: "not known", for a commit in none of them and for a number a run could be behind', async () => {
+    world.runs.p1 = Array.from({ length: 601 }, (_, i) => ({ sha: i.toString(16).padStart(40, '0'), builds: [`b${i}`] }))
+    world.builds = { mac: { number: '5' } }
+    const w = want({ sha: sha('a') }, { sha: sha('b'), titled: { number: 5, at: MADE } }, { sha: world.runs.p1[600].sha })
+    expect(await words(w)).toEqual({ a: '-: Built, status not known', b: '-: Built, status not known', 0: '-: Built, status not known' })
+    world.runs.p1.pop()
+    expect(await words(w)).toEqual({ a: '-: Built, not found at Apple', b: '1.0.7 (5): With internal testers', 0: '-: Built, not found at Apple' })
+  })
+  it('another product makes builds of the same app: a number alone proves nothing', async () => {
+    world.sameApp = true
+    world.repos = { p1: ['someone/ios'], p2: ['someone/else'] }
+    world.builds = { mac: { number: '5' } }
+    expect(await words(want({ sha: sha('a'), titled: { number: 5, at: MADE } }))).toEqual({ a: '-: Built, status not known' })
   })
   it('a repository Apple has no product for is not matched to another one', async () => {
     world.repos = { p1: ['else/ios'], p2: ['someone/ios-tools'] }
@@ -188,5 +225,80 @@ describe('when Apple says no, or nothing', () => {
     world.runs.p1 = [{ sha: sha('a'), builds: ['b1'] }]
     world.answer = (u) => (u.pathname === '/v1/builds' ? json({}, 500) : null)
     await expect(readApple(key, want({ sha: sha('a') }))).rejects.toMatchObject({ problem: 'silent' })
+  })
+})
+
+/** Security review, 2026-12-31. Every endless answer here has a hard end of its own. */
+describe('an answer that does not end', () => {
+  const MB = 1 << 20
+  afterEach(() => vi.useRealTimers())
+  const ends = async (after: number, ask = (): Promise<unknown> => tryAppleKey(key)): Promise<void> => {
+    let over: unknown = null
+    const all = ask().catch((e) => (over = e))
+    await vi.advanceTimersByTimeAsync(after - 100)
+    expect(over).toBeNull()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(over).toMatchObject({ problem: 'silent' })
+    await all
+  }
+  it.each(['nothing after the headers', 'a byte a second'])('%s: ends at 15 seconds', async (how) => {
+    vi.useFakeTimers()
+    let left = 60
+    world.answer = () => new Response(new ReadableStream({
+      start(c) {
+        if (how === 'a byte a second') {
+          const t = setInterval(() => (left-- ? c.enqueue(new Uint8Array([32])) : (clearInterval(t), c.close())), 1000)
+        }
+      }
+    }))
+    await ends(15_000)
+  })
+  it('many slow answers: all of them together end at 30 seconds', async () => {
+    vi.useFakeTimers()
+    world.pageSize = 1
+    world.repos = { p0: ['someone/a'], p1: ['someone/b'], p2: ['someone/ios'] }
+    const quick = globalThis.fetch
+    vi.stubGlobal('fetch', async (u: URL, i: RequestInit) => (await new Promise((r) => setTimeout(r, 14_000)), quick(u, i)))
+    await ends(30_000, () => readApple(key, want({ sha: sha('a') })))
+    expect(asked.length).toBeLessThan(4)
+  })
+  it('is left at once when whoever asked is gone, and asks nothing more', async () => {
+    const c = new AbortController()
+    world.answer = () => new Response(new ReadableStream({}))
+    const all = readApple(key, want({ sha: sha('a') }), c.signal)
+    setTimeout(() => c.abort(), 10)
+    await expect(all).rejects.toMatchObject({ problem: 'silent' })
+    await expect(readApple(key, want({ sha: sha('a') }), c.signal)).rejects.toMatchObject({ problem: 'silent' })
+    expect(asked).toHaveLength(1)
+  })
+  it('a long one is left at 8 MB, not read to its end', async () => {
+    let given = 0
+    world.answer = () => new Response(new ReadableStream({
+      pull(c) {
+        if (given >= 40 * MB) return c.close()
+        given += MB
+        c.enqueue(new Uint8Array(MB))
+      }
+    }))
+    await expect(tryAppleKey(key)).rejects.toMatchObject({ problem: 'silent' })
+    expect(given).toBeLessThan(12 * MB)
+  })
+  it('a small one that unpacks to a long one too', async () => {
+    const packed = gzipSync(Buffer.alloc(40 * MB, 32))
+    const server = createServer((_q, r) => void r.writeHead(200, { 'content-encoding': 'gzip' }).end(packed))
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    vi.unstubAllGlobals()
+    const real = globalThis.fetch
+    let unpacked = 0
+    vi.stubGlobal('fetch', async (_u: URL, i: RequestInit) => {
+      const res = await real(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, i)
+      return new Response(res.body!.pipeThrough(new TransformStream({ transform: (x: Uint8Array, c) => ((unpacked += x.byteLength), c.enqueue(x)) })))
+    })
+    await expect(tryAppleKey(key)).rejects.toMatchObject({ problem: 'silent' })
+    server.closeAllConnections()
+    server.close()
+    expect(packed.length).toBeLessThan(MB)
+    expect(unpacked).toBeGreaterThan(8 * MB)
+    expect(unpacked).toBeLessThan(12 * MB)
   })
 })

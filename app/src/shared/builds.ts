@@ -23,8 +23,8 @@ export interface Build {
   at: number
   sha: string
   url?: string
-  /** The build number its commit's title names. */
-  number?: number
+  /** What its commit's title says of the build, and when it was committed. */
+  titled?: { number: number; at: number; version?: string }
   /** Where it stands at Apple; only with an App Store Connect key, and never in place of `state`. */
   apple?: AppleStatus
 }
@@ -344,7 +344,9 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
       channel: 'testflight',
       ...buildName(b.sha, b.at, b.number),
       state: b.sure ? 'built' : 'said',
-      ...(b.number != null ? { number: b.number } : {}),
+      ...(b.number != null
+        ? { titled: { number: b.number, at: b.at, ...(b.version ? { version: b.version } : {}) } }
+        : {}),
       at: a?.completedAt ?? b.at,
       sha: b.sha,
       ...link(a?.url)
@@ -602,6 +604,7 @@ export function buildsText(page: BuildsPage | null, project: string, now: number
   if (!page.checked) lines.push(uncheckedWord(page, now))
   const apple = appleWord(page, now)
   if (apple) lines.push(apple)
+  else if (page.apple?.asking) lines.push('Apple is being asked for the statuses; they are not known yet.')
   else if (page.apple) lines.push(`Status at Apple checked ${dayWord(page.apple.at, now)}.`)
   else if (appleRepos(page).length)
     lines.push(

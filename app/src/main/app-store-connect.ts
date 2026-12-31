@@ -8,10 +8,13 @@
  *
  * A build belongs to a commit when the Xcode Cloud run Apple lists for that commit made it, in the product
  * whose repository is this one. A build uploaded from a Mac has no run: there the number in the commit's
- * title decides, and only when exactly one build of the app has it.
+ * title decides, and only when exactly one build of the app has it, came after the commit, is of the version
+ * the title names (if it names one) and was made by no Xcode Cloud run. What was not read to the end is
+ * "not known", never "not found".
  */
 import { createPrivateKey, sign, type KeyObject } from 'crypto'
 import {
+  APPLE_UNKNOWN,
   appleRow,
   notAtApple,
   type AppleFacts,
@@ -30,6 +33,9 @@ export interface AppleKey {
 const HOST = 'api.appstoreconnect.apple.com'
 const TOKEN_S = 120
 const WAIT_MS = 15_000
+/** All requests of one look, or of trying one key, together. */
+const LOOK_MS = 30_000
+/** Bytes of one answer, unpacked. */
 const ANSWER_MAX = 8 << 20
 /** Pages of 200. */
 const PAGES = 3
@@ -86,8 +92,47 @@ interface Answer {
 }
 
 type Query = Record<string, string>
+/** The key, and what ends everything asked with it. */
+type Asker = AppleKey & { signal: AbortSignal }
 
-async function get(key: AppleKey, path: string, query: Query, page: Query): Promise<Answer> {
+/** Runs `ask` for LOOK_MS at most, or until `outer` ends it. */
+async function within<T>(
+  key: AppleKey,
+  outer: AbortSignal | undefined,
+  ask: (as: Asker) => Promise<T>
+): Promise<T> {
+  const c = new AbortController()
+  const stop = (): void => c.abort()
+  const timer = setTimeout(stop, LOOK_MS)
+  outer?.addEventListener('abort', stop)
+  if (outer?.aborted) stop()
+  try {
+    return await ask({ ...key, signal: c.signal })
+  } finally {
+    clearTimeout(timer)
+    outer?.removeEventListener('abort', stop)
+  }
+}
+
+/** The whole answer as text, read piece by piece: one that is too long is left at ANSWER_MAX. */
+async function textOf(res: Response, signal: AbortSignal): Promise<string> {
+  const reader = res.body?.getReader()
+  if (!reader) return ''
+  const parts: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return Buffer.concat(parts).toString('utf8')
+    size += value.byteLength
+    if (size > ANSWER_MAX || signal.aborted) {
+      void reader.cancel().catch(() => undefined)
+      throw new AppleError('silent')
+    }
+    parts.push(value)
+  }
+}
+
+async function get(key: Asker, path: string, query: Query, page: Query): Promise<Answer> {
   // Apple leaves limit, cursor and sort out when it compares a request with the token's scope.
   const words = Object.entries(query).map(([k, v]) => `${k}=${v}`)
   const url = new URL(`https://${HOST}${path}`)
@@ -95,25 +140,46 @@ async function get(key: AppleKey, path: string, query: Query, page: Query): Prom
     url.searchParams.set(k, v)
   if (url.host !== HOST || url.pathname !== path) throw new AppleError('silent')
   const token = tokenFor(key, `GET ${path}?${words.join('&')}`, Date.now())
-  let status: number
-  let text: string
-  try {
+  // Held here until the answer is read: AbortSignal.timeout() and AbortSignal.any() can be collected with
+  // the body still coming, and then nothing ends it (security review, 2026-12-31).
+  const c = new AbortController()
+  let stop = (): void => undefined
+  const stopped = new Promise<never>((_, no) => {
+    stop = () => {
+      c.abort()
+      no(new AppleError('silent'))
+    }
+  })
+  stopped.catch(() => undefined)
+  const timer = setTimeout(stop, WAIT_MS)
+  key.signal.addEventListener('abort', stop)
+  if (key.signal.aborted) stop()
+  const answer = async (): Promise<string> => {
+    c.signal.throwIfAborted()
     const res = await globalThis.fetch(url, {
       method: 'GET',
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
       redirect: 'error',
       credentials: 'omit',
       cache: 'no-store',
-      signal: AbortSignal.timeout(WAIT_MS)
+      signal: c.signal
     })
-    status = res.status
-    text = await res.text()
-  } catch {
-    throw new AppleError('silent')
+    if (res.status === 401) throw new AppleError('refused')
+    if (res.status === 403) throw new AppleError('forbidden')
+    if (res.status !== 200) throw new AppleError('silent')
+    return textOf(res, c.signal)
   }
-  if (status === 401) throw new AppleError('refused')
-  if (status === 403) throw new AppleError('forbidden')
-  if (status !== 200 || text.length > ANSWER_MAX) throw new AppleError('silent')
+  let text: string
+  try {
+    text = await Promise.race([answer(), stopped])
+  } catch (e) {
+    throw e instanceof AppleError ? e : new AppleError('silent')
+  } finally {
+    clearTimeout(timer)
+    key.signal.removeEventListener('abort', stop)
+    // Lets go of a connection whose answer was not wanted to its end.
+    c.abort()
+  }
   try {
     const a = JSON.parse(text) as Answer
     if (Array.isArray(a?.data)) return a
@@ -125,7 +191,7 @@ async function get(key: AppleKey, path: string, query: Query, page: Query): Prom
 
 /** Every page, up to `PAGES`, or until `enough`. `whole`: there are no more. */
 async function list(
-  key: AppleKey,
+  key: Asker,
   path: string,
   query: Query,
   sort: Query = {},
@@ -143,9 +209,9 @@ async function list(
     data.push(...a.data!)
     for (const t of a.included ?? []) included.set(`${t.type}/${t.id}`, t)
     // Only the cursor is taken from the answer: the address stays ours.
-    cursor = a.links?.next ? cursorOf(a.links.next) : null
-    if (!cursor) return { data, included, whole: true }
-    if (enough?.(data)) break
+    if (!a.links?.next) return { data, included, whole: true }
+    cursor = cursorOf(a.links.next)
+    if (!cursor || enough?.(data)) break
   }
   return { data, included, whole: false }
 }
@@ -174,7 +240,7 @@ interface Product {
   repos: string[]
 }
 
-async function products(key: AppleKey): Promise<{ products: Product[]; whole: boolean }> {
+async function products(key: Asker): Promise<{ products: Product[]; whole: boolean }> {
   const a = await list(key, '/v1/ciProducts', {
     include: 'app,primaryRepositories',
     'fields[ciProducts]': 'app,primaryRepositories',
@@ -204,8 +270,8 @@ async function products(key: AppleKey): Promise<{ products: Product[]; whole: bo
 }
 
 /** Whether Apple takes this key for what the page reads. Throws an AppleError. */
-export async function tryAppleKey(key: AppleKey): Promise<void> {
-  await products(key)
+export async function tryAppleKey(key: AppleKey, signal?: AbortSignal): Promise<void> {
+  await within(key, signal, products)
 }
 
 const DETAILS: Query = {
@@ -218,7 +284,7 @@ const DETAILS: Query = {
 }
 
 async function buildsBy(
-  key: AppleKey,
+  key: Asker,
   filter: Query,
   app: string
 ): Promise<Map<string, AppleFacts>> {
@@ -257,14 +323,30 @@ export interface AppleWant {
   repo: string
   /** "owner/name" on GitHub; null when it is not there. */
   slug: string | null
-  rows: { sha: string; number?: number }[]
+  rows: AppleWantRow[]
 }
+export interface AppleWantRow {
+  sha: string
+  /** What the commit's title says of its build, and when it was committed (ms). */
+  titled?: { number: number; at: number; version?: string }
+}
+
+/** "1.1.0" is "1.1". */
+const plainVersion = (v: string): string => v.replace(/(?:\.0+)+$/, '')
 
 /** Per repository what is known of each commit; 'no-app': Apple has no Xcode Cloud product for it. */
 export type AppleAnswer = Map<string, Map<string, AppleStatus> | 'no-app'>
 
-/** Throws an AppleError when any part went unanswered: half an answer is none. */
-export async function readApple(key: AppleKey, wants: AppleWant[]): Promise<AppleAnswer> {
+/** Throws an AppleError when any part went unanswered, or `signal` ended it: half an answer is none. */
+export function readApple(
+  key: AppleKey,
+  wants: AppleWant[],
+  signal?: AbortSignal
+): Promise<AppleAnswer> {
+  return within(key, signal, (as) => readAll(as, wants))
+}
+
+async function readAll(key: Asker, wants: AppleWant[]): Promise<AppleAnswer> {
   const known = await products(key)
   const out: AppleAnswer = new Map()
   for (const w of wants) {
@@ -274,19 +356,29 @@ export async function readApple(key: AppleKey, wants: AppleWant[]): Promise<Appl
       out.set(w.repo, 'no-app')
       continue
     }
-    out.set(w.repo, await readRepoBuilds(key, mine, w.rows))
+    // Another product of the same app may have made a build this one's runs do not list.
+    const alone =
+      known.whole &&
+      !known.products.some((p) => !mine.includes(p) && mine.some((m) => m.appId === p.appId))
+    out.set(w.repo, await readRepoBuilds(key, mine, alone, w.rows))
   }
   return out
 }
 
 async function readRepoBuilds(
-  key: AppleKey,
+  key: Asker,
   mine: Product[],
+  /** No other product makes builds of these apps. */
+  alone: boolean,
   rows: AppleWant['rows']
 ): Promise<Map<string, AppleStatus>> {
   const asked = new Set(rows.map((r) => r.sha))
   const found = new Map<string, AppleFacts[]>()
   const going = new Set<string>()
+  /** Commits with a run, builds a run made, and whether these are all there are. */
+  const ran = new Set<string>()
+  const cloud = new Set<string>()
+  let allRuns = true
   const add = (sha: string, f: AppleFacts): void =>
     void found.set(sha, [...(found.get(sha) ?? []), f])
   const commitOf = (run: Thing): string | undefined =>
@@ -308,8 +400,11 @@ async function readRepoBuilds(
       }
     )
     const madeFrom = new Map<string, string>()
+    allRuns &&= runs.whole
     for (const run of runs.data) {
       const sha = commitOf(run)
+      if (sha) ran.add(sha)
+      for (const b of refs(run, 'builds')) cloud.add(b.id)
       if (!sha || !asked.has(sha) || run.attributes?.isPullRequestBuild === true) continue
       if (run.attributes?.executionProgress !== 'COMPLETE') going.add(sha)
       for (const b of refs(run, 'builds')) if (isId(b.id)) madeFrom.set(b.id, sha)
@@ -325,33 +420,44 @@ async function readRepoBuilds(
     }
   }
 
-  const numbered = rows.filter((r) => r.number != null && !found.has(r.sha))
+  const unsure = new Set<string>()
+  const numbered = rows.filter((r) => r.titled && !found.has(r.sha))
   if (numbered.length) {
-    const have: AppleFacts[] = []
+    const have = new Map<string, AppleFacts>()
     for (const p of mine)
       if (p.appId)
-        have.push(
-          ...(
-            await buildsBy(
-              key,
-              {
-                'filter[app]': p.appId,
-                'filter[version]': [...new Set(numbered.map((r) => r.number))].join(',')
-              },
-              p.app
-            )
-          ).values()
-        )
+        for (const [id, f] of await buildsBy(
+          key,
+          {
+            'filter[app]': p.appId,
+            'filter[version]': [...new Set(numbered.map((r) => r.titled!.number))].join(',')
+          },
+          p.app
+        ))
+          have.set(id, f)
     for (const r of numbered) {
-      const same = have.filter((f) => f.number === String(r.number))
-      const twice = numbered.filter((x) => x.number === r.number).length > 1
-      if (same.length === 1 && !twice) add(r.sha, same[0])
+      const t = r.titled!
+      // Numbers may start again with each version, so an old build can have the number of a new one.
+      const could = [...have].filter(
+        ([, f]) =>
+          f.number === String(t.number) &&
+          f.uploadedAt > t.at &&
+          (!t.version || (!!f.version && plainVersion(f.version) === plainVersion(t.version)))
+      )
+      const twice = numbered.filter((x) => x.titled!.number === t.number).length > 1
+      if (could.length !== 1 || twice || cloud.has(could[0][0])) continue
+      // A run that was not read may have made it from another commit.
+      if (allRuns && alone) add(r.sha, could[0][1])
+      else unsure.add(r.sha)
     }
   }
   return new Map(
     rows.map((r) => {
       const f = found.get(r.sha)
-      return [r.sha, f ? appleRow(f) : notAtApple(going.has(r.sha))]
+      if (f) return [r.sha, appleRow(f)]
+      if (going.has(r.sha)) return [r.sha, notAtApple(true)]
+      const unread = unsure.has(r.sha) || (!allRuns && !ran.has(r.sha))
+      return [r.sha, unread ? APPLE_UNKNOWN : notAtApple(false)]
     })
   )
 }

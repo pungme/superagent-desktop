@@ -15,6 +15,7 @@ import { replaceable } from './key-place'
 import { sameStamp, stampOf, standingFor, wideHash, type Stamp } from './key-always'
 import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
+import { OwnKeyVault } from './own-key-vault'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
 import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
 import { callerAllowed, npmCodexChild } from './peer-pid'
@@ -76,20 +77,25 @@ function vault(): KeyVault {
   ))
 }
 
+let theOwn: OwnKeyVault | null = null
+function ownVault(): OwnKeyVault {
+  return (theOwn ??= new OwnKeyVault(join(app.getPath('userData'), 'own-keys.vault'), cipher))
+}
+
 /** Keys written to files since the app started: hidden from tool answers too, never kept. */
 let fileForms: string[] = []
 
 const changed = (): void => broadcastToWindows('keys:changed', null)
 
 /**
- * The part of the vault with the keys Superagent uses itself (apple-key.ts): no tool below reaches it.
+ * The keys Superagent uses itself (apple-key.ts), in a file of their own: no tool below reaches it.
  * null while the Keychain key is not there.
  */
 export function ownKeys(): Pick<
-  KeyVault,
+  OwnKeyVault,
   'ownFor' | 'ownList' | 'putOwn' | 'shareOwn' | 'dropOwnFor'
 > | null {
-  return vault().ready() ? vault() : null
+  return ownVault().ready() ? ownVault() : null
 }
 export const ownKeysChanged = changed
 let ownGone: (workspaceIds: string[]) => void = () => undefined
@@ -100,7 +106,7 @@ export function onOwnKeyDeleted(fn: (workspaceIds: string[]) => void): void {
 
 /** The own ones as Settings lists them, without a value. */
 const ownMeta = (): KeyMeta[] =>
-  vault()
+  ownVault()
     .ownList()
     .map((k) => ({
       id: k.id,
@@ -885,7 +891,7 @@ function realName(p: string): string {
 
 export function registerKeyIpc(): void {
   setKeyScrub((t) => {
-    const f = theVault?.hidden() ?? []
+    const f = [...(theVault?.hidden() ?? []), ...(theOwn?.hidden() ?? [])]
     const a = f.length ? hideForms(t, f) : t
     return fileForms.length ? hideForms(a, fileForms) : a
   })
@@ -904,7 +910,7 @@ export function registerKeyIpc(): void {
   handle('keys:cancel', (id: string) => cancelKeyAsk(id))
   handle('keys:list', () => (vault().ready() ? [...vault().list(), ...ownMeta()] : []))
   handle('keys:remove', (id: string) => {
-    const projects = vault().removeOwn(id)
+    const projects = ownVault().removeOwn(id)
     if (projects.length) ownGone(projects)
     const ok = projects.length > 0 || vault().remove(id)
     dropGrants(id)

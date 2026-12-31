@@ -702,10 +702,63 @@ describe('where a build stands at Apple', () => {
     expect((await lookAtBuilds('gone'))?.apple?.ok).toBe(true)
     setAppleKeySource(() => null)
     told.length = 0
-    expect((await appleKeyChanged('gone'))?.apple).toBeUndefined()
+    appleKeyChanged('gone')
+    expect(buildsOf('gone')?.apple).toBeUndefined()
     expect(told).toContain('gone')
     expect(kv.get('builds.gone')).not.toContain('1.0.7')
     paths.delete('gone')
+  })
+  /** Security review, 2026-12-31: a slow Apple held up the page, Connect and Disconnect. */
+  it('a slow Apple: GitHub’s part is there at once, the key can change meanwhile, and what the old one said late is not written', async () => {
+    const { d, b } = await two()
+    apple(b)
+    const quick = globalThis.fetch
+    const late: (() => void)[] = []
+    vi.stubGlobal('fetch', async (u: URL, i: RequestInit) => (await new Promise<void>((r) => late.push(r)), quick(u, i)))
+    paths.set('slow', d)
+    setAppleKeySource(() => key)
+    const whole = lookAtBuilds('slow')
+    await vi.waitFor(() => expect(late).toHaveLength(1))
+    const now = buildsOf('slow')!
+    expect(told).toContain('slow')
+    expect([now.apple?.asking, rowStatus(now.repos[0].out[0]).word]).toEqual([true, 'Built'])
+    expect(buildsText(now, 'P', NOW)).toContain('being asked')
+
+    setAppleKeySource(() => null)
+    appleKeyChanged('slow')
+    expect(buildsOf('slow')?.apple).toBeUndefined()
+    late.shift()!()
+    const after = await whole // waits for the look that took its place
+    expect(after?.apple).toBeUndefined()
+    expect(kv.get('builds.slow')).not.toMatch(/"apple"|1\.0\.7/)
+    expect(late).toHaveLength(0)
+
+    // And the other way round: a key comes while a look without one goes on.
+    vi.stubGlobal('fetch', quick)
+    const old = lookAtBuilds('slow')
+    setAppleKeySource(() => key)
+    appleKeyChanged('slow')
+    expect(buildsOf('slow')?.apple?.asking).toBe(true)
+    expect(rowStatus((await old)!.repos[0].out[0]).word).toBe('With external testers')
+    expect(buildsOf('slow')?.apple).toMatchObject({ ok: true })
+    expect(buildsOf('slow')?.apple?.asking).toBeUndefined()
+    setAppleKeySource(() => null)
+    paths.delete('slow')
+  })
+  it('one who waits for the page gets GitHub’s part though Apple says nothing', async () => {
+    const { d, b } = await two()
+    apple(b)
+    vi.stubGlobal('fetch', () => new Promise(() => undefined))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true, advanceTimeDelta: 200 })
+    paths.set('waits', d)
+    setAppleKeySource(() => key)
+    const p = await buildsNow('waits')
+    expect(rowStatus(p!.repos[0].out[0]).word).toBe('Built')
+    expect(p!.apple?.asking).toBe(true)
+    setAppleKeySource(() => null)
+    appleKeyChanged('waits')
+    vi.useRealTimers()
+    paths.delete('waits')
   })
   it('an app Apple does not know: said once for the repository, its rows stay "Built"', async () => {
     const { d, page, b } = await two()

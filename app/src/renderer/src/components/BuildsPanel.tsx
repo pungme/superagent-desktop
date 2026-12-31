@@ -38,6 +38,8 @@ export function BuildsPanel({
     const t = setInterval(() => setNow(Date.now()), 20_000)
     return () => clearInterval(t)
   }, [])
+  const [note, setNote] = useState<{ of: string; text: string } | null>(null)
+  const onNote = (text: string): void => setNote({ of: workspaceId, text })
   const apple = appleWord(page, now)
   const [firstApple] = appleRepos(page)
   return (
@@ -51,12 +53,26 @@ export function BuildsPanel({
       {page.repos.map((r) => (
         <Repo key={r.repo} r={r} checked={page.checked} now={now}>
           {!page.apple && r === firstApple && (
-            <AppleConnect key={workspaceId} workspaceId={workspaceId} />
+            <AppleConnect key={workspaceId} workspaceId={workspaceId} onNote={onNote} />
           )}
         </Repo>
       ))}
       {page.apple && (
-        <AppleFoot key={workspaceId} workspaceId={workspaceId} link={page.apple} now={now} />
+        <AppleFoot
+          key={workspaceId}
+          workspaceId={workspaceId}
+          link={page.apple}
+          now={now}
+          onNote={onNote}
+        />
+      )}
+      {note?.of === workspaceId && (
+        <p className="bx-stale bx-told" role="alert" data-testid="apple-note">
+          {note.text}{' '}
+          <button className="bx-link" onClick={() => setNote(null)}>
+            OK
+          </button>
+        </p>
       )}
     </div>
   )

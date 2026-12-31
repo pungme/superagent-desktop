@@ -12,6 +12,11 @@
   font-size: 12px;
   color: var(--text-tertiary);
 }
+.bx-stale.bx-told {
+  margin: 8px 0 0;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
 .bx-repo {
   padding: 12px 0 14px;
   border-top: 1px solid var(--border);
@@ -237,7 +242,7 @@ a.bx-row:hover {
   cursor: pointer;
   margin-top: 5px;
   font-size: 12px;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 .bx-more:hover {
   color: var(--text-primary);
@@ -364,12 +369,12 @@ a.bx-row:hover {
   background: var(--hover);
 }
 .bx-buttons button.go {
-  background: var(--text-primary);
-  color: var(--bg-primary, var(--bg, #fff));
+  background: var(--accent);
+  color: var(--accent-fg);
   font-weight: 550;
 }
 .bx-buttons button.go:hover:not(:disabled) {
-  background: var(--text-primary);
+  background: var(--accent);
   opacity: 0.88;
 }
 .bx-buttons button:disabled {

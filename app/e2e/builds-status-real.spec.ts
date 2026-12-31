@@ -8,6 +8,7 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -132,6 +133,9 @@ test('each build says where it stands, with and without a key', async () => {
   const pem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
   const p8 = join(fix, 'AuthKey_MADEUP1234.p8')
   writeFileSync(p8, pem)
+  // Another key's file, which is only a link: nothing of it can go to the Trash.
+  const link = join(fix, 'AuthKey_MADEUP5678.p8')
+  symlinkSync(p8, link)
 
   for (const f of ['cove.db', 'transcripts.sqlite'])
     execFileSync('cp', ['-c', join(DATA!, f), join(data, f)])
@@ -172,15 +176,17 @@ test('each build says where it stands, with and without a key', async () => {
     // App Store Connect: refuses a token that is not signed by this key for this very request.
     await app.evaluate(
       ({ dialog }, w) => {
-        const g = globalThis as unknown as { fetch: unknown; apple: { mode: string; bad: string[]; calls: number } }
+        const g = globalThis as unknown as { fetch: unknown; apple: { mode: string; bad: string[]; calls: number; since: number; p8: string } }
         const crypto = process.getBuiltinModule('crypto')
-        g.apple = { mode: 'ok', bad: [], calls: 0 }
-        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [w.p8] })) as never
+        g.apple = { mode: 'ok', bad: [], calls: 0, since: 0, p8: w.p8 }
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [g.apple.p8] })) as never
         const real = g.fetch as typeof fetch
         g.fetch = async (u: URL, init: RequestInit) => {
           const url = new URL(u)
           if (!url.host.endsWith('apple.com')) return real(u, init)
           g.apple.calls++
+          // Takes the key, and then says nothing.
+          if (g.apple.since++ > 0) while (g.apple.mode === 'slow') await new Promise((r) => setTimeout(r, 100))
           if (g.apple.mode === 'silent') throw new Error('offline')
           const say = (o: object, status = 200): Response => new Response(JSON.stringify(o), { status })
           if (g.apple.mode === 'refused') return say({ errors: [] }, 401)
@@ -222,7 +228,7 @@ test('each build says where it stands, with and without a key', async () => {
       { made, p8, pub: pair.publicKey.export({ type: 'spki', format: 'pem' }) as string }
     )
     const apple = (mode: string): Promise<void> =>
-      app.evaluate((_e, m) => void ((globalThis as unknown as { apple: { mode: string } }).apple.mode = m), mode)
+      app.evaluate((_e, m) => void Object.assign((globalThis as unknown as { apple: object }).apple, { mode: m, since: 0 }), mode)
     /** Main's clock goes on, so what it knows is old and it looks again. */
     const later = (min: number): Promise<void> =>
       app.evaluate((_e, m) => {
@@ -284,16 +290,49 @@ test('each build says where it stands, with and without a key', async () => {
       })
       expect(cut).toEqual([])
     }
+    /** Every button's words against what is behind them. */
+    const contrasts: Record<string, number> = {}
+    const readable = async (theme: string): Promise<void> => {
+      const found = await panel().evaluate((el) => {
+        const rgba = (c: string): number[] => {
+          const n = (c.match(/[\d.]+/g) ?? []).map(Number)
+          return [n[0] ?? 0, n[1] ?? 0, n[2] ?? 0, n[3] ?? (n.length ? 1 : 0)]
+        }
+        const over = (a: number[], b: number[]): number[] => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1)
+        const light = (c: number[]): number => {
+          const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4))
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        const probe = document.createElement('i')
+        probe.style.color = 'var(--bg-content)'
+        el.append(probe)
+        const base = rgba(getComputedStyle(probe).color)
+        probe.remove()
+        return [...el.querySelectorAll('button:not(:disabled)')].map((b) => {
+          const behind: number[][] = []
+          for (let e: Element | null = b; e; e = e.parentElement) behind.push(rgba(getComputedStyle(e).backgroundColor))
+          const bg = behind.reduceRight((under, c) => over(c, under), base)
+          const [x, y] = [light(over(rgba(getComputedStyle(b).color), bg)), light(bg)]
+          return { words: b.textContent!, go: b.classList.contains('go'), ratio: (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+        })
+      })
+      for (const f of found) {
+        contrasts[`${theme}: ${f.words}`] = Math.round(f.ratio * 100) / 100
+        expect(f.ratio, `${f.words} (${theme})`).toBeGreaterThan(f.go ? 4.5 : 3)
+      }
+    }
     const widths: Record<string, number> = {}
-    const shots = async (name: string): Promise<void> => {
+    const shots = async (name: string, show?: string): Promise<void> => {
       for (const [w, h, wide] of [[1440, 900, 'wide'], [860, 700, 'narrow']] as const) {
         await size(w, h)
         await page.waitForTimeout(400)
         widths[wide] = await panel().evaluate((el) => el.clientWidth)
         await whole()
+        if (show) await panel().getByTestId(show).evaluate((el) => el.scrollIntoView({ block: 'end' }))
         for (const t of ['light', 'dark']) {
           await page.evaluate((x) => document.documentElement.setAttribute('data-theme', x), t)
           await page.waitForTimeout(250)
+          await readable(t)
           await page.screenshot({ path: join(OUT!, `${name}-${wide}-${t}.png`) })
         }
       }
@@ -315,13 +354,19 @@ test('each build says where it stands, with and without a key', async () => {
     await expect(panel().getByTestId('apple-file')).toHaveText('AuthKey_MADEUP1234.p8')
     await expect(panel().getByLabel('Key ID')).toHaveValue('MADEUP1234')
     await panel().getByLabel('Issuer ID').fill('00000000-1111-2222-3333-444444444444')
-    await shots('2-connect')
+    await shots('2-connect', 'apple-connect')
     await apple('refused')
     await panel().getByTestId('apple-connect').click()
     await expect(panel().getByTestId('apple-error')).toContainText('didn’t accept this key')
-    await shots('3-connect-refused')
-    await apple('ok')
+    await shots('3-connect-refused', 'apple-connect')
+    // Apple takes the key and then hangs: connected all the same, and the page is there.
+    await apple('slow')
     await panel().getByTestId('apple-connect').click()
+    await expect(panel().getByTestId('apple-foot')).toContainText('Asking Apple…', { timeout: 5_000 })
+    await expect(panel().getByTestId('apple-form')).toHaveCount(0)
+    await expect(panel().getByTestId('build-status')).toHaveText(BUILDS.map(() => 'Built'))
+    await shots('10-asking')
+    await apple('ok')
 
     const WORDS = [
       'Processing at Apple', 'Ready for internal testers', 'Waiting for Apple’s review', 'Refused for external testers',
@@ -351,6 +396,20 @@ test('each build says where it stands, with and without a key', async () => {
     await expect(panel().getByTestId('apple-problem')).toContainText('doesn’t accept', { timeout: 40_000 })
     await shots('6-key-refused')
     await apple('ok')
+    // Another key: what happens to the old one is said first, and that the file stayed afterwards.
+    await panel().getByRole('button', { name: 'Use another key' }).click()
+    await app.evaluate((_e, p) => void ((globalThis as unknown as { apple: { p8: string } }).apple.p8 = p), link)
+    await panel().getByTestId('apple-choose').click()
+    await expect(panel().getByLabel('Key ID')).toHaveValue('MADEUP5678')
+    await panel().getByRole('checkbox').check()
+    await expect(panel().getByTestId('apple-replaces')).toHaveText('This replaces the key MADEUP1234 and deletes it from this Mac.')
+    await shots('11-another-key', 'apple-connect')
+    await panel().getByTestId('apple-connect').click()
+    await expect(panel().getByTestId('apple-note')).toContainText('only a link', { timeout: 10_000 })
+    await expect(panel().getByTestId('build-status')).toHaveText(WORDS, { timeout: 20_000 })
+    await shots('12-file-not-moved', 'apple-note')
+    await panel().getByRole('button', { name: 'OK', exact: true }).click()
+    await expect(panel().getByTestId('apple-note')).toHaveCount(0)
 
     // Another project offers the key that is there; then this one lets go of it.
     await call('app_open_view', { view: 'builds', project: 'Second app' })
@@ -374,7 +433,7 @@ test('each build says where it stands, with and without a key', async () => {
     await page.click('.sidebar-settings[title="Settings"]')
     await page.locator('.settings-nav-item', { hasText: 'Logins' }).first().click()
     const kept = page.getByTestId('keys-settings')
-    await expect(kept).toContainText('App Store Connect MADEUP1234')
+    await expect(kept).toContainText('App Store Connect MADEUP5678')
     await expect(kept).toContainText('Agents can’t use it')
     await kept.scrollIntoViewIfNeeded()
     for (const t of ['light', 'dark']) {
@@ -396,7 +455,7 @@ test('each build says where it stands, with and without a key', async () => {
       })
     for (const f of walk(data)) if (readFileSync(f).includes(secret)) throw new Error(`the key is in ${f}`)
     expect(await app.evaluate(() => (globalThis as unknown as { apple: { bad: string[] } }).apple.bad)).toEqual([])
-    console.log('panel widths', widths)
+    console.log('panel widths', widths, 'contrast', contrasts)
   } finally {
     await app.close()
   }

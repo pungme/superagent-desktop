@@ -45,6 +45,8 @@ export interface AppleLink {
   /** 'silent': no answer. 'refused': the key is not accepted. 'forbidden': its role is too small, or an
    *  agreement is open. 'locked': the kept key cannot be read just now. */
   problem?: AppleProblem
+  /** Connected, and Apple has not answered yet for the first time. */
+  asking?: true
   /** The last look Apple answered: the statuses shown are from then. */
   checkedAt?: number
 }
@@ -182,6 +184,13 @@ export function notAtApple(going: boolean): AppleStatus {
   return going
     ? { found: false, word: 'Built, not at Apple yet', tone: 'now' }
     : { found: false, word: 'Built, not found at Apple', tone: 'off' }
+}
+
+/** Apple has more runs than are read, and this commit is in none of those that were. */
+export const APPLE_UNKNOWN: AppleStatus = {
+  found: false,
+  word: 'Built, status not known',
+  tone: 'off'
 }
 
 /** Why the statuses are not from now; `when` is the day they are from, '' when there are none. */

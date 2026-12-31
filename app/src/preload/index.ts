@@ -2,7 +2,7 @@ import type { BuildsPage } from '../shared/builds'
 import type {
   AppleConnectInput,
   AppleConnectResult,
-  AppleKeyOffer,
+  AppleKeysHere,
   AppleP8Result
 } from '../shared/apple-key'
 import type { PermissionAnswer, PermissionCard } from '../main/site-permissions'
@@ -2102,7 +2102,7 @@ export interface CoveApi {
   appleTakeKey: (path: string) => Promise<AppleP8Result>
   appleLetGo: () => Promise<void>
   appleConnect: (input: AppleConnectInput) => Promise<AppleConnectResult>
-  appleOffers: (workspaceId: string) => Promise<AppleKeyOffer[]>
+  appleOffers: (workspaceId: string) => Promise<AppleKeysHere>
   appleShare: (workspaceId: string, id: string) => Promise<AppleConnectResult>
   appleDisconnect: (workspaceId: string) => Promise<boolean>
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>

@@ -154,5 +154,6 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 
 ## Superagent's own key (2026-12-31)
 
-The App Store Connect key of the Builds page is in the vault's `own` list, not in `keys` (builds.md). Settings lists and deletes it; no agent tool sees it.
-Its text is hidden in what agents read, like the others. An app from before drops `own` at its next save: the person connects again.
+The App Store Connect key of the Builds page is in `own-keys.vault` (`main/own-key-vault.ts`), not in keys.vault (builds.md). Settings lists and
+deletes it; no agent tool sees it. Its text is hidden in what agents read, like the others. A file of its own because an app from before
+writes keys.vault without what it does not know.
