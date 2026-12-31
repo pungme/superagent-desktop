@@ -262,9 +262,11 @@ const agyFallbackTried = new Map<string, Set<string>>()
  *  - 'exit'        { id, chatId, workspaceId, code }
  *  - 'resume-lost' { id, chatId, workspaceId }
  *  - 'user'        { id, chatId, workspaceId, text, images, from, localId }
- *  - 'started'     { id, chatId, workspaceId }
+ *  - 'started'     { id, chatId, workspaceId, resume }: `resume` is the conversation it continues, if any
  *  - 'compacting'  { chatId, workspaceId }: its conversation starts to be compacted ('compacted' at the end)
  *  - 'waits-for-room' { chatId, text }: a message of the person waits for that
+ *  - 'compacting-ends' { chatId }: that compaction made no room, or gives way to a message
+ *  - 'all-read'    { chatId }: a turn ended well with nothing unread
  *  - 'unread'      { chatId }: messages it was given were dropped unread and are sent again
  *  - 'interrupted' { chatId }                           a deliberate hard interrupt
  *  - 'stopped-idle' { chatId, heard? }                  a Stop with nothing (more) to interrupt
@@ -712,7 +714,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         ...(runningModel ? { runningModel } : {})
       })
       if (opts.chatId) forgetCallIds(opts.chatId)
-      agentBus.emit('started', meta)
+      agentBus.emit('started', { ...meta, resume: opts.resumeSessionId })
       agentLog(
         'start',
         id,
@@ -2079,6 +2081,9 @@ function noteRoom(session: AgentSession, event: Record<string, unknown>): void {
     const tokens = (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0)
     if (tokens) session.context = tokens
   } else if (event.type === 'result') {
+    // One that made room has said so before its turn's result (`compacted`).
+    agentBus.emit('compacting-ends', { chatId })
+    if (!session.tidying && !event.is_error && event.subtype === 'success' && !session.unanswered.open().length) agentBus.emit('all-read', { chatId })
     if (session.tidying) tidyOver(session)
     else session.turnEndAt = Date.now()
     const windows = Object.values((event.modelUsage ?? {}) as Record<string, { contextWindow?: number }>).map((m) => m?.contextWindow ?? 0)
@@ -2112,6 +2117,8 @@ function endTidying(session: AgentSession): void {
   session.tidyEndedAt = Date.now()
   agentLog('tidy-ended', session.id, `chat=${session.chatId} tokens=${session.context}`)
   // Its turn ends (`Compaction canceled`), the conversation stays as it was, and the message is read next.
+  // Said first: that message needs no whole state block, which would fill the room it gives way for.
+  agentBus.emit('compacting-ends', { chatId: session.chatId })
   session.backend.interrupt()
   setTimeout(() => sessions.get(session.id) === session && session.tidying === 'ending' && sayTidying(session), GIVE_WAY_MS)
 }
@@ -3022,9 +3029,12 @@ export function registerAgentIpc(): void {
       if (s.chatId === chatId && s.backend.reconnectMcp?.(serverName)) done = true
     return done
   })
-  ipcMain.on('agent:stop', (_e, id: string, why?: string) =>
-    stopAgent(id, `window: ${why ?? 'unspecified'}`)
-  )
+  ipcMain.on('agent:stop', (_e, id: string, why?: string) => {
+    // The window sees an idle chat; its Conductor is making room (tidyPass). Stopped, that work was lost and
+    // done again later: it ends first, then the agent stops.
+    const asleep = !!sessions.get(id)?.tidying && !!why?.includes('asleep: idle')
+    ;(asleep ? releaseAgent : stopAgent)(id, `window: ${why ?? 'unspecified'}`)
+  })
   ipcMain.on('agent:release', (_e, id: string, why?: string) =>
     releaseAgent(id, `window: ${why ?? 'unspecified'}`)
   )

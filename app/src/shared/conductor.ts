@@ -511,7 +511,7 @@ export function buildManifest(input: {
   /** The person's local main is behind its remote (a quiet note, and a Pull they can ask for). */
   mainBehind?: MainBehind
   /**
-   * Done agents Main already saw in full (summary and pictures) in an earlier state block: one short
+   * Quiet agents (done, later, waiting, stopped) Main already saw in full (summary and pictures) in an earlier state block: one short
    * line each, with the state, the branch and the start of the summary (token audit 2026-11-30).
    */
   shortDone?: (s: ConductorSession) => boolean

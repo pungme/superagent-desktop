@@ -13,8 +13,13 @@
  * The CLI is told this window (CLAUDE_CODE_AUTO_COMPACT_WINDOW) and compacts on its own shortly before it.
  */
 export const ROOM_MAX = 250_000
-/** From here a quiet moment is used. */
-export const TIDY_FROM = 0.6
+/**
+ * From here a quiet moment is used. 0.6 until 2026-12-31 ("the conductor compacts too often"): right after one a
+ * Conductor held 97k to 117k, so 150k left a third of the room and most began at 150k to 160k. Over 72 recorded
+ * ones the time did not grow with the size between 150k and 212k (40 to 190 s all along), nor did the wait for
+ * a first answer, so 175k costs nothing there; the CLI's own, in the middle of a turn, comes from about 212k.
+ */
+export const TIDY_FROM = 0.7
 /** From here the next one is on its way anyway: a shorter quiet is enough, and it is not ended for a message. */
 export const TIDY_SOON = 0.8
 export const QUIET_MS = 3 * 60_000
