@@ -55,6 +55,7 @@ vi.mock('./browser', () => ({
 }))
 const { watchHttpAuth, leavingFor, personRetriesHttpAuth } = await import('./browser-http-auth')
 const { authAsking, authHeld, httpSecretCount } = await import('./http-auth-guard')
+const { loadAddress } = await import('./typed-login')
 const { PROMPT_LIMITS } = await import('../shared/http-auth')
 
 const SITE = 'http://127.0.0.1:9'
@@ -230,4 +231,15 @@ it('says why when leaving another page ended this sign-in', async () => {
   await vi.advanceTimersByTimeAsync(1)
   expect(h.sent.at(-1)).toMatchObject({ ended: true, retry: false })
   other.close()
+})
+it('a name and password typed in the address answer first, once; refused, the person is asked', async () => {
+  const to = `http://local-user:local-typed@127.0.0.1:9/x`
+  leavingFor(as(wc), to)
+  void loadAddress(as(wc), to)
+  start(`${SITE}/x`)
+  const typed = login()
+  expect(typed.mock.calls).toEqual([['local-user', 'local-typed']])
+  expect(authAsking(pane)).toBe(false)
+  expect(login()).not.toHaveBeenCalled()
+  expect(authAsking(pane)).toBe(true)
 })

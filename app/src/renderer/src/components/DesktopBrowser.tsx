@@ -1,3 +1,4 @@
+import { bareAddress } from '../../../shared/bare-address'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../state'
 import { BrowserPane } from './BrowserPane'
@@ -73,7 +74,12 @@ export function DesktopBrowser({
   useEffect(() => {
     localStorage.setItem(
       KEY,
-      JSON.stringify(tabs.map((t) => ({ id: t.id, initialUrl: pageUrls[t.id] || t.initialUrl })))
+      JSON.stringify(
+        tabs.map((t) => ({
+          id: t.id,
+          initialUrl: pageUrls[t.id] || (t.initialUrl && bareAddress(t.initialUrl))
+        }))
+      )
     )
   }, [tabs, pageUrls])
 

@@ -18,6 +18,8 @@ import { basePaneOf, computerActing } from './login-hold'
 import { watchPlace } from './keyboard-owner'
 import { paneForOffer } from './browser'
 import { dropRecordedSince } from './automation'
+import { takeTypedLogin } from './typed-login'
+import { bareAddress } from '../shared/bare-address'
 
 type Answer = (username?: string, password?: string) => void
 interface Question {
@@ -370,7 +372,7 @@ export function watchHttpAuth(
       for (const key of signed.keys()) signed.set(key, true)
     },
     expect: (url) => {
-      expected = hrefOf(url)
+      expected = hrefOf(bareAddress(url))
     }
   }
   entries.add(entry)
@@ -384,6 +386,9 @@ export function watchHttpAuth(
   })
   wc.on('login', (event, request, auth, callback) => {
     event.preventDefault()
+    // Typed in the address bar: the person has answered already (typed-login.ts).
+    const typed = kind === 'twin' ? null : takeTypedLogin(wc, request.url, auth.isProxy)
+    if (typed) return callAll([callback], typed.name, typed.password)
     const info = kind === 'twin' ? null : httpPrompt(request.url, top || wc.getURL(), auth)
     if (!info) return callAll([callback])
     const before = signed.get(info.key)
