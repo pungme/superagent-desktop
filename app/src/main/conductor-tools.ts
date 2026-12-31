@@ -4940,12 +4940,17 @@ async function mainLately(path: string): Promise<string> {
 
 /** Checked fixes: look now and then whether they reached main, and whether the author's work still has them. */
 const landingLooked = new Map<string, number>()
+/** The looks that run now, for a test that has to know when one is over: how long git takes is not known. */
+const landingLooks = new Set<Promise<void>>()
+export const landingLooksOver = async (): Promise<void> => {
+  while (landingLooks.size) await Promise.all(landingLooks)
+}
 function lookIfLanded(ws: string, r: ReviewOfRow, c: ReviewCheck): void {
   if (!c.checks.length || Math.abs(Date.now() - (landingLooked.get(r.chatId) ?? 0)) < 60_000) return
   landingLooked.set(r.chatId, Date.now())
   const path = getWorkspace(ws)?.path
   if (!path) return
-  void (async () => {
+  const look = (async () => {
     // A checked fix that main took back: open again, and the record says why.
     const back: FindingCheck[] = []
     for (const p of checkedRepos(path, c)) {
@@ -4960,7 +4965,10 @@ function lookIfLanded(ws: string, r: ReviewOfRow, c: ReviewCheck): void {
     if (!last || last.verdictAt !== c.verdictAt || last.checks.length !== c.checks.length) return
     kvSet(REVIEW_CHECK_KEY + r.chatId, JSON.stringify([...all.slice(0, -1), { ...last, ...now, checks: [...last.checks, ...back] }]))
     changed(ws)
-  })().catch(() => undefined)
+  })()
+    .catch(() => undefined)
+    .finally(() => landingLooks.delete(look))
+  landingLooks.add(look)
 }
 
 /** The next step for a review no `conductor_review` can repeat: it was started like any other agent. */
