@@ -416,7 +416,7 @@ export interface GuardrailAsk {
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
-  card?: { note: string; says: string; always?: string; noAlways?: string; once?: string }
+  card?: { note: string; says: string; always?: string; noAlways?: string; hour?: string; once?: string }
 }
 
 export interface BoardCard {
@@ -936,6 +936,9 @@ export interface CoveApi {
   keysList: () => Promise<KeyMeta[]>
   keysRemove: (id: string) => Promise<boolean>
   keysDisallow: (id: string, allowedId: string) => Promise<boolean>
+  /** "Allow for 1 hour" on a key's card; `shown` is the text it drew. */
+  keysAllowHour: (requestId: string, shown: string) => Promise<boolean>
+  keysEndHour: (hourId: string) => Promise<boolean>
   onKeysChanged: (cb: () => void) => () => void
   /** "Save this login?" after the person signed in by hand in a chat's browser. */
   onLoginOffer: (cb: (o: LoginOffer) => void) => () => void
@@ -2828,6 +2831,8 @@ const cove: CoveApi = {
   keysList: () => ipcRenderer.invoke('keys:list'),
   keysRemove: (id) => ipcRenderer.invoke('keys:remove', id),
   keysDisallow: (id, allowedId) => ipcRenderer.invoke('keys:disallow', id, allowedId),
+  keysAllowHour: (requestId, shown) => ipcRenderer.invoke('keys:allow-hour', requestId, shown),
+  keysEndHour: (hourId) => ipcRenderer.invoke('keys:end-hour', hourId),
   onKeysChanged: (cb) => subscribe('keys:changed', () => cb()),
   onLoginsChanged: (cb) => subscribe('logins:changed', () => cb()),
   onLoginOffer: (cb) => subscribe('logins:offer', (o) => cb(o as LoginOffer)),

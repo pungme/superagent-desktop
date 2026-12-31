@@ -11,10 +11,19 @@ import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
+import {
+  endHour,
+  endHoursOf,
+  endHoursOfKey,
+  giveHour,
+  hourLeft,
+  hoursOfKey,
+  onHoursChanged
+} from './key-hour'
 import { sameStamp, stampOf, standingFor, wideHash, type Stamp } from './key-always'
 import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
-import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
+import { hookBus, requestKeyUseApproval, resolveKeyHour, TOOL_WAIT_MS } from './hooks'
 import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
 import { callerAllowed, npmCodexChild } from './peer-pid'
 import { joinPath } from './platform-shell'
@@ -32,6 +41,7 @@ import {
   ENV_NAME,
   envLine,
   envRefused,
+  HOUR_NOTE,
   KEYS_PER_ASK,
   refusedCommand,
   runsScript,
@@ -259,7 +269,9 @@ export async function answerKeyAsk(id: string, raw: KeyAnswer): Promise<KeyAnswe
         if (i.dest.kind === 'kept') {
           vault().put(ask.workspaceId, i.name, value)
           // A yes nobody has used yet was for the key before this one.
-          dropGrants(vault().find(ask.workspaceId, i.name)!.id)
+          const { id } = vault().find(ask.workspaceId, i.name)!
+          dropGrants(id)
+          endHoursOfKey(id)
           audit(
             ask.chatId,
             `🔑 You saved the key “${i.name}”. Superagent keeps it encrypted, and agents use it only in commands you allow`
@@ -674,7 +686,21 @@ export function registerKeyTools(
           : {
               noAlways:
                 'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
-            })
+            }),
+        hour: HOUR_NOTE
+      }
+      // The words of the command and nothing of its code, as a wide Always, but for this conversation.
+      const hourOf = { chatId: ctx.chatId, keys: ids, mark: wideHash(found, uses, cwd) }
+      const hour = (): void => {
+        giveHour({
+          ...hourOf,
+          workspaceId: ctx.workspaceId,
+          label: preview.split('\n').slice(1).join('\n')
+        })
+        audit(
+          ctx.chatId,
+          `🔑 The key ${names}: for one hour ${short} runs without asking in this conversation, also when its code or files change`
+        )
       }
       const always = (): boolean => {
         const what = createHash('sha256').update(preview).digest('hex')
@@ -706,11 +732,14 @@ export function registerKeyTools(
         }
       }
       // A wide yes still counts once the command can be pinned. A pinned one never stands in for a wide one.
-      const widely = vault().isAllowed(ids, wideHash(found, uses, cwd), true)
+      const widely = vault().isAllowed(ids, hourOf.mark, true)
       const before = widely || (!wide && vault().isAllowed(ids, mark))
+      const inHour = !before && hourLeft(hourOf) > 0
       const answer = before
         ? ('always' as const)
-        : await askSecure(
+        : inHour
+          ? ('hour' as const)
+          : await askSecure(
             {
               chatId: ctx.chatId,
               workspaceId: ctx.workspaceId,
@@ -724,6 +753,7 @@ export function registerKeyTools(
               thenCall: 'Call run_with_key again with exactly the same keys and commands.',
               signed: true,
               onAlways: always,
+              onHour: hour,
               still: same
             },
             extra.signal,
@@ -753,12 +783,15 @@ export function registerKeyTools(
         )
       if (extra.signal.aborted) return text('Not run: the call was cancelled.')
       if (answer === 'always' && !before) always()
+      if (answer === 'hour' && !inHour) hour()
       const values = ids.map((id, i) => {
         const r = vault().find(ctx.workspaceId, uses[i].key)
         return r?.id === id ? r.value : null
       })
       if (values.some((v) => v === null)) return text('Not run: that key was just removed.')
-      const until = Date.now() + (timeout_seconds ?? 60) * 1000
+      const hourly = answer === 'hour'
+      const time = (timeout_seconds ?? 60) * 1000
+      const until = Date.now() + (hourly ? Math.min(time, hourLeft(hourOf)) : time)
       const out: string[] = []
       for (const c of found) {
         const left = until - Date.now()
@@ -766,6 +799,11 @@ export function registerKeyTools(
         if (left < 500 || extra.signal.aborted) {
           out.push('(not run: the time was up)')
           continue
+        }
+        // Over, or taken back in Settings, while the one before it ran.
+        if (hourly && !hourLeft(hourOf)) {
+          out.push('(not run: the hour the person allowed is over)')
+          break
         }
         // A step before this one had time to run: what the person saw named is still what is there.
         const other = out.length > 1 ? changedSince(named) : null
@@ -805,7 +843,7 @@ export function registerKeyTools(
       changed()
       audit(
         ctx.chatId,
-        `🔑 Used the key ${names} in ${short} (${before ? 'you always allow it' : 'you allowed it'})`
+        `🔑 Used the key ${names} in ${short} (${before ? 'you always allow it' : inHour ? 'you allowed it for an hour' : 'you allowed it'})`
       )
       return text(out.join('\n'))
     }
@@ -853,10 +891,28 @@ export function registerKeyIpc(): void {
   })
   handle('keys:answer', (id: string, a: KeyAnswer) => answerKeyAsk(id, a))
   handle('keys:cancel', (id: string) => cancelKeyAsk(id))
-  handle('keys:list', () => (vault().ready() ? vault().list() : []))
+  handle('keys:list', () =>
+    vault().ready()
+      ? vault()
+          .list()
+          .map((k) => {
+            const hours = hoursOfKey(k.id).map(({ chatId, ...h }) => ({
+              ...h,
+              chat: getChat(chatId)?.title ?? ''
+            }))
+            return hours.length ? { ...k, hours } : k
+          })
+      : []
+  )
+  handle('keys:allow-hour', (requestId: string, shown: string) =>
+    resolveKeyHour(String(requestId), String(shown))
+  )
+  handle('keys:end-hour', (hourId: string) => endHour(String(hourId)))
+  onHoursChanged(changed)
   handle('keys:remove', (id: string) => {
     const ok = vault().remove(id)
     dropGrants(id)
+    endHoursOfKey(id)
     changed()
     return ok
   })
@@ -868,6 +924,7 @@ export function registerKeyIpc(): void {
   })
   onDeskGone((chatId) => {
     dropSecureAsks(chatId)
+    endHoursOf(chatId)
     for (const a of theVault
       ?.asks()
       .filter((x) => x.chatId === chatId || x.workspaceId === chatId) ?? []) {

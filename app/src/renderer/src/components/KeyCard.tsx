@@ -389,6 +389,11 @@ export function KeyUseCard({
       <p className="easy-guard-why key-always" data-testid="key-use-always-note">
         {ask.card?.always ?? ask.card?.noAlways}
       </p>
+      {ask.card?.hour && (
+        <p className="easy-guard-why key-always" data-testid="key-use-hour-note">
+          {ask.card.hour}
+        </p>
+      )}
       <div className="easy-guard-actions">
         <button
           className="easy-guard-deny"
@@ -405,6 +410,15 @@ export function KeyUseCard({
             onClick={() => onAnswer(true, true)}
           >
             Always allow
+          </button>
+        )}
+        {ask.card?.hour && (
+          <button
+            className="easy-guard-once"
+            data-testid="key-use-hour"
+            onClick={() => void window.cove.keysAllowHour(ask.requestId, ask.preview)}
+          >
+            Allow for 1 hour
           </button>
         )}
         <button

@@ -132,6 +132,8 @@ interface PendingGate {
   expiresAt: number
   /** A yes is for this one thing, never for the turn (ApprovalCard.once). */
   once?: true
+  /** The card offers "Allow for 1 hour". */
+  hour?: () => void
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -245,6 +247,8 @@ export interface ApprovalCard {
   always?: string
   /** Why it is not. */
   noAlways?: string
+  /** "Allow for 1 hour" is offered, on the Mac only, and what it covers (key-hour.ts). */
+  hour?: string
   /**
    * Superagent's own app asks, by this name, after the person's press (Inbox): all of the text is open from the
    * start, and there is no "for this turn", which a yes to one thing of a chat's agent would otherwise give.
@@ -259,6 +263,8 @@ export interface CardLife {
   outlives?: boolean
   /** Its id, the moment it is up. */
   onOpen?: (requestId: string) => void
+  /** "Allow for 1 hour" was the yes: told just before the card is answered (`resolveKeyHour`). */
+  onHour?: () => void
 }
 
 /**
@@ -273,8 +279,9 @@ export function requestKeyUseApproval(
   card: ApprovalCard,
   signal: AbortSignal,
   life?: CardLife
-): Promise<'once' | 'always' | 'deny' | 'expired'> {
+): Promise<'once' | 'hour' | 'always' | 'deny' | 'expired'> {
   let rest = false
+  let hour = false
   return requestApprovalOutcome(
     workspaceId,
     sessionId,
@@ -287,8 +294,11 @@ export function requestKeyUseApproval(
     false,
     signal,
     card,
-    life
-  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && card.always ? 'always' : 'once'))
+    { ...life, onHour: () => (hour = true) }
+  ).then((o) => {
+    if (o !== 'yes') return o === 'no' ? 'deny' : 'expired'
+    return hour ? 'hour' : rest && card.always ? 'always' : 'once'
+  })
 }
 
 /**
@@ -513,6 +523,7 @@ export function requestApprovalOutcome(
       kind,
       expiresAt,
       ...(card?.once ? { once: true as const } : {}),
+      ...(card?.hour && life?.onHour ? { hour: life.onHour } : {}),
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
     signal?.addEventListener('abort', close, { once: true })
@@ -637,6 +648,18 @@ export function resolveGate(
   hookBus.emit('approval-end', { requestId, outcome: approve ? 'approved' : 'denied', by })
   if (p.macOnly && approve && by !== 'desktop') phoneAllowedMac()
   return true
+}
+
+/**
+ * "Allow for 1 hour", pressed on a key's card in the app's own window (keys.ts `keys:allow-hour`, which checks
+ * that): an answer of its own, so no other yes can become one. `shown`: the text that card drew. Only where
+ * the card offered it, for what waits here now.
+ */
+export function resolveKeyHour(requestId: string, shown: string): boolean {
+  const p = pendingGates.get(requestId)
+  if (!p?.hour || !p.login || p.preview !== shown || Date.now() >= p.expiresAt) return false
+  p.hour()
+  return resolveGate(requestId, true, false, 'desktop')
 }
 
 /**

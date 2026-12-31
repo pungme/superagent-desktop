@@ -16,8 +16,8 @@ export const GRANT_MS = 10 * 60_000
 export const AGAIN_MS = 24 * 60 * 60_000
 export const QUESTIONS_PER_CHAT = 3
 
-type Answer = 'once' | 'always' | 'deny' | 'expired'
-export type AskResult = 'once' | 'always' | 'deny' | 'waiting' | 'cancelled' | 'full'
+type Answer = 'once' | 'hour' | 'always' | 'deny' | 'expired'
+export type AskResult = 'once' | 'hour' | 'always' | 'deny' | 'waiting' | 'cancelled' | 'full'
 
 export interface Question {
   chatId: string
@@ -32,6 +32,8 @@ export interface Question {
   thenCall: string
   /** "Always", chosen on the Mac after the call had ended: keeps it, and says whether it is kept. */
   onAlways?: () => boolean
+  /** The same for "Allow for 1 hour" (keys only): its hour starts with the press. */
+  onHour?: () => void
   /** What it uses (key ids): an unused yes goes when one of them is replaced, deleted or taken back. */
   refs?: string[]
   /** Only a phone that can sign its answer may bring it back (keys, logins). */
@@ -77,15 +79,19 @@ function raise(q: Question): Open {
       }
       if (o.waiter) return o.waiter(a)
       // The call that asked is over: the yes waits for the next one, the agent is told either way.
-      const kept = a === 'always' && !!q.onAlways?.()
+      const hour = a === 'hour' && !!q.onHour
+      if (hour) q.onHour?.()
+      const kept = hour || (a === 'always' && !!q.onAlways?.())
       // A kept Always answers the next call by itself. A spare yes beside it would outlive taking it back.
       if (a !== 'deny' && !kept) grants.set(key, { until: Date.now() + GRANT_MS, refs: q.refs ?? [] })
       const text =
         a === 'deny'
           ? `The person said no to ${q.about}. Do not ask again for this; carry on without it or ask them what to do.`
-          : kept
-            ? `The person allowed ${q.about}, also from now on. ${q.thenCall}`
-            : `The person allowed ${q.about}, once. ${q.thenCall} The yes is good for ten minutes and for exactly that.`
+          : hour
+            ? `The person allowed ${q.about}, for one hour from now. ${q.thenCall}`
+            : kept
+              ? `The person allowed ${q.about}, also from now on. ${q.thenCall}`
+              : `The person allowed ${q.about}, once. ${q.thenCall} The yes is good for ten minutes and for exactly that.`
       void tell(q.chatId, `[Superagent] ${text}`).catch(() => undefined)
     })
   return o

@@ -9,6 +9,7 @@ import {
 } from './chat-spaces'
 import { CARD_BODY_MAX } from '../shared/card-limits'
 import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
+import { endHoursOf } from './key-hour'
 import { deskGone } from './terminal-gone'
 import { ensureUserApps, isReceivedChat } from './user-apps-store'
 import {
@@ -3015,6 +3016,7 @@ function registerStoreIpcTail(): void {
  * archived chat back. Returns the ids that changed.
  */
 export function archiveChats(chatIds: readonly string[], archived: boolean): string[] {
+  if (archived) for (const id of chatIds) endHoursOf(id)
   const changed = setChatsArchived(db, chatIds, archived)
   if (!changed.length) return changed
   broadcastToWindows('chat:archived', { chatIds: changed, archived })
@@ -3040,6 +3042,7 @@ export function archivedChats(): ArchivedChat[] {
  */
 export function archiveProject(workspaceId: string, archived: boolean): boolean {
   if (!setProjectArchived(db, workspaceId, archived, DESKTOP_WORKSPACE_ID)) return false
+  if (archived) endHoursOf(workspaceId)
   const name = getWorkspace(workspaceId)?.name ?? 'Project'
   broadcastToWindows('project:archived', { workspaceId, name, archived })
   broadcastToWindows('projects:changed', {})

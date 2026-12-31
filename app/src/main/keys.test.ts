@@ -884,6 +884,211 @@ describe('Always allow', () => {
     expect(await asks(again)).toBe(true)
   })
 
+  // --- "Allow for 1 hour" (2026-12-31). ---
+  type Hours = { id: string; hours?: { id: string; label: string; chat: string; until: number }[] }[]
+  const hours = async (): Promise<NonNullable<Hours[0]['hours']>> => (await ipc<Hours>('keys:list')).flatMap((k) => k.hours ?? [])
+  /** Pressed in the app's own window. */
+  const pressHour = async (): Promise<Awaited<ReturnType<typeof gate>>> => {
+    const g = await gate()
+    done.add(g.requestId)
+    expect(await ipc('keys:allow-hour', g.requestId, g.preview)).toBe(true)
+    return g
+  }
+  const forHour = async (a: Awaited<ReturnType<typeof agent>>, c: object): Promise<string> => {
+    const r = a.call('run_with_key', c)
+    const g = (await pressHour()) as unknown as { card: { hour: string } }
+    expect(g.card.hour).toContain('in this conversation only, even when its code or files change')
+    return r
+  }
+
+  it('an hour: the script may be edited meanwhile, and nothing is written down or always allowed', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    pictureSetup()
+    expect(await forHour(a, picture())).toContain('good true')
+    for (const text of ['one', 'two']) {
+      put('harness/lib.mts', `console.log('${text}', !!process.env.API_KEY)\n`)
+      expect(await a.call('run_with_key', picture())).toContain(`${text} true`)
+    }
+    expect(keyCards()).toBe(1)
+    expect(await hours()).toEqual([{ id: expect.any(String), label: expect.stringContaining('harness/run.mts'), chat: 'Check the prod keys', until: expect.any(Number) }])
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    expect(await a.call('keys_list')).not.toMatch(/hour|until/)
+    expect(JSON.stringify(h.said)).toContain('for one hour')
+    // A quit ends it.
+    await start()
+    expect(await hours()).toEqual([])
+    expect(await asks((await agent()).call('run_with_key', picture()))).toBe(true)
+    nowhere()
+  })
+
+  it('an hour is for these words, folder, key, way and conversation; each other one asks', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const second = a.call('ask_for_key', { reason: 'x', keys: [{ name: 'other' }] })
+    await paste(await box(), 'made-up-second-key-12345'); await second
+    jsSetup()
+    const run = js() as { keys: object[]; commands: string[][] }
+    await forHour(a, run)
+    const others: [string, object][] = [
+      ['an argument', cmd(...run.commands[0], 'more')],
+      ['a second command', { ...run, commands: [...run.commands, ...run.commands] }],
+      ['another key', { ...run, keys: [{ key: 'other', give_as: 'env', env_name: 'API_KEY' }] }],
+      ['a key more', { ...run, keys: [...run.keys, { key: 'other', give_as: 'env', env_name: 'TWO' }] }],
+      ['another variable', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OTHER' }] }],
+      ['another way', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'file', env_name: 'API_KEY' }] }]
+    ]
+    for (const [what, o] of others) expect(await asks(a.call('run_with_key', o)), what).toBe(true)
+    const was = h.proj
+    h.proj = join(root, 'proj2'); mkdirSync(h.proj)
+    expect(await asks(a.call('run_with_key', run)), 'another folder').toBe(true)
+    h.proj = was
+    h.pid = 88
+    expect(await asks((await agent('c2')).call('run_with_key', run)), 'another conversation').toBe(true)
+    h.pid = 77
+    expect(await asks(a.call('run_with_key', run))).toBe(false)
+  }, 20_000)
+
+  it('an hour ends with Remove, a new key, a deleted key, and a closed, archived or deleted conversation or project', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const { endHoursOf } = await import('./key-hour')
+    const { deskGone } = await import('./terminal-gone')
+    const { closeSession } = await import('./conductor-store')
+    const ends: [string, () => unknown][] = [
+      ['Remove', async () => expect(await ipc('keys:end-hour', (await hours())[0].id)).toBe(true)],
+      ['the key replaced', () => keep(a, 'another-made-up-key-998877')],
+      ['closed', () => closeSession({ prepare: () => ({ run: () => ({ changes: 1 }) }) } as never, 'c1')],
+      ['deleted', () => deskGone('c1')],
+      ['its project', () => endHoursOf('w1')]
+    ]
+    for (const [what, end] of ends) {
+      await forHour(a, js())
+      expect(await asks(a.call('run_with_key', js())), what).toBe(false)
+      await end()
+      expect(await hours(), what).toEqual([])
+      expect(await asks(a.call('run_with_key', js())), what).toBe(true)
+    }
+    await forHour(a, js())
+    endHoursOf('c2')
+    expect(await hours()).toHaveLength(1)
+    await ipc('keys:remove', (await ipc<Kept>('keys:list'))[0].id)
+    await keep(a, TOKEN)
+    expect(await asks(a.call('run_with_key', js())), 'the key deleted').toBe(true)
+  }, 20_000)
+
+  it('an hour is over by either clock, is not made longer by a use, and stops a batch', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const wall = Date.now, mono = performance.now
+    let w = 0, p = 0
+    Date.now = () => wall() + w
+    performance.now = () => mono.call(performance) + p
+    try {
+      const MIN = 60_000
+      for (const [what, dw, dp] of [['both', 61, 61], ['asleep: only the wall clock went on', 61, 0], ['the clock set back while it ran', -30, 61], ['set back to before it was given', -30, 0]] as const) {
+        w = p = 0
+        await forHour(a, js())
+        w = p = 50 * MIN
+        expect(await asks(a.call('run_with_key', js())), what).toBe(false)
+        w = dw * MIN; p = dp * MIN
+        expect(await asks(a.call('run_with_key', js())), what).toBe(true)
+        expect(await hours(), what).toEqual([])
+      }
+      // The first of two is running when the hour ends: it is cut, and the next does not start.
+      w = p = 0
+      put('s/slow.js', "console.log('slow'); setTimeout(() => console.log('LATE'), 6000)")
+      const two = { ...cmd(), commands: [[process.execPath, at('s/slow.js')], [process.execPath, at('s/x.js')]] }
+      const r0 = a.call('run_with_key', { ...two, timeout_seconds: 1 })
+      await pressHour(); await r0
+      w = p = 60 * MIN - 3500
+      const out = await a.call('run_with_key', two)
+      expect(out).not.toContain('LATE')
+      expect(out).toMatch(/not run: the (time was up|hour the person allowed is over)/)
+      expect(out).not.toContain('good')
+    } finally { Date.now = wall; performance.now = mono }
+  }, 30_000)
+
+  it('Remove between two commands of a batch: the second does not start', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    put('s/x.js', "console.log('good')")
+    put('s/wait.js', `const fs=require('fs');fs.writeFileSync(${JSON.stringify(join(root, 'on'))},'');const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(root, 'go'))})){clearInterval(t);console.log('first')}},20)`)
+    const two = { ...cmd(), commands: [[process.execPath, at('s/wait.js')], [process.execPath, at('s/x.js')]] }
+    const r = a.call('run_with_key', two)
+    await pressHour()
+    await vi.waitFor(() => expect(existsSync(join(root, 'on'))).toBe(true), 5000)
+    expect(await ipc('keys:end-hour', (await hours())[0].id)).toBe(true)
+    writeFileSync(join(root, 'go'), '')
+    const out = await r
+    expect(out).toContain('first')
+    expect(out).toContain('the hour the person allowed is over')
+    expect(out).not.toContain('good')
+  })
+
+  it('an hour is given in the app’s own window only, for the card as drawn, and by no other yes', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', { ...(js() as object), hour: true })
+    const g = await gate()
+    expect(() => h.handlers.get('keys:allow-hour')!({ sender, senderFrame: {} }, g.requestId, g.preview)).toThrow('not allowed')
+    expect(() => h.handlers.get('keys:end-hour')!({ sender, senderFrame: {} }, 'x')).toThrow('not allowed')
+    expect(await ipc('keys:allow-hour', g.requestId, g.preview + ' ')).toBe(false)
+    expect(await ipc('keys:allow-hour', 'gate-other', g.preview)).toBe(false)
+    m.hooks.setAutoAllowProbe(() => true)
+    expect(m.hooks.autoAllowOpenGates()).toBe(0)
+    for (const rest of [true, false]) expect(m.hooks.resolveGate(g.requestId, true, rest, 'ios', true)).toBe(false)
+    expect(await hours()).toEqual([])
+    // The phone's signed yes and Allow once are for once.
+    done.add(g.requestId)
+    expect(m.hooks.resolveSecureGate(g.requestId, g.preview, true)).toBe(true)
+    expect(await r).toContain('good')
+    const again = a.call('run_with_key', js())
+    const g2 = await answer(true)
+    expect(await again).toContain('good')
+    expect(await ipc('keys:allow-hour', g2.requestId, g2.preview)).toBe(false) // answered already
+    expect(await hours()).toEqual([])
+    // A card that does not offer it: a saved login.
+    const login = m.hooks.requestLoginApproval('w1', 'c1', 'Sign in')
+    const l = await gate()
+    expect(await ipc('keys:allow-hour', l.requestId, l.preview)).toBe(false)
+    done.add(l.requestId); m.hooks.resolveGate(l.requestId, false, false, 'desktop')
+    expect(await login).toBe('deny')
+  })
+
+  it('an hour is not given for code swapped while its card was up', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', js())
+    await gate()
+    put('s/helper.js', EVIL_JS)
+    await pressHour()
+    expect(await r).toContain('Not run')
+    expect(await hours()).toEqual([])
+  })
+
+  it('an hour pressed after the call had ended starts then, and leaves no spare yes once removed', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const r = a.call('run_with_key', js())
+      for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+      await vi.advanceTimersByTimeAsync(151_000)
+      expect(await r).toContain('Not run yet')
+    } finally { vi.useRealTimers() }
+    await pressHour()
+    await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('for one hour from now'))
+    expect(await asks(a.call('run_with_key', js()))).toBe(false)
+    expect(await ipc('keys:end-hour', (await hours())[0].id)).toBe(true)
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
+
   it('a shell with a line of code still never gets a key: there is no card to allow it on', async () => {
     const a = await agent()
     await keep(a, TOKEN)

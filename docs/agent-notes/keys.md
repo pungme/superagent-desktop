@@ -30,6 +30,11 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   files change. The card says that in one sentence, Settings names the kind, the vault keeps it (`wide`), and `isAllowed` never
   takes one for the other. A wide yes still counts when the command could later be pinned; a pinned one never becomes wide, the person
   has to press it on a card that says so. Below, "no Always" means "not pinned". Only without the Keychain there is no button.
+- **"Allow for 1 hour"** (`main/key-hour.ts`, 2026-12-31), for a script an agent is still editing, whose pinned Always would ask after each
+  edit. The words of a wide yes (`wideHash`) plus the key ids and the ONE conversation. In memory only, never made longer, ended by either of
+  two clocks (wall and monotonic), Remove, a quit, the key replaced or deleted, the chat closed, archived or deleted. A command is cut at
+  its end, and looked at again before each one of a batch. Its answer is a channel of its own (`keys:allow-hour` -> `resolveKeyHour`, the
+  app's own window, with the text the card drew), never the `trustRest` flag. Agents are not told of it by `keys_list`.
 - **TypeScript** (`loaderOf`): node with ONE `--import` / `--require` of the loader file of an installed tsx or ts-node, given as a path. Its
   real path has to be `…/node_modules/<package>/<known file>` and the whole package counts (`whole`). `--import` is read as an address:
   `%`, `?`, `#`, `//` are not taken. All other forms are wide. A tsconfig above the script's folder is a setting, not checked.

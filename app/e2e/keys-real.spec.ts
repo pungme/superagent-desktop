@@ -479,6 +479,25 @@ current-context: prod
     expect(await pic).toContain('harness ran true')
     expect(await liz()).toContain('harness ran true')
 
+    // An agent edits the script: the pinned yes asks again. For an hour it does not.
+    const edit = (what: string): void =>
+      writeFileSync(join(shop, 'harness/run.mts'), `console.log('${what}', !!process.env.OPENROUTER_API_KEY)\n`)
+    edit('edit one')
+    const hour = liz()
+    await expect(use).toBeVisible({ timeout: 60_000 })
+    await expect(use.getByTestId('key-use-hour-note')).toContainText('in this conversation only')
+    await shoot('13-hour')
+    await shoot('13-hour-card', '[data-testid="key-use"]:visible')
+    await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
+    await shoot('13-hour-narrow', '[data-testid="key-use"]:visible')
+    expect(await use.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await use.getByTestId('key-use-hour').click()
+    expect(await hour).toContain('edit one true')
+    await expect(page.locator('[data-testid="key-use"]')).toHaveCount(0)
+    edit('edit two')
+    expect(await liz()).toContain('edit two true')
+
     // A program that is itself a script: the same, in its own words.
     writeFileSync(join(home, '.local/bin/deploy-shop'), '#!/bin/sh\necho deployed\n')
     chmodSync(join(home, '.local/bin/deploy-shop'), 0o755)
@@ -553,6 +572,13 @@ current-context: prod
     await expect(rows.filter({ hasText: 'until its code or files change' })).toHaveCount(2)
     await rows.first().scrollIntoViewIfNeeded()
     await shoot('5-settings-allowed', '[data-testid="key-row"]')
+    const hourRow = page.getByTestId('key-hour')
+    await expect(hourRow).toHaveCount(1)
+    await hourRow.scrollIntoViewIfNeeded()
+    await shoot('14-settings-hour')
+    await shoot('14-settings-hour-row', '[data-testid="key-hour"]')
+    await hourRow.getByRole('button').click()
+    await expect(hourRow).toHaveCount(0)
     // The disk says no: an error, and the row stays to try again.
     mkdirSync(join(data, 'keys.vault.tmp'))
     await rows.first().getByRole('button').click()
@@ -569,8 +595,15 @@ current-context: prod
     await expect.poll(() => show(plain), { timeout: 60_000 }).toBe(true)
     const again = round('1')
     await expect(use).toBeVisible({ timeout: 60_000 })
-    await use.getByTestId('key-use-once').click()
+    await use.getByTestId('key-use-hour').click()
     expect(await again).toContain('changed 1')
+    // Archived and brought back within the hour: it is over.
+    const running = (): Promise<number> => page.evaluate(async () => (await window.cove.keysList()).flatMap((k) => k.hours ?? []).length)
+    expect(await running()).toBe(1)
+    await page.evaluate((c) => window.cove.chatArchive([c], true), plain)
+    expect(await running()).toBe(0)
+    await page.evaluate((c) => window.cove.chatArchive([c], false), plain)
+    expect(await running()).toBe(0)
 
     // 5. A Conductor's agent, and Main itself. The strip offers Open; the box is in the agent's chat.
     void tool(worker, 'ask_for_key', {

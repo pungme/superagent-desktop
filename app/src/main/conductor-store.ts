@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { endHoursOf } from './key-hour'
 import { FIRST_TICKET, dedupeParagraphs, type ConductorRouting } from '../shared/conductor'
 import { parseVerdict, type ReviewInfo } from '../shared/conductor-review'
 import { handsOverFindings, SENT_BACK_WITHIN_MS } from '../shared/review-words'
@@ -317,6 +318,7 @@ export function disconnectChat(db: Db, chatId: string): boolean {
 }
 
 export function closeSession(db: Db, chatId: string, now = Date.now()): boolean {
+  endHoursOf(chatId)
   return (
     db
       .prepare(

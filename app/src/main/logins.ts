@@ -375,7 +375,8 @@ export function registerLoginTools(
               `Not signed in: the person said no to using “${meta.name}”. Don't ask again for this; carry on without it or ask them what to do.`
             )
           }
-          how = answer
+          // 'hour' is a key's answer only: no card of a login offers it (`resolveKeyHour`).
+          how = answer === 'always' ? 'always' : 'once'
           if (answer === 'always') vault().allow(meta.id, project, pageAt)
         }
         const record = vault().get(meta.id)

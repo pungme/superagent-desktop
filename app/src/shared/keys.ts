@@ -86,6 +86,8 @@ export interface KeyMeta {
   useCount: number
   /** Commands the person said "Always allow" to. `wide`: also when the code behind them changes. */
   allowed?: { id: string; label: string; wide?: true }[]
+  /** "Allow for 1 hour" that still runs (main/key-hour.ts). `chat`: the conversation it is for. */
+  hours?: { id: string; label: string; chat: string; until: number }[]
 }
 
 export const KEY_MAX = 256 * 1024
@@ -442,6 +444,10 @@ export function alwaysNote(kind: 'script' | 'program' | 'wide'): string {
     ? 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, or code in the script’s folder changes. Packages, settings and other files are not checked, so an agent that can edit this project could still misuse the key. Take it back in Settings → Logins.'
     : 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, the program or a file it names changes. Take it back in Settings → Logins.'
 }
+
+/** Beside "Allow for 1 hour" on the card (main/key-hour.ts). */
+export const HOUR_NOTE =
+  'Allow for 1 hour covers this exact command, in this conversation only, even when its code or files change. Until then an agent that can edit them can use the key without asking. Closing the conversation, quitting, or Remove in Settings → Logins ends it sooner.'
 
 /** The mark in the args where a pipe's or a file's path goes: {key} or {key1} for the first, {key2}… */
 export function putPaths(arg: string, paths: (string | null)[]): string {
