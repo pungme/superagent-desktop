@@ -57,10 +57,10 @@ export function ApprovalWhat({
 /**
  * The command an agent asks to run, in monospace: two lines, the rest behind "Show all" (a scroll
  * box when open). The same block on the agent's card, the Conductor's strip and a chat's own
- * request card.
+ * request card. `open`: all of it from the start, with nothing to fold (a mail of Inbox's).
  */
-export function CommandPreview({ command }: { command: string }): React.JSX.Element {
-  const [all, setAll] = useState(false)
+export function CommandPreview({ command, open = false }: { command: string; open?: boolean }): React.JSX.Element {
+  const [all, setAll] = useState(open)
   // Long by its text, or because it wraps past two lines in a narrow card: then it folds at a whole
   // line with Show all, never cut through a line at the box's bottom.
   const pre = useRef<HTMLPreElement>(null)
@@ -77,11 +77,11 @@ export function CommandPreview({ command }: { command: string }): React.JSX.Elem
   }, [command, all])
   const long = wraps || command.split('\n').length > FOLD_LINES || command.length > FOLD_CHARS
   return (
-    <div className={`apx-cmd-wrap${all ? ' open' : ''}${long ? ' long' : ''}`}>
+    <div className={`apx-cmd-wrap${all ? ' open' : ''}${open ? ' whole' : ''}${long ? ' long' : ''}`}>
       <pre ref={pre} className="apx-cmd" data-testid="approval-command">
         {command}
       </pre>
-      {long && (
+      {long && !open && (
         <button
           type="button"
           className="apx-toggle"
@@ -128,7 +128,7 @@ export function HeldNote({ held, card }: { held: string; card?: boolean }): Reac
 
 /** Why the injection check paused: said on every card of such a request, whatever else is on it. */
 export const GUARD_WHY =
-  'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'
+  'This turn read web, email or an agent’s page that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'
 
 export function GuardNote(): React.JSX.Element {
   return (

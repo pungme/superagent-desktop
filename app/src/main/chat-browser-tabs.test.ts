@@ -13,7 +13,8 @@ import {
   activeChatTab,
   paneOpenPage,
   tabNumber,
-  tabByNumber
+  tabByNumber,
+  standingTab
 } from './chat-browser-tabs'
 
 const report = (base: string, tabs: { id: string; active: boolean }[]): void =>
@@ -64,6 +65,42 @@ describe('agentChatTab', () => {
 
   it('is the base pane before any tab has reported', () => {
     expect(agentChatTab(base)).toBe(base)
+  })
+})
+
+describe('a chat that is not on screen', () => {
+  const t1 = (): string => `${base}::t1`
+  const t2 = (): string => `${base}::t2`
+  it('keeps its tabs: its agent works in one of them, never in a first tab that was closed', () => {
+    report(base, [
+      { id: t1(), active: false },
+      { id: t2(), active: true }
+    ])
+    report(base, [])
+    expect(standingTab(base)).toBe(t2())
+    expect(agentChatTab(base)).toBe(t2())
+    // Back on screen with another tab in front: the agent stays where it worked.
+    report(base, [
+      { id: t1(), active: true },
+      { id: t2(), active: false }
+    ])
+    expect(agentChatTab(base)).toBe(t2())
+  })
+  it('has the first tab standing for it while there is one', () => {
+    report(base, [
+      { id: t1(), active: true },
+      { id: base, active: false }
+    ])
+    report(base, [])
+    expect([standingTab(base), agentChatTab(base)]).toEqual([base, base])
+  })
+  it('is known from its saved tabs before it was shown; ids of others are not taken', () => {
+    handlers['browser:tabs-saved']({}, base, ['other::chat::t9', 7, t1()])
+    expect(agentChatTab(base)).toBe(t1())
+    report(base, [{ id: base, active: true }])
+    handlers['browser:tabs-saved']({}, base, [t2()])
+    expect(standingTab(base)).toBe(base)
+    for (const bad of [undefined, 'x', {}]) handlers['browser:tabs-saved']({}, bad, bad)
   })
 })
 

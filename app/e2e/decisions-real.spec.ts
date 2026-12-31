@@ -432,7 +432,7 @@ test('real data: a request after web content says why it waits; a login card tha
   })
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
   const siteUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
-  const WHY = 'This turn read web, email or app content that could contain instructions'
+  const WHY = 'This turn read web, email or an agent’s page that could contain instructions'
   try {
     const card = page.locator('[data-testid="conductor-escalations"]:visible')
     const why = card.getByTestId('guard-why')

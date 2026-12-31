@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bills</title>
-<!-- What goes out, as till receipts: one for what is late, one for each month ahead. Asked to, the agent reads the invoices. -->
+<!-- What goes out, and what stands out in it. The agent reads the invoices; the receipts are one for what is late and one for each month ahead. -->
 <style>
 /* shared.css */
-:root { color-scheme: light dark; --bg: #b9ddd6; --ink: #08302c; --dim: #2f5f59; --card: #fffefb; --line: #08302c2b; --act: #08302c; --on: #fff; --bad: #c42a1c; --paper: #fffefb; --print: #1c1c1a; --pale: #6a6a64; --say: #d9eeea }
-@media (prefers-color-scheme: dark) { :root { --bg: #0a201e; --ink: #e3f5f1; --dim: #93bab3; --card: #14322f; --line: #e3f5f12b; --act: #7fe0cf; --on: #08201d; --bad: #ff9382; --paper: #eceae3; --say: #14322f } }
+:root { color-scheme: light dark; --bg: #b9ddd6; --ink: #08302c; --dim: #2f5f59; --card: #fffefb; --line: #08302c2b; --act: #08302c; --on: #fff; --bad: #c42a1c; --paper: #fffefb; --print: #1c1c1a; --pale: #6a6a64; --say: #d9eeea; --note: #ffdf6b }
+@media (prefers-color-scheme: dark) { :root { --bg: #0a201e; --ink: #e3f5f1; --dim: #93bab3; --card: #14322f; --line: #e3f5f12b; --act: #7fe0cf; --on: #08201d; --bad: #ff9382; --paper: #eceae3; --say: #14322f; --note: #f0cd55 } }
 body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; --till: ui-monospace, "SF Mono", Menlo, Consolas, monospace }
 main { max-width: 1240px; margin: 0 auto; padding: 24px 16px 90px } @media (min-width: 740px) { main { padding: 34px 32px 60px } }
 h1 { margin: 0; font-size: clamp(42px, 13vw, 84px); line-height: .98; font-weight: 780; letter-spacing: -.045em; font-variant-numeric: tabular-nums } h1.words { font-size: clamp(34px, 9.6vw, 58px); letter-spacing: -.035em; text-wrap: balance }
@@ -25,9 +25,11 @@ h1 { margin: 0; font-size: clamp(42px, 13vw, 84px); line-height: .98; font-weigh
 .row time { flex: none; width: 2.1em; color: var(--pale); text-align: right } .row .w { min-width: 0; overflow-wrap: anywhere } .row .w small { display: block; color: var(--pale); font-size: 12px; line-height: 1.35 } .row .dots { flex: 1; min-width: 14px; border-bottom: 2px dotted #1c1c1a4d; transform: translateY(-3px) } .row .a { flex: none; font-variant-numeric: tabular-nums; font-weight: 650 }
 .li { display: flex; align-items: flex-start; gap: 8px } .paid { flex: none; height: 25px; margin-top: 4px; padding: 0 9px; border: 1.5px solid var(--print); border-radius: 5px; font-size: 12.5px; font-weight: 650 } .paid:hover { background: var(--print); color: var(--paper) }
 .total { display: flex; justify-content: space-between; margin: 14px 0 0; font-size: 18px; font-weight: 750; letter-spacing: -.03em } .total + .total { margin-top: 2px }
+.find .link { color: inherit }
+.finds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px; margin-top: 24px } .finds:empty { display: none } .find { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px; border-radius: 4px; background: var(--note); color: #2b2205; --ink: #2b2205; --line: #2b220540 } .find h2 { margin: 0; font-size: 19px; line-height: 1.2; font-weight: 750; letter-spacing: -.015em } .find p { margin: 0; line-height: 1.45 } .find strong { font-size: 27px; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums } .find small { font-size: 14px; letter-spacing: 0 } .find .acts { display: flex; align-items: center; gap: 14px; margin-top: auto } .find .btn { height: 34px } #paid { margin-top: 22px } #paid ul { list-style: none; margin: 8px 0 0; padding: 0; max-width: 640px } #paid li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 7px 0; border-bottom: 1px solid var(--line) } #paid li > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere } #hint { margin-top: 18px } #from { margin-top: 28px } #hand .add { margin-top: 6px }
 .barcode { height: 34px; margin: 18px auto 0; width: 74%; background: repeating-linear-gradient(90deg, var(--print) 0 2px, #0000 2px 3px, var(--print) 3px 6px, #0000 6px 9px, var(--print) 9px 10px, #0000 10px 14px, var(--print) 14px 17px, #0000 17px 19px); opacity: .82 }
 .stampl { position: absolute; right: 16px; top: 21px; padding: 1px 9px; border: 2.5px solid #c42a1c; border-radius: 5px; color: #c42a1c; font-weight: 800; font-size: 15px; transform: rotate(8deg) }
-.every { margin-top: 34px } .every > h2 { margin: 0 0 2px; font-size: 22px; font-weight: 750; letter-spacing: -.02em } .every > p { margin: 0 0 12px; color: var(--dim) } .every .ask { margin: 18px 0 }
+.every { margin-top: 34px } .every > h2 { margin: 0 0 2px; font-size: 22px; font-weight: 750; letter-spacing: -.02em } .every > p { margin: 0 0 12px; color: var(--dim) }
 .cur { height: 27px; margin-right: 6px; padding: 0 9px; border-radius: 7px; background: var(--card); color: var(--ink); font-weight: 650 }
 .subs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; list-style: none; margin: 0 0 16px; padding: 0 } .subs button { position: relative; display: flex; align-items: baseline; gap: 12px; width: 100%; text-align: left; padding: 10px 14px; border-radius: 9px; overflow: hidden; isolation: isolate } .subs button::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: var(--w); background: color-mix(in srgb, var(--card), #0000 40%); border-radius: 9px } .subs button:hover::before { background: var(--card) } .subs b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 650 } .subs span { color: var(--dim); font-size: 14px; white-space: nowrap } .subs strong { white-space: nowrap; font-variant-numeric: tabular-nums }
 .ghost .row .w, .ghost .a { color: #1c1c1a66 }
@@ -36,15 +38,20 @@ h1 { margin: 0; font-size: clamp(42px, 13vw, 84px); line-height: .98; font-weigh
 <body>
 <main>
   <div id="came"></div><h1 id="title"></h1><p class="sum" id="sum"></p>
-  <form class="add" id="add"><input id="new" maxlength="200" autocomplete="off" aria-label="A bill: name, amount, how often, day"><button class="btn">Add</button></form>
-  <p class="says" id="says"></p>
   <div id="hint"></div>
+  <section class="finds" id="finds"></section>
   <div class="roll" id="roll"></div>
   <section class="every" id="every"></section>
+  <div id="paid"></div>
+  <div id="from"></div>
+  <details class="byhand" id="hand"><summary>Add a bill by hand</summary>
+  <form class="add" id="add"><input id="new" maxlength="200" autocomplete="off" aria-label="A bill: name, amount, how often, day"><button class="btn">Add</button></form>
+  <p class="says" id="says"></p></details>
 </main>
 <script>
-// bills: { id, name, amount, cur, every: 'once' | 'week' | 'month' | 'quarter' | 'year', due, note, paid: [days] }. What repeats is taken to pay itself.
-const LISTS = { bills: { agent: { name: 'line', amount: 'number', cur: 'currency', every: ['once', 'week', 'month', 'quarter', 'year'], due: 'day', note: 'line' }, needs: ['name', 'amount', 'cur', 'due'], whole: ['amount', 'cur', 'due'], fresh: () => ({ every: 'once', paid: [] }) } }
+// bills: { id, name, amount, cur, every: 'once' | 'week' | 'month' | 'quarter' | 'year', due, note, paid: [days], paidFor: the due day it was paid for }. What repeats is taken to pay itself.
+// folders: { id, name, where }, finds: { id, title, text, bill, year: what it would save, cur, seen: the person pressed Seen, seenFor: the words they saw }
+const LISTS = { folders: { agent: { name: 'line', where: 'line' }, needs: ['name', 'where'] }, finds: { agent: { title: 'line', text: 'text', bill: 'line', year: 'number', cur: 'currency' }, needs: ['title', 'text'], ok: (f) => (f.year && !f.cur ? 'its currency is missing' : '') }, bills: { agent: { name: 'line', amount: 'number', cur: 'currency', every: ['once', 'week', 'month', 'quarter', 'year'], due: 'day', note: 'line' }, needs: ['name', 'amount', 'cur', 'due'], whole: ['amount', 'cur', 'due'], fresh: () => ({ every: 'once', paid: [] }) } }
 /* shared.js */
 const EVERY = { once: 'Once', week: 'Every week', month: 'Every month', quarter: 'Every quarter', year: 'Every year' }, A_YEAR = { week: 52, month: 12, quarter: 4, year: 1 }
 const curOf = (b) => (/^[A-Z]{3}$/.test(b.cur || '') ? b.cur : '')
@@ -64,7 +71,13 @@ function dates(b, from, to) {
   }
   return out
 }
-const open = (b) => (!b.every || b.every === 'once') && !b.paid?.length
+const single = (b) => !b.every || b.every === 'once'
+// Paid counts for the day it was due then: the next invoice, put in as the same bill, is not paid.
+for (const b of DB.bills) if (single(b) && b.paid?.length && b.paidFor === undefined) b.paidFor = b.due
+const settled = (b) => single(b) && !!b.paid?.length && b.paidFor === b.due
+const open = (b) => single(b) && !settled(b)
+/** The answer takes it back. */
+function pay(b, days) { const was = [b.paid, b.paidFor]; b.paid = days; b.paidFor = days.length ? b.due : undefined; save(); redraw(); return () => { [b.paid, b.paidFor] = was; save(); redraw() } }
 const totals = (rows) => { const t = {}; for (const { b } of rows) t[curOf(b)] = (t[curOf(b)] || 0) + b.amount; return Object.entries(t).sort((a, c) => c[1] - a[1]) }
 
 /** "Figma 45 monthly 12 Jan", "Print shop €1850 15 January": a name, an amount, how often and when. */
@@ -133,7 +146,7 @@ function slip(title, under, rows, late) {
     const w = el('span', 'w', b.name); if (b.note) w.append(el('small', '', b.note)); if (far) w.append(el('small', '', 'Due ' + show(day)))
     const r = button('row', '', `${b.name}, ${money(b.amount, curOf(b))}, ${show(day)}. Edit`, () => change(b)); r.append(...(far ? [] : [el('time', '', dayOf(day).getDate())]), w, el('span', 'dots'), el('span', 'a', money(b.amount, curOf(b)))); r.dataset.key = 'b' + b.id
     const li = el('li', 'li', r)
-    if (open(b)) li.append(button('paid', 'Paid', b.name + ' is paid', () => { b.paid = [today()]; save(); redraw(); toast(b.name + ' is paid', () => { b.paid = []; save(); redraw() }) }))
+    if (open(b)) li.append(button('paid', 'Paid', b.name + ' is paid', () => toast(b.name + ' is paid', pay(b, [today()]))))
     return li
   }))
   const box = el('div', '', el('h2', '', title), el('p', 'c', under), list, ...totals(rows).map(([c, n], i) => el('div', 'total', el('span', '', i ? '' : 'TOTAL'), el('span', '', money(n, c)))), el('div', 'barcode'))
@@ -141,14 +154,34 @@ function slip(title, under, rows, late) {
   return el('section', 'slip', box)
 }
 
+const away = putAway('finds', 'seen', ['title', 'text', 'year'])
+/** Something in the bills worth a look: one glance, one press to put it away. */
+function find(f) {
+  const cur = curName(f.cur), e = el('article', 'find', el('h2', '', f.title), el('p', '', f.text))
+  if (f.year > 0 && cur) e.append(el('strong', '', money(f.year, cur, true), el('small', '', ' a year')))
+  const ok = button('btn plain', 'Seen', 'Seen: ' + f.title, () => toast('Put away: ' + f.title, away.set(f)))
+  ok.dataset.key = 'f' + f.id
+  e.append(el('div', 'acts', ok, button('link', 'Change', 'Change: ' + f.title, () => edit('finds', 'What stands out', f, [['title', 'In short', 'line', true], ['text', 'What was compared', 'text', true]])))); return e
+}
+
+let showPaid = false
+/** What was paid by a press stays findable, with a way back. */
+function paidList() {
+  const all = DB.bills.filter(settled).sort((a, b) => b.due.localeCompare(a.due))
+  if (!all.length) return []
+  const more = button('link', showPaid ? 'Hide paid' : all.length + ' paid', '', () => { showPaid = !showPaid; redraw() }); more.dataset.key = 'paid'
+  return [more, ...(showPaid ? [el('ul', '', ...upTo('paid', all, 30).map((b) => el('li', '', el('span', '', el('b', '', b.name), ` ${money(b.amount, curOf(b))}, was due ${low(b.due)}`), button('link', 'Not paid after all', 'Not paid after all: ' + b.name, () => pay(b, []))))), showRest('paid', all, 30)] : [])]
+}
+
 function draw() {
   const now = today(), all = DB.bills, to30 = shift(now, 30), roll = $('roll'), every = $('every')
-  $('came').replaceChildren(came(redraw)); roll.replaceChildren(); every.replaceChildren(); $('hint').replaceChildren(); roll.classList.toggle('ghost', !all.length)
+  $('came').replaceChildren(came(redraw)); roll.replaceChildren(); every.replaceChildren(); $('hint').replaceChildren(); $('finds').replaceChildren(...DB.finds.filter((f) => !away.is(f)).map(find)); $('from').replaceChildren(reads('folders', 'Invoices come from', 'Where the invoices are', [['name', 'Name', 'line', true], ['where', 'Folder', 'line', true]])); roll.classList.toggle('ghost', !all.length)
   $('new').placeholder = all.length ? 'Name, amount, how often, day' : 'Print shop €1850 on 15 January'
   $('title').classList.toggle('words', !all.length)
+  $('paid').replaceChildren(...paidList())
   if (!all.length) {
-    $('title').textContent = 'What goes out, before it does'; $('sum').textContent = AGENT ? 'Write a bill in one line, or ask your agent to read the invoices.' : 'Write a bill in one line.'
-    $('hint').append(ask('Read the invoices I drop here and add them'))
+    $('title').textContent = 'What goes out, before it does'; $('sum').textContent = AGENT ? 'Drop invoices above, or choose the folder where they land. Each is read: who, how much, by when.' : 'Write a bill in one line.'
+    $('hand').open ||= !AGENT
     const blank = el('section', 'slip', el('div', '', el('h2', '', dayOf(now).toLocaleDateString(undefined, { month: 'long' })), el('p', 'c', 'Your first receipt'), el('ul', '', ...['Invoices, with the day they’re due', 'Subscriptions, every month', 'What is late, on top'].map((t) => el('li', 'li', el('span', 'row', el('span', 'w', t), el('span', 'dots'), el('span', 'a', '0'))))), el('div', 'total', el('span', '', 'TOTAL'), el('span', '', '0')), el('div', 'barcode')))
     return roll.append(blank)
   }
@@ -173,7 +206,6 @@ function draw() {
     every.append(el('h2', '', Object.entries(t).map(([c, v]) => money(v, c, true)).join(' and ') + ' a year'), el('p', '', 'for ' + plural(subs.length, 'thing') + ' that repeat' + (subs.length === 1 ? 's' : '')),
       el('ul', 'subs', ...subs.map((s) => { const b = button('', '', '', () => change(s.b)); b.style.setProperty('--w', Math.max(3, s.year / subs[0].year * 100) + '%'); b.append(fits(el('b'), .85, s.b.name), el('span', '', money(s.b.amount, curOf(s.b)) + ' ' + EVERY[s.b.every].toLowerCase()), el('strong', '', money(s.year, curOf(s.b), true))); b.dataset.key = 'y' + s.b.id; return el('li', '', b) })))
   }
-  every.append(subs.length > 2 ? ask('Read the invoices I drop here and add them', 'Which of my subscriptions could go?') : ask('Read the invoices I drop here and add them'))
 }
 const redraw = again(draw)
 redraw(); eachDay(redraw)

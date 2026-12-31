@@ -6842,10 +6842,12 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
   // The same order again, and a question about where things stand (boss-gate.ts).
   const lines = personLines.get(chatId) ?? []
-  const again = repeatedAsk(message, lines, now)
+  // Passed on by Superagent after a turn was cut: the person wrote it once.
+  const passedOn = message.includes(PASSED_ON.slice(0, -1))
+  const again = passedOn ? null : repeatedAsk(message, lines, now)
   if (again) extra.push(repeatNote(again, now))
   else if (statusQuestionIn(message)) extra.push(STATUS_NOTE)
-  if (message.trim() && !/^\s*\[(?:Superagent|Conductor)\]/.test(message))
+  if (message.trim() && !passedOn && !/^\s*\[(?:Superagent|Conductor)\]/.test(message))
     personLines.set(chatId, [...lines.filter((l) => now - l.at < 12 * 3_600_000), { text: message.slice(0, 600), at: now }].slice(-60))
   return extra.length ? `${text}\n\n${extra.join('\n\n')}` : text
 }
@@ -9382,6 +9384,7 @@ import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
 import { answerLine, answerWords, decisionFeed, isKeyTool, phoneFeed, type DecisionFeed, type PhoneDecisions } from '../shared/decisions'
 import { asksQuickReview, FULL_REVIEW_HINT, QUICK_SWITCH_TEXT, quickReviewNote } from '../shared/quick-review'
+import { PASSED_ON } from '../shared/quick-reply'
 import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {

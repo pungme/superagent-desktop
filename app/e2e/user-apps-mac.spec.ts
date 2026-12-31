@@ -138,7 +138,7 @@ test('Shoebox and Harbor', async () => {
       expect(await inApp(app, shoebox, `fetch('http://127.0.0.1:${PORT}/').then(() => 'reached', () => 'stopped')`)).toBe('stopped')
 
       await connect()
-      await expect(ask).toContainText('Let the app “Shoebox” use this on your Mac?')
+      await expect(ask).toContainText('Let the agent “Shoebox” use this on your Mac?')
       await expect(page.getByTestId('mac-yes')).toBeDisabled()
       await pic(null, `1-shoebox-question-${t}`)
       await pick(invoices)
@@ -277,7 +277,7 @@ test('Shoebox and Harbor', async () => {
       {
         await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu:command-palette'))
         await page.fill('.cmdk-input', 'your apps')
-        await page.locator('.cmdk-section[data-section="Settings"] .cmdk-item', { hasText: 'Your apps' }).first().click()
+        await page.locator('.cmdk-section[data-section="Settings"] .cmdk-item', { hasText: 'Your agents' }).first().click()
         const list = page.getByTestId('mac-connections')
         await expect(list).toContainText('Reads the folder Invoices')
         await list.scrollIntoViewIfNeeded()

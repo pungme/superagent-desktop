@@ -477,6 +477,9 @@ interface CoveState {
   startHookListener: () => void
 
   previewUrls: Record<string, string>
+  /** By chat pane id: the tab that stands for the chat while its first tab is closed (shared/chat-tabs.ts). */
+  standIn: Record<string, string>
+  setStandIn: (basePaneId: string, tabId: string) => void
   /**
    * Bumped by openUrl for each explicit "show me this" request. The pane keeps
    * its last page when merely re-shown; this is how it tells a fresh request
@@ -1328,6 +1331,9 @@ export const useStore = create<CoveState>((set, get) => ({
   exitOverlay: () => set((s) => ({ overlayCount: Math.max(0, s.overlayCount - 1) })),
   hooksEnabled: false,
   previewUrls: {},
+  standIn: {},
+  setStandIn: (base, tab) =>
+    set((s) => ((s.standIn[base] ?? base) === tab ? s : { standIn: { ...s.standIn, [base]: tab } })),
   previewSeq: {},
   reloadOnIdle: {},
   previewDirty: {},
@@ -2051,10 +2057,10 @@ export const useStore = create<CoveState>((set, get) => ({
       )
     )
       return undefined
-    // Free the chat's native browser view (workspace::chat) — a full Chromium
+    // Free the chat's native browser views (workspace::chat and its later tabs) — each a full Chromium
     // renderer that otherwise leaked for the life of the app, since only whole
     // workspaces were ever torn down (and even then by the bare id).
-    window.cove.browserDestroy(`${workspaceId}::${chatId}`)
+    window.cove.browserDestroyWorkspace(`${workspaceId}::${chatId}`)
     // Ask the database, not the store: a branch cut a moment ago is in the
     // chat's row before the store hears of it, and deleting from the stale copy
     // left that branch behind as a row with no conversation.

@@ -167,6 +167,8 @@ function Ask({
   const held = a.kind === 'guardrail'
   const here = answerPlace(a, chat) === 'here'
   const words = useMemo(() => wordsOf(a), [a])
+  // Superagent's own app asks (Inbox, before a mail goes): all of it is in sight, and nothing folds it away.
+  const own = a.card?.once
   const [open, setOpen] = useState(held)
   return (
     <div className="tr tr-plain tr-need tr-ask" data-testid="today-ask" data-agent-off="" data-agent-pending="">
@@ -177,7 +179,7 @@ function Ask({
       </div>
       <p className="tr-line tr-projline">{project}</p>
       <p className={`tr-line${words.whole ? ' whole' : ''}`}>
-        {words.line}
+        {own ? `${own} ${words.line.replace(/^Wants/, 'wants')}` : words.line}
         {words.risk && (
           <span className="apx-careful" title={`Careful: ${words.risk}`}>
             careful · {words.risk}
@@ -185,7 +187,12 @@ function Ask({
         )}
       </p>
       {here && held && <GuardNote />}
-      {here && open && words.full && <CommandPreview command={words.full} />}
+      {here && own && <p className="tr-line whole">{a.card!.note}</p>}
+      {here && own ? (
+        <CommandPreview command={a.preview} open />
+      ) : (
+        here && open && words.full && <CommandPreview command={words.full} />
+      )}
       <div className="tr-acts">
         {here && (
           <span className="tr-answer" {...guard}>
@@ -201,7 +208,7 @@ function Ask({
         <button className={`today-pill${here ? '' : ' strong'}`} onClick={onOpen}>
           Open
         </button>
-        {here && words.full && (
+        {here && !own && words.full && (
           <button
             className="today-pill today-quiet"
             aria-expanded={open}

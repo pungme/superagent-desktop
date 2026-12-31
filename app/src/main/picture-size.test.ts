@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
-import { sizeFromHeader } from './picture-size'
+import { execFileSync } from 'child_process'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { inTurn, lookAtPicture, sizeFromHeader } from './picture-size'
 
 describe('sizeFromHeader', () => {
   it('reads a PNG', () => {
@@ -23,5 +27,57 @@ describe('sizeFromHeader', () => {
   it('says nothing about anything else', () => {
     expect(sizeFromHeader(Buffer.from('GIF89a..................'))).toBeNull()
     expect(sizeFromHeader(Buffer.alloc(0))).toBeNull()
+  })
+})
+
+describe('lookAtPicture', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'picture-size-'))
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+  const png = (w: number, h: number): Buffer => {
+    const b = Buffer.alloc(40)
+    b.writeUInt32BE(0x89504e47, 0)
+    b.write('IHDR', 12, 'latin1')
+    b.writeUInt32BE(w, 16)
+    b.writeUInt32BE(h, 20)
+    return b
+  }
+
+  it('a picture, one that is gone, and one with an impossible size', async () => {
+    writeFileSync(join(dir, 'a.png'), png(640, 480))
+    writeFileSync(join(dir, 'b.png'), png(4_000_000_000, 3))
+    expect(await lookAtPicture(join(dir, 'a.png'))).toEqual({ size: { w: 640, h: 480 } })
+    expect(await lookAtPicture(join(dir, 'no.png'))).toEqual({ missing: true })
+    expect(await lookAtPicture(join(dir, 'b.png'))).toBeNull()
+  })
+
+  it('a folder is no picture, nor is text or an empty file', async () => {
+    mkdirSync(join(dir, 'folder.png'))
+    writeFileSync(join(dir, 'text.png'), 'hello')
+    writeFileSync(join(dir, 'empty.jpg'), '')
+    for (const n of ['folder.png', 'text.png', 'empty.jpg']) expect(await lookAtPicture(join(dir, n))).toBeNull()
+  })
+
+  it.skipIf(process.platform === 'win32')('a pipe is not opened, a device not read', async () => {
+    execFileSync('mkfifo', [join(dir, 'pipe.png')])
+    symlinkSync('/dev/zero', join(dir, 'zero.png'))
+    expect(await lookAtPicture(join(dir, 'pipe.png'))).toBeNull()
+    expect(await lookAtPicture(join(dir, 'zero.png'))).toBeNull()
+  })
+
+  it('no more than two at once, and nobody waits past the limit for one that hangs', async () => {
+    let now = 0
+    let most = 0
+    const ends: (() => void)[] = []
+    const job = (): Promise<string> => {
+      most = Math.max(most, ++now)
+      return new Promise((r) => ends.push(() => (now--, r('read'))))
+    }
+    const all = Array.from({ length: 6 }, () => inTurn(job, 'late', 40))
+    expect(await Promise.all(all)).toEqual(Array(6).fill('late'))
+    expect(most).toBe(2)
+    expect(ends).toHaveLength(2) // the four that waited never began
+    ends.forEach((end) => end())
+    await new Promise((r) => setTimeout(r, 0))
+    expect(await inTurn(async () => 'read', 'late', 1000)).toBe('read')
   })
 })

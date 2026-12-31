@@ -25,7 +25,7 @@ describe('what the settings button names', () => {
   })
   it('never says Full access where the agent is shut into an app somebody else made', () => {
     for (const mode of ['bypassPermissions', 'ask', 'plan'] as const)
-      expect(texts({ mode, confined: true, ownBrowser: 'Brave' })).toEqual(['Only this app'])
+      expect(texts({ mode, confined: true, ownBrowser: 'Brave' })).toEqual(['Only this agent'])
   })
   it('marks only what was changed (named on the hover card of the folded logo)', () => {
     expect(notableSettings(base).some((n) => n.changed)).toBe(false)

@@ -1,3 +1,4 @@
+import { reportSavedTabs } from './lib/chat-tabs'
 import { useSidebarKey } from './lib/sidebar-key'
 import { defaultChat } from './lib/default-chat'
 import { isSidebarKeyEvent } from '../../shared/shortcuts'
@@ -74,6 +75,8 @@ import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
 import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
+import { MeetingPill } from './components/meetings/MeetingsView'
+import { startMeetings } from './lib/meetings'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
 import { SECTIONS, type SettingsTarget } from './lib/settings-index'
@@ -564,6 +567,7 @@ function App(): React.JSX.Element {
   const sendingApp = useUserApps((s) => s.send)
   const ownTimeApp = useUserApps((s) => s.ownTime)
   useEffect(() => startUserApps(), [])
+  useEffect(() => startMeetings(), [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
   useAppShortcuts({
@@ -928,6 +932,7 @@ function App(): React.JSX.Element {
     startHookListener()
     startGuardrailListener()
     startBrowsingListener()
+    reportSavedTabs()
     startRoutinesListener()
     // Dev-server chips: keep the ones still listening, drop the rest. On a
     // timer, not just at startup — a server that dies mid-session used to keep
@@ -1298,6 +1303,7 @@ function App(): React.JSX.Element {
         onInsert={() => setSettingsOpen(false)}
       />
       <ArchiveToast />
+      <MeetingPill />
       <PdfModal />
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}
     </div>

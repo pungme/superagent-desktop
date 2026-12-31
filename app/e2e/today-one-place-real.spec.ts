@@ -114,7 +114,7 @@ test('real data: Today leads to the one card, and answers other chats with the r
       await expect(p.locator('.today-proj-name')).not.toHaveText(/^(Deleted project|)$/)
     }
     // The held one says why, and shows what it would run.
-    const guard = row('This turn read web, email or app content')
+    const guard = row('This turn read web, email or an agent’s page')
     await expect(guard).toHaveCount(1)
     await expect(guard.getByTestId('approval-command')).toContainText('rm -rf build/site')
     await expect(page.getByTestId('guard-why')).toHaveCount(1)

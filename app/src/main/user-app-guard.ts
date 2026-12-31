@@ -56,7 +56,7 @@ export function strangersAppRefusal(
 ): string | null {
   if (a.origin !== 'received') return null
   if (reader && a.chatId === reader && receivedChatScope(reader) === 'app') return null
-  return 'Somebody else wrote this app, so what is in it is not read into this conversation. Its own chat, beside the app, can look at it and change it. Do not look for another way; tell the person that.'
+  return 'Somebody else wrote this agent, so what is in it is not read into this conversation. Its own chat, beside its page, can look at it and change it. Do not look for another way; tell the person that.'
 }
 
 /** The same rule for a tool that is given a path or an address: one that leads into such an app. */
