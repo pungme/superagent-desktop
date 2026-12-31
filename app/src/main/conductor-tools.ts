@@ -4023,6 +4023,7 @@ export function watchConductor(
       {
         const t = data.text ?? ''
         const person = (data as { source?: string }).source !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(t)
+        if (person) mainTurnOver(chatId) // new words, a new count
         if (person && mainOrderOpen(t, personLines.get(chatId) ?? [], Date.now())) pressedTurn.add(chatId)
         else pressedTurn.delete(chatId)
       }
@@ -4156,6 +4157,7 @@ export function watchConductor(
       }
     }
     if (data.kind === 'turn_end') {
+      mainTurnOver(chatId)
       if (data.ok === false) failedMainTurns.add(chatId)
       else failedMainTurns.delete(chatId)
       try {
@@ -6980,6 +6982,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   if (esc) extra.push(ESCALATION_NOTE(esc))
   const quick = quickNoteFor(info.workspaceId, message)
   if (quick) extra.push(quick)
+  if (handOverIn(message)) extra.push(HAND_OVER_NOTE)
   const rel = releaseOrderIn(message)
   if (rel) extra.push(releaseOrderNote(rel))
   if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
@@ -9616,6 +9619,8 @@ import {
 } from '../shared/person-words'
 import { refKey, toolNameNote, unverifiedNote } from '../shared/claim-check'
 import { DO_IT_YOURSELF_RULE } from '../shared/do-it-yourself'
+import { HAND_OVER_NOTE, handOverIn } from '../shared/who-builds'
+import { mainTurnOver } from './main-edits'
 import {
   ESCALATION_NOTE,
   actNote,

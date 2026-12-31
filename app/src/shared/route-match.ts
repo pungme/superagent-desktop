@@ -432,7 +432,7 @@ export function weakRefusal(candidates: RouteCandidate[], now: number): string {
     lines.join('\n') +
     '\nDecide: if it is the same work (a follow-up, a correction, more of the same), send it there with conductor_send_to_session ' +
     '(a finished agent is reopened). If it really is a different topic, call conductor_spawn_session again with the same brief and ' +
-    'newTopic: one line on why it is different. Say in one line which you chose.'
+    'newTopic: one line on why it is different. Never do the work yourself instead. Say in one line which you chose.'
   )
 }
 
