@@ -1,4 +1,4 @@
-import { isWatchTurn, watchWhy } from './watch-turn'
+import { WATCH_CARD_LINE, isWatchTurn, watchWhy } from './watch-turn'
 import type { WatchAct } from './watch-acts'
 
 /**
@@ -16,7 +16,7 @@ export async function watchYes(
   if (!chats.some((c) => isWatchTurn(c))) return true
   // Imported late: hooks.ts and conductor-tools.ts may not import each other at start-up.
   const { requestApproval } = await import('./hooks')
-  return requestApproval(workspaceId, chats[0] ?? '', `mcp__cove-browser__${tool}`, what, 'guardrail', undefined, false, {
+  return requestApproval(workspaceId, chats[0] ?? '', `mcp__cove-browser__${tool}`, WATCH_CARD_LINE + what, 'guardrail', undefined, false, {
     why: watchWhy(act)
   })
 }

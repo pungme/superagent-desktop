@@ -164,6 +164,8 @@ it('the routine tools ask in a Watch turn, and only there (W6)', async () => {
     await tools.get('delete_routine')!({ id: it0.id })
   ].map((r) => r.content[0].text)
   for (const t of said) expect(t).toContain('Blocked by Superagent')
+  // Each card says that the Watch started it, as a command's does (Y4).
+  for (const c of card.ask.mock.calls as unknown as string[][]) expect(c[3]).toMatch(/^# Started from your Apple Watch: this needs your yes here\.\n./)
   expect(card.ask).toHaveBeenCalledTimes(5)
   expect(listRoutines(ws).map((r) => r.prompt)).toEqual(['look at the page'])
   // Off is always allowed.

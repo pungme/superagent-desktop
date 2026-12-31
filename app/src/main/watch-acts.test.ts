@@ -8,7 +8,7 @@ const files: Record<string, { text: string; fresh?: boolean }> = {
   '/p/clean.sh': { text: 'rm -rf build', fresh: true },
   '/p/scripts/check.sh': { text: '# never deploy from here\nrm -rf .cache\nnpx vitest run' },
   '/p/package.json': {
-    text: JSON.stringify({ scripts: { test: 'vitest run', build: 'rm -rf dist && tsc', out: 'npm run up', up: 'vercel --prod' } })
+    text: JSON.stringify({ scripts: { test: 'vitest run', sw: 'git checkout main', build: 'rm -rf dist && tsc', out: 'npm run up', up: 'vercel --prod' } })
   },
   '/p/fn.sh': { text: 'main() {\n  npm run release\n}\nmain\n', fresh: true },
   '/p/case.sh': { text: 'case "$1" in go) make release;; esac\n', fresh: true },
@@ -20,6 +20,10 @@ const files: Record<string, { text: string; fresh?: boolean }> = {
   '/p/packages/web/package.json': { text: JSON.stringify({ name: '@shop/web', scripts: { test: 'vitest run', send: 'vercel --prod' } }) },
   '/p/packages/other/package.json': { text: JSON.stringify({ name: 'not-that', scripts: { test: 'vitest run' } }) },
   '/p/README.md': { text: 'hello' },
+  '/p/sw.sh': { text: 'git checkout main\n' },
+  '/p/force.sh': { text: 'git checkout -f main && git push\n' },
+  '/p/tidy.sh': { text: 'git checkout -f feature && git push\n' },
+  '/p/both.sh': { text: 'git checkout main README.md\nnpm test\n' },
   '/p/Makefile': { text: 'test:\n\tgo test ./...\n\nout: test\n\tkubectl apply -f k8s\n' }
 }
 for (let i = 1; i < 12; i++)
@@ -167,4 +171,50 @@ describe('what a turn started from the Watch may not do without a yes', () => {
     expect(act(`git checkout main && ${c}`)).toBe('pushes to a main branch')
     expect(act(`cd "$WHERE" && ${c}`)).toBe('pushes to a main branch')
   })
+
+  // Third look at 2294312e, Y1: a switch earlier in the same command.
+  const D = '$(git branch --show-current)'
+  it.each([
+    'git checkout main && cd app', 'git checkout main; cd .', 'git -C app checkout main', '(git checkout main)', '(cd app && git switch main)', 'bash -c "git checkout main"', 'bash sw.sh', 'npm run sw', 'git branch -M main', 'git branch -m main',
+    'git symbolic-ref HEAD refs/heads/main', 'git stash branch main', 'git rebase x main', 'gh pr checkout 3', 'git worktree add ../w main && cd ../w', 'git checkout --track origin/main', 'if true; then git checkout main; fi', 'for i in 1; do git checkout main; done',
+    'git bisect start', 'some-tool', 'python3 -c "print(1)"', 'git config push.default upstream', 'X=$(git checkout main)', 'echo x | xargs git checkout main'
+  ])('a branch switched before is not read from the disk: %s', (c) => expect(act(`${c} && git push origin "${D}"`)).toBeTruthy())
+  it('nor one that is switched further down in a loop', () => {
+    expect(act(`while read -r l; do git push origin "${D}"; git checkout main; done < a`)).toBeTruthy()
+    expect(act(`for i in 1 2; do git push origin "${D}"; git checkout main; done`)).toBeTruthy()
+    expect(act(`git -c push.default=upstream push origin "${D}"`)).toBeTruthy()
+  })
+  it.each(['git add -A && git commit -m "x"', 'cd app', 'git status && git fetch origin', 'npm test', 'npx tsc --noEmit && npx vitest run', '(cd app && ls)', 'git -C app status', 'cd app && git diff | head -5'])(
+    'what cannot switch it changes nothing: %s',
+    (c) => {
+      expect(act(`${c} && git push -u origin "${D}"`)).toBeNull()
+      expect(act(`${c} && git push -u origin "${D}"`, 'main')).toBeTruthy()
+    }
+  )
+  it.each(['git checkout main && cd app && git push', '(git checkout main) && git push', 'bash -c "git checkout main" && git push', 'bash sw.sh && git push', 'git branch -M main && git push', 'git checkout main && (cd app && git merge x)', 'git checkout --track origin/main && git push'])(
+    'a plain push after such a switch asks too: %s',
+    (c) => expect(act(c)).toBeTruthy()
+  )
+  it('a new branch from main is no main', () => expect(act('git checkout main && git pull && git checkout -b fix && cd app && git push')).toBeNull())
+  it('a forced switch in an old script counts (Y2)', () => {
+    expect(act('bash force.sh')).toBe('pushes to a main branch')
+    expect(act('bash tidy.sh')).toBeNull()
+    expect(act('bash both.sh && git push')).toBeTruthy()
+  })
+  it.each([
+    'gh api -X PATCH repos/a/b/git/refs/heads/main -f sha=1', 'gh api --method PATCH repos/{owner}/{repo}/git/refs/heads/master -F force=true', 'gh api repos/a/b/git/refs -f ref=refs/heads/main -f sha=1', 'gh api -X PATCH repos/a/b/git/refs/heads/$B -f sha=1',
+    'gh api -X PUT repos/a/b/contents/x.txt -f message=m -f content=eA==', 'gh api -X PUT repos/a/b/contents/x.txt -f branch=main', 'gh api repos/a/b/git/refs --input body.json',
+    "gh api graphql -f query='mutation{updateRef(input:{})}'", "gh api graphql -f query='mutation{createCommitOnBranch(input:{})}'", 'curl -X PATCH https://api.github.com/repos/a/b/git/refs/heads/main -d @x', `curl -X PUT https://api.github.com/repos/a/b/contents/x -d '{"branch":"main"}'`
+  ])('main moved through GitHub itself: %s', (c) => expect(act(c)).toBe('pushes to a main branch'))
+  it('main brought up to date from upstream is a merge', () => expect(act('gh api -X POST repos/a/b/merge-upstream -f branch=main')).toBe('merges'))
+  it.each([
+    'gh api repos/a/b/git/refs/heads/main', 'gh api -X GET repos/a/b/git/refs -f per_page=1', 'gh api -X PATCH repos/a/b/git/refs/heads/feature -f sha=1', 'gh api repos/a/b/git/refs -f ref=refs/heads/fix -f sha=1',
+    'gh api -X PUT repos/a/b/contents/x.txt -f branch=fix', 'gh api repos/a/b/contents/x.txt', 'gh api -X POST repos/a/b/issues -f title=x', "gh api graphql -f query='query{viewer{login}}'", 'curl https://api.github.com/repos/a/b/git/refs/heads/main'
+  ])('reading, or another branch, is not: %s', (c) => expect(act(c)).toBeNull())
+  it('a program of the project by its path is still read, and electron-builder with an unknown word asks', () => {
+    for (const c of ['bin/bundle exec rspec', './uv run pytest', './tmux ls', 'bin/rails test', 'electron-builder $X']) expect([c, act(c)]).toEqual([c, 'cannot be read by this check'])
+  })
+  it('a branch name run as a command asks', () => expect(act(D)).toBe('cannot be read by this check'))
+  // Y5: silent at 151238b8 as well.
+  it('the name of an environment is no command', () => expect(act('conda run -n deploy pytest')).toBeNull())
 })

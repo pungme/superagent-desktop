@@ -178,6 +178,11 @@ interface State {
   depth: number
   /** Commands still to look at, shared by everything the command leads to. */
   left: { n: number }
+  /**
+   * Shared the same way, since a ( … ), a `bash -c` or a script switches the branch for what comes after
+   * it too. `to`: the last branch switched to; `moved`: something ran that may have switched it unseen.
+   */
+  went: { to: string | null; moved: boolean; name?: string }
   /** Inside a script that was there before the turn: its own clean-up is not asked about. */
   old: boolean
   seen: Set<string>
@@ -194,6 +199,7 @@ export function watchActIn(command: string, env: ActEnv, vars: Record<string, st
     on: null,
     depth: 0,
     left: { n: MAX_COMMANDS },
+    went: { to: null, moved: false },
     old: false,
     seen: new Set(),
     script: null
@@ -271,9 +277,9 @@ function value(w: ShellWord, st: State): string {
 }
 /** `$(pwd)` and the ways a script finds its own folder. */
 function where(raw: string, st: State): string {
-  // The branch by its name, when nothing earlier in the command switched it.
+  // The branch by its name, when nothing earlier in the command can have switched it.
   if (/^git\s+(?:branch\s+--show-current|rev-parse\s+--abbrev-ref\s+(?:HEAD|@)|symbolic-ref\s+(?:--short\s+|-q\s+)+HEAD)(?:\s+2>\s*\/dev\/null)?$/.test(raw.trim()))
-    return st.on !== null || unknown(st.dir) || st.vars.has('GIT_DIR') ? UNKNOWN : (st.env.branch(st.dir) ?? UNKNOWN)
+    return st.went.moved || st.on !== null || unknown(st.dir) || st.vars.has('GIT_DIR') ? UNKNOWN : (st.went.name = st.env.branch(st.dir) ?? UNKNOWN)
   const own = /^(?:cd\s+)?"?(?:\$\()?dirname\s+(?:--\s+)?"?\$(?:0|\{?BASH_SOURCE(?:\[0\])?\}?)"?\)?(\/[\w./-]*)?"?(?:\s*(?:&&|;)\s*pwd(?:\s+-P)?)?$/.exec(raw.trim())
   if (own && st.script) return normalize(join(dirname(st.script), own[1] ?? ''))
   return raw.trim() === 'pwd' && !unknown(st.dir) ? st.dir : UNKNOWN
@@ -348,7 +354,11 @@ function simple(words: ShellWord[], docs: string[], to: string[], piped: string 
   // Keywords and `A=1` in front; an assignment is one word, whatever is in it.
   for (; from < words.length; from++) {
     const v = value(words[from], st)
-    if (isKeyword(words[from].raw)) timed = words[from].raw === 'time'
+    if (isKeyword(words[from].raw)) {
+      timed = words[from].raw === 'time'
+      // What stands further down in a loop runs before it the second time.
+      if (/^(?:while|until|for|select)$/.test(words[from].raw)) st.went.moved = true
+    }
     else if (!(timed && v === '-p') && !assign(v, st)) break
   }
   words = words.slice(from)
@@ -368,7 +378,8 @@ function run(w: string[], input: string[], st: State): WatchAct | null {
   const cmd = basename(w[0])
   const args = w.slice(1)
   // `$CMD x`, `$(which git) push`: whatever it is. (`$VENV/bin/python x.py` is still python.)
-  if (unknown(cmd)) return UNREAD
+  if (unknown(cmd) || w[0] === st.went.name) return UNREAD
+  if (!stays(cmd, args)) st.went.moved = true
   if (cmd === 'cd' || cmd === 'pushd') {
     const to = args.find((a) => !a.startsWith('-'))
     st.dir = to ? at(to, st) : UNKNOWN
@@ -396,14 +407,17 @@ function run(w: string[], input: string[], st: State): WatchAct | null {
   if (Object.hasOwn(EXEC, cmd)) {
     const i = args.findIndex((a) => EXEC[cmd].test(a))
     // `direnv exec <folder> …`, `aws-vault exec <profile> …`
-    if (i >= 0) return behind(args.slice(i + (cmd === 'direnv' || cmd === 'aws-vault' ? 2 : 1)), input, st)
+    // The name of an environment is no command.
+    const rest = args.slice(i + (cmd === 'direnv' || cmd === 'aws-vault' ? 2 : 1))
+    const named = /^(?:conda|mamba|micromamba)$/.test(cmd) ? rest.filter((a, k) => !/^(?:-n|--name|-p|--prefix)$/.test(a) && !/^(?:-n|--name|-p|--prefix)$/.test(rest[k - 1] ?? '')) : rest
+    if (i >= 0) return behind(named, input, st) ?? own(w[0], st)
   }
-  if (cmd === 'dotenv' || cmd === 'screen') return behind(args, input, st)
+  if (cmd === 'dotenv' || cmd === 'screen') return behind(args, input, st) ?? own(w[0], st)
   if (cmd === 'flock') {
     const rest = args.slice(args.findIndex((a) => !/^(?:-|\d+(?:\.\d+)?$)/.test(a)) + 1)
-    return /^-\w*c$/.test(rest[0] ?? '') ? shell(rest[1] ?? '', st) : behind(rest, input, st)
+    return (/^-\w*c$/.test(rest[0] ?? '') ? shell(rest[1] ?? '', st) : behind(rest, input, st)) ?? own(w[0], st)
   }
-  if (cmd === 'tmux') return tmux(args, input, st)
+  if (cmd === 'tmux') return tmux(args, input, st) ?? own(w[0], st)
   if (AGENTS.has(cmd)) return agent(args) ? AGENT : null
   if (cmd === 'at' || cmd === 'batch') return LATER
   if (cmd === 'crontab') return args.includes('-l') ? null : LATER
@@ -468,13 +482,13 @@ function run(w: string[], input: string[], st: State): WatchAct | null {
   }
   if (TASKS.has(cmd)) {
     const act = tasks(cmd, args)
-    if (act) return kept(act, st)
+    if (act && kept(act, st)) return act
   }
   if (cmd === 'make' || cmd === 'gmake' || cmd === 'just' || cmd === 'task') return make(cmd, args, st)
   const tool = Object.hasOwn(TOOLS, cmd) ? TOOLS[cmd] : undefined
   if (tool && args[args.length - 1] !== '--help') {
     if (cmd === 'aws' && args.includes('--dryrun')) return null
-    if (cmd === 'electron-builder') return args.some((a, i) => /^(?:-p|--publish)(?:=|$)/.test(a) && !/never/.test(a + (args[i + 1] ?? ''))) ? SHIP : null
+    if (cmd === 'electron-builder') return args.some((a, i) => /^(?:-p|--publish)(?:=|$)/.test(a) && !/never/.test(a + (args[i + 1] ?? ''))) ? SHIP : args.some(unknown) ? UNREAD : null
     const act = first(readings(args), (plain) => verb(cmd, tool, plain, args, st))
     if (act) return act
   }
@@ -486,11 +500,26 @@ function run(w: string[], input: string[], st: State): WatchAct | null {
   // A program by its path is a script it may be possible to read.
   const bin = /(?:^|\/)node_modules\/\.bin\/([^/]+)$/.exec(w[0])
   if (bin) return run([bin[1], ...args], input, st)
-  if (cmd === 'gradlew' || cmd === 'mvnw' || cmd === 'gradle') return args.some((a) => SHIP_NAME.test(a) || /publish|upload/i.test(a)) ? SHIP : null
+  if (cmd === 'gradlew' || cmd === 'mvnw' || cmd === 'gradle') return args.some((a) => SHIP_NAME.test(a) || /publish|upload/i.test(a)) ? SHIP : cmd === 'gradle' ? own(w[0], st) : null
   if (!tool && SHIP_NAME.test(cmd) && !/\.(?:test|spec)\./.test(cmd)) return SHIP
-  if (INSTALLED.test(w[0])) return null
-  if (w[0].includes('/') || /\.(?:sh|bash|zsh|command|py|js|mjs|ts|rb|pl)$/.test(w[0])) return script(w[0], st, null)
-  return null
+  return own(w[0], st)
+}
+/** A program of the project, by its path: a script it may be possible to read. */
+function own(path: string, st: State): WatchAct | null {
+  if (INSTALLED.test(path)) return null
+  return path.includes('/') || /\.(?:sh|bash|zsh|command|py|js|mjs|ts|rb|pl)$/.test(path) ? script(path, st, null) : null
+}
+const LOOKS = set('cd pushd popd pwd echo printf true false : test [ [[ ls cat head tail wc grep rg sort uniq diff date sleep mkdir touch which type set export')
+const GIT_LOOKS = set('status add commit fetch diff log show push rev-parse rev-list ls-files ls-remote blame describe shortlog')
+/** What only leads to other commands: they are looked at themselves, or it asks. */
+const LEADS = set('eval . source npm pnpm yarn')
+/** Surely leaves the checked-out branch as it is. Anything not known here may not. */
+function stays(cmd: string, args: string[]): boolean {
+  if (LOOKS.has(cmd) || LEADS.has(cmd) || SHELLS.has(cmd) || WRAPPERS.has(cmd) || RUNNERS.has(cmd)) return true
+  if (/^(?:vitest|tsc|eslint|prettier|jest|pytest)$/.test(cmd)) return true
+  if (cmd !== 'git') return false
+  const [sub, ...rest] = args[0] === '-C' ? args.slice(2) : args
+  return GIT_LOOKS.has(sub) || (sub === 'branch' && rest.every((a) => /^(?:--show-current|--list|-a|-r|-v|-vv|--all)$/.test(a)))
 }
 
 /** Flags that say as much as a command of its own. */
@@ -728,7 +757,20 @@ function web(args: string[], st: State): WatchAct | null {
   if (!sends) return null
   const urls = args.filter((a) => /^https?:/.test(a)).join(' ')
   if (/\/merge\b/i.test(urls)) return MERGE
+  const moved = /^https?:\/\/[^/ ]*github|\/api\/v3\//i.test(urls) ? movesRef(joined) : null
+  if (moved) return moved
   return /\/(?:dispatches|deploy\w*|releases?|publish|trigger|hooks?)\b/i.test(urls) ? SHIP : null
+}
+
+/** GitHub's own way to move a branch or commit to one, in a request that writes. */
+function movesRef(request: string): WatchAct | null {
+  if (/\b(?:updateRefs?|createCommitOnBranch)\b/.test(request)) return PUSH
+  const named = [...request.matchAll(/\bheads\/([^\s'"?,}]+)/g), ...request.matchAll(/["' ]branch["']?\s*[:=]\s*["']?([^\s'"&,}]+)/g)].map((m) => m[1])
+  const main = (n: string): boolean => unknown(n) || MAIN.test(n)
+  if (/\/git\/refs\b/.test(request)) return /\brefs?\/tags\//.test(request) ? SHIP : !named.length || named.some(main) ? PUSH : null
+  // A file written without a branch goes to the default one.
+  if (/\/(?:contents\/|merge-upstream\b)/.test(request)) return !named.length || named.some(main) ? PUSH : null
+  return null
 }
 
 function gh(args: string[], st: State): WatchAct | null {
@@ -743,6 +785,9 @@ function gh(args: string[], st: State): WatchAct | null {
   const all = args.join(' ')
   if (/(?:-X ?|--method[ =])DELETE\b/i.test(all)) return kept(DELETE, st)
   if (/\/merge(?:s)?\b|mergePullRequest/i.test(all)) return MERGE
+  const writes = /(?:-X ?|--method[ =])(?:POST|PUT|PATCH)\b/i.test(all) || (/(?:^| )(?:-[fF]|--(?:raw-)?field|--input)(?: |=)/.test(all) && !/(?:-X ?|--method[ =])GET\b/i.test(all))
+  const moved = writes ? movesRef(all) : null
+  if (moved) return moved
   if (unknown(how) && /(?:-X ?|--method[ =])(?!GET)|(?:^| )-[fF] /i.test(all)) return UNREAD
   return /(?:-X ?|--method[ =])(?:POST|PUT|PATCH)\b|(?:^| )-[fF] /i.test(all) && /\/(?:dispatches|deployments|releases|rerun\S*)\b/i.test(all) ? SHIP : null
 }
@@ -754,6 +799,8 @@ function git(args: string[], st: State): WatchAct | null {
     if (args[i] === '-C') dir = at(args[i + 1] ?? '.', st)
     if (/^--(?:git-dir|work-tree)/.test(args[i])) dir = UNKNOWN
     if (args[i] === '-c' && /^alias\./.test(args[i + 1] ?? '')) return UNREAD
+    // "push.default=upstream", "remote.origin.push=…": where a push goes, whatever it names.
+    if (args[i] === '-c' && /^(?:push\.default|remote\..*\.push|branch\..*\.merge)\b/i.test(args[i + 1] ?? '') && args.includes('push')) return PUSH
     i += /^(?:-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[i]) ? 2 : 1
   }
   if (st.vars.has('GIT_DIR')) dir = UNKNOWN
@@ -766,8 +813,10 @@ function git(args: string[], st: State): WatchAct | null {
   const has = (re: RegExp): boolean => rest.some((a) => re.test(a))
   const onMain = (): boolean => {
     const b = dir === st.dir && st.on !== null ? st.on : unknown(dir) ? null : st.env.branch(dir)
-    return b === null || b.includes(UNKNOWN) || MAIN.test(b)
+    // After a `cd`, a ( … ) or a nested shell the disk still has the old one: the last switch counts too.
+    return [b ?? UNKNOWN, st.went.to ?? ''].some((x) => x.includes(UNKNOWN) || MAIN.test(x))
   }
+  const switched = (to: string): void => void (st.went.to = to === '-' || to.startsWith('@{') ? UNKNOWN : to.replace(/^refs\/heads\//, ''))
   switch (sub) {
     case 'push': {
       if (has(/^(?:-n|--dry-run)$|^-[a-zA-Z]*n[a-zA-Z]*$/)) return null
@@ -791,11 +840,15 @@ function git(args: string[], st: State): WatchAct | null {
     case 'checkout':
     case 'switch': {
       const to = rest.find((a) => a === '-' || !a.startsWith('-'))
-      if (has(/^(?:-f|--force|--discard-changes)$/)) return kept(DELETE, st) ?? null
       // Files, not a branch: what was changed in them is gone.
-      if (sub === 'checkout' && (rest.includes('--') || to === '.' || (!has(/^(?:-[bBt]|--orphan|--track.*)$/) && (plain.length > 1 || (!!to && dir === st.dir && !!file(to, st)))))) return kept(DELETE, st)
-      if (to && dir === st.dir) st.on = to === '-' ? UNKNOWN : to
-      return null
+      if (sub === 'checkout' && (rest.includes('--') || to === '.')) return kept(DELETE, st)
+      const files = sub === 'checkout' && !has(/^(?:-[bBt]|--orphan|--track.*)$/) && (plain.length > 1 || (!!to && dir === st.dir && !!file(to, st)))
+      // Named like a main branch, it counts as one either way.
+      if (to && (!files || to === '-' || unknown(to) || MAIN.test(to))) {
+        switched(has(/^(?:-t|--track.*)$/) && plain.length === 1 ? to.replace(/^[^/]+\//, '') : to)
+        if (dir === st.dir) st.on = st.went.to
+      }
+      return files || has(/^(?:-f|--force|--discard-changes)$/) ? kept(DELETE, st) : null
     }
     case 'restore':
       return kept(has(/^(?:--staged|-S)$/) && !has(/^(?:--worktree|-W)$/) ? null : DELETE, st)
@@ -812,6 +865,8 @@ function git(args: string[], st: State): WatchAct | null {
     case 'rebase': {
       const act = first(rest.flatMap((a, k) => (/^(?:-\w*x|--exec)$/.test(a) ? [rest[k + 1] ?? ''] : a.startsWith('--exec=') ? [a.slice(7)] : [])), (c) => shell(c, { ...st, dir }))
       if (act) return act
+      // `git rebase onto that`: it checks "that" out first, and stays there.
+      if (plain.length > 1 && !has(/^(?:-\w*x|--exec)$/)) switched(plain[plain.length - 1])
       return !has(/^--(?:abort|quit|continue|skip)$/) && plain.length && !MAIN.test(plain[0].replace(/^origin\//, '')) && onMain() ? MERGE : null
     }
     case 'cherry-pick':
@@ -825,7 +880,12 @@ function git(args: string[], st: State): WatchAct | null {
       return plain.slice(1).some((a) => a.includes(':') && MAIN.test(a.slice(a.indexOf(':') + 1))) ? MERGE : null
     case 'branch':
       if (has(/^(?:-d|-D|--delete|-[a-zA-Z]*[dD][a-zA-Z]*)$/)) return kept(DELETE, st)
+      // A new name for the one that is checked out, as far as can be told.
+      if (has(/^(?:-[a-zA-Z]*[mM]|--move)$/) && plain.length) switched(plain[plain.length - 1])
       return has(/^(?:-f|--force)$/) && plain.some((a) => MAIN.test(a)) ? MERGE : null
+    case 'symbolic-ref':
+      if (plain.length > 1) switched(plain[1])
+      return null
     case 'tag':
       return has(/^(?:-d|--delete)$/) ? kept(DELETE, st) : null
     case 'rm':
@@ -835,6 +895,7 @@ function git(args: string[], st: State): WatchAct | null {
     case 'reset':
       return kept(has(/^--hard$/) ? DELETE : null, st)
     case 'stash':
+      if (plain[0] === 'branch' && plain[1]) switched(plain[1])
       return kept(/^(?:drop|clear)$/.test(plain[0] ?? '') ? DELETE : null, st)
     case 'worktree':
       return kept(plain[0] === 'remove' ? DELETE : null, st)
