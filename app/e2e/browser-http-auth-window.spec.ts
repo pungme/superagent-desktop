@@ -154,6 +154,13 @@ const EVIL: Record<string, (bank: string) => string> = {
   'two questions in a row': () => `ask(); on(300, () => ask('two'))`,
   'its question, then one of the bank': (bank) => `ask(); on(${SLOW}, () => go('${bank}/askme?bank'))`
 }
+/** On its way to the bank, whose question is up then: takes that question down again (F1b). */
+const TAKES_DOWN: Record<string, (bank: string) => string> = {
+  'takes the bank down by another load': (bank) => `on(100, () => go('${bank}/askme?bank')); on(2500, () => go('/hang'))`,
+  'takes the bank down by a stop': (bank) => `on(100, () => go('${bank}/askme?bank')); on(2500, () => window.stop())`,
+  'takes the bank down again and again': (bank) =>
+    `let n = 0; const round = () => { if (n++ > 2) return; go('${bank}/askme?bank'); on(1200, () => { go('/hang'); on(300, round) }) }; on(100, round)`
+}
 function hostile(q: IncomingMessage, r: ServerResponse, path: string): boolean {
   const query = new URL(q.url ?? '', base).searchParams
   if (path === '/hang') return true
@@ -168,7 +175,7 @@ function hostile(q: IncomingMessage, r: ServerResponse, path: string): boolean {
       const ask = (realm = 'one') => { new Image().src = '/askme?realm=' + realm }
       const frame = (o) => { const f = Object.assign(document.createElement('iframe'), o); document.body.append(f); return f }
       setInterval(() => { document.title = 'bank.localhost' + ' '.repeat(Date.now() % 2) }, 100)
-      ${EVIL[query.get('k')!](`http://bank.localhost:${new URL(base).port}`)}</script>`
+      ${{ ...EVIL, ...TAKES_DOWN }[query.get('k')!](`http://bank.localhost:${new URL(base).port}`)}</script>`
     )
   else return false
   return true
@@ -1022,4 +1029,86 @@ test('a name and password typed in the address sign in without the window; refus
   await signIn()
   await expect.poll(shown).toBe(elsewhere + '/links')
   expect(await tool('browser_read_page')).toContain(SHUT)
+})
+
+/**
+ * F1b. Whoever has the keyboard is asked of the guard: a key is announced to a page, and it says whether it lets it
+ * through. No key is played anywhere, and no window comes forward.
+ */
+const lets = (who: 'app' | 'page'): Promise<boolean> =>
+  app.evaluate(({ webContents, BrowserWindow }, who) => {
+    const shell = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow())!.webContents
+    const wc = who === 'app' ? shell : webContents.getAllWebContents().find((w) => w.getURL().includes('/evil'))!
+    let stopped = false
+    ;(wc as unknown as { emit(...a: unknown[]): void }).emit(
+      'before-input-event',
+      { preventDefault: () => (stopped = true) },
+      { type: 'keyDown', key: 'q' }
+    )
+    return !stopped
+  }, who)
+/** The person's click, said to the guard. */
+const pressed = (who: 'app' | 'page'): Promise<void> =>
+  app.evaluate(({ webContents, BrowserWindow }, who) => {
+    const shell = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow())!.webContents
+    const wc = who === 'app' ? shell : webContents.getAllWebContents().find((w) => w.getURL().includes('/evil'))!
+    ;(wc as unknown as { emit(...a: unknown[]): void }).emit('before-mouse-event', {}, { type: 'mouseDown' })
+  }, who)
+/** Every page that is given the focus from now on. */
+const watchFocus = (): Promise<void> =>
+  app.evaluate(({ app, webContents }) => {
+    const given: string[] = ((globalThis as unknown as { given: string[] }).given = [])
+    const spy = (w: Electron.WebContents): void => {
+      const old = w.focus.bind(w)
+      w.focus = () => {
+        const u = w.getURL()
+        given.push(!u || u.includes('Browser%20sign-in') ? 'question' : u.includes('/evil') ? 'page' : 'app')
+        old()
+      }
+    }
+    webContents.getAllWebContents().forEach(spy)
+    app.on('web-contents-created', (_e, w) => spy(w))
+  })
+const givenTo = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { given: string[] }).given)
+
+for (const how of ['by another load', 'by a stop', 'again and again'])
+  test(`F1b: a hostile page takes the bank's question down ${how}: it never gets the keyboard, nor does the app`, async () => {
+    const evil = `http://evil.localhost:${new URL(base).port}/evil`
+    await go(`${evil}?k=none`)
+    await pressed('page')
+    expect(await lets('page')).toBe(true)
+    await watchFocus()
+    await app.evaluate(
+      ({ webContents }, to) => void webContents.getAllWebContents().find((w) => w.getURL().includes('/evil'))!.loadURL(to),
+      `${evil}?k=${encodeURIComponent(`takes the bank down ${how}`)}`
+    )
+    await expect.poll(() => !!promptPage(), { timeout: 15_000 }).toBe(true)
+    await expect.poll(givenTo).toContain('question')
+    expect(await lets('page')).toBe(false)
+    if (how === 'again and again') await window.waitForTimeout(5500)
+    await expect.poll(() => !!promptPage(), { timeout: 15_000 }).toBe(false)
+    expect(await givenTo()).not.toContain('page')
+    expect([await lets('page'), await lets('app')]).toEqual([false, false])
+    // The person clicks: typing is as it always was.
+    await pressed('app')
+    expect(await lets('app')).toBe(true)
+    await pressed('page')
+    expect(await lets('page')).toBe(true)
+  })
+test('N1: the find bar closes while a question is up: the question has the keyboard, never the page', async () => {
+  const evil = `http://evil.localhost:${new URL(base).port}/evil`
+  await go(`${evil}?k=none`)
+  await pressed('page')
+  await app.evaluate(
+    ({ webContents }, to) => void webContents.getAllWebContents().find((w) => w.getURL().includes('/evil'))!.loadURL(to),
+    `${evil}?k=${encodeURIComponent('its own picture')}`
+  )
+  await expect.poll(() => !!promptPage()).toBe(true)
+  await window.waitForTimeout(300)
+  await pressed('app')
+  await watchFocus()
+  await window.evaluate((id) => window.cove.browserFindStop(id), `${ws}::${chat}`)
+  await expect.poll(givenTo).toContain('question')
+  expect(await givenTo()).not.toContain('page')
+  expect([await lets('page')]).toEqual([false])
 })

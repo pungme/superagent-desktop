@@ -343,7 +343,8 @@ test('navigation and tab close discard pending callbacks and guards', async () =
   await prompt()
   await navigate('/public')
   await expect.poll(title).toBe('Public')
-  expect(promptPages()).toHaveLength(0)
+  // Gone in the app at once; the test hears of it a few ms later.
+  await expect.poll(() => promptPages().length).toBe(0)
   await navigate('/one')
   await prompt()
   await shell.evaluate((id) => window.cove.browserDestroy(id), pane)
@@ -401,6 +402,14 @@ test('proxy is labelled independently of the website', async () => {
   expect([await zoom('in'), await zoom('in')]).toEqual([1.1, 1.2])
   await shell.waitForTimeout(500)
   expect(kept()).not.toContain('own pages')
+  // N2: a phone or small frame has a scale of its own; without it the person's zoom is back, not the frame's scale.
+  const id = `${ws}::${chat}`
+  const real = (): Promise<number> =>
+    app.evaluate(({ webContents }, at) => webContents.getAllWebContents().find((w) => w.getURL() === at)!.getZoomFactor(), url + '/proxy')
+  await shell.evaluate((id) => window.cove.browserSetZoom(id, 0.4), id)
+  await expect.poll(real).toBeCloseTo(0.4)
+  expect(await shell.evaluate((id) => window.cove.browserLeaveFrameZoom(id), id)).toBe(1.2)
+  await expect.poll(real).toBeCloseTo(1.2)
   expect(await zoom('reset')).toBe(1)
 })
 test('a response that repeats the password stays inaccessible to tools', async () => {

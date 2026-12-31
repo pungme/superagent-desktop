@@ -18,8 +18,8 @@ import {
 } from './http-auth-guard'
 import { POPUP_BAR } from './popup-window'
 import { basePaneOf, computerActing } from './login-hold'
-import { giveKeyboard, passKeyboard, restoreKeyboard, watchPlace } from './keyboard-owner'
-import { APP_PLACE } from './pane-key-guard'
+import { giveKeyboard, keyboardKept, passKeyboard, restoreKeyboard, watchPlace } from './keyboard-owner'
+import { APP_PLACE, NOBODY, nobodyBut } from './pane-key-guard'
 import { paneForOffer } from './browser'
 import { dropRecordedSince } from './automation'
 import { takeTypedLogin } from './typed-login'
@@ -131,7 +131,13 @@ export const popupPlace = (wc: WebContents): string => `popup:${wc.id}`
 const questionPlace = (id: number): string => `http-auth:${id}`
 /** A pop-up came to the front: what is typed is for its page, or for the question over it, never for the page below. */
 export function focusPopup(window: BrowserWindow, page: WebContents): void {
-  giveKeyboard(window, byContents.get(page.id)?.entry.place() ?? popupPlace(page))
+  // Half a password was typed here: the window coming back is no click of the person in its page.
+  if (keyboardKept(window)) return restoreKeyboard(window)
+  focusPage(window, page, popupPlace(page))
+}
+/** The person did something that puts the keyboard in this page: in the question over it, if there is one (N1). */
+export function focusPage(window: BrowserWindow, page: WebContents, place: string): void {
+  giveKeyboard(window, byContents.get(page.id)?.entry.place() ?? place)
 }
 /** Where such a page is going, before there is a page of it to name; '' for one that shuts nobody out. */
 export function shutAddress(wc: WebContents): string {
@@ -140,6 +146,17 @@ export function shutAddress(wc: WebContents): string {
 function closePane(paneId: string, address: boolean, by: string): void {
   for (const e of panes.get(paneId) ?? []) e.close(address, by)
 }
+
+/** The site of the page that is here. Not `getURL()`: that can name a load still on its way, over another page. */
+const siteHere = (wc: WebContents): string | null => {
+  try {
+    return originOf(wc.mainFrame.url)
+  } catch {
+    return null
+  }
+}
+/** Who asks: what is typed for one is for no other. */
+const asker = (i: { proxy: boolean; origin: string }): string => `${i.proxy ? 'proxy ' : ''}${i.origin}`
 
 const callAll = (callbacks: Answer[], ...a: [string?, string?]): void => {
   for (const cb of callbacks) {
@@ -325,10 +342,19 @@ export function watchHttpAuth(
   /** The page below, and in a pop-up its bar too: nothing is typed there. */
   const below = popup ? popupPlace(wc) : paneId
   const question = questionPlace(wcId)
-  const takeKeyboard = (): void => passKeyboard(window, popup ? [below, APP_PLACE] : [below], question)
-  const removeView = (): void => {
+  /** While the question on screen is taken away under the person's fingers, nobody has the keyboard. */
+  let left = NOBODY
+  /** The person signed in to this site and its page is not here yet. */
+  let signedTo: string | null = null
+  const takeKeyboard = (): void =>
+    passKeyboard(window, [below, NOBODY, left, ...(popup ? [APP_PLACE] : [])], question)
+  /**
+   * `to`: only after the person's own answer. The page below can take the question down whenever it likes, in the
+   * middle of a password for another site: then the rest is for nobody, neither the page nor the chat (F1b).
+   */
+  const removeView = (to: string = left): void => {
     if (!view) return
-    passKeyboard(window, [question], below, attached)
+    passKeyboard(window, [question], to)
     active.delete(view.webContents.id)
     if (attached && !window.isDestroyed()) window.contentView.removeChildView(view)
     attached = false
@@ -338,6 +364,7 @@ export function watchHttpAuth(
   }
   const clear = (): void => {
     const old = queue.splice(0)
+    signedTo = null
     removeView()
     if (poll) clearInterval(poll)
     poll = null
@@ -364,9 +391,9 @@ export function watchHttpAuth(
       // The site may not ask again at once, in this challenge or another.
       budget.cancelled(q.info.origin, Date.now())
       const dropped = queue.filter((x) => x.info.origin === q.info.origin)
-      const left = queue.filter((x) => x.info.origin !== q.info.origin)
-      queue.splice(0, queue.length, ...left)
-      removeView()
+      const others = queue.filter((x) => x.info.origin !== q.info.origin)
+      queue.splice(0, queue.length, ...others)
+      removeView(below)
       for (const x of dropped) callAll(x.callbacks)
       sync()
       return refresh()
@@ -380,7 +407,10 @@ export function watchHttpAuth(
     )
       return
     queue.shift()
-    removeView()
+    // The page below can still be the one before, which sent the person here.
+    const here = !!q.site && siteHere(wc) === q.site
+    signedTo = here ? null : q.site || null
+    removeView(here ? below : NOBODY)
     attempts.set(q.info.key, q.attempts + 1)
     rememberHttpSecret(paneId, token, q.info.key, d.username, d.password)
     signed.set(q.info.key, false)
@@ -409,7 +439,7 @@ export function watchHttpAuth(
     const bounds = popup ? window.getContentBounds() : pane?.view.getBounds()
     if (!visible || !bounds || computerActing()) {
       if (attached && view) {
-        passKeyboard(window, [question], below, false)
+        passKeyboard(window, [question], left)
         window.contentView.removeChildView(view)
       }
       attached = false
@@ -430,7 +460,8 @@ export function watchHttpAuth(
       v.setBackgroundColor('#00000000')
       v.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       v.webContents.on('will-navigate', (e) => e.preventDefault())
-      watchPlace(window, question, v.webContents)
+      left = nobodyBut(asker(q.info))
+      watchPlace(window, question, v.webContents, left)
       active.set(v.webContents.id, answer)
       v.webContents.once('did-finish-load', () => {
         if (view !== v || queue[0] !== q) return
@@ -582,6 +613,10 @@ export function watchHttpAuth(
     else showAddress(paneId, url)
   }
   wc.on('did-navigate', (_event, url) => {
+    // The site they signed in to is here: what they type now is for it.
+    if (signedTo && signedTo === originOf(url) && (popup || paneForOffer(paneId)?.visible))
+      passKeyboard(window, [NOBODY], below)
+    signedTo = null
     clearFor(url, true)
     const site = shutBy(url)
     if (site !== null) shut(site)

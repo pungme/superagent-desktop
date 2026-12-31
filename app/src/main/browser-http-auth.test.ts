@@ -49,7 +49,7 @@ vi.mock('electron', () => ({
     setBounds(): void {}
   }
 }))
-vi.mock('./keyboard-owner', () => ({ watchPlace: () => {}, giveKeyboard: () => {}, passKeyboard: () => {}, restoreKeyboard: () => {} }))
+vi.mock('./keyboard-owner', () => ({ watchPlace: () => {}, giveKeyboard: () => {}, passKeyboard: () => {}, restoreKeyboard: () => {}, keyboardKept: () => false }))
 vi.mock('./automation', () => ({ dropRecordedSince: () => {} }))
 vi.mock('./browser', () => ({
   paneForOffer: () => ({ visible: true, view: { getBounds: () => ({}) } })

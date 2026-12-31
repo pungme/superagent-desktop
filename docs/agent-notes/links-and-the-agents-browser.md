@@ -134,7 +134,8 @@ faked: the person signs in in a Brave without the agent.
   same rule: it names the site that asks, the question lies below it, however small the window. The kept zoom list
   (`zoomSiteOf`) has only the signed-in site of a closed page, and nothing of one behind a proxy's sign-in.
   **Typing goes to the question, never to the page below** (F1): from the moment it lies over the page it has the
-  keyboard, if the page had it (`passKeyboard`, keyboard-owner.md), and the page has it back when it goes. What is saved and told to agents stays the site signed in to. `browser:state` carries `asks`; `changed()` fires when asking begins or ends too.
+  keyboard, if the page had it (`passKeyboard`, keyboard-owner.md). The page has it back only after the person's own
+  answer; a question that goes any other way leaves it with nobody (F1b). What is saved and told to agents stays the site signed in to. `browser:state` carries `asks`; `changed()` fires when asking begins or ends too.
 - The pane's ✕ is on whichever tab is on screen (`onClosePane`, Y2), not only on the first, which may be closed.
 - A built-in pane with no page answers no script: `driver()` waits a second for one, then says `NO_PAGE` (Y3), not a time-out.
 - Addresses are compared by `addressKey` (`shared/bare-address.ts`) everywhere: without a name and password, `|` as `%7C`.

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * Where typing goes while a sign-in question is up, with the real keyboard-owner.ts: never to the page below.
@@ -18,7 +18,11 @@ const h = vi.hoisted(() => ({
 let ids = 0
 class Contents extends EventEmitter {
   id = ++ids
-  mainFrame = { framesInSubtree: [] }
+  /** `url` is the page that is here; `getURL` may name one still on its way. */
+  here = ''
+  get mainFrame(): { url: string; framesInSubtree: never[] } {
+    return { url: this.here || this.url, framesInSubtree: [] }
+  }
   gone = false
   url = ''
   session = { webRequest: { onBeforeRequest: vi.fn(), onResponseStarted: vi.fn() }, clearAuthCache: async () => {}, clearData: async () => {} }
@@ -37,9 +41,9 @@ class Contents extends EventEmitter {
     this.emit('focus')
   }
   /** One key of the person. */
-  key(key: string): void {
+  key(key: string, cmd = false): void {
     let taken = false
-    this.emit('before-input-event', { preventDefault: () => (taken = true) }, { type: 'keyDown', key })
+    this.emit('before-input-event', { preventDefault: () => (taken = true) }, { type: 'keyDown', key, ...(cmd ? { [process.platform === 'darwin' ? 'meta' : 'control']: true } : {}) })
     if (!taken) h.keys.push(`${this.name} ${key}`)
   }
   sendInputEvent(e: { type: string; keyCode: string }): void {
@@ -74,7 +78,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('./automation', () => ({ dropRecordedSince: () => {} }))
 vi.mock('./browser', () => ({ paneForOffer: () => ({ visible: h.pane.visible, view: { getBounds: () => ({}) } }) }))
-const { focusPopup, popupPlace, refreshHttpAuth, watchHttpAuth } = await import('./browser-http-auth')
+const { dropPage, focusPopup, popupPlace, refreshHttpAuth, watchHttpAuth } = await import('./browser-http-auth')
 const { giveKeyboard, hasKeyboard, personActedIn, personGesture, restoreKeyboard, watchPlace } = await import('./keyboard-owner')
 
 const SITE = 'http://127.0.0.1:9'
@@ -83,10 +87,10 @@ let shell: Contents, page: Contents, window: Electron.BrowserWindow, pane: strin
 let n = 0
 const as = <T>(x: unknown): T => x as T
 const question = (): Contents => as<{ webContents: Contents }>(h.made.at(-1)).webContents
-const makeWindow = (): Electron.BrowserWindow => {
+const makeWindow = (own = shell): Electron.BrowserWindow => {
   const children: unknown[] = []
   return as(Object.assign(new EventEmitter(), {
-    webContents: shell,
+    webContents: own,
     isDestroyed: () => false,
     isVisible: () => true,
     isFocused: () => front.on,
@@ -102,7 +106,7 @@ const reply = (raw: object): void => {
   h.ipc({ senderFrame: main, sender: { id: question().id, mainFrame: main } }, { nonce: h.sent.at(-1)!.nonce, ...raw })
 }
 /** Types where the focus is, or in the shell when nothing has it. */
-const type = (key: string): void => (as<Contents | null>(h.at) ?? shell).key(key)
+const type = (key: string, none = shell, cmd = false): void => (as<Contents | null>(h.at) ?? none).key(key, cmd)
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -206,7 +210,10 @@ it('off screen it lets go, and has the keyboard again when it is back', async ()
   await settle()
   h.pane.visible = false
   refreshHttpAuth(pane)
-  expect(hasKeyboard(window, pane)).toBe(true)
+  // Nobody has it meanwhile, the page out of sight least of all.
+  expect(hasKeyboard(window, pane)).toBe(false)
+  type('z')
+  expect(h.keys).toEqual([])
   h.pane.visible = true
   // What browser.ts does for a page that is on screen again.
   giveKeyboard(window, pane)
@@ -239,4 +246,243 @@ it('M1: in a pop-up the question has the keyboard and keeps it, also when it was
   await settle()
   type('g')
   expect(h.keys.at(-1)).toBe('page g')
+})
+
+/** The page below, still loaded, or a load of it: what it can do while the question of another site is up. */
+const EVIL = 'http://evil.example'
+const nav = (url: string): void => void page.emit('did-start-navigation', {}, url, false, true)
+const arrive = (url: string): void => {
+  page.here = page.url = url
+  page.emit('did-navigate', {}, url)
+}
+/** On `evil`, sent on to the site that asks; the person has clicked the question and typed `sec`. */
+const half = async (): Promise<void> => {
+  page.here = `${EVIL}/`
+  page.click()
+  nav(`${SITE}/x`)
+  ask()
+  await settle()
+  question().click()
+  for (const k of 'sec') type(k)
+}
+const TYPED = ['question s', 'question e', 'question c']
+const TAKE_DOWN: [string, () => void][] = [
+  ['starts another load', () => nav(`${EVIL}/next`)],
+  // Its question is up for as long as it is not sure that the load is over.
+  ['stops the load', () => (page.emit('did-stop-loading'), void vi.advanceTimersByTime(400))],
+  ['is sent on to another site', () => void page.emit('did-redirect-navigation', {}, 'http://other.example/', false, true)],
+  ['is closed', () => page.close()],
+  ['is thrown away', () => dropPage(as(page))],
+  ['is taken off screen', () => ((h.pane.visible = false), refreshHttpAuth(pane))]
+]
+for (const [how, act] of TAKE_DOWN)
+  it(`F1b: half typed, the page ${how}: nobody gets the rest, not the page and not the app`, async () => {
+    inPane()
+    await half()
+    act()
+    type('r')
+    if (!page.gone) page.focus()
+    type('e')
+    await settle(320)
+    type('t')
+    type('Enter')
+    expect(h.keys).toEqual(TYPED)
+    expect(hasKeyboard(window, pane)).toBe(false)
+  })
+it('F1b: taken down and brought back over and over: every key is for the question or for nobody', async () => {
+  inPane()
+  await half()
+  for (const k of 'hunter22') {
+    nav(`${EVIL}/next`)
+    page.focus()
+    await settle(60)
+    type(k)
+    nav(`${SITE}/x`)
+    ask()
+    await settle(60)
+    type(k.toUpperCase())
+  }
+  // It may ask only so often: after that there is no question, and still nobody.
+  expect(h.keys.length).toBeGreaterThan(TYPED.length + 3)
+  expect(h.keys.join()).toMatch(/^question s,question e,question c(,question [A-Z0-9])+$/)
+  expect('HUNTER22'.startsWith(h.keys.slice(3).map((k) => k.at(-1)).join(''))).toBe(true)
+})
+it('F1b: the page before says late that it is here: the question stays, and has every key', async () => {
+  inPane()
+  await half()
+  arrive(`${EVIL}/other`)
+  page.focus()
+  type('r')
+  await settle()
+  type('e')
+  expect(h.keys).toEqual([...TYPED, 'question r', 'question e'])
+})
+it('F1b: somebody who came from the chat and clicked the question: nobody either', async () => {
+  inPane()
+  shell.click()
+  page.here = `${EVIL}/`
+  nav(`${SITE}/x`)
+  ask()
+  await settle()
+  question().click()
+  type('a')
+  nav(`${EVIL}/next`)
+  await settle()
+  type('b')
+  type('Enter')
+  expect(h.keys).toEqual(['question a'])
+})
+it('F1b: the page asks for itself instead: its question gets nothing before a click', async () => {
+  inPane()
+  await half()
+  nav(`${EVIL}/next`)
+  page.emit('login', { preventDefault: () => {} }, { url: `${EVIL}/next` }, { isProxy: false, host: 'evil.example', port: 80, scheme: 'basic', realm: 'r' }, vi.fn())
+  await settle()
+  type('r')
+  expect(h.keys).toEqual(TYPED)
+  question().click()
+  type('x')
+  expect(h.keys).toEqual([...TYPED, 'question x'])
+})
+it('F1b: in a pop-up too, also when it comes to the front again', async () => {
+  watchPlace(window, popupPlace(as(page)), as(page))
+  watchHttpAuth(as(page), pane, window, 'popup')
+  focusPopup(window, as(page))
+  await half()
+  nav(`${EVIL}/next`)
+  await settle()
+  type('r')
+  window.emit('focus')
+  focusPopup(window, as(page))
+  page.focus()
+  type('e')
+  await settle()
+  type('t')
+  expect(h.keys).toEqual(TYPED)
+  // The person's own click ends it.
+  page.click()
+  type('x')
+  expect(h.keys.at(-1)).toBe('page x')
+})
+it('F1b: a pop-up that closes itself does not hand the rest to the window behind it', async () => {
+  const main = new Contents('main app')
+  const opener = new Contents('opener')
+  const behind = makeWindow(main)
+  watchPlace(behind, 'ws::main', as(opener))
+  behind.emit('focus')
+  opener.click()
+  watchPlace(window, popupPlace(as(page)), as(page))
+  watchHttpAuth(as(page), pane, window, 'popup')
+  window.emit('focus')
+  await half()
+  page.close()
+  h.at = opener
+  behind.emit('focus')
+  await settle()
+  for (const k of 'ret') type(k, main)
+  expect(h.keys).toEqual(TYPED)
+  main.click()
+  type('x', main)
+  expect(h.keys.at(-1)).toBe('main app x')
+})
+it('F1b: after Sign in the page below gets it only when it is of the site that asked, else that site once it is here', async () => {
+  inPane()
+  await half()
+  // The address of the load on its way is not the page that is here.
+  expect(page.getURL()).toBe(`${SITE}/x`)
+  reply({ username: 'local-user', password: 'made-up' })
+  type('a')
+  await settle()
+  type('b')
+  expect(h.keys).toEqual(TYPED)
+  arrive(`${SITE}/x`)
+  type('c')
+  expect(h.keys).toEqual([...TYPED, 'page c'])
+})
+it('F1b: after Sign in another site arrives: still nobody', async () => {
+  inPane()
+  await half()
+  reply({ username: 'local-user', password: 'made-up' })
+  arrive(`${EVIL}/again`)
+  await settle()
+  type('a')
+  expect(h.keys).toEqual(TYPED)
+})
+it('after Cancel the page has it again', async () => {
+  inPane()
+  await half()
+  reply({ cancel: true })
+  type('a')
+  expect(h.keys).toEqual([...TYPED, 'page a'])
+})
+describe('nobody has the keyboard: it ends with the person', () => {
+  beforeEach(async () => {
+    inPane()
+    await half()
+    nav(`${EVIL}/next`)
+    await settle()
+    type('r')
+    expect(h.keys).toEqual(TYPED)
+  })
+  const typed = (): string => (type('x'), h.keys.at(-1)!)
+  it('a click in the page', async () => {
+    page.click()
+    await settle()
+    expect(typed()).toBe('page x')
+  })
+  it('a click in the chat, the address bar, another tab or another chat: all the app\'s own page', async () => {
+    shell.click()
+    await settle()
+    expect(typed()).toBe('app x')
+  })
+  it('a click in another page', async () => {
+    const other = new Contents('other')
+    watchPlace(window, 'ws::other', as(other))
+    other.click()
+    await settle()
+    expect(typed()).toBe('other x')
+  })
+  it('the tab is closed, then a click', async () => {
+    page.close()
+    await settle()
+    shell.click()
+    expect(typed()).toBe('app x')
+  })
+  it('another chat is in front, then a click in its page', async () => {
+    h.pane.visible = false
+    refreshHttpAuth(pane)
+    const other = new Contents('other')
+    watchPlace(window, 'ws::other', as(other))
+    other.click()
+    expect(typed()).toBe('other x')
+  })
+  it('a shortcut of the app, but not one that writes', async () => {
+    for (const k of ['v', 'V', 'a', 'x', 'Enter', 'Backspace', 'Meta']) type(k, shell, true)
+    type('b')
+    expect(h.keys).toEqual(TYPED)
+    type('l', shell, true)
+    type('b')
+    expect(h.keys).toEqual([...TYPED, 'app l', 'app b'])
+  })
+  it('a command of the person that puts it somewhere', async () => {
+    giveKeyboard(window, pane)
+    expect(typed()).toBe('page x')
+  })
+  it('the same site asks again', async () => {
+    nav(`${SITE}/x`)
+    ask()
+    await settle()
+    expect(typed()).toBe('question x')
+  })
+  it('but not by coming back to the window', async () => {
+    front.on = false
+    h.at = null
+    front.on = true
+    window.emit('focus')
+    restoreKeyboard(window)
+    page.focus()
+    await settle()
+    type('x')
+    expect(h.keys).toEqual(TYPED)
+  })
 })

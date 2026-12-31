@@ -3,6 +3,9 @@ import {
   APP_PLACE,
   FLOAT_PLACE,
   createKeyboardOwner,
+  isNobody,
+  isShortcut,
+  NOBODY,
   replayKey,
   type KeyboardOwner,
   type Place
@@ -19,8 +22,17 @@ interface Desk {
   window: BrowserWindow
   guard: KeyboardOwner
   places: Map<Place, WebContents>
+  /** Who has the keyboard when this place is gone under the person's fingers; the app when it is not here. */
+  left: Map<Place, Place>
 }
 const desks = new Map<BrowserWindow, Desk>()
+/** The window of ours that was in front last. */
+let front: Desk | null = null
+/** What is typed for a sign-in question, or was when it went, is for no other window either: then this, else null. */
+function unfinished(d: Desk): Place | null {
+  const at = d.guard.owner()
+  return d.left.get(at) ?? (isNobody(at) && at !== NOBODY ? at : null)
+}
 
 /** Input played into a page by an agent or the phone: never taken for the person's. */
 const played = new Map<Place, number>()
@@ -51,9 +63,18 @@ export function logKeyboardWith(fn: typeof log): void {
 function deskOf(window: BrowserWindow): Desk {
   let d = desks.get(window)
   if (!d) {
-    d = { window, guard: createKeyboardOwner(), places: new Map() }
+    d = { window, guard: createKeyboardOwner(), places: new Map(), left: new Map() }
     desks.set(window, d)
     window.once('closed', () => desks.delete(window))
+    const desk = d
+    // It came to the front, maybe because the page with the question closed its own window.
+    window.on('focus', () => {
+      const rest = front && front !== desk ? unfinished(front) : null
+      front = desk
+      if (!rest || unfinished(desk)) return
+      desk.guard.pass(rest)
+      giveBack(desk)
+    })
     watchPlace(window, APP_PLACE, window.webContents)
   }
   return d
@@ -62,7 +83,7 @@ function deskOf(window: BrowserWindow): Desk {
 const live = (wc: WebContents | undefined): WebContents | null =>
   wc && !wc.isDestroyed() ? wc : null
 
-/** The page the keyboard belongs to now: the app's own when the one that had it is gone. */
+/** The page the keyboard belongs to now: the app's own when the one that had it is gone, and for nobody (keys stop there). */
 function holder(d: Desk): WebContents | null {
   return live(d.places.get(d.guard.owner())) ?? live(d.places.get(APP_PLACE))
 }
@@ -75,17 +96,19 @@ function giveBack(d: Desk): void {
 /** How long a page that took the keyboard is given to show it was the person's click. */
 const CLICK_WAIT_MS = 40
 
-/** Watch a page that can hold the keyboard: the app's own, the floating chat, a browser pane. */
-export function watchPlace(window: BrowserWindow, place: Place, wc: WebContents): void {
+/** Watch a page that can hold the keyboard: the app's own, the floating chat, a browser pane. `left`: see Desk. */
+export function watchPlace(window: BrowserWindow, place: Place, wc: WebContents, left?: Place): void {
   const d = deskOf(window)
   if (d.places.get(place) === wc) return
   d.places.set(place, wc)
+  if (left) d.left.set(place, left)
   let wait: ReturnType<typeof setTimeout> | undefined
   wc.once('destroyed', () => {
     clearTimeout(wait)
     if (d.places.get(place) !== wc) return
     d.places.delete(place)
-    if (d.guard.owner() === place) d.guard.give(APP_PLACE)
+    d.left.delete(place)
+    if (d.guard.owner() === place) d.guard.give(left ?? APP_PLACE)
   })
   // Not 'input-event': that one never fires for a click inside a frame from another site, which is
   // what half the fields of a console page are.
@@ -115,10 +138,12 @@ export function watchPlace(window: BrowserWindow, place: Place, wc: WebContents)
     const down = input.type === 'keyDown' || input.type === 'rawKeyDown'
     if (!down && d.guard.owner() === place) return
     if (!down && place === APP_PLACE) return
+    if (down && isNobody(d.guard.owner()) && isShortcut(input, process.platform === 'darwin')) d.guard.give(APP_PLACE)
     if (!d.guard.key(place, input.key, input.isAutoRepeat)) return
     const out = replayKey(input)
     e.preventDefault()
     giveBack(d)
+    if (isNobody(d.guard.owner())) return
     const to = holder(d)
     if (to) for (const ev of out) to.sendInputEvent(ev)
   })
@@ -134,13 +159,13 @@ export function giveKeyboard(window: BrowserWindow, place: Place): void {
 /**
  * A page of ours lies over one that has the keyboard (a sign-in question), or goes again: whoever types is typing
  * for the one on top. Only from the places in `from`: the keyboard is never taken from the chat. In a window that
- * is not in front nothing gets the focus; `to` has it when the person is back. `focus` false: `to` is off screen.
+ * is not in front nothing gets the focus; `to` has it when the person is back. A `to` that is gone: nobody has it.
  */
-export function passKeyboard(window: BrowserWindow, from: Place[], to: Place, focus = true): void {
+export function passKeyboard(window: BrowserWindow, from: Place[], to: Place): void {
   const d = window.isDestroyed() ? undefined : desks.get(window)
   if (!d || !from.includes(d.guard.owner())) return
-  d.guard.pass(live(d.places.get(to)) ? to : APP_PLACE)
-  if (focus) giveBack(d)
+  d.guard.pass(isNobody(to) || live(d.places.get(to)) ? to : NOBODY)
+  giveBack(d)
 }
 
 /**
@@ -152,6 +177,12 @@ export function restoreKeyboard(window: BrowserWindow): void {
   if (!d || window.isDestroyed() || !window.isFocused()) return
   const to = holder(d)
   if (to && !to.isFocused()) to.focus()
+}
+
+/** Typing goes to a sign-in question, or to nobody: only the person's own click or key gives it to a page. */
+export function keyboardKept(window: BrowserWindow): boolean {
+  const d = desks.get(window)
+  return !!d && (isNobody(d.guard.owner()) || !!unfinished(d))
 }
 
 export function hasKeyboard(window: BrowserWindow, place: Place): boolean {

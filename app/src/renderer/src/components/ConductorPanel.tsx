@@ -67,6 +67,7 @@ import { AgentThumbs, openAgentImage } from './AgentThumbs'
 import { SimThumb } from './SimThumb'
 import { SimModalHost } from './SimulatorFloat'
 import { takePendingInspect } from '../lib/open-conductor'
+import { FIND_AGENTS, OPEN_SEARCH } from '../lib/app-shortcuts'
 import { Lightbox, type Shown } from './ChatImages'
 import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
 import { galleryOf, summaryLine } from '../../../shared/agent-images'
@@ -272,9 +273,15 @@ export function ConductorPanel({
     void window.cove.conductorCleanupView(workspaceId).then((v) => setCleanDays(v.days || 30))
   }, [cleanOpen, workspaceId])
   const [query, setQuery] = useState('')
-  // The compact column and the narrow list have no room for the search box in their header, so a
-  // magnifier there opens it in place (⌘F too); Esc or leaving it empty folds it back.
+  // The compact column and the narrow list have no room for the search box in their header: a
+  // magnifier there opens the quick search, as ⌘K does. ⌘F (lib/app-shortcuts' find) opens this
+  // list's own box in place; Esc or leaving it empty folds it back.
   const [searchOpen, setSearchOpen] = useState(false)
+  const searchIcon = useCallback((el: HTMLButtonElement | null) => {
+    const openBox = (): void => setSearchOpen(true)
+    el?.addEventListener(FIND_AGENTS, openBox)
+    return () => el?.removeEventListener(FIND_AGENTS, openBox)
+  }, [])
   const searchShown = !mini || searchOpen || query.trim() !== ''
   const [filter, setFilter] = useAgentFilter(workspaceId)
   // A filter picked: its first cards in the click's frame, the rest the frame after (306 closed
@@ -2350,8 +2357,8 @@ export function ConductorPanel({
                 ↪ Connect agent
               </button>
             )}
-            {/* In a narrow list the filter and the search icon move as one: a slim column wraps the
-                pair under the heading instead of leaving the icon alone on a line. */}
+            {/* In a narrow list the filter and the search icon move as one: where they do not fit
+                beside the heading, the pair takes the next line, never the icon alone. */}
             <span className={mini ? 'cd-head-tools' : 'cd-head-tools wide'}>
               <AgentFilters
                 value={filter}
@@ -2365,11 +2372,12 @@ export function ConductorPanel({
               />
               {sessions.length > 8 && mini && !searchShown && (
                 <button
+                  ref={searchIcon}
                   className="cd-search-open"
                   data-testid="agents-search-open"
-                  aria-label="Search agents"
-                  title="Search agents (⌘F)"
-                  onClick={() => setSearchOpen(true)}
+                  aria-label="Search"
+                  title="Search (⌘K)"
+                  onClick={() => window.dispatchEvent(new CustomEvent(OPEN_SEARCH))}
                 >
                   <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
                     <circle

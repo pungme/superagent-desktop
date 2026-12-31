@@ -11,6 +11,7 @@ import {
 import {
   dropPage,
   askedBy,
+  focusPage,
   focusPopup,
   popupPlace,
   shutAddress,
@@ -27,6 +28,7 @@ import { APP_PLACE } from './pane-key-guard'
 import {
   giveKeyboard,
   hasKeyboard,
+  keyboardKept,
   logKeyboardWith,
   personActedIn,
   personGesture,
@@ -1369,7 +1371,7 @@ function attachPaneView(pane: BrowserPane): void {
   const moves = keyboardMoves.get(tabBase(pane.id))
   if (moves && moves.from !== pane.id) {
     keyboardMoves.delete(tabBase(pane.id))
-    if (Date.now() - moves.at < KEYBOARD_MOVES_MS) giveKeyboard(pane.window, pane.id)
+    if (Date.now() - moves.at < KEYBOARD_MOVES_MS && !keyboardKept(pane.window)) giveKeyboard(pane.window, pane.id)
   }
   // The person was typing in this page when it was taken off screen.
   if (hasKeyboard(pane.window, pane.id)) restoreKeyboard(pane.window)
@@ -1787,6 +1789,8 @@ function bigPaneOf(id: string): boolean {
 // included, and kept on disk: what a page really has may be another chat's. holdZoom puts the meant one on it.
 /** Panes in a screen frame (desktop, phone, mini) and its scale. Not the person's zoom; the window forgets it when the pane is unmounted. */
 const frameScale = new Map<string, number>()
+/** The person's zoom of a page with no site to keep it by (zoomSiteOf): in memory, as long as the tab. */
+const unkeptZoom = new Map<string, number>()
 const ZOOMS_KEY = 'browser:zooms'
 let zooms: Zooms | undefined
 /** What an incognito chat zoomed, by its base pane: never written down, gone with the chat. It reads the saved ones. */
@@ -1797,13 +1801,15 @@ function isIncognitoPane(id: string): boolean {
   return incognitoZooms.has(base) || (!!chat && isIncognitoChat(chat))
 }
 
+const zoomUrlOf = (id: string): string =>
+  errorUrlByPane.get(id) ?? livePage(panes.get(id))?.getURL() ?? sleepingUrl(id)
 /**
  * The site a pane's zoom belongs to; also for a sleeping page, which the window asks about before it wakes. Null: a
  * closed page with no site to name (signed in to a proxy), whose zoom is not kept.
  */
 function zoomSiteOf(id: string): string | null {
   const wc = livePage(panes.get(id))
-  const url = errorUrlByPane.get(id) ?? wc?.getURL() ?? sleepingUrl(id)
+  const url = zoomUrlOf(id)
   // The list is written down: of a page agents are shut out of, only the site signed in to is in it.
   const at = publicAddress(id, url, (wc ? pageClosedBy(wc) : sleeping.get(id)?.closed) ?? closedBy(id, url))
   return url && !at ? null : zoomSite(at)
@@ -1824,10 +1830,13 @@ function forgetZoom(site: string): void {
 function holdSite(site: string): void {
   for (const id of panes.keys()) if (zoomSiteOf(id) === site) holdZoom(id)
 }
+/** Only read here: a site that had a zoom already keeps it behind a sign-in too. */
+const keptZoom = (id: string, site: string): number =>
+  zoomIn(incognitoZooms.get(tabBase(id)), site) ?? zoomIn(savedZooms(), site) ?? 1
 function meantZoom(id: string): number {
   const site = zoomSiteOf(id)
-  if (site === null) return frameScale.get(id) ?? livePage(panes.get(id))?.getZoomFactor() ?? 1
-  return frameScale.get(id) ?? zoomIn(incognitoZooms.get(tabBase(id)), site) ?? zoomIn(savedZooms(), site) ?? 1
+  if (site === null) return frameScale.get(id) ?? unkeptZoom.get(id) ?? keptZoom(id, zoomSite(zoomUrlOf(id)))
+  return frameScale.get(id) ?? keptZoom(id, site)
 }
 
 /** The pane fills its place: its frame's scale goes, the person's zoom for the site is back. Returns the zoom on the page. */
@@ -1870,7 +1879,10 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
     return next
   }
   const site = zoomSiteOf(id)
-  if (site === null) return next
+  if (site === null) {
+    unkeptZoom.set(id, next)
+    return next
+  }
   if (isIncognitoPane(id)) {
     // 100% too: it may differ from the saved one.
     incognitoZooms.set(tabBase(id), { ...incognitoZooms.get(tabBase(id)), [site]: next })
@@ -1940,6 +1952,7 @@ function holdShownZooms(): void {
 export function destroyBrowserPane(id: string): void {
   closePane(id)
   frameScale.delete(id)
+  unkeptZoom.delete(id)
   holdShownZooms()
   closePaneDownloads(id)
 }
@@ -2712,9 +2725,10 @@ export function registerBrowserIpc(): void {
   ipcMain.on('browser:find-stop', (e, id: unknown) => {
     const pane = ownPane(e, id)
     if (!pane) return
-    livePage(pane)?.stopFindInPage('keepSelection')
-    // The bar had the keyboard; the page they were reading gets it back.
-    if (pane.visible) giveKeyboard(pane.window, pane.id)
+    const wc = livePage(pane)
+    wc?.stopFindInPage('keepSelection')
+    // The bar had the keyboard; the page they were reading gets it back, or a sign-in question over it.
+    if (wc && pane.visible) focusPage(pane.window, wc, pane.id)
   })
   ipcMain.handle('browser:site-menu', (e, paneId: unknown, where: unknown) => {
     const pane = ownPane(e, paneId)
