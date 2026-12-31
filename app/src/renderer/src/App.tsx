@@ -422,8 +422,8 @@ function App(): React.JSX.Element {
   // Keep was confirmed in the native dialog: squash the chat's changes into the
   // branch it was cut from, then remove the chat (keepWorktreeChat does both).
   useEffect(() => {
-    return window.cove.onChatMergeWorktree(async ({ chatId, workspaceId }) => {
-      await keepChatChanges(workspaceId, chatId)
+    return window.cove.onChatMergeWorktree(async ({ chatId, workspaceId, told }) => {
+      await keepChatChanges(workspaceId, chatId, told)
     })
   }, [])
 
@@ -431,7 +431,7 @@ function App(): React.JSX.Element {
   // guard asking again.
   useEffect(() => {
     return window.cove.onChatThrowAway(async ({ chatId, workspaceId, told }) => {
-      const stays = await useStore.getState().removeChat(workspaceId, chatId, true)
+      const stays = await useStore.getState().removeChat(workspaceId, chatId, true, told)
       // Another chat came to work in its copy after the dialog said it would go.
       if (stays && !told) window.alert(`The chat is deleted. ${stays}`)
     })

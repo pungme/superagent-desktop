@@ -32,6 +32,7 @@ export interface BulkAsksDeps {
 interface Open {
   ask: BulkAsk
   resolve: (ticked: string[] | null) => void
+  onStays?: (ids: string[]) => void
   timer: ReturnType<typeof setTimeout>
   progress: { done: number; total: number } | null
   sorted: TriageItem[] | null
@@ -58,12 +59,16 @@ export class BulkAsks {
     this.now = d.now ?? Date.now
   }
 
-  /** Shows the question everywhere and waits for the first answer (null: cancelled, or it ran out). */
-  ask(ask: BulkAsk): Promise<string[] | null> {
+  /**
+   * Shows the question everywhere and waits for the first answer (null: cancelled, or it ran out).
+   * `onStays` hears, right before a yes, whose folder the check said stays: from main's own check.
+   */
+  ask(ask: BulkAsk, onStays?: (ids: string[]) => void): Promise<string[] | null> {
     return new Promise((resolve) => {
       const o: Open = {
         ask,
         resolve,
+        onStays,
         timer: setTimeout(
           () => this.settle(ask.requestId, null, 'expired'),
           this.d.timeoutMs ?? ASK_TIMEOUT_MS
@@ -162,7 +167,8 @@ export class BulkAsks {
         undone: e.undone,
         removed: e.removed,
         kept: e.kept,
-        ...(e.label ? { label: e.label } : {})
+        ...(e.label ? { label: e.label } : {}),
+        ...(e.note ? { note: e.note } : {})
       })
     }
     this.d.windows('conductor:bulk-event', e)
@@ -195,6 +201,7 @@ export class BulkAsks {
     }
     this.d.windows('conductor:bulk-event', e)
     this.d.phones(e)
+    if (ticked) o.onStays?.((o.sorted ?? []).filter((i) => i.folderStays).map((i) => i.chatId))
     o.resolve(ticked)
   }
 
@@ -211,6 +218,8 @@ export class BulkAsks {
         title: i.title,
         closedAt: i.closedAt,
         outcome: i.outcome,
+        hasFolder: i.hasFolder,
+        ...(i.folderStays ? { folderStays: i.folderStays } : {}),
         ...(i.flag ? { flag: i.flag } : {})
       })),
       missing: plan.missing,
