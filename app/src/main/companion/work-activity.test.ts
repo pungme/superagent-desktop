@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -6,7 +6,9 @@ const h = vi.hoisted(() => ({
   busy: [] as [string, string][],
   gates: new Set<string>(),
   secret: new Set<string>(),
-  workers: new Set<string>()
+  workers: new Set<string>(),
+  kv: new Map<string, string>(),
+  busyHeard: [] as (() => void)[]
 }))
 vi.mock('electron', () => ({ powerMonitor: { on: () => undefined } }))
 vi.mock('../hooks', () => ({
@@ -19,11 +21,19 @@ vi.mock('../conductor-store', () => ({
 vi.mock('../store', () => ({
   getDb: () => ({}),
   isIncognitoChat: (c: string) => h.secret.has(c),
-  kvGet: () => undefined,
-  kvSet: () => undefined
+  kvGet: (k: string) => h.kv.get(k),
+  kvSet: (k: string, v: string) => void h.kv.set(k, v),
+  kvDel: (k: string) => void h.kv.delete(k)
 }))
-vi.mock('./log', () => ({ generatingChats: () => h.busy, logBus: { on: () => undefined } }))
-vi.mock('./devices', () => ({ listDevices: () => [] }))
+vi.mock('./log', () => ({
+  generatingChats: () => h.busy,
+  logBus: { on: (_: string, f: () => void) => void h.busyHeard.push(f) }
+}))
+vi.mock('../conductor-tools', () => ({
+  conductorOverview: () => [],
+  conductorStateFor: () => null
+}))
+vi.mock('./devices', () => ({ listDevices: () => [{ id: 'p1' }] }))
 vi.mock('./identity', () => ({ protect: (b: Buffer) => b, unprotect: (b: Buffer) => b }))
 vi.mock('../util', () => ({ conductorChangedStamp: () => 0 }))
 
@@ -36,7 +46,8 @@ import {
   type WorkPush,
   type WorkRegistration
 } from './work-activity'
-import { countWork } from './work-activity-live'
+import { countWork, startWorkActivity, workActivityRpc } from './work-activity-live'
+import { isMainOwnedKey } from '../../shared/kv-owned'
 
 const key = Buffer.alloc(32, 7)
 const phone = {
@@ -118,6 +129,57 @@ describe('Live Activity from the Mac', () => {
     expect(s.sent[1].priority).toBe(10)
   })
 
+  it('back and forth between working and needs you: few pushes, needs you never waits', () => {
+    const { s, w, last } = setup()
+    const busy = { needsYou: 0, working: 1, ready: 0, chat: 'c1' }
+    const asks = { needsYou: 1, working: 0, ready: 0, chat: 'c1', request: 'r' }
+    s.count = busy
+    w.register(phone)
+    let shown = 0
+    for (let t = 0; t < 720; t++) {
+      s.now += 5_000
+      s.count = t % 2 ? busy : { ...asks, request: `r${t}` }
+      w.look()
+      if (t % 2 === 0) {
+        shown++
+        expect(last().needsYou).toBe(1) // on the card in the same look
+      }
+    }
+    expect(shown).toBe(360)
+    expect(s.sent.filter((p) => p.priority === 10).length).toBeLessThanOrEqual(120)
+    expect(s.sent.length).toBeLessThanOrEqual(180)
+  })
+
+  it('answered: "working" follows within the gap, the newest state, without being asked again', () => {
+    const { s, w, last } = setup()
+    w.register(phone)
+    s.now += MIN
+    s.count = { needsYou: 1, working: 0, ready: 0, chat: 'c1', request: 'r1' }
+    w.look()
+    s.now += 5_000
+    s.count = { needsYou: 0, working: 1, ready: 0, chat: 'c1' }
+    expect(w.look()).toBe(true) // held, and it says so
+    expect(last().needsYou).toBe(1)
+    s.count = { needsYou: 0, working: 2, ready: 0, chat: 'c1' }
+    s.now += WORK.moveGapMs - 5_000
+    expect(w.look()).toBe(false)
+    expect(last()).toMatchObject({ needsYou: 0, working: 2 })
+    // A second agent that needs you is new too.
+    s.count = { needsYou: 1, working: 1, ready: 0, chat: 'c1', request: 'r2' }
+    s.now += 5_000
+    w.look()
+    s.count = { needsYou: 2, working: 0, ready: 0, chat: 'c1', request: 'r2' }
+    s.now += 5_000
+    w.look()
+    expect(last().needsYou).toBe(2)
+    expect(s.sent.at(-1)!.priority).toBe(10)
+    // Quiet for longer than the gap: a change goes out at once.
+    s.now += WORK.moveGapMs
+    s.count = { needsYou: 0, working: 1, ready: 0, chat: 'c1' }
+    w.look()
+    expect(last()).toMatchObject({ needsYou: 0, working: 1 })
+  })
+
   it('finished: not for a pause between turns, then said, then the card ends', () => {
     const { s, w, aps, last } = setup()
     w.register(phone)
@@ -161,11 +223,17 @@ describe('Live Activity from the Mac', () => {
     expect(s.sent).toHaveLength(2)
     w.back()
     expect(last().away).toBeUndefined()
+    // A nap: "Mac away" does not stay on the card.
+    w.leaving()
+    s.now += 5_000
+    w.back()
+    expect(last().away).toBeUndefined()
+    expect(s.sent).toHaveLength(5)
     // A sleep nobody announced: nothing is vouched for until it stays awake.
     w.jumped()
     s.now += 30_000
     w.look()
-    expect(s.sent).toHaveLength(3)
+    expect(s.sent).toHaveLength(5)
   })
 
   it('no relay link: tried again; a removed phone hears nothing', () => {
@@ -272,5 +340,44 @@ describe('what counts as working', () => {
       )
     )
     expect(c).toMatchObject({ chat: 'b', request: 'r' })
+  })
+})
+
+describe('on this Mac', () => {
+  const OLD = 'cove.companion.workActivity'
+  beforeAll(() => void vi.useFakeTimers({ toFake: ['Date'] }))
+  afterAll(() => void vi.useRealTimers())
+  const facts = async (): Promise<Record<string, number>> =>
+    ((await workActivityRpc('activity.facts', {}, 'p1')) as unknown as { result: never }).result
+
+  it('the card key is under a name only main writes, and the old copy is gone', async () => {
+    h.busy = []
+    h.secret.clear()
+    h.kv.set(OLD, 'old')
+    startWorkActivity(() => true)
+    expect(h.kv.has(OLD)).toBe(false)
+    const { token, env, key: k } = phone
+    await workActivityRpc('activity.register', { token, env, key: k }, 'p1')
+    expect([...h.kv.keys()]).toEqual(['companion.workActivity'])
+    // The window drops its copies of these and cannot write them back (main.tsx, store.ts kv:set).
+    expect(isMainOwnedKey('companion.workActivity')).toBe(true)
+    expect(isMainOwnedKey(OLD)).toBe(true)
+  })
+
+  it('an incognito chat does not move "finished"', async () => {
+    const say = (busy: [string, string][]): void => {
+      h.busy = busy
+      h.busyHeard.forEach((f) => f())
+    }
+    h.secret.add('hidden')
+    say([['solo', 'x']])
+    vi.advanceTimersByTime(MIN)
+    say([])
+    const done = (await facts()).finishedAt
+    vi.advanceTimersByTime(MIN)
+    say([['hidden', 'x']])
+    vi.advanceTimersByTime(MIN)
+    say([])
+    expect((await facts()).finishedAt).toBe(done)
   })
 })
