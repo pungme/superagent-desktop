@@ -188,4 +188,5 @@
   scrolling up: the text leapt that far in one frame. And every streamed word read the whole transcript again (35 to
   437 ms on real chats, now 1 to 9). Both fixed, see CLAUDE.md "Chat scrolling". Measure with
   `e2e/perf/scroll-perf.spec.ts` (SCROLL_PROFILE=1 names what held the page and the main process) and judge by
-  element, not by row index: indexes shift. Wheel input passes through the main process, so its stalls delay scrolling.
+  element, not by row index: indexes shift. The specs draw offscreen (`e2e/offscreen.cjs`, no window on the Mac, 60 frames a
+  second), and the measure itself is tested (`src/shared/scroll-judge.test.ts`): it once called an empty view full. Wheel input passes through the main process, so its stalls delay scrolling.

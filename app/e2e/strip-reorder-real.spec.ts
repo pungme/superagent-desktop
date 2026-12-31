@@ -108,8 +108,8 @@ test('reorder by drag, menu and keys; saved, shared and nothing reloads', async 
     )
   const pageFollows = async (): Promise<void> => {
     const strip = await order(page)
-    await bar(page).getByRole('button', { name: 'Add apps', exact: true }).click()
-    const yours = page.getByRole('region', { name: 'Your apps' })
+    await bar(page).getByRole('button', { name: 'Add agents and tools', exact: true }).click()
+    const yours = page.getByRole('region', { name: 'Your agents' })
     await expect(yours).toBeVisible()
     const read = (sel: string, attr: string): Promise<(string | null)[]> =>
       yours.locator(sel).evaluateAll((els, a) => els.map((e) => e.getAttribute(a)), attr)
@@ -181,7 +181,7 @@ test('reorder by drag, menu and keys; saved, shared and nothing reloads', async 
     now = await order(page)
     expect(now.indexOf(own[0])).toBeGreaterThan(now.indexOf('files'))
     await expect(page.locator('.strip-app-surface:visible')).toHaveCount(0)
-    await expect(bar(page).locator('button').last()).toHaveAttribute('aria-label', 'Add apps')
+    await expect(bar(page).locator('button').last()).toHaveAttribute('aria-label', 'Add agents and tools')
     for (const t of ['light', 'dark']) {
       await theme(app, page, t)
       await picture(page, `after-${t}`)
@@ -259,9 +259,9 @@ test('reorder by drag, menu and keys; saved, shared and nothing reloads', async 
     // Removed and added again: back in its place.
     before = await order(page)
     await slot(page, own[1]).locator('button').click({ button: 'right' })
-    await item('Remove from Your apps').click()
+    await item('Remove from Your agents').click()
     await expect(slot(page, own[1])).toHaveCount(0)
-    await bar(page).getByRole('button', { name: 'Add apps', exact: true }).click()
+    await bar(page).getByRole('button', { name: 'Add agents and tools', exact: true }).click()
     await page
       .getByRole('region', { name: 'Ready to add' })
       .locator(`[data-app="${own[1]}"] .appsp-bt`)

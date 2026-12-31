@@ -5,7 +5,7 @@ import type { DownloadRow } from '../shared/page-downloads'
 import type { ChatRef } from '../main/chat-spaces'
 export type { ChatRef }
 import type { RemoveResult } from '../shared/folder-stays'
-import type { UserApp } from '../shared/user-apps'
+import type { AppGiven, AppStarted, UserApp } from '../shared/user-apps'
 import type { MacAsk, MacConnected, MacView } from '../shared/user-app-mac'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
@@ -133,7 +133,7 @@ export interface LimitNotice {
    * What to send once the chat runs again: a short carry-on in the same conversation
    * (`quiet`, Superagent's own words), or the message itself for a fresh one.
    */
-  carryOn?: { text: string; quiet: boolean } | null
+  carryOn?: { text: string; quiet: boolean; place?: number } | null
 }
 
 export interface BrowserState {
@@ -143,6 +143,8 @@ export interface BrowserState {
   canGoForward: boolean
   loading: boolean
   favicon?: string // data: URI of the current page's favicon, if loaded
+  /** The page is a PDF, which has a zoom of its own: our buttons reach it ('zoom') or not ('plain'). */
+  pdf?: 'zoom' | 'plain'
 }
 
 export interface Workspace {
@@ -471,7 +473,8 @@ export interface CoveApi {
   browserSetBounds: (id: string, b: { x: number; y: number; width: number; height: number }) => void
   browserHide: (id: string) => void
   browserAlive: (id: string) => void
-  browserNavigate: (id: string, url: string) => void
+  /** `restore`: only where the pane was last time; it gives way to a page an agent just opened there. */
+  browserNavigate: (id: string, url: string, restore?: boolean) => void
   browserBack: (id: string) => void
   browserForward: (id: string) => void
   /** Reload the page, bypassing the cache — the pane is always a dev server or a page the agent just edited, so a cached reload has no use here. Always reloads, even mid-load. */
@@ -507,7 +510,8 @@ export interface CoveApi {
   /** The person's own apps (main/user-apps.ts). */
   userApps: {
     list: () => Promise<UserApp[]>
-    addOurs: (catalogId: string) => Promise<{ id: string } | null>
+    /** `show` false: added, not opened. */
+    addOurs: (catalogId: string, show?: boolean) => Promise<{ id: string } | null>
     shareCheck: (id: string) => Promise<ShareCheck | { why: string }>
     shareSave: (id: string, o: { name: string; line: string; seen?: string[] }) => Promise<Saved>
     shareCopy: (id: string) => Promise<{ id: string; error?: string } | { why: string } | null>
@@ -518,6 +522,20 @@ export interface CoveApi {
     fileCancel: (token: string) => void
     onFile: (cb: () => void) => () => void
     make: (brief: string, provider?: AgentProvider) => Promise<{ id: string; chatId: string; error?: string } | null>
+    /** The person's one action in the field above an app: its agent is on it. */
+    start: (id: string, given: AppGiven) => Promise<AppStarted>
+    stop: (id: string) => Promise<boolean>
+    /** How many changes each project had this week, by its path. */
+    pulse: () => Promise<Record<string, number>>
+    /** The app's own line for each project, such as what waits since its last release (AppStart.tiles). */
+    tiles: (id: string, paths: string[]) => Promise<Record<string, string>>
+    /** The app's page as a PDF, where the person says. */
+    pdf: (id: string) => Promise<'saved' | 'cancelled' | 'failed'>
+    choose: (what: 'folder' | 'files' | 'both') => Promise<string[]>
+    /** Its web address to open, true when its file is shown in its folder, false when it is not there. */
+    openPicked: (id: string) => Promise<string | boolean>
+    /** The newest file an app's button (`AppAction.show`) is about, shown in its folder; false when there is none. */
+    showFolder: (id: string, label: string) => Promise<boolean>
     open: (id: string) => Promise<{ chatId: string } | null>
     rename: (id: string, name: string) => Promise<UserApp | null>
     /** When its agent works by itself (shared/app-schedule.ts); null stops it. */
@@ -551,8 +569,9 @@ export interface CoveApi {
   }
   /** Whether the app window is focused — main's word, the renderer can't tell. */
   onAppFocus: (cb: (focused: boolean) => void) => () => void
+  /** Close one tab's page, and only that one. */
   browserDestroy: (id: string) => void
-  /** Free ALL of a workspace's panes (the bare id + every per-chat pane). */
+  /** Free ALL panes of a workspace, or of one chat ("<workspace>::<chat>") with all its tabs. */
   browserDestroyWorkspace: (workspaceId: string) => void
   browserZoom: (id: string, action: 'in' | 'out' | 'reset') => Promise<number>
   /** The chat pane whose page shows big over the Conductor (null: none); Esc on it closes it. */
@@ -560,6 +579,8 @@ export interface CoveApi {
   /** Esc pressed on the big page (it had the keyboard). */
   onBrowserBigEsc: (cb: (id: string) => void) => () => void
   browserSetZoom: (id: string, factor: number) => void
+  /** The pane fills its place: drops a zoom a screen frame left, keeps the person's own, returns what is on the page. */
+  browserLeaveFrameZoom: (id: string) => Promise<number>
   /** Corner radius of the native view; uniform, so it's chosen per viewport mode. */
   browserSetRadius: (id: string, radius: number) => void
   /** Side-by-side mode: position the mobile twin (null = tear it down). */
@@ -1096,9 +1117,13 @@ export interface CoveApi {
     takingOver?: boolean,
     message?: { text: string; images: { mediaType: string; data: string }[] },
     /** `why`: for agents.log. `step`: a Conductor's step that ends with it, to be started again. */
-    about?: { why?: CutWhy; step?: string }
+    about?: { why?: CutWhy; step?: string; chatId?: string }
   ) => Promise<{ stopped: boolean; took: boolean }>
   /** Move the running step to the background, so what waits is read now. False: it cannot move. */
+  /** A message of the person's waits here for the next run: main notes its place now. */
+  agentWrote: (msgId: string) => void
+  /** The person stopped the chat's work and nothing was asked since: nothing carries it on (main/stop-place.ts). */
+  agentStoppedSince: (chatId: string) => Promise<boolean>
   agentPhase: (chatId: string) => Promise<import('../shared/turn-phase').PhaseInfo | null>
   agentBackgroundStep: (id: string, toolUseId: string, why: CutWhy) => Promise<boolean>
   /** End only the step, never the background work (`background`: what the window sees of it). See EndStep. */
@@ -1290,6 +1315,8 @@ export interface CoveApi {
     basePaneId: string,
     tabs: { id: string; url: string; title: string; active: boolean }[]
   ) => void
+  /** The saved tabs of a chat that is not on screen yet, once per start. */
+  browserTabsSaved: (basePaneId: string, ids: string[]) => void
   /** browser_set_viewport, relayed to the pane showing this paneId. */
   onBrowserViewportCommand: (
     cb: (c: { paneId: string; viewport: 'none' | 'desktop' | 'mobile' | 'both' }) => void
@@ -1634,7 +1661,7 @@ export interface CoveApi {
   ) => Promise<{ ok: true } | { ok: false; cancelled?: boolean; error: string }>
   /** An account reset after every one was out: send this again now. */
   onAccountsResume: (
-    cb: (n: { chatId: string; text: string; quiet?: boolean }) => void
+    cb: (n: { chatId: string; text: string; quiet?: boolean; place?: number }) => void
   ) => () => void
   /** The phone moved a chat to another account. */
   onAccountsPicked: (cb: (p: { chatId: string; accountId: string }) => void) => () => void
@@ -1672,7 +1699,7 @@ export interface CoveApi {
       /** What the turn was given, when it did not come from this window's composer. */
       again?: string
       /** Quiet carry-on for a resumed conversation cut off mid-turn, or null when undelivered. */
-      carryOn?: { text: string; quiet: boolean } | null
+      carryOn?: { text: string; quiet: boolean; place?: number } | null
     }) => void
   ) => () => void
   onBrowsersSigningIn: (
@@ -2331,8 +2358,12 @@ export interface CoveApi {
     /** Re-delivering an already-logged prompt (limit switch, retry): no duplicate user event. */
     silent?: boolean,
     /** The message's id in the window, so what is said about it later names it. */
-    msgId?: string
+    msgId?: string,
+    /** `place`: of the work a carry-on carries, Infinity when the person pressed for it. `held`: the last stop known when a message was put aside. */
+    about?: { place?: number; held?: number }
   ) => void
+  /** Somebody stopped this chat's work (any device). `dropped`: what the window sent on by itself did not go in. */
+  onChatStopped: (cb: (n: { chatId: string; place: number; dropped?: boolean }) => void) => () => void
   /** Thumbnail for one picture on one message, for messages whose bytes are not local. */
   chatImage: (
     messageId: string,
@@ -2481,7 +2512,7 @@ const cove: CoveApi = {
   browserSetBounds: (id, b) => ipcRenderer.send('browser:set-bounds', id, b),
   browserHide: (id) => ipcRenderer.send('browser:hide', id),
   browserAlive: (id) => ipcRenderer.send('browser:alive', id),
-  browserNavigate: (id, url) => ipcRenderer.send('browser:navigate', id, url),
+  browserNavigate: (id, url, restore) => ipcRenderer.send('browser:navigate', id, url, restore),
   browserBack: (id) => ipcRenderer.send('browser:back', id),
   browserForward: (id) => ipcRenderer.send('browser:forward', id),
   browserReload: (id) => ipcRenderer.send('browser:reload', id),
@@ -2510,7 +2541,7 @@ const cove: CoveApi = {
   browserSiteMenu: (id, at) => void ipcRenderer.invoke('browser:site-menu', id, at),
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
-    addOurs: (id) => ipcRenderer.invoke('user-apps:add-ours', id),
+    addOurs: (id, show) => ipcRenderer.invoke('user-apps:add-ours', id, show),
     shareCheck: (id) => ipcRenderer.invoke('user-apps:share-check', id),
     shareSave: (id, o) => ipcRenderer.invoke('user-apps:share-save', id, o),
     shareCopy: (id) => ipcRenderer.invoke('user-apps:share-copy', id),
@@ -2521,6 +2552,14 @@ const cove: CoveApi = {
     fileCancel: (token) => ipcRenderer.send('user-apps:file-cancel', token),
     onFile: (cb) => subscribe('user-apps:file', () => cb()),
     make: (brief, provider) => ipcRenderer.invoke('user-apps:make', brief, provider),
+    start: (id, given) => ipcRenderer.invoke('user-apps:start', id, given),
+    stop: (id) => ipcRenderer.invoke('user-apps:stop', id),
+    pulse: () => ipcRenderer.invoke('user-apps:pulse'),
+    tiles: (id, paths) => ipcRenderer.invoke('user-apps:tiles', id, paths),
+    pdf: (id) => ipcRenderer.invoke('user-apps:pdf', id),
+    choose: (what) => ipcRenderer.invoke('user-apps:choose', what),
+    openPicked: (id) => ipcRenderer.invoke('user-apps:open-picked', id),
+    showFolder: (id, label) => ipcRenderer.invoke('user-apps:show-folder', id, label),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),
     rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
     ownTime: (id, when) => ipcRenderer.invoke('user-apps:own-time', id, when),
@@ -2549,6 +2588,7 @@ const cove: CoveApi = {
   browserBig: (id) => ipcRenderer.send('browser:big', id),
   onBrowserBigEsc: (cb) => subscribe('browser:big-esc', (id) => cb(id as string)),
   browserSetZoom: (id, factor) => ipcRenderer.send('browser:set-zoom-factor', id, factor),
+  browserLeaveFrameZoom: (id) => ipcRenderer.invoke('browser:leave-frame-zoom', id),
   browserSetRadius: (id, radius) => ipcRenderer.send('browser:set-radius', id, radius),
   browserTwinBounds: (id, bounds, zoom) =>
     ipcRenderer.send('browser:twin-bounds', id, bounds, zoom),
@@ -2683,6 +2723,8 @@ const cove: CoveApi = {
   agentHardInterrupt: (id, takingOver, message, about) =>
     ipcRenderer.invoke('agent:hard-interrupt', id, takingOver, message, about),
   agentEndStep: (id, about) => ipcRenderer.invoke('agent:end-step', id, about),
+  agentWrote: (msgId) => ipcRenderer.send('agent:wrote', msgId),
+  agentStoppedSince: (chatId) => ipcRenderer.invoke('agent:stopped-since', chatId),
   agentPhase: (chatId) => ipcRenderer.invoke('agent:phase', chatId),
   agentBackgroundStep: (id, toolUseId, why) => ipcRenderer.invoke('agent:background-step', id, toolUseId, why),
   onBrowserActivity: (cb) => subscribe('browser:activity', (id) => cb(id as string)),
@@ -2839,6 +2881,7 @@ const cove: CoveApi = {
   desktopGone: () => ipcRenderer.send('desktop:gone'),
   browserTabsReport: (basePaneId, tabs) =>
     ipcRenderer.send('browser:tabs-report', basePaneId, tabs),
+  browserTabsSaved: (basePaneId, ids) => ipcRenderer.send('browser:tabs-saved', basePaneId, ids),
   onBrowserTabsCommand: (cb) =>
     subscribe('browser:tabs-command', (c) => cb(c as Parameters<typeof cb>[0])),
   onBrowserViewportCommand: (cb) =>
@@ -3372,8 +3415,9 @@ const cove: CoveApi = {
   agentStopStep: (id, stepSince) => ipcRenderer.invoke('agent:stop-step', id, stepSince),
   agentSuggestTitle: (cwd, excerpt, provider) =>
     ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider),
-  agentSend: (id, text, images, replyTo, standalone, silent, msgId) =>
-    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent, msgId),
+  agentSend: (id, text, images, replyTo, standalone, silent, msgId, about) =>
+    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent, msgId, about),
+  onChatStopped: (cb) => subscribe('chat:stopped', (n) => cb(n as Parameters<typeof cb>[0])),
   chatImage: (messageId, index) => ipcRenderer.invoke('chat:image', messageId, index),
   agentInterrupt: (id) => ipcRenderer.send('agent:interrupt', id),
   agentStop: (id, why) => ipcRenderer.send('agent:stop', id, why),

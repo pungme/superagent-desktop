@@ -87,7 +87,7 @@ export function finishingLine(name: string): string {
 }
 
 /** Why a run was cut or its step moved, for agents.log. */
-export type CutWhy = '30s-rule' | 'early-move' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot'
+export type CutWhy = '30s-rule' | 'early-move' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot' | 'typed-stop' | 'silent-request'
 
 /**
  * What came of ending a step so a message can be read (main/agent.ts `endStep`): `ended` it, and the
@@ -109,6 +109,14 @@ export const WAITS_LINE = 'Stopping it would also end what runs in the backgroun
 export const MOVED_LINE = 'Answering you. The step keeps running meanwhile.'
 export const PAUSED_LINE = 'Paused what it was doing to answer you.'
 export const STOPPED_LINE = 'Stopped.'
+/** What a Stop took back before the agent had read it: never silently. */
+export function notReadLine(texts: string[]): string {
+  const [first = ''] = texts
+  const words = first.replace(/\s+/g, ' ').trim()
+  const what = words ? `"${words.length > 60 ? `${words.slice(0, 59).trimEnd()}…` : words}"` : 'your picture'
+  const more = texts.length - 1
+  return `Not read, because you pressed Stop: ${what}${more > 0 ? ` and ${more} more` : ''}. Send it again if you still want it.`
+}
 /** The agent was changed in the middle of a request. What matters first: beside an app the row is narrow. */
 export const switchedLine = (to: string): string => `Not finished: you switched to ${to}.`
 const SWITCHED = /^Not finished: you switched to [\w ]{1,40}\.$/

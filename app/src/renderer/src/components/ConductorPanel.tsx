@@ -2333,7 +2333,7 @@ export function ConductorPanel({
               className="cd-h2"
               data-testid={activeChatId === state.chatId ? 'conductor-main-here' : undefined}
             >
-              Agents{' '}
+              Conductor agents{' '}
               <span className="cd-count" data-testid="conductor-agents-count">
                 {liveCount}
               </span>
@@ -2349,7 +2349,7 @@ export function ConductorPanel({
               </button>
             )}
             {/* In a narrow list the filter and the search icon move as one: a slim column wraps the
-                pair under "Agents n" instead of leaving the icon alone on a line. */}
+                pair under the heading instead of leaving the icon alone on a line. */}
             <span className={mini ? 'cd-head-tools' : 'cd-head-tools wide'}>
               <AgentFilters
                 value={filter}

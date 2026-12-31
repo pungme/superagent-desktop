@@ -125,7 +125,7 @@ test(`the queue follows the chat to the agent it is given: ${part}`, async () =>
     const project = await page.evaluate(async () => {
       const on = (await window.cove.conductorOverview())[0]
       if (on) return on.workspaceId
-      const ws = (await window.cove.listTree()).flatMap((g) => g.workspaces).find((w) => w.kind === 'app' || w.path)!
+      const ws = (await window.cove.storeTree()).flatMap((g) => g.workspaces).find((w) => w.kind === 'app' || w.path)!
       await window.cove.conductorEnable(ws.id, [])
       return ws.id
     })

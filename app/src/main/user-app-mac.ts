@@ -127,7 +127,7 @@ const mayAsk = (id: string): AppRow | null => {
   return a?.origin === 'made' ? a : null
 }
 
-const NOT_HERE = 'Apps can use your files and commands on a Mac only, not on this computer.'
+const NOT_HERE = 'Agents of your own can use your files and commands on a Mac only, not on this computer.'
 const here = (): boolean => process.platform === 'darwin'
 
 /** For its button and the Apps page. Null: it asks for nothing. */
@@ -265,7 +265,7 @@ const refusedAt = new Map<string, number>()
 const usedUp = new Map<string, number>()
 
 const no = (code: MacWhy, why: string): MacAnswer => ({ ok: false, code, why })
-const NOT_CONNECTED = 'The person has not connected this app yet. Show a button that calls this again when they press it.'
+const NOT_CONNECTED = 'The person has not connected this agent yet. Show a button that calls this again when they press it.'
 
 export async function callHelper(c: Caller, name: unknown, inputs: unknown): Promise<MacAnswer> {
   const a = mayAsk(c.id)
@@ -296,7 +296,7 @@ export async function callHelper(c: Caller, name: unknown, inputs: unknown): Pro
       if ('ok' in w) return w
       if (!(await connect(a, request, w))) {
         refusedAt.set(`${a.id}:connect`, Date.now())
-        return no('refused', 'The person did not connect this app.')
+        return no('refused', 'The person did not connect this agent.')
       }
       yesIn = w
       g = store().grant(a.id)
@@ -321,7 +321,7 @@ const turns = new Map<string, number>()
 
 function mayShow(c: Caller, key: string): BrowserWindow | MacAnswer {
   const w = c.window()
-  if (!w) return no('not-connected', 'The app is not on screen, so nobody could be asked.')
+  if (!w) return no('not-connected', 'Its page is not on screen, so nobody could be asked.')
   if (open) return no('busy', 'A question is open already.')
   const at = c.pressedAt()
   if (Date.now() - at > PRESS_MS || at <= (usedUp.get(c.id) ?? 0)) return no('not-connected', NOT_CONNECTED)
@@ -360,7 +360,7 @@ async function runFenced(a: AppRow, request: Request, name: string, values: Reco
     const shown = folderShown(g.folder)
     if (!now.ok || now.folder.path !== g.folder.path || now.folder.id !== g.folder.id) {
       note(a.id, `Tried to read the folder ${shown.name}`, 'Blocked', 'It is not there any more, or another folder is in its place')
-      return no('failed', 'The folder it may read is gone or was replaced. Disconnect the app above it and choose the folder again.')
+      return no('failed', 'The folder it may read is gone or was replaced. Disconnect the agent above its page and choose the folder again.')
     }
     const script = request.scripts.get(name)!
     const helper = request.helpers.find((h) => h.name === name)! as Extract<MacHelper, { kind: 'fenced' }>
@@ -398,7 +398,7 @@ async function runFull(w: BrowserWindow | MacAnswer, a: AppRow, request: Request
   try {
     copy = await copyApp(real, copiesRoot())
   } catch {
-    return no('failed', 'The app’s folder could not be copied to run from: at most 300 files and 5 MB, without links.')
+    return no('failed', 'The agent’s folder could not be copied to run from: at most 300 files and 5 MB, without links.')
   }
   /** The copy goes when nobody runs in it any more. */
   let kept = false
@@ -566,8 +566,8 @@ export function registerUserAppMac(): void {
     const o = asked(e, token)
     if (!o || o.ask.kind !== 'connect') return null
     const r = await dialog.showOpenDialog(o.window, {
-      title: `Choose the folder the app “${o.ask.appName}” may read`,
-      message: `The app “${o.ask.appName}” can read everything in this folder and nothing else.`,
+      title: `Choose the folder the agent “${o.ask.appName}” may read`,
+      message: `The agent “${o.ask.appName}” can read everything in this folder and nothing else.`,
       buttonLabel: 'Choose',
       properties: ['openDirectory'],
       ...(o.folder ? { defaultPath: o.folder.path } : {})

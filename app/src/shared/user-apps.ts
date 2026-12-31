@@ -92,7 +92,61 @@ export interface AppAgentState {
   last?: { text: string; at: number }
   /** Asked then, and it stopped without an answer. */
   stopped?: number
+  /** What the person started with one action, while the chat is still about it (shared/app-job.ts). */
+  job?: AppJobState
+  /** The page's say on which of its buttons stands out now (AppAction.label). */
+  next?: string
+  /** What a start for a month begins with: the month asked for most likely now, and the folder used last. */
+  offer?: { month: string; folder: string }
+  /** Nothing is in it yet: its first screen shows instead of an empty page. */
+  blank?: true
+  /** What waits in the app and was never looked into. */
+  open?: AppOpenItem[]
+  /** The entry the person chose in the page, whose address or file can be opened. */
+  picked?: { text: string; where: string }
 }
+export interface AppJobState {
+  what: string
+  at: number
+  /** "4 sources" since it started. */
+  found?: string
+  item?: string
+  /** The last things it did for this job, oldest first. */
+  steps?: { text: string; done: boolean }[]
+  /** Cut off, and Superagent is trying again by itself. */
+  waits?: string
+  trouble?: AppTrouble
+}
+export interface AppTrouble {
+  why: 'signin' | 'limit' | 'offline' | 'stopped' | 'failed'
+  text: string
+  /** The account that can be signed in again from here. */
+  accountId?: string
+}
+export interface AppOpenItem {
+  id: string
+  text: string
+  /** Never worked on, begun and not finished, or only known to have no result. */
+  how?: 'new' | 'begun' | 'open'
+}
+/** What the person gave an app to start on: words, files or folders, or an entry that waits there. */
+export interface AppGiven {
+  words?: string
+  paths?: string[]
+  /** Web addresses, of pages the person ticked. */
+  pages?: string[]
+  item?: string
+  /** A button of the app's (AppAction.label), with the folder in `paths` if it asks for one. */
+  action?: string
+  /** `words` are a follow-up on the result, said as they are. */
+  follow?: true
+  /** For an app that starts for a month (AppStart.month): 2026-12, with the folder in `paths`. */
+  month?: string
+  /** The last one once more. */
+  again?: true
+}
+/** `chat`: it went to a conversation of its own. `mail`: Apple Mail has to be connected first, the panel has the button. */
+export type AppStarted = { ok: true; chat?: { id: string; workspace: string } } | { ok: false; why: string; offline?: true; mail?: true }
 export interface AppOwnTime {
   /** shared/app-schedule.ts */
   when: string
@@ -136,7 +190,7 @@ export function reservedName(name: string): boolean {
   const all = words.join('')
   return ANYWHERE.some((n) => all.includes(n)) || WHOLE.some((n) => words.includes(n) || all === n.replace(/ /g, '') || words.includes(`${n}s`))
 }
-export const RESERVED_NAME = 'An app cannot be called like Superagent, Apple, Claude or their systems. Choose another name.'
+export const RESERVED_NAME = 'An agent cannot be called like Superagent, Apple, Claude or their systems. Choose another name.'
 
 export const toAppIcon = (v: unknown): AppIcon =>
   APP_ICONS.includes(v as AppIcon) ? (v as AppIcon) : 'app'
@@ -150,13 +204,13 @@ export function nameFromWords(text: string): string {
       .replace(/^\s*(please\s+)?((can|could) you\s+)?(make|build|create|give)\s+(me\s+)?/i, '')
       .replace(/^\s*(an?|the|my)\s+/i, '')
       .replace(/^(little|small|simple|tiny)\s+/i, '')
-      .replace(/^(app|tool)\s+(that|which|to|for)\s+/i, '')
+      .replace(/^(app|tool|agent)\s+(that|which|to|for)\s+/i, '')
       .split(/[.,:;!?\n]/)[0]
   )
     .split(' ')
     .slice(0, 3)
     .join(' ')
-  return words ? words[0].toUpperCase() + words.slice(1) : 'New app'
+  return words ? words[0].toUpperCase() + words.slice(1) : 'New agent'
 }
 
 /** What the window hears when anything about the apps changed. */

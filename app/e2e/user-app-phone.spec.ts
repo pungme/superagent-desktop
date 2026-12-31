@@ -212,7 +212,7 @@ test("another agent picked on the phone does not take somebody else's app, or st
     await expect.poll(() => lines().filter((l) => l.got).length, { timeout: 20_000 }).toBe(1)
     expect(await phone.ask('chat.setAgent', { chatId: a.chatId, provider: 'codex' })).toMatchObject({
       ok: false,
-      error: { message: 'Somebody else made this app, so its agent is always Claude.' }
+      error: { message: 'Somebody else made this agent, so it always runs on Claude.' }
     })
     expect((await phone.ask('chat.setAgent', { chatId: a.chatId, provider: 'claude' })).ok).toBe(true)
     await expect.poll(() => lines().filter((l) => l.did).map((l) => l.did), { timeout: 20_000 }).toEqual(['change-one'])
