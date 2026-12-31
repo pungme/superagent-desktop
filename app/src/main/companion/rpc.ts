@@ -1,3 +1,5 @@
+import { workActivityRpc } from './work-activity-live'
+import { bareAddress, bareText } from '../../shared/bare-address'
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
 import { noteConductorSend } from '../browser-ask'
 import { conductorMarks, conductorOfMain } from '../conductor-store'
@@ -211,7 +213,8 @@ const PACKAGES: ((
   listsRpc,
   panelsRpc,
   macSettingsRpc,
-  buildsRpc
+  buildsRpc,
+  workActivityRpc
 ]
 
 const fail = (code: RpcErrorCode, message: string): RpcResult => ({
@@ -1710,8 +1713,8 @@ function shrinkShot(
   }
   const out = img.getSize()
   return {
-    url: wc.getURL(),
-    title: wc.getTitle(),
+    url: bareAddress(wc.getURL()),
+    title: bareText(wc.getTitle()),
     canGoBack: wc.navigationHistory.canGoBack(),
     canGoForward: wc.navigationHistory.canGoForward(),
     width: out.width,

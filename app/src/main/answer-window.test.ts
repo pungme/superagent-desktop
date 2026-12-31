@@ -110,3 +110,18 @@ it('the Conductor’s card is answered from the app’s own window only', async 
   expect(await answer(own, ws, id, true)).toBe(true)
   expect(await p).toBe(true)
 })
+
+it('the Conductor’s card and "guardrail:resolve" never answer a key’s card, not even from the app’s own window', async () => {
+  const card = { always: true, hour: 'for an hour' } as unknown as Parameters<typeof hooks.requestKeyUseApproval>[3]
+  const p = hooks.requestKeyUseApproval(ws, agent, 'Use the key “Made up” in:\nnode x.js', card, new AbortController().signal)
+  const id = newest()
+  for (const e of [own, ...strangers])
+    for (const more of [undefined, true, 'hour', 'always', { how: 'hour' }]) {
+      expect(await h.ipc.get('conductor:answer')!(e, ws, id, true, more)).toBe(false)
+      h.ipc.get('guardrail:resolve')!(e, id, true, more === true, more)
+      expect(waits(id)).toBe(true)
+    }
+  // The card's own channel, as drawn, is what answers it: here for once.
+  expect(hooks.answerKeyUse(id, 'Use the key “Made up” in:\nnode x.js', true, false)).toBe('ok')
+  expect(await p).toBe('once')
+})

@@ -167,6 +167,66 @@ describe('A2: a save that fails', () => {
   })
 })
 
+describe('C1: words put back are not kept twice', () => {
+  it('saved after a failed save: opening the file later writes nothing', async () => {
+    disk.set('/p/c1a.ts', 'start')
+    disk.set('/p/other.ts', 'other')
+    write = async () => false
+    await show('/p/c1a.ts')
+    await press('Edit')
+    await type('DRAFT1')
+    await show('/p/other.ts')
+    write = save
+    await show('/p/c1a.ts')
+    await type('DRAFT2')
+    await tell('cove:flush-edits')
+    expect(disk.get('/p/c1a.ts')).toBe('DRAFT2')
+    await press('Close')
+    // Put back to what it was, as git checkout does.
+    disk.set('/p/c1a.ts', 'start')
+    writes.length = 0
+    await show('/p/c1a.ts')
+    await settle(900)
+    expect(writes).toEqual([])
+    expect(disk.get('/p/c1a.ts')).toBe('start')
+  })
+  it('saved after Keep Mine: the old words and the choice do not come back', async () => {
+    disk.set('/p/c1b.ts', 'start')
+    disk.set('/p/other.ts', 'other')
+    await conflictOn('/p/c1b.ts')
+    await show('/p/other.ts')
+    await show('/p/c1b.ts')
+    await press('Keep Mine')
+    await type('MY WORDS and more')
+    await tell('cove:flush-edits')
+    await press('Close')
+    await show('/p/c1b.ts')
+    await press('Edit')
+    expect(editor.props!.value).toBe('MY WORDS and more')
+    expect(host.textContent).not.toContain('Changed while you were editing')
+    expect(disk.get('/p/c1b.ts')).toBe('MY WORDS and more')
+  })
+  it('put back, failing again and switching away still keeps them', async () => {
+    disk.set('/p/c1c.ts', 'start')
+    disk.set('/p/other.ts', 'other')
+    write = async () => false
+    await show('/p/c1c.ts')
+    await press('Edit')
+    await type('MY WORDS')
+    await show('/p/other.ts')
+    await show('/p/c1c.ts')
+    await settle(900)
+    expect(host.textContent).toContain('Could not save')
+    await show('/p/other.ts')
+    // Once more, this time gone again before the save had a go.
+    await show('/p/c1c.ts')
+    await show('/p/other.ts')
+    await show('/p/c1c.ts')
+    expect(editor.props?.value).toBe('MY WORDS')
+    expect(disk.get('/p/c1c.ts')).toBe('start')
+  })
+})
+
 describe('A4: a file that could not be read', () => {
   it('is never written, least of all with another file’s text', async () => {
     disk.set('/p/a4.ts', 'start')

@@ -1,3 +1,4 @@
+import { bareAddress } from '../../../shared/bare-address'
 import { useEffect, useRef, useState } from 'react'
 import { useChatBrowser } from '../hooks/useChatBrowser'
 import { useOverlayLock } from '../state'
@@ -62,7 +63,7 @@ export function BrowserSourceMenu({
     // Leaving a real browser: the built-in pane opens on the page you were on.
     if (id === 'builtin' && url && /^https?:/.test(url)) {
       try {
-        localStorage.setItem(`paneUrl:${paneId}`, url)
+        localStorage.setItem(`paneUrl:${paneId}`, bareAddress(url))
       } catch {
         /* ignore */
       }

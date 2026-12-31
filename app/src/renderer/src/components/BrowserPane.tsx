@@ -1,5 +1,6 @@
+import { bareAddress } from '../../../shared/bare-address'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { BrowserBars } from './BrowserBars'
+import { BrowserBars, HeldSearch } from './BrowserBars'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
 import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
@@ -16,8 +17,10 @@ interface BrowserPaneProps {
   partition: string
   initialUrl?: string
   visible?: boolean
-  /** Code projects can dismiss the pane; a browser project *is* the pane. */
+  /** A code project's own page; a browser project *is* the pane. */
   closable?: boolean
+  /** Code projects can dismiss the pane: its ✕, on whichever tab is on screen. */
+  onClosePane?: () => void
   /**
    * Something is on top of this pane that the pane itself cannot know about —
    * on the desktop, a window stacked over the browser's. A native view paints
@@ -48,11 +51,8 @@ interface BrowserPaneProps {
    * it. A browser tab is not a preview of anything: it should fill its window.
    */
   fill?: boolean
-  /**
-   * This tab stands for its chat (shared/chat-tabs.ts): what is opened for the chat loads here, and the
-   * pane's own close button is here.
-   */
-  standsFor?: { basePaneId: string; closable: boolean }
+  /** This tab stands for its chat (shared/chat-tabs.ts): what is opened for the chat loads here. */
+  standsFor?: { basePaneId: string }
   /** Fill the pane whatever the saved viewport, for now (the big page over the Conductor). */
   forceFill?: boolean
   /** Shown as a mini inside a narrow window of a split: fitted from desktop width, no chrome. */
@@ -176,6 +176,7 @@ export function BrowserPane({
   initialUrl,
   visible = true,
   closable = false,
+  onClosePane,
   fill = false,
   occluded = false,
   forceFill = false,
@@ -214,7 +215,6 @@ export function BrowserPane({
   // This pane's own agent only (lib/pane-cover.ts), not any chat of the project.
   const browsing = useStore((s) => browsingHere(s.browsingPaneId, paneId))
   const stopBrowsing = useStore((s) => s.stopBrowsing)
-  const toggleBrowser = useStore((s) => s.toggleBrowser)
   const hostRef = useRef<HTMLDivElement>(null)
   // The toolbar's own width: in a narrow pane (the Conductor's agents column leaves the page
   // ~240px) the less-used controls step aside so ✕ never spills over the chat beside it.
@@ -255,11 +255,22 @@ export function BrowserPane({
   })
   // Tell the sidebar this project has a page on screen — whoever opened it,
   // and whether or not anything of ours started a server for it.
+  /** What the address bar says; everything kept or shared uses `state.url`. */
+  const barUrl = state.bar ?? state.url
   const setPageUrl = useStore((s) => s.setPageUrl)
   useEffect(() => {
     setPageUrl(workspaceId, state.url || '')
     return () => setPageUrl(workspaceId, '')
   }, [workspaceId, state.url, setPageUrl])
+  // While a sign-in question is up, only the site that asks is named: the chat's header leaves its label out.
+  const setPageAsks = useStore((s) => s.setPageAsks)
+  const asksHere = !!visible && !!state.asking
+  useEffect(() => {
+    if (!asksHere) return
+    const ws = paneId.split('::')[0]
+    setPageAsks(ws, true)
+    return () => setPageAsks(ws, false)
+  }, [asksHere, paneId, setPageAsks])
   const [crashed, setCrashed] = useState(false)
   const [zoom, setZoom] = useState(1)
   // Host-relative rect of the simulated device screen, so an HTML card can sit
@@ -1164,13 +1175,13 @@ export function BrowserPane({
   // only while the user isn't editing, so typed text never flickers to a stale value.
   useEffect(() => {
     pendingNavRef.current = null
-    if (!focusedRef.current) setAddressInput(state.url)
-  }, [state.url])
+    if (!focusedRef.current) setAddressInput(barUrl)
+  }, [barUrl, state.asks, state.asking])
 
   // Record real navigations for omnibar autocomplete.
   useEffect(() => {
-    if (state.url) window.cove.historyRecord(state.url, state.title)
-  }, [state.url, state.title])
+    if (state.url && !state.closed) window.cove.historyRecord(state.url, state.title)
+  }, [state.url, state.title, state.closed])
 
   // Remember the last page so the preview restores it next launch. Debounced.
   // Only for BROWSER projects: their pane is the workspace, so one workspace-level
@@ -1191,13 +1202,18 @@ export function BrowserPane({
     setZoom(await window.cove.browserZoom(paneId, action))
   }
 
+  /** Typed and gone nowhere, because it may hold a login (lib/omnibox.ts). */
+  const [held, setHeld] = useState<string | null>(null)
+
   const go = (target: string): void => {
     // Show the destination immediately and hold it until the page actually loads
     // (the state.url effect clears pendingNav), so the bar doesn't blink backwards.
     // A list still on its way must not open over the page we are going to.
     suggestSeqRef.current++
-    pendingNavRef.current = target
-    setAddressInput(target)
+    setHeld(null)
+    // A name and password typed in it are used once, not left on screen.
+    pendingNavRef.current = bareAddress(target)
+    setAddressInput(pendingNavRef.current)
     window.cove.browserNavigate(paneId, target)
     setShowSuggest(false)
     setSuggestIndex(-1)
@@ -1212,6 +1228,7 @@ export function BrowserPane({
    */
   const refreshSuggestions = async (text: string, complete = false): Promise<void> => {
     const seq = ++suggestSeqRef.current
+    setHeld(null)
     const primary = interpretOmnibox(text)
     const out: Suggestion[] = []
     const hist = text.trim() ? await window.cove.historySearch(text.trim()).catch(() => []) : []
@@ -1220,7 +1237,7 @@ export function BrowserPane({
     const hit = complete ? topHit(text, hist) : null
     if (hit)
       out.push({ kind: 'url', target: hit.target, label: hit.title || hit.host, sub: hit.host })
-    if (primary) {
+    if (primary && primary.kind !== 'held') {
       out.push(
         primary.kind === 'search'
           ? { kind: 'search', target: primary.target, label: `Search Google for “${text.trim()}”` }
@@ -1275,6 +1292,11 @@ export function BrowserPane({
         index: showSuggest ? suggestIndex : -1
       })
       if (target) go(target)
+      else {
+        const to = interpretOmnibox(e.currentTarget.value)
+        setShowSuggest(false)
+        setHeld(to?.kind === 'held' ? e.currentTarget.value : null)
+      }
     } else if (e.key === 'Escape') {
       // Claim it, so dismissing the omnibox does not also close a panel behind.
       e.preventDefault()
@@ -1311,7 +1333,7 @@ export function BrowserPane({
     simFrame.top + simFrame.height + 40 <= hostRef.current.clientHeight
 
   /** Plain http to a real site: others on the way can read it. This Mac's own pages are not that. */
-  const connection = connectionOf(state.url)
+  const connection = connectionOf(barUrl)
   const open = connection === 'open'
 
   return (
@@ -1407,7 +1429,7 @@ export function BrowserPane({
               setTimeout(() => setShowSuggest(false), 120)
               // Revert to the current URL, unless a navigation is in flight (then
               // keep showing where we're headed until it loads).
-              setAddressInput(pendingNavRef.current ?? state.url)
+              setAddressInput(pendingNavRef.current ?? barUrl)
             }}
             onChange={(e) => {
               setAddressInput(e.target.value)
@@ -1527,12 +1549,12 @@ export function BrowserPane({
             ✂
           </button>
         )}
-        {(closable || standsFor?.closable) && (
+        {onClosePane && (
           <button
             // The close for the middle pane, on the pane itself — where a close
             // belongs. Set apart from the nav buttons so it reads as the way out.
             className="browser-nav-btn browser-close-btn"
-            onClick={() => toggleBrowser(paneId.split('::')[0], true)}
+            onClick={onClosePane}
             title="Close this preview pane"
           >
             ✕
@@ -1569,7 +1591,8 @@ export function BrowserPane({
           )}
         </div>
       )}
-      <BrowserBars paneId={paneId} visible={!!visible} />
+      {held && <HeldSearch typed={held} onGo={go} onClose={() => setHeld(null)} />}
+      <BrowserBars paneId={paneId} visible={!!visible} closed={state.asking ? undefined : state.closed} />
       <div
         ref={hostRef}
         className={`browser-host ${!mini && viewport !== 'none' ? 'sim' : ''}`}

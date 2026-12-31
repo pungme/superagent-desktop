@@ -121,6 +121,15 @@ test('agents search: reachable at every width of the narrow list', async () => {
   const copy = mkdtempSync(join(tmpdir(), 'cove-nsearch-data-'))
   for (const f of ['cove.db', 'cove.db-wal', 'cove.db-shm', 'transcripts.sqlite', 'transcripts.sqlite-wal', 'transcripts.sqlite-shm'])
     if (existsSync(join(DATA!, f))) execFileSync('cp', ['-c', join(DATA!, f), join(copy, f)])
+  // One agent of the project asks, whoever waits today: "needs you" is never empty.
+  const sql = (q: string): string => execFileSync('/usr/bin/sqlite3', [join(copy, 'cove.db'), q], { encoding: 'utf8' }).trim()
+  const asker = sql(`SELECT c.id FROM chats c JOIN workspaces w ON c.conductorParentId = w.conductorChatId
+    WHERE w.name = '${PROJECT.replace(/'/g, "''")}' AND c.conductorClosedAt IS NULL ORDER BY c.updatedAt DESC LIMIT 1`)
+  expect(asker).not.toBe('')
+  const words = 'Two headers are ready.\n\n```ask\n{"question":"Which header should the pricing page get?","options":[{"label":"The short one"},{"label":"The tall one"}]}\n```'
+  sql(`UPDATE chats SET conductorState = NULL, conductorStateBy = NULL WHERE id = '${asker}';
+    INSERT INTO chat_events (chatId, seq, ts, kind, data) SELECT '${asker}', COALESCE(MAX(seq), 0) + 1, ${Date.now()}, 'assistant',
+    '${JSON.stringify({ kind: 'assistant', text: words })}' FROM chat_events WHERE chatId = '${asker}'`)
   const fake = mkdtempSync(join(tmpdir(), 'cove-nsearch-fake-'))
   writeFileSync(join(fake, 'claude'), FAKE)
   chmodSync(join(fake, 'claude'), 0o755)

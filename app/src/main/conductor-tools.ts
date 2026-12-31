@@ -7933,7 +7933,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       description:
         "Answer an agent's OPEN ask block exactly as if the person had clicked that option on its card: the same message goes to the agent, the card is marked answered, and the question closes everywhere (desktop, phone, the asks list). Never for a permission prompt (only the person answers those). " +
         (selfOn ? 'Two modes. ' : '') +
-        'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, ask the person again with an ```ask block; never guess. After it succeeds say in one line which option was sent.' +
+        'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, never guess and never ask it a second time: unless it is answered or gone, the question still stands in their decision card, so say in one line that the answer was not clear and they can pick there. After it succeeds say in one line which option was sent.' +
         (selfOn
           ? ' mode "self": only when a saved decision of the person settles a low-risk, reversible question (their rule, a saved decision, something they wrote, or their earlier answer to the very same question) and that decision NAMES the option. Pass `basis` (rule id, memory key, a verbatim person message, "earlier_answer", or kind "obvious" with the option you recommend and a one-line reason: for an ask whose answer is plain and low-risk, such as leave it / do nothing / carry on, or a cosmetic or reversible choice; only the picked option and the hard-floor classes of the question are checked). It is refused for releases, deploys, merges, deletes, mail, tickets, payments, logins, system or network settings and permissions, for any ask with such an option, when the person is looking at the agent, wrote about it, or has switched self-answering off in Settings. Never a coin flip.'
           : ' It sends only the person\'s own answer: every other open question stays theirs to answer on the card.'),
@@ -9867,6 +9867,23 @@ export function decisionsFor(workspaceId: string, st = cachedStateOf(workspaceId
 export function phoneDecisionsFor(workspaceId: string, state: ConductorState): PhoneDecisions | null {
   const feed = decisionsFor(workspaceId, state)
   return feed && phoneFeed(feed)
+}
+
+/**
+ * Only the agents that work or need the person, with what the phone's Live Activity says of them. It is
+ * looked at every few seconds while a card is up, so no closed agents, git or transcripts (stateOf).
+ */
+export function agentsAtWork(
+  workspaceId: string
+): { chatId: string; state: AgentState; request?: string; done?: number; total?: number }[] {
+  return listSessions(getDb(), workspaceId, { includeClosed: false }).flatMap((r) => {
+    const state = stateOfRow(r)
+    if (state !== 'needs-you' && state !== 'working') return []
+    const p = progress.progressOf(workspaceId, r.chatId, state)
+    return [
+      { chatId: r.chatId, state, request: approvals.latest(r.chatId)?.requestId, done: p?.done, total: p?.total }
+    ]
+  })
 }
 
 /** For clients that are not this window (the phone): the same picture the Sessions tab shows. */
