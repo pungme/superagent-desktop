@@ -635,7 +635,7 @@ test('real data: an agent marked by hand keeps its question in the card; Decide 
   }
 })
 
-for (const h of [900, 640])
+for (const h of [900, 640, 500])
   test(`real data: ${h} px high: the clean-up card makes room for a decision and comes back as it was; the end of a long command is reached with the wheel, and has to be in view`, async () => {
     test.setTimeout(120_000)
     const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT, quiet: true })
@@ -713,6 +713,9 @@ for (const h of [900, 640])
       await clean.getByRole('button', { name: 'Keep all' }).click()
       await page.waitForTimeout(500)
       expect(await ticks()).toEqual([false, true, false])
+      const [bar, below] = [(await card.boundingBox())!, (await clean.boundingBox())!]
+      expect(bar.height).toBeGreaterThan(40)
+      expect(below.y).toBeGreaterThanOrEqual(bar.y + bar.height)
       await shoot(`43-clean-up-back-${h}`)
       await page.locator('[data-testid="decision-start"]:visible').click()
       await expect(clean).toHaveCount(0)

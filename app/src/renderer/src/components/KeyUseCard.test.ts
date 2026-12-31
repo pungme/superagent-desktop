@@ -63,9 +63,8 @@ describe('the key card', () => {
     expect(a.card!.short.rows).toBeUndefined()
     const html = draw(a)
     expect(html.match(/data-key-end/g)).toHaveLength(1)
-    const box = html.slice(html.indexOf('data-key-end'))
-    expect(box).toContain('data-testid="key-use-what"')
-    expect(box).toContain('data-testid="key-use-where"')
+    // On that line itself, not on the box around it: the box ends lower, and part of the line would do.
+    expect(html).toMatch(/<p[^>]*data-testid="key-use-where"[^>]*data-key-end=""[^>]*>[^<]*Runs in/)
   })
   it('a command too long for it says so', () => {
     const html = draw(ask(Array.from({ length: 80 }, (_, i) => `word${i}`)))

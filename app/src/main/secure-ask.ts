@@ -69,7 +69,7 @@ function raise(q: Question): Open {
   // A question answered another way since is not one to bring back.
   for (const [id, l] of lapsed) if (keyOf(l.q) === key || l.until < Date.now()) lapsed.delete(id)
   void q
-    .open(o.ctl.signal, { waitMs: QUESTION_MS, outlives: true, onOpen: (id) => (o.requestId = id), late: () => !o.waiter })
+    .open(o.ctl.signal, { waitMs: QUESTION_MS, outlives: true, onOpen: (id) => (o.requestId = id) })
     .then((a) => {
       if (open.get(key) === o) open.delete(key)
       if (o.ctl.signal.aborted) return o.waiter?.('cancelled')

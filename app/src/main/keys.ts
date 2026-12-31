@@ -711,10 +711,10 @@ export function registerKeyTools(
       // The words of the command and nothing of its code, as a wide Always, but for this conversation.
       const hourOf = { chatId: ctx.chatId, keys: ids, mark: wideHash(found, uses, cwd) }
       // At the press, and only for the code its card was drawn for: what changes after that is the hour's to cover.
-      const missed = (button: string, what = 'its program, code or files, or the key,'): void =>
+      const missed = (button: string): void =>
         audit(
           ctx.chatId,
-          `🔑 The key ${names}: “${button}” did not count for ${short}: ${what} changed while the card was open`
+          `🔑 The key ${names}: “${button}” did not count for ${short}: its program, code or files, or the key, changed while the card was open`
         )
       const once = (): boolean => {
         const still = same()
@@ -737,11 +737,11 @@ export function registerKeyTools(
         )
         return true
       }
-      // At the press too, by the rules of a yes: with the call still waiting for the code its card was drawn for, after
-      // it for its keys. Kept or not, everyone is told what happened.
-      const always = (late: boolean): 'always' | 'once' | 'changed' => {
-        if (late ? !sameKeys() : !same()) {
-          missed('Always allow', late ? 'the key' : undefined)
+      // At the press too, also after the call had ended, and only for the code its card was drawn for. Kept or not,
+      // everyone is told what happened.
+      const always = (): 'always' | 'once' | 'changed' => {
+        if (!same()) {
+          missed('Always allow')
           return 'changed'
         }
         const what = createHash('sha256').update(preview).digest('hex')
@@ -797,7 +797,7 @@ export function registerKeyTools(
                   ...life,
                   onOnce: once,
                   onHour: hour,
-                  onAlways: () => always(!!life.late?.())
+                  onAlways: always
                 }),
               about: `the use of ${names} in ${short}`,
               thenCall: 'Call run_with_key again with exactly the same keys and commands.',

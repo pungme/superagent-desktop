@@ -23,6 +23,10 @@
   --dec-ink: #f0b45a;
   --dec-ok: #4fd08a;
 }
+/* One line: it keeps its height, in a low window the clean-up card below scrolls instead. */
+.dec.folded {
+  flex: none;
+}
 .dec.calm {
   border-color: var(--border-strong);
   background: var(--bg-panel);

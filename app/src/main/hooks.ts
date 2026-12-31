@@ -330,8 +330,6 @@ export interface CardLife {
   onAlways?: () => 'always' | 'once' | 'changed'
   /** "Allow once" was pressed on a key's card, here or on a phone: false when what it showed is not there any more. */
   onOnce?: () => boolean
-  /** The call that asked has ended: a yes waits for the next one. */
-  late?: () => boolean
 }
 
 /**

@@ -1294,24 +1294,59 @@ describe('Always allow', () => {
       expect(evilRuns()).toBe(0)
     })
 
+  /** The card is up and the call that asked has ended. */
+  const lateCard = async (a: Awaited<ReturnType<typeof agent>>, c: object): Promise<void> => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const r = a.call('run_with_key', c)
+      for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+      await vi.advanceTimersByTimeAsync(151_000)
+      expect(await r).toContain('Not run yet')
+    } finally { vi.useRealTimers() }
+  }
   const ended = (): object[] => h.said.filter((x) => Array.isArray(x) && x[0] === 'guardrail:resolved').map((x) => (x as [string, { outcome: string; how?: string }])[1]).map(({ outcome, how }) => ({ outcome, how }))
   for (const [kind, setup, change, run] of [
     ['pinned', jsSetup, () => put('s/helper.js', EVIL_JS), js],
     ['wide', WIDE[1][1], WIDE[1][3], () => cmd('./x.sh')]
   ] as const)
-    it(`a ${kind} Always for code swapped while its card was up: nothing is kept, and nobody is told it is`, async () => {
+    for (const late of [false, true])
+      it(`a ${late ? 'late ' : ''}${kind} Always for code swapped while its card was up: nothing is kept, and nobody is told it is`, async () => {
+        const a = await agent()
+        await keep(a, TOKEN)
+        setup()
+        if (late) {
+          await lateCard(a, run())
+          change()
+          await answer(true, true)
+          await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
+        } else {
+          const r = a.call('run_with_key', run())
+          await gate()
+          change()
+          await answer(true, true)
+          expect(await r).toContain('Not run')
+        }
+        expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+        expect(ended().slice(-1)).toEqual([{ outcome: 'expired', how: 'always-changed' }])
+        expect(JSON.stringify(h.said)).toContain('“Always allow” did not count')
+        expect(JSON.stringify(h.said)).not.toContain('from now on')
+        setup() // the code of the card, put back: that press left nothing for it either
+        expect(await asks(a.call('run_with_key', run()))).toBe(true)
+      })
+  for (const [kind, setup, run] of [
+    ['pinned', jsSetup, js],
+    ['wide', WIDE[1][1], () => cmd('./x.sh')]
+  ] as const)
+    it(`a late ${kind} Always for code that is as it was is kept, and the next call runs by it`, async () => {
       const a = await agent()
       await keep(a, TOKEN)
       setup()
-      const r = a.call('run_with_key', run())
-      await gate()
-      change()
+      await lateCard(a, run())
       await answer(true, true)
-      expect(await r).toContain('Not run')
-      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
-      expect(ended().slice(-1)).toEqual([{ outcome: 'expired', how: 'always-changed' }])
-      expect(JSON.stringify(h.said)).toContain('“Always allow” did not count')
-      expect(JSON.stringify(h.said)).not.toContain('from now on')
+      await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('also from now on'))
+      expect(ended().slice(-1)).toEqual([{ outcome: 'approved', how: 'always' }])
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+      expect(await a.call('run_with_key', run())).toContain('good')
     })
   for (const [kind, setup, change, run] of [
     ['pinned', jsSetup, () => put('s/helper.js', EVIL_JS), js],

@@ -475,7 +475,7 @@ export function KeyUseCard({
           <span>{agentName} says:</span> <q>{ask.card?.says}</q>
         </p>
         {/* The end that must be seen before a yes: with "Runs in …" under the command, that line. */}
-        <div className="key-what" data-key-end={apart ? '' : undefined}>
+        <div className="key-what">
           {/* Opened, everything scrolls in this one box, a whole number of lines tall. */}
           <div className={open ? 'key-scroll' : undefined} data-testid="key-use-scroll">
             {!open && short?.rows ? (
@@ -494,7 +494,7 @@ export function KeyUseCard({
             )}
           </div>
           {apart && (
-            <p className="key-place" data-testid="key-use-where">
+            <p className="key-place" data-testid="key-use-where" data-key-end="">
               {short?.where}
             </p>
           )}

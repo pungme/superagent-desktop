@@ -74,6 +74,7 @@ import { CleanupCard } from './CleanupCard'
 import { ConductorIconOffer } from './ConductorIconOffer'
 import { CommandPreview, GUARD_WHY } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
+import { usePressPause } from '../lib/press-pause'
 import { usePermissionKeys } from '../lib/use-permission-keys'
 import { SystemNoticeRow } from './SystemNotice'
 import { isSystemNotice } from '../../../shared/system-notice'
@@ -3462,12 +3463,15 @@ export const EasyChat = memo(function EasyChat({
       ? myGuardrailAsk.requestId
       : null
   const guardKeys = focused && visible && !!guardId && !inCard(guardId)
+  // It comes up where something else stood (the clean-up card makes room for it): a press meant for that answers
+  // nothing. A key's own card waits by itself (KeyUseCard).
+  const guardPause = usePressPause(visible && guardHere ? guardHere.requestId : null)
   usePermissionKeys({
     active: guardKeys,
     requestId: guardId,
     box: guardRef,
     act: (a) => {
-      if (!guardId) return
+      if (!guardId || !guardPause.ready()) return
       if (a === 'approve') resolveGuardrailAsk(guardId, true, false)
       else if (a === 'deny') resolveGuardrailAsk(guardId, false, false)
     }
@@ -9414,12 +9418,14 @@ export const EasyChat = memo(function EasyChat({
         </div>
       )}
       {guardHere?.kind === 'handoff' && (
-        <HandoffAsk
-          ask={guardHere}
-          agentName={agentName}
-          boxRef={guardRef}
-          onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
-        />
+        <div className={`easy-pause${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
+          <HandoffAsk
+            ask={guardHere}
+            agentName={agentName}
+            boxRef={guardRef}
+            onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
+          />
+        </div>
       )}
       {/* The agent needs a key: pasted here, never seen by it (main/keys.ts). */}
       {myKeyAsks.length > 0 && !inCard(myKeyAsks[0].requestId) && (
@@ -9441,12 +9447,14 @@ export const EasyChat = memo(function EasyChat({
         />
       )}
       {guardHere?.kind === 'login' && !guardHere.card && (
-        <LoginAsk
-          ask={guardHere}
-          agentName={agentName}
-          boxRef={guardRef}
-          onAnswer={(yes, always) => resolveGuardrailAsk(guardHere.requestId, yes, always)}
-        />
+        <div className={`easy-pause${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
+          <LoginAsk
+            ask={guardHere}
+            agentName={agentName}
+            boxRef={guardRef}
+            onAnswer={(yes, always) => resolveGuardrailAsk(guardHere.requestId, yes, always)}
+          />
+        </div>
       )}
       {loginOffer && (
         <LoginOfferCard
@@ -9455,12 +9463,14 @@ export const EasyChat = memo(function EasyChat({
         />
       )}
       {guardHere?.kind === 'browser' && (
-        <BrowserAsk
-          ask={guardHere}
-          agentName={agentName}
-          boxRef={guardRef}
-          onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
-        />
+        <div className={`easy-pause${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
+          <BrowserAsk
+            ask={guardHere}
+            agentName={agentName}
+            boxRef={guardRef}
+            onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
+          />
+        </div>
       )}
       {guardHere && guardHere.kind !== 'handoff' &&
     guardHere.kind !== 'browser' &&
@@ -9502,7 +9512,7 @@ export const EasyChat = memo(function EasyChat({
               guardHere.preview
             }
           />
-          <div className="easy-guard-actions">
+          <div className={`easy-guard-actions${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
             {/* The same answer as on the Conductor's strip and the agent's card (PermissionButtons):
                 Allow · Deny, with the keys, then "for the rest of this turn" as a quieter extra. */}
             <PermissionButtons

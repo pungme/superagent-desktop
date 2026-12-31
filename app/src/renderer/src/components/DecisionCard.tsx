@@ -157,7 +157,7 @@ export function DecisionCard({
         {backBar}
         <div
           ref={box}
-          className={`dec${kept ? ' calm' : ''}`}
+          className={`dec folded${kept ? ' calm' : ''}`}
           role="region"
           aria-label="Decisions for you"
           tabIndex={-1}
