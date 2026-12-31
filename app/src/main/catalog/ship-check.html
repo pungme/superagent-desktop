@@ -148,7 +148,7 @@ function draw() {
     fix: c.ended ? `${plural(v.opened, 'screen')} opened.` : 'No verdict yet: the check has not finished.',
     open: v.opened ? 'No verdict yet: the check has not finished.' : 'First what changed, then the screens, one by one.',
     shaky: `${count}. What goes wrong once can go wrong for your users too, so this is not ready.`,
-    part: (fine ? count + '.' + fine : `${count}, and all of them looked fine.`) + (v.web ? '' : ' Superagent cannot measure this kind of app itself, so it does not say if it is ready.') + (c.failed ? ' ' + c.failed : ''),
+    part: (fine ? count + '.' + fine : `${count}, and ${v.opened === 1 ? 'it' : 'all of them'} looked fine.`) + (v.web ? '' : ' Superagent cannot measure this kind of app itself, so it does not say if it is ready.') + (c.failed ? ' ' + c.failed : ''),
     ready: fine ? count + '.' + fine : `I opened ${plural(v.opened, 'screen')}${c.kind === 'live' ? '' : ' and tried every button, link and field I found there'}, all fine.` + (v.aside.length ? ' What stands in amber is left alone on purpose.' : '')
   }
   head.push(el('p', 'sum', SUM[v.is]))
