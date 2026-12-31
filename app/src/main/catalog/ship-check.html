@@ -129,7 +129,7 @@ function draw() {
   if (JSON.stringify(superagent.data.get('tofix', [])) !== JSON.stringify(tofix)) superagent.data.set('tofix', tofix)
   if (!c) { box.replaceChildren(el('h1', '', 'Does it really work?'), el('p', 'sum', AGENT ? 'Pick a project above. It is opened and used like a new user would, before your users do.' : 'What a check of an app found.'), (() => { const u = el('ul', 'promise', ...['A problem counts only when it happens again', 'What was not opened, and the buttons nobody pressed, are named', 'Before a web app saves or sends anything from the check’s browser, you are asked', 'An app that is online is only looked at'].map((t) => el('li', '', t))); return u })(), el('p', 'sum', 'Opening a page can already change something if your app is built that way. Starting your app runs its own start command, with everything that does. Use test data and test keys.')); return }
   // Which button above stands out.
-  const next = ['ready', 'part', 'shaky'].includes(v.is) && !mine('notes', c).length ? 'Write the release notes' : 'Check it again'
+  const next = ['ready', 'part'].includes(v.is) && !mine('notes', c).length ? 'Write the release notes' : 'Check it again'
   if (superagent.data.get('next', '') !== next) superagent.data.set('next', next)
   const screens = mine('screens', c), tall = c.kind === 'iphone', notes = mine('notes', c).at(-1), gone = DB.problems.filter((p) => p.gone && (p.goneIn || p.check) === c.id)
   // The last three projects stand here; the others behind one button.
