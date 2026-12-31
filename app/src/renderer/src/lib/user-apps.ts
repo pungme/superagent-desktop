@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { runsItself } from '../../../shared/app-catalog'
 import type { AppGiven, AppStarted, UserApp } from '../../../shared/user-apps'
 import { agentOf } from '../../../shared/app-catalog'
 import type { Opened } from '../../../main/user-app-share'
@@ -87,7 +88,7 @@ export async function getOurApp(catalogId: string): Promise<string | null> {
 export const showStart = (id: string, what?: 'start' | 'page'): void => set((s) => ({ shows: { ...s.shows, [id]: what } }))
 /** A ready app's own first screen, in place of its page: nothing is in it yet, or a new one is asked for. */
 export const appFills = (a: UserApp | undefined, shows: Apps['shows']): boolean =>
-  !!a && !!agentOf(a) && (shows[a.id] === 'start' ? !a.working : shows[a.id] !== 'page' && !!a.agent?.blank)
+  !!a && !!agentOf(a) && !runsItself(a) && (shows[a.id] === 'start' ? !a.working : shows[a.id] !== 'page' && !!a.agent?.blank)
 export const refreshApps = (): Promise<void> => window.cove.userApps.list().then(take, () => set({ failed: true }))
 /** The person's one action in the field above an app. */
 export const startApp = (id: string, given: AppGiven): Promise<AppStarted> =>
@@ -148,10 +149,15 @@ export function appMenu(app: UserApp, x: number, y: number, rename: () => void, 
       { label: 'Move to Trash…', run: () => void deleteApp(app) }
     ])
   showLocalMenu(x, y, [
-    { label: 'Change', run: () => changeApp(app.id) },
+    { label: runsItself(app) ? 'Ask' : 'Change', run: () => changeApp(app.id) },
     { label: 'Rename…', run: rename },
-    { label: 'Send to someone…', run: () => askSend(app.id) },
-    { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) },
+    // One that Superagent runs itself has no page to send or to undo.
+    ...(runsItself(app)
+      ? []
+      : [
+          { label: 'Send to someone…', run: () => askSend(app.id) },
+          { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) }
+        ]),
     { label: 'About this agent', run: () => showAbout(app.id) },
     ...(remove ? [{ label: 'Remove from Your agents', run: remove }] : []),
     { label: 'Move to Trash…', run: () => void deleteApp(app) }

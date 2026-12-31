@@ -115,7 +115,7 @@ for (const real of [false, true])
             const m = (await window.cove.userApps.list()).find((a) => a.catalogId === 'meetings')!
             return window.cove.userApps.start(m.id, { words: 'record this' })
           })
-          expect(no).toEqual({ ok: false, why: 'Press Record in Meetings. Only you can start a recording.' })
+          expect(no).toEqual({ ok: false, why: 'It starts from its own button.' })
           await shot('meetings')
         }
 

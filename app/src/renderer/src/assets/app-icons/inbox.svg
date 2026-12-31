@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Inbox">
+<defs><clipPath id="sa-inbox-clip"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z"/></clipPath><linearGradient id="sa-inbox-bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#4FA0FF"/><stop offset="1" stop-color="#1450C8"/></linearGradient><linearGradient id="sa-inbox-p" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#D7E6FF"/></linearGradient><filter id="sa-inbox-sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#04184A" flood-opacity=".4"/></filter></defs>
+<g clip-path="url(#sa-inbox-clip)"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="url(#sa-inbox-bg)"/>
+<g filter="url(#sa-inbox-sh)"><rect x="20" y="33" width="80" height="58" rx="11" fill="url(#sa-inbox-p)"/><path d="M25 42L54 65a10 10 0 0 0 12 0L95 42" fill="none" stroke="#2F6FE0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g filter="url(#sa-inbox-sh)"><circle cx="93" cy="84" r="17" fill="#22B573"/><path d="M85.500 84.500l5.500 5.500 10-11" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>
+<path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="none" stroke="#fff" stroke-opacity="0.16" stroke-width="1.6"/></g>
+</svg>

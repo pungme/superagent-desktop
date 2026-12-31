@@ -28,6 +28,8 @@ export interface CodexExecOptions {
   timeoutMs?: number
   /** Ends the run early. */
   signal?: AbortSignal
+  /** Each event as it comes. */
+  onEvent?: (event: Record<string, unknown>) => void
   /** The account's own CODEX_HOME and the like. */
   env?: Record<string, string>
 }
@@ -105,7 +107,9 @@ export function codexExec(prompt: string, opts: CodexExecOptions = {}): Promise<
         out = out.slice(nl + 1)
         if (!line) continue
         try {
-          events.push(JSON.parse(line))
+          const event = JSON.parse(line) as Record<string, unknown>
+          events.push(event)
+          opts.onEvent?.(event)
         } catch {
           // codex prefixes a "Reading additional input from stdin…" notice and
           // can interleave a log line; neither is an event.

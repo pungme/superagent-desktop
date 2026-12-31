@@ -253,6 +253,7 @@ import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
 import { registerMeetings } from './meetings'
+import { registerInbox } from './inbox'
 import { catchAppFiles } from './user-app-share'
 
 catchAppFiles()
@@ -983,6 +984,7 @@ app.whenReady().then(async () => {
   registerDrafts()
   registerUserApps()
   registerMeetings(() => (appWindow && !appWindow.isDestroyed() ? appWindow : null))
+  registerInbox()
   void watchScreenshots()
   registerFilesIpc()
   registerChatCopyIpc()
