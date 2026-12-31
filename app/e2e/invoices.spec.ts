@@ -9,7 +9,7 @@ import { likelyMonth, monthAfter, monthWords } from '../src/shared/months'
 import { inApp, rig, shoot, type Rig } from './_user-apps'
 
 /**
- * "Get my invoices" in the hidden test copy: a made-up mailbox (COVE_E2E_MAIL), a made-up company site on this Mac
+ * "Get my invoices" in the hidden test copy: a made-up mailbox (COVE_E2E_MAILBOX), a made-up company site on this Mac
  * that tries to be harmful, and a stand-in agent whose invoices_ tools are the real ones. INVOICES_SHOTS=<folder>
  * takes pictures. What this cannot show: real Apple Mail, a real agent, real company sites.
  */
@@ -118,7 +118,7 @@ async function begin(box: object[], plan: Plan[], o: { width?: number; connected
   writeFileSync(file, JSON.stringify(plan))
   writeFileSync(box_, JSON.stringify(box))
   writeFileSync(join(r.tmp, 'gets.json'), JSON.stringify(o.gets ?? {}))
-  const run = await r.launch({ FAKE_PLAN: file, COVE_E2E_MAIL: box_, FAKE_GETS: join(r.tmp, 'gets.json'), ...(o.reads ? { FAKE_READS: '1' } : {}) })
+  const run = await r.launch({ FAKE_PLAN: file, COVE_E2E_MAILBOX: box_, FAKE_GETS: join(r.tmp, 'gets.json'), ...(o.reads ? { FAKE_READS: '1' } : {}) })
   const { page } = run
   if (o.width) await run.app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), o.width)
   if (o.connected !== false) await page.evaluate(() => window.cove.mailConnect())
@@ -2076,7 +2076,7 @@ test('after a crash nothing goes on by itself, and a folder put in the place of 
     await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThan(n)
     app.process().kill('SIGKILL')
     await new Promise((go) => setTimeout(go, 1500))
-    const again = await t.r.launch({ FAKE_PLAN: join(t.r.tmp, 'none.json'), COVE_E2E_MAIL: join(t.r.tmp, 'mail.json') })
+    const again = await t.r.launch({ FAKE_PLAN: join(t.r.tmp, 'none.json'), COVE_E2E_MAILBOX: join(t.r.tmp, 'mail.json') })
     app = again.app
     await again.page.evaluate((id) => window.cove.userApps.open(id), t.id)
     await expect.poll(() => inApp(app, t.id, 'document.body.innerText'), { timeout: 30_000 }).toContain('It stopped before the end')

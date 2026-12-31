@@ -135,5 +135,5 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
 GET, or a file kept on another host (a CDN), cannot be told apart or fetched; WebRTC is not covered by `requestRefusal`; Stop cannot take back a draft Mail was already asked for (`noteDraft` puts it on its own month); a site's terms are only seen when the open page says them; no "on the 1st of each month"
 (`shared/app-schedule.ts` has no monthly time); a page cannot open a file, so the first page is shown as a picture.
 
-**Tests:** `shared/invoice*.test.ts`, `main/invoice-*.test.ts`, `e2e/invoices.spec.ts` (made-up mailbox `COVE_E2E_MAIL`,
+**Tests:** `shared/invoice*.test.ts`, `main/invoice-*.test.ts`, `e2e/invoices.spec.ts` (made-up mailbox `COVE_E2E_MAILBOX`,
 `main/mail-made-up.ts`; a hostile local site; `INVOICES_SHOTS=<dir>`). Never tried there: real Mail, a real agent, real sites.

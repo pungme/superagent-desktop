@@ -1,6 +1,7 @@
 import { agentOf, CATALOG } from '../shared/app-catalog'
 import { writeFile } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
+import { isInboxApp } from '../shared/inbox'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -374,6 +375,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   if (s) stopAgent(s.id, 'its app was deleted', { final: true })
   // Its helpers stop now, and what was allowed ends, whatever happens to the folder.
   disconnect(id)
+  ;(await import('./inbox')).inboxGone(id)
   // Its last changes are written before the folder moves.
   flushAllAppData()
   forgetApp(id)
@@ -457,6 +459,8 @@ export function userAppPrompt(chatId?: string): string {
       'It keeps the person\u2019s entries with superagent.data: never rename or reshape stored keys without reading the old ones.',
       'Tell the person in one or two short lines what changed.'
     ].join(' ')
+  if (isInboxApp(a))
+    return `THIS CONVERSATION BELONGS TO INBOX (app "${a.name}"), which Superagent draws and runs itself beside this chat. Its reader is started without tools and is not you: nothing from the mails is told to you here, and you cannot see or change its cards. Questions about how it works you may answer: it reads Apple Mail only when the person presses "Read my inbox" or at the time they switched on there, writes drafts, and sends nothing without their yes for each mail. Do not redo its work with other tools. ${CALL_IT}`
   const ours = a.origin === 'ours' ? CATALOG.find((c) => c.id === a.catalogId) : undefined
   if (ours?.fill)
     return [

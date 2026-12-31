@@ -2,14 +2,14 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import type { MailHead } from './mail'
 
 /**
- * The mailbox of a quiet test copy (COVE_E2E_QUIET): the messages in the file COVE_E2E_MAIL names, or no Mail at
+ * The mailbox of a quiet test copy (COVE_E2E_QUIET): the messages in the file COVE_E2E_MAILBOX names, or no Mail at
  * all. Drafts are written down beside it and nothing is ever sent. Never loaded in the app people use.
  */
 interface MadeUp extends MailHead {
   source: string
 }
 export async function madeUpMailbox(input: { op: string } & Record<string, unknown>): Promise<unknown> {
-  const file = process.env.COVE_E2E_MAIL
+  const file = process.env.COVE_E2E_MAILBOX
   if (!file || !existsSync(file)) throw new Error('There is no Apple Mail in a test copy.')
   const all = JSON.parse(readFileSync(file, 'utf8')) as MadeUp[]
   const drafts = existsSync(`${file}.drafts`) ? readFileSync(`${file}.drafts`, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : []

@@ -6,6 +6,7 @@ import { ipcMain, shell } from 'electron'
 import { z } from 'zod'
 import { kvGet, kvSet } from './store'
 import { COMPOSE_SCRIPT, MAIL_SCRIPT } from './mail-script'
+import { INBOX_SCRIPT } from './inbox/mail-script'
 import { createDraftDeduper, draftKey } from './mail-dedupe'
 import {
   classifyFailure,
@@ -103,6 +104,7 @@ export function mailStatus(): MailConnectionStatus {
 
 /** The osascript arguments for one request: JXA for reading, AppleScript to write. */
 function scriptArgs(input: { op: string } & Record<string, unknown>): string[] {
+  if (input.op.startsWith('inbox.')) return ['-l', 'JavaScript', '-e', INBOX_SCRIPT, JSON.stringify(input)]
   if (input.op !== 'draft' && input.op !== 'send')
     return ['-l', 'JavaScript', '-e', MAIL_SCRIPT, JSON.stringify(input)]
   const list = (v: unknown): string => (Array.isArray(v) ? v.map(String).join('\n') : '')
@@ -122,10 +124,12 @@ function scriptArgs(input: { op: string } & Record<string, unknown>): string[] {
 }
 
 const READ_TIMEOUT_MS = 30_000
+/** A test copy of Superagent talks to a made-up Mail (e2e/_fake-mail.cjs), never to the person's. */
+const OSASCRIPT = (process.defaultApp && process.env.COVE_USER_DATA && process.env.COVE_E2E_MAIL) || '/usr/bin/osascript'
 
-/** A quiet test copy never talks to Apple Mail: its mailbox is a made-up file (main/mail-made-up.ts). */
+/** Any other quiet test copy never talks to Apple Mail either: its mailbox is a made-up file (main/mail-made-up.ts, COVE_E2E_MAILBOX). */
 let madeUpMail: ((input: { op: string } & Record<string, unknown>) => Promise<unknown>) | undefined
-if (process.env.COVE_E2E_QUIET === '1' && process.env.COVE_USER_DATA)
+if (process.env.COVE_E2E_QUIET === '1' && process.env.COVE_USER_DATA && !process.env.COVE_E2E_MAIL)
   madeUpMail = async (input) => (await import('./mail-made-up')).madeUpMailbox(input)
 
 function runMail(
@@ -138,7 +142,7 @@ function runMail(
   if (madeUpMail) return madeUpMail(input)
   return new Promise((resolve, reject) => {
     execFile(
-      '/usr/bin/osascript',
+      OSASCRIPT,
       scriptArgs(input),
       { timeout: timeoutMs, signal, maxBuffer: (input.op === 'source' || input.op === 'between' ? 90 : 2) * 1024 * 1024 },
       (error, stdout, stderr) => {
@@ -274,6 +278,15 @@ export const mailBetween = (from: string, to: string, signal?: AbortSignal, budg
   readForMain({ op: 'between', from, to, budgetMs }, budgetMs + 45_000, signal)
 export const mailSource = (m: Pick<MailHead, 'accountId' | 'mailboxPath' | 'messageId'>, signal?: AbortSignal): Promise<{ source: string; files: number; tooBig?: boolean }> =>
   readForMain({ op: 'source', accountId: m.accountId, mailboxPath: m.mailboxPath, messageId: m.messageId }, 60_000, signal)
+
+/** What Inbox (main/inbox/) reads: its own questions, no agent's tool. Gated like every other. */
+export async function mailForInbox(input: { op: `inbox.${string}` } & Record<string, unknown>): Promise<unknown> {
+  if (!mailConnected()) throw new MailError('permission', 'Apple Mail is not connected.')
+  const current = generation
+  const result = await runRead(input)
+  if (current !== generation || !mailConnected()) throw new MailError('permission', 'Apple Mail was disconnected meanwhile.')
+  return result
+}
 
 export function registerMailIpc(): void {
   ipcMain.handle('mail:status', mailStatus)
