@@ -10,6 +10,8 @@ export interface Facts {
   date?: string
   /** The paper itself calls that day its invoice date, and no other. Else it may be when it is due, or was ordered. */
   dated?: true
+  /** It calls itself a receipt: the invoice it is for may be here too, also in the month before. */
+  receipt?: true
   /** In cents. */
   amount?: number
   cur?: string
@@ -22,7 +24,7 @@ export interface Facts {
  * the last four are about the paper as a whole, which no single correction settles.
  */
 export interface Doubt {
-  of: 'amount' | 'cur' | 'date' | 'name' | 'scan' | 'unread' | 'part' | 'second'
+  of: 'amount' | 'cur' | 'date' | 'name' | 'scan' | 'unread' | 'part' | 'second' | 'month'
   /** A short sentence for the person. */
   say: string
 }
@@ -119,10 +121,13 @@ export function datesIn(line: string): Dated[] {
   }
   return out.sort((a, b) => a.at - b.at)
 }
-const DATED = /invoice date|date of (issue|invoice)|issue date|issued|billing date|receipt date|date paid|paid on|payment date|rechnungsdatum|belegdatum|ausgestellt|date de (la )?facture|date d['’]émission|fecha( de (la )?(factura|emisión))?|data (fattura|di emissione|documento)|factuurdatum|számla kelte|kiállítás|^\W*(date|datum|data)\b/i
+const MONTH_NAME = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join('|')
+const DATED = /invoice date|rechnung\b.{0,30}\bvom\b|date of (issue|invoice)|issue date|issued|billing date|receipt date|date paid|paid on|payment date|rechnungsdatum|belegdatum|ausgestellt|date de (la )?facture|date d['’]émission|fecha( de (la )?(factura|emisión))?|data (fattura|di emissione|documento)|factuurdatum|számla kelte|kiállítás|^\W*(date|datum|data)\b/i
 /** Of those, the ones that say nothing else than when the invoice was made; not when it was paid, and no "Date of order". */
-const DATED_SURE = /invoice date|date of (issue|invoice)|issue date|billing date|receipt date|rechnungsdatum|belegdatum|date de (la )?facture|date d['’]émission|fecha de (la )?(factura|emisión)|data (fattura|di emissione)|factuurdatum|számla kelte|^\W*(date|datum|data|fecha)\s*[:.]?\s*(?=\d|\p{L}+\.? \d|$)/iu
-const DATED_NOT = /\bdue\b|fällig|zahlbar|échéance|vencimiento|scadenza|verval|period|zeitraum|next|nächste|határid|order date|service date|leistungsdatum/i
+const DATED_SURE = new RegExp(`${/invoice date|rechnung\b.{0,30}\bvom\b|date of (issue|invoice)|issue date|billing date|receipt date|rechnungsdatum|belegdatum|date de (la )?facture|date d['’]émission|fecha de (la )?(factura|emisión)|data (fattura|di emissione)|factuurdatum|számla kelte/.source}|^\\W*(date|datum|data|fecha|issued|issued on|ausgestellt am)\\s*[:.]?\\s*(?=\\d|(${MONTH_NAME})\\.? \\d|$)`, 'iu')
+/** What stands for a receipt on its top. */
+const RECEIPT = /^\W*((your|payment|sales|official)\s+)*(receipt|quittung|zahlungsbeleg|zahlungsbestätigung|kassenbon|reçu|recibo|ricevuta|kvitto|kvittering|kwitancja|betaalbewijs)(?!\p{L})/iu
+export const DATED_NOT = /\bdue\b|fällig|zahlbar|échéance|vencimiento|scadenza|verval|period|zeitraum|next|nächste|\blast\b|letzte|previous|pay by|payable|határid|order date|service date|leistungsdatum/i
 
 /** "03/04/2026" is settled when another date on the same paper can only be read one way. */
 function dayFirst(all: Dated[], lines: string[]): boolean | undefined {
@@ -239,8 +244,11 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
   const sure = new Set<string>()
   lines.forEach((l, i) => {
     const m = DATED.exec(l)
-    if (!m || DATED_NOT.test(l)) return
+    if (!m) return
     const here = datesIn(l).filter((d) => d.at >= m.index)
+    // "Invoice date 28.11.2026  Due date 12.12.2026" on one line: the first is its own.
+    const no = DATED_NOT.exec(l)
+    if (no && !(no.index > m.index && here[0] && here[0].at < no.index)) return
     const its = here.length ? here.slice(0, 1) : datesIn(lines[i + 1] ?? '').filter((d) => d.at < 3).slice(0, 1)
     if (DATED_SURE.test(l)) for (const d of its) sure.add(pick(d).date)
     named.push(...its)
@@ -248,14 +256,19 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
   const by = [...new Map(named.map((d) => [pick(d).date, d])).values()]
   const only = [...new Map(every.map((d) => [pick(d).date, d])).values()]
   const claimed = p?.date ? every.find((d) => d.date === p.date || d.other === p.date) : undefined
-  const chosen = by.length === 1 ? by[0] : by.length > 1 ? by.find((d) => d === claimed || pick(d).date === p?.date) : only.length === 1 ? only[0] : claimed
+  // Its own invoice date is the one, whatever else is on it.
+  const its = sure.size === 1 ? by.find((d) => sure.has(pick(d).date)) : undefined
+  const chosen = its ?? (by.length === 1 ? by[0] : by.length > 1 ? by.find((d) => d === claimed || pick(d).date === p?.date) : only.length === 1 ? only[0] : claimed)
   if (chosen) {
     const r = pick(chosen)
     f.date = r.date
     if (!r.unsure && sure.size === 1 && sure.has(r.date)) f.dated = true
     if (r.unsure) doubt('date', 'Its date can be read two ways. Check the day.')
     else if (!by.length && only.length > 1) doubt('date', 'More than one date is on it. Check the day.')
+    else if (!f.dated) doubt('date', 'It does not call this its invoice date. Check the day.')
   } else doubt('date', 'Its date could not be read.')
+
+  if (lines.slice(0, 12).some((l) => RECEIPT.test(l))) f.receipt = true
 
   // Tax: shown only when one line says it. A missing one is no doubt, many invoices have none.
   const tax = labelled(lines, TAX, TAX_NOT).filter((c) => f.amount !== undefined && c < f.amount)

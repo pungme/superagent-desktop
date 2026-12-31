@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import type { Facts } from '../shared/invoice-facts'
 import type { Senders } from '../shared/invoices'
 import { bill, mail, pdf } from './__fixtures__/invoices/make'
 import { endsOf, mailWords, place, plainNumber, quietWords, type Line } from '../shared/invoice-mails'
+import { markOf } from './invoice-files'
 import { beginMail, goOnMail, type Found, type Head, type MailDeps } from './invoice-mail'
 import { FolderChanged } from './invoice-place'
 import { readPaper, type Paper } from './invoice-read'
@@ -20,7 +22,7 @@ async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}
     source: async (h) => (read++, { source: h.source, files: h.files ?? (h.source.match(/filename=/g) ?? []).length }),
     open: words,
     read: (p, mailed) => readPaper(p, async () => null, mailed),
-    found: (f) => found.push(f),
+    found: (f) => void found.push(f),
     doing: () => {},
     now: () => Date.parse('2026-12-30T12:00:00Z'),
     stopped: () => false,
@@ -223,9 +225,13 @@ describe('every mail and every paper is filed, named, or put aside by the person
   const known: Senders = { 'kestrel.example': { name: 'Kestrel Mobile', site: 'kestrel.example', months: ['2026-10', '2026-11'] } }
   const km = inv({ company: 'Kestrel Mobile', number: 'KM-9' })
   const DAMAGED = 'a PDF in it is damaged'
-  interface Case { box: M[]; lines?: Line[]; senders?: Senders; open?: MailDeps<M>['open']; filed?: string[]; named?: string[]; quiet?: string[]; missing?: string[] }
+  interface Case { box: M[]; lines?: Line[]; senders?: Senders; open?: MailDeps<M>['open']; filed?: string[]; named?: string[]; quiet?: string[]; missing?: string[]; around?: Line[]; unsent?: true }
   const LOOSE = 'the day on its invoice is not clear, so it may be of another month'
   const loose = (line: string): Buffer => pdf(['Northwind Cloud', 'Invoice number: LO-77', line, 'Total amount 30.00 EUR'])
+  const CHECK = 'It does not call this its invoice date. Check the day.'
+  const receipt = (no = 'Invoice number: NW-20'): Buffer => pdf(['Northwind Cloud', 'Receipt', no, 'Date paid: 2026-12-05', 'Total amount 24.00 EUR'])
+  const NOV: Facts = { number: 'NW-20', date: '2026-11-20', dated: true, amount: 2400, cur: 'EUR', tax: 400, doubts: [] }
+  const nov = (o: Partial<Line> = {}): Line => ({ id: 'nov', key: 'northwind.example', name: 'Northwind Cloud', site: 'northwind.example', state: 'found', here: true, month: '2026-11', mark: 'nov', facts: NOV, ...o })
   it.each<[string, Case]>([
     ['thanks for the old one, its own file damaged (R1)', { box: [first, m(NW, 'Your new invoice', '2026-12-20', [nw('NW-2').subarray(0, 300)], 'Thank you for paying invoice NW-1.')], filed: ['Northwind Cloud NW-1'], named: [`20: ${DAMAGED}`] }],
     ['the same, with the old number in the subject', { box: [first, m(NW, 'Reminder: invoice NW-1', '2026-12-20', [nw('NW-2').subarray(0, 300)])], filed: ['Northwind Cloud NW-1'], named: [`20: ${DAMAGED}`] }],
@@ -237,10 +243,10 @@ describe('every mail and every paper is filed, named, or put aside by the person
     ['a day it was ordered (S2)', { box: [m(NW, 'Invoice', '2026-12-11', [loose('Order date 2026-11-28')])], named: [`11: ${LOOSE}`] }],
     ['a contract, a period, a day it was paid (S2)', { box: ['Contract of 2026-11-02', 'Service period 2026-11-01', 'Paid on 2026-11-30', 'Date of order: 2026-11-30'].map((l, i) => m(NW, 'Invoice', `2026-12-1${i}`, [loose(l)])), named: [0, 1, 2, 3].map((i) => `1${i}: ${LOOSE}`) }],
     ['mailed ahead, on 29 November', { box: [m(NW, 'Your invoice', '2026-11-29', [nw('NW-1', { date: '2026-12-01' })])], filed: ['Northwind Cloud NW-1'] }],
-    ['of the days before, with nothing for this month', { box: [m(NW, 'Your invoice', '2026-11-29', [nw('NW-0', { date: '2026-11-29' })]), m(NW, 'Your invoice', '2026-11-28', [nw('NW-0').subarray(0, 300)])], quiet: ['Came in November 2026, with nothing for this month: Northwind Cloud'] }],
+    ['of the days before, with nothing for this month', { box: [m(NW, 'Your invoice', '2026-11-29', [nw('NW-0', { date: '2026-11-29' })]), m(NW, 'Your invoice', '2026-11-28', [nw('NW-0').subarray(0, 300)])], named: [`28: ${DAMAGED}`], quiet: ['Came in November 2026, with nothing for this month: Northwind Cloud'] }],
     ['mailed on 30 December, dated 1 January', { box: [m(NW, 'Your invoice', '2026-12-30', [nw('NW-3', { date: '2027-01-01' })])], quiet: ['Belongs to January 2027: Northwind Cloud'] }],
     ['a November paper, and words about December’s', { box: [m(NW, 'Invoice', '2026-12-01', [nw('NW-0', { date: '2026-11-30' })], 'Your December invoice is in your account.')], named: ['1: it also speaks of an invoice of this month'], quiet: ['Belongs to November 2026: Northwind Cloud'] }],
-    ['an invoice and its receipt, two days later (s3)', { box: [first, m(NW, 'Your receipt', '2026-12-05', [nw('NW-1', { date: '2026-12-05' })])], filed: ['Northwind Cloud NW-1', 'not counted: Northwind Cloud'] }],
+    ['an invoice and its receipt, two days later (s3)', { box: [first, m(NW, 'Your receipt', '2026-12-05', [nw('NW-1', { date: '2026-12-05' })])], filed: ['Northwind Cloud NW-1', 'not counted: Northwind Cloud 2026-12-05 ?'] }],
     ['two pictures the reader gives up on, and one after them (s1)', { box: [m(NW, 'Your invoices', '2026-12-04', [nw('NW-5'), nw('NW-6', { total: '1.00' }), nw('NW-7'), nw('NW-8')])], open: async (b) => (/NW-5|NW-8/.test(b.toString('latin1')) ? words(b) : 'failed'), filed: ['Northwind Cloud NW-5'], named: ['4: a file in it could not be read on this Mac just now'] }],
     ['a paper from a private address while the company is missing (S3)', { box: [m('J Smith <jsmith@gmail.com>', 'Invoice', '2026-12-09', [km])], senders: known, lines: [{ id: 'k', key: 'kestrel.example', name: 'Kestrel Mobile', site: 'kestrel.example', state: 'missing', here: false }], filed: ['Kestrel Mobile KM-9 ? This came from gmail.com, not from kestrel.example. Check that it is from Kestrel Mobile.'], missing: ['kestrel.example'] }],
     ['the stranger first, then the company with the same number, day and sum (S3)', { box: [m('Kestrel Mobile <a@gmail.com>', 'Invoice', '2026-12-08', [km]), m('Kestrel Mobile <billing@kestrel.example>', 'Invoice', '2026-12-09', [inv({ company: 'Kestrel Mobile', number: 'KM-9' }, ['Thank you'])])], senders: known, filed: ['Kestrel Mobile KM-9', 'Kestrel Mobile KM-9 ? This came from gmail.com, not from kestrel.example. Check that it is from Kestrel Mobile.'] }],
@@ -261,10 +267,25 @@ describe('every mail and every paper is filed, named, or put aside by the person
     ['another month, for sure (r1)', { box: [m(NW, 'Invoice', '2026-12-01', [nw('NW-0', { date: '2026-11-30' })])], quiet: ['Belongs to November 2026: Northwind Cloud'] }],
     ['another month, by a day that can be read two ways (r1)', { box: [m(NW, 'Invoice', '2026-12-01', [nw('NW-0', { date: '11/05/2026' })])], named: ['1: the day on its invoice is not clear, so it may be of another month'] }],
     ['the reader gave up (r2)', { box: [m(NW, 'Invoice', '2026-12-04', [nw('NW-5')])], open: async () => 'failed', named: ['4: a file in it could not be read on this Mac just now'] }],
-    ['a subject in Finnish (r3)', { box: [m('Sahko Oy <asiakas@sahko.example>', 'Lasku 5512', '2026-12-04', [pdf(['Sahko Oy', 'Lasku 5512', '2026-12-03', 'Yhteensa 24,00 EUR'])]), m('Struja <info@struja.example>', 'Račun 12', '2026-12-05')], filed: ['Sahko Oy undefined'], named: ['5: no invoice found in it'] }],
+    ['a subject in Finnish (r3)', { box: [m('Sahko Oy <asiakas@sahko.example>', 'Lasku 5512', '2026-12-04', [pdf(['Sahko Oy', 'Lasku 5512', '2026-12-03', 'Yhteensa 24,00 EUR'])]), m('Struja <info@struja.example>', 'Račun 12', '2026-12-05')], filed: [`Sahko Oy undefined ? ${CHECK}`], named: ['5: no invoice found in it'] }],
     ['a leaflet: said, and nothing waits for it', { box: [m('Ads <billing@ads.example>', 'Invoice template for you', '2026-12-04')], quiet: ['Read as advertising: Ads'] }],
     ['in January, naming no month: this one’s while the company has nothing here', { box: [m(NW, 'Your invoice is ready', '2027-01-03')], named: ['3: no invoice found in it'] }],
     ['in January, naming January', { box: [m(NW, 'Your January invoice is ready', '2027-01-03')], quiet: ['Belongs to January 2027: Northwind Cloud'] }],
+    ['mailed ahead, with only the day it is due in this month (T1)', { box: [m(NW, 'Your invoice WD-7', '2026-11-28', [loose('Payment due 2026-12-12')])], named: [`28: ${LOOSE}`] }],
+    ['the same without any day (T1)', { box: [m(NW, 'Your invoice WD-7', '2026-11-28', [loose('Hello')])], named: [`28: ${LOOSE}`] }],
+    ['the same, and it is in November already', { box: [m(NW, 'Your invoice WD-7', '2026-11-28', [loose('Payment due 2026-12-12')])], around: [nov({ mark: markOf(loose('Payment due 2026-12-12')) })], quiet: ['Its invoice is in November 2026: Northwind Cloud'] }],
+    ['mailed inside the month, with only the day it is due (T1)', { box: [m(NW, 'Your invoice', '2026-12-02', [loose('Payment due 2026-12-12')])], filed: [`Northwind Cloud LO-77 ? ${CHECK}`] }],
+    ['an invoice of November and its receipt of December (T2)', { box: [m(NW, 'Your receipt', '2026-12-05', [receipt()])], around: [nov()], filed: ['not counted: Northwind Cloud 2026-12-05, in 2026-11'], unsent: true }],
+    ['the receipt was counted in December, then its invoice comes for November, seen from here (T2)', { box: [first], around: [nov({ facts: { ...NOV, number: 'NW-1', date: '2027-01-05', dated: undefined, receipt: true, doubts: [] }, month: '2027-01' })], filed: ['Northwind Cloud NW-1', 'not any more: Northwind Cloud 2027-01-05'] }],
+    ['one number and one sum in two months, neither a receipt', { box: [m(NW, 'Invoice', '2026-12-07', [nw('NW-20', { date: '2026-12-07' })])], around: [nov()], filed: ['not counted: Northwind Cloud 2026-12-07, in 2026-11 ?'] }],
+    ['one number with another sum in another month', { box: [m(NW, 'Reminder', '2026-12-07', [nw('NW-20', { date: '2026-12-07', total: '29.00' })])], around: [nov()], filed: ['Northwind Cloud NW-20 ? Another paper of theirs in November 2026 looks like this one. Check that both count.'] }],
+    ['a receipt that does not say which invoice it is for', { box: [m(NW, 'Your receipt', '2026-12-05', [receipt('Receipt number: RC-5')])], around: [nov()], filed: [`Northwind Cloud RC-5 ? Another paper of theirs in November 2026 looks like this one. Check that both count. ? ${CHECK}`] }],
+    ['next month’s invoice of the same sum', { box: [first], around: [nov()], filed: ['Northwind Cloud NW-1'] }],
+    ['the receipt first, then the invoice with its tax (t3)', { box: [m(NW, 'Your receipt', '2026-12-05', [receipt('Invoice number: NW-1')]), m(NW, 'Your invoice', '2026-12-06', [nw('NW-1')])], filed: ['Northwind Cloud NW-1', `Northwind Cloud NW-1 ? ${CHECK}`, 'not any more: Northwind Cloud 2026-12-05'] }],
+    ['“Your December invoice is ready”, on 29 November (t1)', { box: [m(NW, 'Your December invoice is ready', '2026-11-29')], named: ['29: no invoice found in it'] }],
+    ['the days before: one good, one damaged (t1)', { box: [m(NW, 'Your invoices', '2026-11-29', [nw('NW-5', { date: '2026-12-01' }), nw('NW-6').subarray(0, 300)])], filed: ['Northwind Cloud NW-5'], named: [`29: ${DAMAGED}`] }],
+    ['the days before: one of each month, and a mail that names none (t1)', { box: [m(NW, 'Your invoices', '2026-11-29', [nw('NW-5', { date: '2026-12-01' }), nw('NW-4', { date: '2026-11-28' })]), m(harbor, 'Your invoice is ready', '2026-11-30')], filed: ['Northwind Cloud NW-5'], quiet: ['Came in November 2026 and names no month: Harbor Hosting', 'Belongs to November 2026: Northwind Cloud'] }],
+    ['a day it was ordered or shipped, under “Date” (t2)', { box: ['Date ordered 2026-11-28', 'Date shipped 28 November 2026', 'Datum Bestellung 28.11.2026'].map((l, i) => m(NW, 'Invoice', `2026-12-1${i}`, [loose(l)])), named: [0, 1, 2].map((i) => `1${i}: ${LOOSE}`) }],
     ['a mail with another one’s id', { box: [first, { ...m('Other <billing@other.example>', 'Your invoice', '2026-12-08'), rfc: first.rfc }], filed: ['Northwind Cloud NW-1'], named: ['8: no invoice found in it'] }]
   ])('%s', async (_what, c) => {
     const lines: Line[] = [...(c.lines ?? [])]
@@ -277,14 +298,17 @@ describe('every mail and every paper is filed, named, or put aside by the person
       open: c.open ?? words,
       read: (x, mailed) => readPaper(x, async () => JSON.stringify({ company: x.text.split('\n')[0] }), mailed),
       found: (f) => {
-        const to = place({ ...f, name: f.company, from: 'mail' }, lines, Object.values(senders).map((s) => ({ ...s, before: s.months.some((x) => x < '2026-12') })))
-        if (to.end === 'second') return void names.push(`not counted: ${to.like.name}`)
-        if (to.end !== 'filed') return
-        const line: Line = { id: f.mark, key: to.key, name: to.old?.name ?? f.company, site: to.site, via: to.via, strange: to.strange, state: 'found', facts: f.facts, mark: f.mark, here: true }
+        const to = place({ ...f, name: f.company, from: 'mail' }, lines, Object.values(senders).map((s) => ({ ...s, before: s.months.some((x) => x < '2026-12') })), c.around)
+        if (to.end !== 'filed') return 'had'
+        for (const o of to.over) { const l = lines.find((x) => x.id === o.id); if (l) l.rests = true; names.push(`not any more: ${o.name} ${o.facts!.date}`) }
+        const line: Line = { id: f.mark, key: to.key, name: to.old?.name ?? f.company, site: to.site, via: to.via, strange: to.strange, state: 'found', facts: f.facts, mark: f.mark, here: true, rests: !!to.beside }
         if (to.old) lines.splice(lines.indexOf(to.old), 1, line)
         else lines.push(line)
-        names.push([`${line.name} ${f.facts.number}`, ...to.doubts.map((d) => d.say)].join(' ? '))
+        if (to.beside) { names.push(`not counted: ${line.name} ${f.facts.date}${to.beside.line.month ? `, in ${to.beside.line.month}` : ''}${to.beside.sure ? '' : ' ?'}`); return to.beside.line.month ? 'else' : 'second' }
+        names.push([`${line.name} ${f.facts.number}`, ...to.doubts.map((d) => d.say), ...f.facts.doubts.filter((d) => d.of === 'date').map((d) => d.say)].join(' ? '))
+        return 'filed'
       },
+      where: (f) => (c.around ?? []).find((l) => l.mark === f.mark)?.month,
       doing: () => {}, now: () => Date.parse('2027-01-10T12:00:00Z'), stopped: () => false
     }
     p = await beginMail('2026-12', senders, deps)
@@ -293,6 +317,7 @@ describe('every mail and every paper is filed, named, or put aside by the person
     for (const l of lines) if (l.state === 'found' && l.facts?.number) here.set(l.key, (here.get(l.key) ?? new Set()).add(plainNumber(l.facts.number)))
     const { open, quiet } = endsOf(p.open, lines, here, new Set())
     expect({ filed: names.sort(), named: open.map((x) => `${Number(x.day.slice(8))}: ${x.why}`).sort(), quiet: quietWords(quiet) }).toEqual({ filed: c.filed ?? [], named: c.named ?? [], quiet: c.quiet ?? [] })
+    if (c.unsent) expect([...p.sent]).toEqual([])
     if (c.missing) expect(lines.filter((l) => l.state === 'missing').map((l) => l.key)).toEqual(c.missing)
     // No mail changes where the app goes for a company it knew.
     if (c.senders) expect(senders['kestrel.example'].site).toBe('kestrel.example')

@@ -37,8 +37,15 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
 - **How everything ends** (`shared/invoice-mails.ts`, the one place; do not settle anything elsewhere): every looked-at mail and
   every paper is filed, named as open, or put aside by the person's own press. Settling by itself needs proof; a doubt is named.
   - `place` (papers, asked by `fileInvoice`, the only way in): "had" only for the same bytes, or one company with the same number, day and
-    sum. The same number and sum with another day (a receipt): not counted, and said on the line. Another sum: both filed, with a doubt. Two sites are two companies (`sameCompany`). A line whose own paper has
-    gone waits for that paper, not for another.
+    sum. Two sites are two companies (`sameCompany`). A line whose own paper has gone waits for that paper, not for another.
+  - **One expense counts once, also across months.** `place` gets the lines of six months before and after (`linesAround`). Same company, number
+    and sum: only one counts, by `goesFirst` (the invoice before its receipt, its own date, its tax, else the earlier day), whichever came or was run
+    first. The other keeps its line and file with `Rec.beside`: page "Not counted" ("Its invoice is in November 2026"), a note in the table, not in the
+    zip or the sum. `restsOn` asks it anew each time: when the counted one is gone, it counts again. "Count it too" (`both`) is the person's.
+    When the better paper comes later, `stepBack` changes the other month: `changed` (its table is old), its company may be missing again.
+    Same number with another sum, or a receipt of that sum with no invoice number ('maybe'): both count, with a doubt.
+  - **The month of a paper** is proven only by its own invoice date (`Facts.dated`). Any other day (due, ordered, paid) has the doubt "Check the day"
+    when filed. From the days before the month such a paper is never filed, but named. Unless it is here already (`monthOf`).
   - `endsOf` (mails): open until filed; until a line stands for that very mail (`Rec.mail`, set by `standFor`; a left-out line keeps only the
     mail it had); or
     until the person settles it ("I have it" / "Not an invoice"). Named on the page, in the table and the draft; while one is, no month is whole.
@@ -50,6 +57,7 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
   `strangeSite` keeps the app from opening one that only a mail gave under a known name. A paper from an address that is not known for its name gets a line of its own (`Rec.strange`), so the company stays missing.
   "This address is theirs" (`learnTheirs`, `Sender.theirs`) settles one site for one name for good; never for gmail or a billing service. A forwarded paper goes under its issuer (`passesOn`). Only the person removes a
   doubt: `said`, `outFor` tie `mine`/`seen`/`out` to that one paper. Doubts say what they are about (`openDoubts`).
+- The headline says "All … are here" only with no open mail, no doubt, no saved file left aside. A mail's id starts with the month of the look (`2026-12:`): the same mail can be open in two months.
 - **Which mails:** only those whose subject or sender speaks of an invoice (`mayBill`; `NAMED` is the one word list, for papers too). The page says so.
 - **Saved files:** every one not taken is listed by name (`takeIn`), also links, folders and pictures we cannot read.
 - **The lock:** `invoicesBeforeTool` (`main/invoices-guard.ts`) in the Claude and Antigravity hooks and in `scrubOutputs`

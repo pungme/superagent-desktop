@@ -21,7 +21,7 @@ import { FolderChanged, inPlace, readIn } from './invoice-place'
 import { openPaper, readPaper, type Ask, type Paper } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, standFor, strangeSite, cutOf, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, leftOut, lostFile, noteDraft, noteJob, openMails, recall, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, standFor, strangeSite, cutOf, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -126,6 +126,7 @@ async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string;
     return (table = csv([
       ['Date', 'Company', 'Invoice number', 'Amount', 'Tax', 'Currency', 'File', 'Note'],
       ...rows.map((k) => (k.state === 'found' ? [k.date ?? '', k.name, k.number ?? '', cash(k.amount), cash(k.tax), k.cur ?? '', p.names[k.rec.id] ?? '', [...k.doubts.map((d) => d.say), ...(p.names[k.rec.id] === k.rec.file ? [] : ['In the folder this file has another name.'])].join(' ')] : ['', k.name, '', '', '', '', '', 'Missing'])),
+      ...resting(id, j.month).map((r) => ['', r.name, '', '', '', '', '', `Not counted: ${r.why}`]),
       ...openMails(id, j.month).map((m) => ['', m.name, '', '', '', '', '', `Mail of ${dayWords(m.day)}: ${m.why}`]),
       ...(cut ? [['', '', '', '', '', '', '', `Not everything was looked at: ${cut}`]] : [])
     ]))
@@ -264,10 +265,12 @@ async function takeIn(g: Grip, j: Job, reader: Ask): Promise<string[]> {
     const is = back ? { row: back } : whose(paper.text, facts?.company, n, facts ? gone : [])
     if ('why' in is || !facts) { leave('why' in is ? is.why : 'was not read.'); continue }
     const r = is.row
-    if (facts.date && facts.date.slice(0, 7) !== j.month) { leave(`is of ${monthWords(facts.date.slice(0, 7))}, not of ${monthWords(j.month)}.`); continue }
+    // Only its own invoice date sends it away; any other day is doubted.
+    if (facts.date && facts.dated && facts.date.slice(0, 7) !== j.month) { leave(`is of ${monthWords(facts.date.slice(0, 7))}, not of ${monthWords(j.month)}.`); continue }
     // Without a day it is taken with the doubt that says so: it lies in this month's folder.
     const done = fileInvoice(g, j, { key: r.key, company: r.name, site: r.site, facts, text: paper.text, kind, data, picture: paper.picture, from: 'before' })
-    if (done !== 'filed') leave(done === 'had' ? 'is an invoice that is here already.' : 'has the same day and sum as one that is here, so it is not counted.')
+    // One that does not count beside another has its own place on the page.
+    if (done === 'had') leave('is an invoice that is here already.')
   }
   // Too many for one look: still each by its name, as far as the page has room.
   const rest = all.slice(SAVED).map((f) => called(f.name))
@@ -321,12 +324,15 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
   tool('invoices_from_mail', 'mail', 'Finds this month’s invoices in Apple Mail, reads them, files them in the person’s folder and fills the page. Works for about a minute at a time: call it again while it says there is more. At the end it lists the companies whose invoice is missing.', {}, async (g, j) => {
     const began = Date.now()
     const reader = readerOf(g)
+    const early = mailsBefore(id, j.month)
     const deps: MailDeps<MailHead> = {
       between: (from, to) => g.wait(mailBetween(from, to, g.signal)),
       source: (h) => g.wait(mailSource(h, g.signal)),
       open: (data, kind) => openPaper(data, kind, undefined, g.signal),
       read: (p, mailed) => readPaper(p, reader, mailed),
-      found: (f) => void fileInvoice(g, j, { ...f, from: 'mail' }),
+      found: (f) => fileInvoice(g, j, { ...f, from: 'mail' }),
+      where: (f) => monthOf(id, j, f),
+      also: (m) => early.has(m),
       doing: (t) => sayDoing(id, t),
       now: Date.now,
       stopped: () => g.over
@@ -425,11 +431,13 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (!looksLikeInvoice(paper.text)) return no('That is not an invoice, so it was thrown away. Look for the invoice itself.')
     if (!mayName(paper.text, r)) return no(`That paper does not name ${r.name}, so it was thrown away. Look for theirs, or mark the company with invoices_mark, why yours.`)
     const facts = signed(paper, await g.wait(readPaper(paper, readerOf(g))))
+    if (facts.date && !facts.dated && facts.date.slice(0, 7) !== j.month) return no(`Its day is not called its invoice date, so nobody can say that it is of ${monthWords(j.month)}. It was not kept. Mark the company with invoices_mark, why yours.`)
     if (facts.date && facts.date.slice(0, 7) !== j.month) return no(`That invoice is of ${monthWords(facts.date.slice(0, 7))}, not of ${monthWords(j.month)}, so it was not kept. Find the one of ${monthWords(j.month)}, or mark this company not_found.`)
     const fit = fitOf(paper.text, facts.company, r)
     const others = rowsOf(id, j.month).filter((o) => o.key !== r.key && fitOf(paper.text, facts.company, o) === 'theirs')
     if (!fit || (fit !== 'theirs' && others.length)) return no(`That paper is not from ${r.name}, so it was thrown away. Look for theirs, or mark the company with invoices_mark, why yours.`)
     const done = fileInvoice(g, j, { key: r.key, company: r.name, site: r.site, facts, text: paper.text, kind, data: got.data, picture: paper.picture, from: 'site' })
+    if (done === 'else') return said(`That expense is counted in another month already, so it is not counted here. Look for the invoice of ${monthWords(j.month)}, or mark this company not_found.`)
     return said(done !== 'filed' ? 'That one is here already. Nothing was filed twice.' : `Filed. If this company has another invoice for ${monthWords(j.month)}, download it too; else go on with the next company.`)
   })
 
@@ -466,7 +474,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     const out = known(id, j.month).some((k) => k.state === 'found') ? await makeSheet(g, j) : { sheet: '', zip: '', rows: [] }
     const cut = cutOf(id, j.month)
     tellMails(id, j.month)
-    tellMonth(id, 'done', { zip: out.zip, sheet: out.sheet, cut: !!cut, left: cut, why: out.sheet && !out.zip ? TOO_BIG : '' })
+    tellMonth(id, 'done', { changed: false, zip: out.zip, sheet: out.sheet, cut: !!cut, left: cut, why: out.sheet && !out.zip ? TOO_BIG : '' })
     // The month is written: nothing more may be done with this run.
     revoke(id, g.run)
     return said(`${words(id, j.month)}${out.sheet && !out.zip ? ` ${TOO_BIG}` : ''}`)
@@ -481,13 +489,13 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     const left = leftOf(id, j.month)
     const cut = cutOf(id, j.month)
     tellMails(id, j.month)
-    tellMonth(id, 'done', { zip: out.zip, sheet: out.sheet, cut: !!cut, left: cut, why: out.zip ? '' : TOO_BIG })
+    tellMonth(id, 'done', { changed: false, zip: out.zip, sheet: out.sheet, cut: !!cut, left: cut, why: out.zip ? '' : TOO_BIG })
     if (!out.zip) return no(`${TOO_BIG} So no draft was made. Tell the person.`)
     // Counted and added up from what is in the zip.
     const t = tallyOf(out.rows)
     if (!t.have) return no(`None of the invoices is in the folder any more, so there is nothing to send. ${words(id, j.month)}`)
     const sum = t.sums.map(([c, n]) => `${c} ${n.toFixed(2)}`).join(' and ')
-    const body = `Hello,\n\nattached are my invoices for ${monthWords(j.month)}: ${t.have} ${t.have === 1 ? 'file' : 'files'}${sum ? `, together ${sum}` : ''}, with a table.${t.missing.length ? `\n\nStill missing: ${t.missing.join(', ')}. I will send ${t.missing.length === 1 ? 'it' : 'them'} later.` : ''}${left ? `\n\nStill open: ${left}` : ''}\n\nBest regards`
+    const body = `Hello,\n\nattached are my invoices for ${monthWords(j.month)}: ${t.have} ${t.have === 1 ? 'file' : 'files'}${sum ? `, together ${sum}` : ''}, with a table.${t.missing.length ? `\n\nStill missing: ${t.missing.join(', ')}. I will send ${t.missing.length === 1 ? 'it' : 'them'} later.` : ''}${t.doubts ? `\n\nI still have to check ${t.doubts === 1 ? 'one of them' : `${t.doubts} of them`}: the table says which, and why.` : ''}${left ? `\n\nStill open: ${left}` : ''}\n\nBest regards`
     // The last moment to stop it: what Mail was asked for cannot be taken back.
     g.check()
     const zip = inPlace(j.place, () => join(j.folder, j.month, out.zip))

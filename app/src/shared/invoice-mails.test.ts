@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isAd, isHere, leftOver, mailFor, mailWords, speaksOf, spokenOf, type OpenMail } from './invoice-mails'
+import { goesFirst, isAd, isHere, leftOver, mailFor, mailWords, quietWords, samePaper, speaksOf, spokenOf, type OpenMail } from './invoice-mails'
 
 const mail = (id: string, text = '', o: Partial<OpenMail> = {}): OpenMail => ({ id, key: 'northwind', name: 'Northwind', site: 'northwind.example', day: '2026-12-12', subject: text, why: 'no invoice found in it', ...spokenOf(text, ''), ...o })
 const here = (...n: string[]): Map<string, Set<string>> => new Map([['northwind', new Set(n)]])
@@ -63,4 +63,19 @@ describe('what is left over (rule A)', () => {
     for (const t of ['Your January invoice', 'Invoice 2026-11', 'Your invoice']) expect([t, speaksOf('2026-12', t)]).toEqual([t, false])
     expect(speaksOf('2026-05', 'You may pay the invoice')).toBe(false)
   })
+})
+
+it('a quiet line has every name, on as many lines as it takes (t5)', () => {
+  const all = Array.from({ length: 60 }, (_, i) => mail(`m${i}`, '', { name: `Company number ${i}`, quiet: 'Read as advertising' }))
+  const lines = quietWords(all)
+  expect(lines.length).toBeGreaterThan(1)
+  expect(Math.max(...lines.map((l) => l.length))).toBeLessThan(390)
+  for (const m of all) expect(lines.some((l) => l.split(/[:,] /).includes(m.name))).toBe(true)
+})
+it('of an invoice and its receipt the invoice counts, whichever is asked first', () => {
+  const bill = { number: '7', date: '2026-11-20', dated: true as const, amount: 2400, cur: 'EUR', tax: 400, doubts: [] }
+  const paid = { number: '7', date: '2026-12-05', receipt: true as const, amount: 2400, cur: 'EUR', doubts: [] }
+  expect([samePaper(bill, paid), samePaper(paid, bill), goesFirst(bill, paid), goesFirst(paid, bill)]).toEqual(['like', 'like', true, false])
+  // A receipt from before the invoice is not its receipt.
+  expect([samePaper(bill, { ...paid, number: 'R1' }), samePaper(bill, { ...paid, number: 'R1', date: '2026-11-02' })]).toEqual(['maybe', null])
 })

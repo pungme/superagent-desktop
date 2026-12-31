@@ -113,3 +113,10 @@ it('a doubt goes only with its own field, or when the person says they checked i
   expect(openDoubts(d, { mine: ['amount', 'date', 'cur', 'tax', 'name'] }).map((x) => x.of)).toEqual(['scan'])
   expect(openDoubts(d, { mine: ['amount', 'date'], seen: ['scan'] })).toEqual([])
 })
+
+it('only its own invoice date is one: any other day is doubted', () => {
+  const day = (l: string): [string | undefined, boolean, string] => { const f = settle(`Northwind\nInvoice number: 77-1\n${l}\nTotal amount 5.00 EUR`, null, '2026-12-03'); return [f.date, !!f.dated, f.doubts.map((d) => d.say).join()] }
+  const CHECK = 'It does not call this its invoice date. Check the day.'
+  for (const l of ['Invoice date 2026-11-28', 'Invoice date 28.11.2026 Due date 12.12.2026', 'Date: 28 November 2026', 'Date November 28, 2026', 'Issued on 28 November 2026', 'Rechnung Nr. 5 vom 28.11.2026', 'Invoice date 2026-11-28\nDate paid 2026-12-01']) expect([l, day(l)]).toEqual([l, ['2026-11-28', true, '']])
+  for (const l of ['Payment due 2026-11-28', 'Date ordered 2026-11-28', 'Date shipped 28 November 2026', 'Datum Bestellung 28.11.2026', 'Date paid 2026-11-28', 'Billing date of your last invoice 2026-11-28', 'Berlin, 28.11.2026']) expect([l, day(l)]).toEqual([l, ['2026-11-28', false, CHECK]])
+})
