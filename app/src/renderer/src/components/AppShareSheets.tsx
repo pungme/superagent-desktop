@@ -115,6 +115,11 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
             They get their own copy of the app, to use and change. You save it as a file and send it
             yourself.
           </p>
+          {check && check.needsMac && (
+            <p data-testid="share-needs-mac">
+              <b>This app uses your Mac, so that part will not work for others.</b> What you allowed it is not sent.
+            </p>
+          )}
           <label>
             Name
             <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />

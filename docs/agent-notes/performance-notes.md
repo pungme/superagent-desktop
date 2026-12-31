@@ -183,3 +183,10 @@
   not use it; `store-words-index.test.ts` checks the plans. Measure store reads cold: on a fresh `cp -c` clone.
 - **The disk sweep runs in full every ten minutes while under 15 % of the disk is free**, not once a day. Whatever it
   does on main is a hang with a rhythm: read async, and `breathe()` between looks.
+- **A chat scrolls without a leap** (2026-12-30, "why does the scrolling so bad"). A reply with pictures that came back
+  near the view started small and grew 471 px, and @tanstack/virtual skips its correction for a known row while
+  scrolling up: the text leapt that far in one frame. And every streamed word read the whole transcript again (35 to
+  437 ms on real chats, now 1 to 9). Both fixed, see CLAUDE.md "Chat scrolling". Measure with
+  `e2e/perf/scroll-perf.spec.ts` (SCROLL_PROFILE=1 names what held the page and the main process) and judge by
+  element, not by row index: indexes shift. The specs draw offscreen (`e2e/offscreen.cjs`, no window on the Mac, 60 frames a
+  second), and the measure itself is tested (`src/shared/scroll-judge.test.ts`): it once called an empty view full. Wheel input passes through the main process, so its stalls delay scrolling.

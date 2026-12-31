@@ -145,6 +145,11 @@ export function keyGens(): GenStore {
   return sealedGenStore(genRaw('keys-generation', 'keys.test-gen'), cipher, 'superagent-keys-gen')
 }
 
+/** And for what the person allowed their own apps (app-mac-store.ts). */
+export function appGens(): GenStore {
+  return sealedGenStore(genRaw('apps-generation', 'apps.test-gen'), cipher, 'superagent-apps-gen')
+}
+
 let theVault: LoginVault | null = null
 function vault(): LoginVault {
   if (!theVault)

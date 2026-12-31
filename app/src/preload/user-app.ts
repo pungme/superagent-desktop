@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { PageStore } from '../shared/user-app-data'
+import type { MacAnswer } from '../shared/user-app-mac'
 
 /**
  * All an app made in Superagent gets: a place to keep things, `superagent.data`. Main answers on
@@ -53,6 +54,18 @@ function bridge(): void {
       },
       remove: (key: string): void => drop(OWN + String(key)),
       keys: (): string[] => names(OWN)
+    },
+    /**
+     * One helper of its app.json, by name. Main asks the person, runs it inside what they allowed and
+     * answers { ok: true, value } or { ok: false, code, why }, never an exception. `code`: not-connected, refused, stopped,
+     * bad-call, failed, busy, not-here.
+     */
+    mac: {
+      run: async (name: string, inputs?: Record<string, unknown>): Promise<unknown> => {
+        const r = (await ipcRenderer.invoke('sa-app:mac', String(name), inputs ?? {})) as MacAnswer
+        if (r.ok) return { ok: true, value: r.json ? JSON.parse(r.text) : r.text }
+        return { ok: false, code: r.code, why: r.why }
+      }
     }
   })
 

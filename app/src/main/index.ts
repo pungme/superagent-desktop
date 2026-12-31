@@ -1,4 +1,5 @@
 // Before everything: what the released app will not be started with.
+import { noAgentNear } from './login-hand'
 import { setHandOverAsk } from './external-browser'
 import { requestApprovalOutcome } from './hooks'
 import { restoreKeyboard } from './keyboard-owner'
@@ -91,6 +92,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import {
   registerBrowserIpc,
+  setNoAgentNear,
   paneLog,
   releaseFocusGuard,
   returnFocusToUser,
@@ -638,6 +640,7 @@ app.whenReady().then(async () => {
   })
 
   registerBrowserIpc()
+  setNoAgentNear(noAgentNear)
   // The stores open, or the person is told why. registerStoreIpc already waits ~8 s for another
   // program holding the files (a backup, a copy tool: sqlite-retry.ts); if it still is, the person
   // is told that in plain words and can try again, quit or look at the folder.

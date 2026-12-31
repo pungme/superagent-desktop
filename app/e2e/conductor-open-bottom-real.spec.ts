@@ -133,16 +133,18 @@ test('real data: a Conductor opens at its newest message on the first frame', as
   writeFileSync(join(fake, 'claude'), FAKE)
   chmodSync(join(fake, 'claude'), 0o755)
   const data = mkdtempSync(join(tmpdir(), 'cove-bottom-data-'))
+  const home = mkdtempSync(join(tmpdir(), 'cove-bottom-home-'))
   for (const f of ['cove.db', 'transcripts.sqlite'])
     execFileSync('cp', ['-c', join(DATA!, f), join(data, f)])
   let app: ElectronApplication | null = null
   const failures: string[] = []
   try {
     app = await electron.launch({
-      args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+      args: [join(__dirname, '..', 'out', 'main', 'index.js'), '--use-mock-keychain', '--password-store=basic'],
       env: {
         ...process.env,
         COVE_USER_DATA: data,
+        HOME: home,
         COVE_E2E_CLAUDE_BIN: join(fake, 'claude'),
         NODE_ENV: 'production'
       }
@@ -298,6 +300,7 @@ test('real data: a Conductor opens at its newest message on the first frame', as
   } finally {
     await app?.close().catch(() => undefined)
     rmSync(data, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
     rmSync(fake, { recursive: true, force: true })
   }
 })
