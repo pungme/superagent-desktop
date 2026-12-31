@@ -1170,7 +1170,7 @@ app.whenReady().then(async () => {
             : "They'll be added to the project as one change. The chat closes.") +
         (stays ? ` ${stays} Everything changed there is added, whichever chat did it.` : '')
     })
-    if (response === 0) win.webContents.send('chat:merge-worktree', p)
+    if (response === 0) win.webContents.send('chat:merge-worktree', { ...p, told: !!stays })
   }
   const listNames = (names: string[]): string =>
     names.length <= 2

@@ -42,14 +42,15 @@ function logUnsure(who: string, path: string, e: unknown): void {
 }
 
 /**
- * A path on a drive that is gone (Windows) may be another name of this folder: a drive letter mapped to a
+ * A path on a drive that is gone (a Windows letter or share, a Mac's /Volumes/<name>) may be another name of this folder: a drive letter mapped to a
  * share that is still there. When it names a folder like this copy's, that is not "nobody works here".
  */
 function mayBeSame(at: string, target: string): boolean {
   const name = /[\\/]\.worktrees[\\/]([^\\/]+)/i.exec(target)?.[1] ?? basename(target)
   if (!at.toLowerCase().split(/[\\/]/).includes(name.toLowerCase())) return false
   try {
-    realpathSync.native(parse(at).root)
+    // A Mac's root is always there: its drives are the folders in /Volumes.
+    realpathSync.native(/^\/Volumes\/[^/]+/i.exec(at)?.[0] ?? parse(at).root)
     return false
   } catch {
     return true
