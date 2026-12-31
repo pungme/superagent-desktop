@@ -61,7 +61,7 @@ describe.skipIf(!existsSync(SQLITE))('a copy of the live stores, taken by the ap
   it('strips phone keys and companion settings only in the copy, and never copies identity files', async () => {
     cove.exec("CREATE TABLE devices (id TEXT, secret BLOB, nextSecret BLOB, approvalKey BLOB, pushToken TEXT); CREATE TABLE kv (key TEXT, value TEXT)")
     cove.prepare('INSERT INTO devices VALUES (?, ?, ?, ?, ?)').run('phone', Buffer.from('secret'), Buffer.from('next'), Buffer.from('approval'), 'push')
-    cove.exec("INSERT INTO kv VALUES ('companion.relay', 'wss://example.test'), ('companion.direct.phones', '[phone]'), ('theme', 'dark')")
+    cove.exec("INSERT INTO kv VALUES ('companion.relay', 'wss://example.test'), ('companion.direct.phones', '[phone]'), ('cove.companion.workActivity', 'old card key'), ('theme', 'dark')")
     mkdirSync(join(live, 'companion'))
     writeFileSync(join(live, 'companion', 'identity.bin'), 'stand-in identity')
     const a = await copyStores(live, root)
@@ -71,7 +71,7 @@ describe.skipIf(!existsSync(SQLITE))('a copy of the live stores, taken by the ap
     db.close()
     expect(existsSync(join(a.folder, 'companion'))).toBe(false)
     expect(cove.prepare('SELECT count(*) FROM devices').pluck().get()).toBe(1)
-    expect(cove.prepare('SELECT count(*) FROM kv').pluck().get()).toBe(3)
+    expect(cove.prepare('SELECT count(*) FROM kv').pluck().get()).toBe(4)
     expect(readFileSync(join(live, 'companion', 'identity.bin'), 'utf8')).toBe('stand-in identity')
     // Pre-fix cached snapshots must not be handed out on the next request.
     const manifest = JSON.parse(readFileSync(join(a.folder, 'copy.json'), 'utf8'))

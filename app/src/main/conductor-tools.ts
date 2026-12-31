@@ -9764,6 +9764,23 @@ function cachedStateOf(workspaceId: string): ConductorState | null {
   return state
 }
 
+/**
+ * Only the agents that work or need the person, with what the phone's Live Activity says of them. It is
+ * looked at every few seconds while a card is up, so no closed agents, git or transcripts (stateOf).
+ */
+export function agentsAtWork(
+  workspaceId: string
+): { chatId: string; state: AgentState; request?: string; done?: number; total?: number }[] {
+  return listSessions(getDb(), workspaceId, { includeClosed: false }).flatMap((r) => {
+    const state = stateOfRow(r)
+    if (state !== 'needs-you' && state !== 'working') return []
+    const p = progress.progressOf(workspaceId, r.chatId, state)
+    return [
+      { chatId: r.chatId, state, request: approvals.latest(r.chatId)?.requestId, done: p?.done, total: p?.total }
+    ]
+  })
+}
+
 /** For clients that are not this window (the phone): the same picture the Sessions tab shows. */
 export function conductorStateFor(workspaceId: string): ConductorState | null {
   return stateOf(workspaceId)

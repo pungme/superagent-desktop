@@ -201,7 +201,7 @@ export async function stripCopiedCompanion(file: string): Promise<void> {
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
       ).get(name)
       if (table('devices')) db.exec('DELETE FROM devices')
-      if (table('kv')) db.exec("DELETE FROM kv WHERE key LIKE 'companion.%'")
+      if (table('kv')) db.exec("DELETE FROM kv WHERE key LIKE 'companion.%' OR key = 'cove.companion.workActivity'")
       // Where the person browsed and what they kept is not an agent's to read.
       for (const t of LIBRARY_TABLES) if (table(t)) db.exec(`DELETE FROM ${t}`)
     })()

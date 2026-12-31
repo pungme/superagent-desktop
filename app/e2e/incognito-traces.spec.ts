@@ -30,7 +30,11 @@ const SECRET = {
   later: 'Quorndapple',
   file: 'fenmoradic',
   icon: 'Icovantrel',
-  held: 'Drovinqualt'
+  held: 'Drovinqualt',
+  locked: 'skelbrine',
+  name: 'Yandrovel',
+  password: 'Mirquathen',
+  asks: 'hobblequint'
 }
 const words = Object.values(SECRET)
 /** The same things, done in an ordinary chat: these stay. */
@@ -187,6 +191,13 @@ async function use(w: typeof SECRET | (typeof PLAIN & { second?: string; dead?: 
     if (secret) {
       await go(url(SECRET.dead, '/reset'), false)
       await page.waitForTimeout(800)
+      // Signed in to with the address, then a site that asks: its question is left open.
+      await go(url(SECRET.locked, '/locked').replace('://', `://${SECRET.name}:${SECRET.password}@`), false)
+      await expect.poll(() => js('document.title')).toBe('Signed in')
+      await go(url(SECRET.asks, '/locked'), false)
+      await expect
+        .poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().some((w) => /Browser sign-in/.test(w.getTitle()))))
+        .toBe(true)
       await go(`file://${join(dir('proj'), `${SECRET.file}.svg`)}`)
       await page.locator('.cbt-new:visible').click()
       await go(url(SECRET.second))
@@ -227,6 +238,11 @@ test.beforeEach(async () => {
   chmodSync(dir('claude'), 0o755)
   site = createServer((q, r) => {
     if (q.url === '/reset') return q.socket.destroy()
+    if (q.url === '/locked') {
+      const right = q.headers.authorization === 'Basic ' + Buffer.from(`${SECRET.name}:${SECRET.password}`).toString('base64')
+      r.writeHead(right ? 200 : 401, { 'content-type': 'text/html', 'www-authenticate': 'Basic realm="x"' })
+      return r.end(`<title>${right ? 'Signed in' : 'No'}</title>${SECRET.locked}`)
+    }
     if (q.url === '/held.command') {
       r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="held.command"` })
       return r.end(SECRET.held.repeat(20_000))

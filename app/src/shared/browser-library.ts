@@ -1,3 +1,5 @@
+import { bareSearched, bareText, bareTitle } from './bare-address'
+
 /**
  * The built-in browser's history and bookmarks: what may be written down, and how days and time ranges read.
  * The store is main/browser-library.ts, the panel components/BrowserLibrary.tsx.
@@ -45,11 +47,16 @@ export function savedAddress(raw: unknown): string | null {
     u.username = ''
     u.password = ''
     if (SIGN_IN.test(u.hash)) u.hash = ''
-    return u.href
+    // A login that was searched for is in the search's address.
+    return bareSearched(u.href)
   } catch {
     return null
   }
 }
+
+/** The page's name as it may be saved: a search's is the words searched for. */
+export const savedTitle = (raw: string, title: string): string =>
+  (URL.canParse(raw) && bareSearched(new URL(raw).href) !== new URL(raw).href ? bareTitle(title) : bareText(title)).slice(0, MAX_TITLE)
 
 export const hostOf = (url: string): string => {
   try {

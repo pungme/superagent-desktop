@@ -1,3 +1,5 @@
+import { bareAddress } from '../shared/bare-address'
+import { stripStoredPasswords } from './bare-store'
 import { stripAppsStartup } from './strip-apps-startup'
 import {
   ensureChatSpaceColumn,
@@ -425,6 +427,14 @@ export function initStore(): void {
 
   // Favorites (shared/favorites.ts): the star, and the daily sweep's own marks.
   ensureFavoriteColumns(db)
+  // First, or the visits below copy an address with its password.
+  try {
+    const n = stripStoredPasswords(db)
+    if (n) healthLog(`took the name and password out of ${n} saved addresses`)
+  } catch (e) {
+    // Tried again at the next start.
+    healthLog(`saved addresses not cleaned: ${(e as { code?: string }).code ?? 'error'}`)
+  }
   ensureBrowserLibrary(db)
 
   const chatCols6 = db.prepare('PRAGMA table_info(chats)').all() as { name: string }[]
@@ -730,7 +740,7 @@ export function createBrowserWorkspace(groupId: string, name: string, url?: stri
     name,
     path,
     nextPosition('workspaces', ['groupId', groupId]),
-    url ?? null,
+    url ? bareAddress(url) : null,
     activeSpaceId()
   )
   return id
@@ -3139,7 +3149,9 @@ function registerStoreIpcTail(): void {
       db.prepare(
         'UPDATE workspaces SET browserUrl = ?, lastSessionId = ?, name = ? WHERE id = ?'
       ).run(
-        patch.browserUrl !== undefined ? patch.browserUrl : cur.browserUrl,
+        patch.browserUrl !== undefined
+          ? patch.browserUrl && bareAddress(patch.browserUrl)
+          : cur.browserUrl,
         patch.lastSessionId !== undefined ? patch.lastSessionId : cur.lastSessionId,
         patch.name ?? cur.name,
         id

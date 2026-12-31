@@ -124,6 +124,18 @@ describe('history', () => {
     expect(JSON.stringify([history(), visits(db)])).not.toMatch(/rosa|secret/)
     expect(history()).toHaveLength(1)
   })
+  it('nor a login that was searched for, now or by an older version', () => {
+    const search = 'https://www.google.com/search?q=joe%3Ahunter22%40pond.test'
+    const all = (): string => JSON.stringify([history(), visits(db), allBookmarks(db)])
+    visit(search, 5, 'joe:hunter22@pond.test - Google Search')
+    saveBookmark(db, { url: search, title: 'joe:hunter22@pond.test - Google Search' })
+    expect(all()).toContain('google.com/search')
+    expect(all()).not.toContain('hunter22')
+    db.prepare('INSERT INTO history VALUES (?, ?, 1, 9)').run(search + '&x=1', 'joe:hunter22@pond.test - Google Search')
+    ensureBrowserLibrary(db)
+    expect(visits(db).map((v) => v.at)).toEqual([9, 5])
+    expect(all()).not.toContain('hunter22')
+  })
   it('takes over what was kept before, cleaned, once', () => {
     db = new Database(':memory:')
     db.exec(HISTORY)

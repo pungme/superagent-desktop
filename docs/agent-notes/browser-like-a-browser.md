@@ -91,3 +91,68 @@ For a Shift-click Electron hands over no page and loads nothing: we make the vie
 person's click only. A line drawn by us names the site; Esc always leaves; a question for the person leaves it first.
 
 Test trap: `BrowserWindow.getAllWindows()[0]` is the newest window, so an open pop-up takes the main window's place.
+
+## An address typed with a name and password (2026-12-31)
+
+`http://name:password@site/` signs in and is kept without them. `main/typed-login.ts` (`loadAddress`) loads the bare
+address and lets the name and password answer that site's own question once, for that load; loaded as typed, the page and
+`browser_evaluate` read them back (document.URL, navigation.entries(), performance entries). Everything that shows, saves,
+logs or tells an agent an address also takes them out (`shared/bare-address.ts`): pane state, `browser:create`, peek, tool
+answers, `paneLog`, history, `browserUrl`, saved tabs. Older rows are cleaned at launch (`main/bare-store.ts`: history,
+workspaces, the `kv` mirror; `lib/saved-addresses.ts` for the window's localStorage, before it is copied to `kv`). No row
+is ever removed: where the bare address is in history already, the cleaned row gets an empty `#`. Known: a site already
+signed in to keeps that sign-in, so typing another name for it has no effect until a restart. Tests:
+`typed-login.test.ts`, `bare-address.test.ts`, `bare-store.test.ts`, `e2e/address-passwords.spec.ts`.
+
+After the review (same day):
+- **Brave, Chrome, Edge** report the whole address over CDP although `location.href` leaves the login out. Cleaned where it
+  leaves `external-browser.ts`: the tab list (every chat sees it), the address over the live picture, a failed load, the
+  command line "Sign in yourself" starts the browser with (the person signs in by hand there). How the page itself
+  is kept from telling it: next section.
+- The typed login answers only the page's own address (followed inside its site, not to another), never a frame, and goes
+  when that load ends: opened, failed, stopped or a download.
+- An address that does not parse (`http://user:a#b@site/`) is not logged. Left as it is: with nothing or only digits before
+  the `#`, `/` or `?` it is a valid address of another host and cannot be told apart.
+- `pane-debug.log` and `.old` are cleaned at the first line of a run. Titles lose only http and https logins.
+- **Traces left**: copies of old rows can stay in unused parts of `cove.db` (seen from about 100 cleaned rows, and any
+  older free space), and in the window's localStorage files until Chromium compacts them. No tool shows them; reading the
+  files does. No compaction at launch, on purpose.
+
+After the second review (same day):
+- **The page in Brave, Chrome or Edge** is loaded with the bare address too (`ExternalPage.loadURL`); the login answers its
+  site's question over CDP (`Fetch.authRequired`), for the page only, once, never a proxy, another site or a frame.
+- **An agent reads no page there whose address or history holds a login** (`ExternalPage.refuse`, before and after each
+  step), because a script could spell it letter by letter. A tab WE opened that met such an address another way (a link)
+  starts afresh on the same page without its old entries (`shedLogin`). **A tab the person opened is never cleared**: it
+  would lose its Back button. The agent gets the same page in a tab of its own (`ownCopy`). The answer to a sent form is
+  not loaded again: the agent is told, and goes on with browser_navigate.
+- There is **no list of passwords seen**, to be hidden from answers. There was one (`seen-logins.ts`): it hid ordinary
+  words in every chat, a page could choose which, and the gaps told a guesser the password.
+- **A load ends with its own page, or the one that page moves on to by script** (`ExternalPage.go`, by `loaderId`). It used to end with any page's load
+  event, so the empty page before could end it, and the agent read that.
+- **`name:password@host` without http://** is an address (`typedLogin`). Other words with a : and an @ or %40 anywhere
+  after it (`maybeLogin`) go nowhere by themselves: the bar says so and offers Search Google Anyway, and **Sign In**
+  where the site is certain (`loginIn`: name and password encoded, so no part of them can end up in the path). **A / ? # or
+  \ before the last @ makes the site uncertain** (`MAY_END_SITE`, Z1): `joe:q#pw@a.test/x@b.test` sent the password to
+  b.test. Then nothing is opened, no Sign In is offered, and the other button searches; such a password is typed encoded
+  (`%2F`), or in the site's own sign-in. The notice shows `http://` when the login would go unencrypted. **It never
+  tells the person to type http:// before it**: `http://joe:12345/pw@host` is an address of the site `joe`, saved and
+  shown to agents. Every form is a row in `src/test/held-forms.ts`, and the spec presses what the notice offers for each.
+  An address with a port and a later @ (`joe.smith:12345/pw@host`, `a.test:5000/img@sha`) is held too, with Open Anyway.
+  That also stops `npm:react@18` and `error: cannot import @scope/name`; `site:x.com`, `mailto:`, a time and a web address
+  do not count. "Search Google for" in the page menu and saved searches lose the login (`bareTitle`, `bareSearched`).
+  What stays: `error:foo@bar.com` and `nginx:1.25@sha256.test` open as addresses, and `http://joe:12345/pw@host` typed
+  whole opens as the address it is: nothing tells them from the other thing. Not cleaned: a saved search whose address
+  has a space in the password.
+- **Console, network list and dialogs** of such a page are not written down either (`ExternalPage.isUnheard`), since it
+  can say its own address in any spelling. When a tab comes to one, all that was kept for the pane goes, because a line can
+  come in before the browser names the address; an answer to such a page's request that comes in after it was left is
+  known by its `loaderId`. Its title is not in the tab list. What stays: a page that sends the browser on to
+  `/next?from=<its own address>` has put the login in the next page's ordinary address, which agents may read.
+- The copy of a person's tab is used again when the agent picks that tab again (`copies`).
+- The page's address comes from its first `did-start-navigation`, as the browser spells it (`|` is `%7C`).
+- `e2e/address-passwords.spec.ts` blocks every outside address (`OFFLINE`) and puts a stand-in in place of all three
+  browsers. Keep both: a probe without them sent a made-up login to Google.
+- **History and the browser sign-in window**: a page agents are shut out of (`closed`) is no visit (`arrived` is false in
+  `emitPaneState`); one opened with a typed login is kept without it (`savedAddress` / `savedTitle`, also a login that was
+  searched for). `stripStoredPasswords` runs before `ensureBrowserLibrary`, which copies old addresses into the visits.

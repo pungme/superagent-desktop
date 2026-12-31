@@ -312,6 +312,10 @@ export function startsTurnByItself(event: Record<string, unknown>): boolean {
 export function isGenerating(chatId: string): boolean {
   return generating.has(chatId)
 }
+/** Every chat with a turn in flight, with its project. */
+export function generatingChats(): [string, string | undefined][] {
+  return [...generating]
+}
 export function generatingIn(workspaceId: string): boolean {
   for (const w of generating.values()) if (w === workspaceId) return true
   return false

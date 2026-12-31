@@ -9,6 +9,7 @@ import {
   dayEnd,
   dayStart,
   savedAddress,
+  savedTitle,
   type Bookmark,
   type BookmarkFolder,
   type Bookmarks,
@@ -65,7 +66,8 @@ function takeOver(db: Db): void {
   const suspect = db
     .prepare(
       `SELECT url, title, visitCount, lastVisit FROM history
-       WHERE url LIKE '%://%@%' OR url LIKE '%access\\_token=%' ESCAPE '\\' OR url LIKE '%id\\_token=%' ESCAPE '\\'`
+       WHERE url LIKE '%://%@%' OR url LIKE '%access\\_token=%' ESCAPE '\\' OR url LIKE '%id\\_token=%' ESCAPE '\\'
+         OR (url LIKE '%google.%' AND url LIKE '%\\%%40%' ESCAPE '\\')`
     )
     .all() as { url: string; title: string | null; visitCount: number; lastVisit: number }[]
   for (const h of suspect) {
@@ -81,7 +83,7 @@ function takeOver(db: Db): void {
       `INSERT INTO history (url, title, visitCount, lastVisit) VALUES (?, ?, ?, ?)
        ON CONFLICT(url) DO UPDATE SET visitCount = visitCount + excluded.visitCount,
          lastVisit = MAX(lastVisit, excluded.lastVisit)`
-    ).run(url, h.title, h.visitCount, h.lastVisit)
+    ).run(url, h.title && savedTitle(h.url, h.title), h.visitCount, h.lastVisit)
   }
   db.exec(`INSERT INTO history_visits (url, at) SELECT url, lastVisit FROM history h
     WHERE NOT EXISTS (SELECT 1 FROM history_visits v WHERE v.url = h.url AND v.at >= h.lastVisit) ORDER BY lastVisit`)
@@ -152,7 +154,7 @@ export function recordPage(
 ): void {
   const url = savedAddress(p.url)
   if (!url || !mayKeep(db, p.paneId)) return
-  const title = typeof p.title === 'string' ? p.title.slice(0, MAX_TITLE) : ''
+  const title = typeof p.title === 'string' ? savedTitle(p.url as string, p.title) : ''
   if (!p.visited) {
     if (title) db.prepare('UPDATE history SET title = ? WHERE url = ?').run(title, url)
     return
@@ -268,7 +270,7 @@ export function saveBookmark(
 ): { ok: true; bookmark: Bookmark } | { ok: false; error: string } {
   const url = savedAddress(b.url)
   if (!url) return { ok: false, error: 'That is not a web address.' }
-  const title = (typeof b.title === 'string' ? b.title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE) : '') || url
+  const title = (typeof b.title === 'string' ? savedTitle(b.url as string, b.title).replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE) : '') || url
   const folderId =
     isId(b.folderId) && db.prepare('SELECT 1 FROM bookmark_folders WHERE id = ?').get(b.folderId) ? b.folderId : null
   const get = (sql: string, v: string): Bookmark | undefined => db.prepare(sql).get(v) as Bookmark | undefined

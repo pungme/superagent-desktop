@@ -25,7 +25,7 @@ vi.mock('./store', () => ({
   setChatTitle: () => undefined
 }))
 
-const { failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
+const { agentsAtWork, failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
 const { mainEditNote } = await import('./main-edits')
 const { enableConductor, connectChat, getConductor } = await import('./conductor-store')
 
@@ -85,6 +85,15 @@ describe('conductor: what the workers say without being asked', () => {
     hookBus.emit('approval-end', { requestId: 'r1' })
     expect(sessions()[0].status).toBe('idle')
     expect(sessions()[0].approval).toBeUndefined()
+  })
+
+  it('the Live Activity hears of the agents that work or ask, with the request, and of no other', () => {
+    expect(agentsAtWork('w1')).toEqual([])
+    setGeneratingProbe((c) => c === 'wk')
+    expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'working' }])
+    hookBus.emit('approval', { requestId: 'r1', sessionId: 'wk', toolName: 'Run', preview: 'Run: ls' })
+    expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'needs-you', request: 'r1' }])
+    hookBus.emit('approval-end', { requestId: 'r1' })
   })
 
   it("a Conductor's file edits are counted from the turn's end and from the person's words, not a notice's", () => {

@@ -50,6 +50,7 @@ import {
 } from './pairing'
 import { watchStatuses, effectiveStatus } from './status'
 import { startReaper } from './reaper'
+import { startWorkActivity, workActivityLeaving } from './work-activity-live'
 import {
   composePush,
   macOnlyPushDue,
@@ -221,6 +222,10 @@ export function startCompanion(): void {
     }, 250)
   })
   watchStatuses()
+  startWorkActivity(
+    (p) => relay.push({ ...p }),
+    (linked) => relay.on('state', ({ state }) => state === 'connected' && linked())
+  )
   startReaper()
   // A phone, after its Face ID, let an agent use this Mac: say so here.
   onPhoneAllowedMac(() => {
@@ -608,6 +613,7 @@ export function revokePhone(id: string): void {
 }
 
 export function stopCompanion(): void {
+  workActivityLeaving()
   relayUp = false
   relay.stop()
   directUp = false
