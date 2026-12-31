@@ -34,6 +34,8 @@ export interface MailDeps<H extends Head> {
   found: (f: Found) => 'filed' | 'had' | 'second' | 'else' | void
   /** The month in which a paper whose own month is not clear is here already. */
   where?: (f: Omit<Found, 'picture'>) => string | undefined
+  /** The same paper is here in another file, which waits for a model: that file is read first. */
+  later?: (f: Omit<Found, 'picture'>) => boolean
   /** A mail that the look at the month before found a paper of this month in, however early it came. */
   also?: (id: string) => boolean
   /** "Mail 4 of 23: Northwind" */
@@ -207,7 +209,9 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
       }
       // Looked at again after the wait: two mails with the same paper are read at the same time.
       if (p.marks.has(mark)) { kept = true; continue }
-      if (p.papers.some((x) => x.key === to.key && x.via === who.site && samePaper(x.facts, facts) === 'same')) { kept = true; if (!p.away.has(to.key)) p.sent.add(key); continue }
+      if (!p.last && d.later?.({ ...to, facts, text: paper.text, kind, data, mark, via: who.site })) { again = true; continue }
+      // One that nobody answered for is settled by this one.
+      if (p.papers.some((x) => x.key === to.key && x.via === who.site && samePaper(x.facts, facts) === 'same' && (facts.unasked || !x.facts.unasked))) { kept = true; if (!p.away.has(to.key)) p.sent.add(key); continue }
       p.marks.add(mark)
       p.papers.push({ key: to.key, via: who.site, facts })
       if (mail.partly) facts.doubts.push({ of: 'part', say: 'Part of its mail could not be read.' })

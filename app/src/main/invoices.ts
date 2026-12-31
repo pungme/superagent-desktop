@@ -21,7 +21,7 @@ import { FolderChanged, inPlace, readIn } from './invoice-place'
 import { openPaper, readPaper, type Ask } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, standFor, strangeSite, cutForThem, cutOf, fetchMoved, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, standFor, strangeSite, cutForThem, cutOf, fetchMoved, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, waitsAlike, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -326,6 +326,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
       read: (p, mailed) => readPaper(p, reader, mailed),
       found: (f) => fileInvoice(g, j, { ...f, from: 'mail' }),
       where: (f) => monthOf(id, j, f),
+      later: (f) => waitsAlike(id, j, f),
       also: (m) => early.has(m),
       doing: (t) => sayDoing(id, t),
       now: Date.now,

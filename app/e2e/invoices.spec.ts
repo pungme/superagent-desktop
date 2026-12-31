@@ -1179,6 +1179,51 @@ test('a paper nobody could read for waits, and the next look settles it without 
   }
 })
 
+/**
+ * One invoice in two files that differ, filed while no model answered. Four companies for each order of the two files, in the
+ * first look and in the next; of each four, two are answered by the person before Look again. Then papers that are two.
+ */
+test('one invoice sent in two files counts once after Look again, whichever is read first (r1)', async () => {
+  const SAME = ['Alder', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fir', 'Ginkgo', 'Hazel'].map((w, i) => ({ name: `${w} Telekom`, no: `T-${i + 1}`, first: i & 1 ? 'one' : 'two', then: i & 2 ? 'one' : 'two', mine: i > 3 }))
+  const paper = (name: string, lines: string[], sum: string): object => letter(`${name} <billing@${name.toLowerCase().replace(/\W/g, '')}.example>`, 'Your invoice', day(M, 8), [pdf([name, 'Invoice', ...lines, `Invoice date: ${long(day(M, 8))}`, `Total amount ${sum} EUR`])])
+  const mails = [
+    ...SAME.flatMap((c) => ['one', 'two'].map((s) => paper(c.name, [`Invoice number: ${c.no}`, `Sheet ${s} ${c.no}.`], '80.00'))),
+    // Two that are two: another sum under the same number, the same day and sum without a number, and money back in words no rule knows.
+    paper('Juniper Post', ['Invoice number: J-1'], '10.00'), paper('Juniper Post', ['Invoice number: J-1'], '11.00'),
+    paper('Kauri Print', ['Sheet one.'], '12.00'), paper('Kauri Print', ['Sheet two.'], '12.00'),
+    paper('Larch Energy', ['Invoice number: L-1'], '13.00'), paper('Larch Energy', ['Invoice number: L-1', 'This goes the other way.'], '13.00')
+  ]
+  /** That sheet of each company is read last. */
+  const order = (by: 'first' | 'then', answer: string): Record<string, string> => Object.fromEntries(SAME.flatMap((c) => ['one', 'two'].map((s) => [`Sheet ${s} ${c.no}.`, `${s === c[by] ? '' : 'slow:'}${answer}`])))
+  const t = await begin(mails, ROUND, { reads: true, gets: { ...order('first', ''), Juniper: '', Kauri: '', Larch: '' } })
+  const soft = expect.configure({ soft: true })
+  const rows = async (): Promise<{ id: string; name: string; amount: number | string; beside: string; doubts: string[] }[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.month === '${M}' && x.state === 'found'))`)))
+  try {
+    await startMonth(t, M)
+    soft((await rows()).filter((r) => r.name.endsWith('Telekom')).map((r) => r.name).sort(), 'no model: one line each').toEqual(SAME.map((c) => c.name))
+    for (const c of SAME.filter((x) => x.mine)) {
+      await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === '${c.name}').id)`)
+      await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Money spent')).click()`)
+    }
+    await inApp(t.run.app, t.id, `superagent.data.set('picked', '')`)
+    writeFileSync(join(t.r.tmp, 'gets.json'), JSON.stringify({ ...order('then', 'company'), 'the other way': 'reader' }))
+    await startMonth(t, M)
+    const now = await rows()
+    for (const c of SAME) soft(now.filter((r) => r.name === c.name).map((r) => [r.amount, r.doubts]), JSON.stringify(c)).toEqual([[80, []]])
+    const of = (w: string): [number | string, boolean, string][] => now.filter((r) => r.name.startsWith(w)).map((r): [number | string, boolean, string] => [r.amount, !!r.beside, r.doubts.join(' ')]).sort((a, b) => Number(a[1]) - Number(b[1]) || Number(b[0]) - Number(a[0]))
+    soft(of('Juniper').map((r) => r[0])).toEqual([11, 10])
+    soft(of('Juniper').map((r) => r[2]).join()).toContain('looks like this one. Check that both count.')
+    soft(of('Kauri')).toEqual([[12, false, 'A second paper with the same day and sum came too. It is not counted.'], [12, true, '']])
+    soft(of('Larch').map((r) => r[0] ?? '')).toEqual([13, ''])
+    soft(of('Larch').map((r) => r[2]).join()).toMatch(/looks like this one.*comes back to you|comes back to you.*looks like this one/)
+    // 8 x 80, both of Juniper, one of Kauri, one of Larch.
+    soft(await showMonth(t, M)).toContain('€686.00')
+    await t.shot('60-r1-look-again')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
 /** #830's n1 and n3. */
 test('a name nobody knows counts with a note, and a reminder is never handed on as the invoice (n1, n3)', async () => {
   const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),

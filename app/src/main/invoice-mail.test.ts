@@ -369,3 +369,23 @@ describe('whose paper came by mail (M3)', () => {
     expect((await go('Kestrel Mobile <billing@kestrel.example>', 'Your invoice')).found[0]).toMatchObject({ company: 'Kestrel Mobile', facts: { company: 'Willow Domains' }, text: expect.stringContaining('Willow Domains') })
   })
 })
+
+describe('the same invoice in two files, after a look that no model answered (r1)', () => {
+  const box = [m('Fir <billing@fir.example>', 'Invoice', '2026-12-08', [inv({ company: 'Fir', number: 'F-8' })]), m('Fir <billing@fir.example>', 'Invoice again', '2026-12-09', [inv({ company: 'Fir', number: 'F-8' }, ['Copy'])])]
+  const saying = (answer: (text: string) => string | null): Partial<MailDeps<M>> => ({ read: (p, mailed) => readPaper(p, async () => answer(p.text), mailed) })
+  it.each([[box], [[...box].reverse()]])('the file that waits is read first, its copy after it', async (mails) => {
+    const read: string[] = []
+    const copy = (f: { text: string }): boolean => f.text.includes('Copy')
+    // The line here is of the first file; the copy says that it has to wait for it.
+    const r = await run(mails, {}, { ...saying((t) => (read.push(t.includes('Copy') ? 'copy' : 'own'), '{"gets":"company"}')), later: (f) => copy(f) })
+    expect(r.found.map((f) => copy(f))).toEqual([false])
+    expect(read.at(-1)).toBe('copy')
+    expect([r.pending, r.left]).toEqual([[], ''])
+  })
+  it('a file nobody answered for keeps no answered one away', async () => {
+    const r = await run(box, {}, saying((t) => (t.includes('Copy') ? '{"gets":"company"}' : null)))
+    expect(r.found.map((f) => f.facts.amount)).toEqual([undefined, 2400])
+    const other = await run([...box].reverse(), {}, saying((t) => (t.includes('Copy') ? null : '{"gets":"company"}')))
+    expect(other.found.at(-1)!.facts.amount).toBe(2400)
+  })
+})

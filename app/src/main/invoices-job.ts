@@ -2,7 +2,7 @@ import { app, nativeImage } from 'electron'
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { cleanCompany, nowRead, openDoubts, REMARK, type Doubt, type Facts } from '../shared/invoice-facts'
+import { cleanCompany, movedSum, nowRead, openDoubts, REMARK, type Doubt, type Facts } from '../shared/invoice-facts'
 import {
   addressDoubt,
   type Sited,
@@ -24,7 +24,7 @@ import {
   type Senders,
   type Why
 } from '../shared/invoices'
-import { besideWords, endsOf, isOut, mailFor, mailWords, ownable, place, plainNumber, quietWords, second, type Line, type OpenMail } from '../shared/invoice-mails'
+import { besideWords, endsOf, isOut, mailFor, mailWords, ownable, place, plainNumber, quietWords, samePaper, second, type Line, type OpenMail } from '../shared/invoice-mails'
 import type { AppGiven } from '../shared/user-apps'
 import { kindOf, markFromWeb, markOf, nameFor, partName, plainFiles, putFile, realFolder, sameIn, type Kind } from './invoice-files'
 import { MAX_FILE } from './invoice-mime'
@@ -482,11 +482,13 @@ export async function fetchMoved(g: Grip, j: Job, open: (data: Buffer, kind: Kin
       // Whose it is was answered on the old line, or is asked again from the paper.
       const whose = k.doubts.some((d) => d.of === 'name')
       const cent = (n: number | undefined): number | undefined => (n === undefined ? undefined : Math.round(n * 100))
-      const { maybe: _, either, ...rest } = r.facts!
-      const facts: Facts = { ...rest, ...(whose ? {} : { company: k.name }), date: k.date, dated: true, number: k.number, amount: cent(k.amount), cur: k.cur, tax: cent(k.tax), ...(k.amount === undefined && either ? { either } : {}), doubts: k.doubts.filter((d) => !['date', 'month', 'name'].includes(d.of)) }
+      const { maybe: _, either: _e, unasked: _u, ...rest } = r.facts!
+      const facts: Facts = { ...rest, ...(whose ? {} : { company: k.name }), date: k.date, dated: true, number: k.number, ...movedSum(r.facts!, cent(k.amount)), cur: k.cur, tax: cent(k.tax), doubts: k.doubts.filter((d) => !['date', 'month', 'name'].includes(d.of)) }
       fileInvoice(g, j, { key: r.key, company: k.name, site: r.site, facts, text: whose ? paper.text : k.name, kind, data, picture: paper.picture, from: r.from ?? 'before', ...(r.via === undefined ? {} : { via: r.via }) })
     }
 }
+/** A line that nobody answered for may be this very paper, in another file. Its own file has the first word, else a second paper could settle it. */
+export const waitsAlike = (id: string, j: Job, x: { facts: Facts; mark: string }): boolean => !x.facts.unasked && rowsOf(id, j.month).some((r) => r.state === 'found' && r.mark !== x.mark && r.facts?.unasked && !!samePaper(r.facts, x.facts))
 /** The month in which a paper whose own month is not clear is here already, for certain. */
 export function monthOf(id: string, j: Job, x: { key: string; company: string; site: string; facts: Facts; text: string; mark: string; via: string }): string | undefined {
   const page = onPage(id)
@@ -532,7 +534,7 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
   const to = place({ ...x, name: x.company, mark }, all.map((r) => lineOf(id, r, page, r.state === 'found' && !!r.file && names.includes(r.file))), knownSites(s, j.month), linesAround(id, j.month, page))
   if (to.end === 'had') {
     const it = all.find((r) => r.id === to.by.id)
-    const read = it?.mark === mark && it.facts && nowRead(it.facts, x.facts)
+    const read = it?.facts && nowRead(it.facts, x.facts)
     if (read) {
       putRow(id, j.month, { ...it, facts: read })
       tellChanged(id, j.month)

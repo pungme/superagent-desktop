@@ -152,11 +152,14 @@ export function samePaper(a: Facts, b: Facts): 'same' | 'twin' | 'like' | 'maybe
   const day = !!a.date && a.date === b.date
   const [paid, bill] = a.receipt ? [a, b] : [b, a]
   // One of them may be money back, the other is money spent: neither takes the other's place, and the person is told.
-  if (sum && (a.amount === undefined) !== (b.amount === undefined)) return 'twin'
+  // One that waits only because no model answered is taken for what the rules make of it.
+  const asks = (f: Facts): boolean => f.amount === undefined && !((a.unasked || b.unasked) && f.either?.spent)
+  if (sum && asks(a) !== asks(b)) return 'twin'
   const maybe = sum && !!paid.receipt && !bill.receipt && (paid.date ?? '9') >= (bill.date ?? '') ? 'maybe' : null
   if (m && n) return m !== n ? maybe : !sum ? 'twin' : day && a.dated && b.dated && a.remark !== 'reminder' === (b.remark !== 'reminder') ? 'same' : 'like'
   return sum && day ? 'like' : maybe
 }
+const worth = (f: Facts): number => f.amount ?? (f.unasked ? f.either?.amount : undefined) ?? 0
 /** A receipt or a reminder: it is about an invoice. */
 const aboutOne = (f: Facts): boolean => !!f.receipt || f.remark === 'reminder'
 /** The invoice counts, not its receipt or a reminder. Between any others the one that is here stays. */
@@ -197,7 +200,7 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
   // Which of the two was read first says nothing: one of this month from such an address makes room for this one, and is asked about.
   const shaky = (all: Line[]): Line[] => (address ? [] : all.filter((r) => r.here && r.facts && !r.rests && r.strange && r.via !== via && r.mark !== x.mark && /^(same|like)$/.test(samePaper(r.facts, x.facts) ?? '')))
   // A credit note names the invoice it takes back: that is no second one.
-  const notTaken = (h: { r: Line; is: ReturnType<typeof samePaper> }): boolean => !(h.is === 'twin' && (h.r.facts!.amount ?? 0) * (x.facts.amount ?? 0) < 0)
+  const notTaken = (h: { r: Line; is: ReturnType<typeof samePaper> }): boolean => !(h.is === 'twin' && worth(h.r.facts!) * worth(x.facts) < 0)
   const near = compare(own).filter(notTaken)
   const same = near.find((h) => h.is === 'same' && h.certain)
   if (same) return { end: 'had', by: same.r }
