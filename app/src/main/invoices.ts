@@ -4,8 +4,7 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { z } from 'zod'
-import { cleanCompany, looksLikeInvoice, REMARK } from '../shared/invoice-facts'
-import { dayWords } from '../shared/invoice-mails'
+import { cleanCompany, looksLikeInvoice } from '../shared/invoice-facts'
 import { expected, followRefusal, INVOICES_ID, keepsOut, keyOf, fitOf, mayName, monthWords, saysKeepOut, siteOfHost, whose, type Why } from '../shared/invoices'
 import { accountEnv, accountForChat } from './accounts'
 import { agentBus } from './agent'
@@ -20,8 +19,9 @@ import { MAX_FILE } from './invoice-mime'
 import { FolderChanged, inPlace, readIn } from './invoice-place'
 import { openPaper, readPaper, type Ask } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
+import { letterOf, tableOf } from './invoice-sheet'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, standFor, strangeSite, cutForThem, cutOf, fetchMoved, fileInvoice, forZip, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, standFor, strangeSite, cutOf, fetchMoved, fileInvoice, forZip, invoicesOver, jobOf, keepInMind, known, mailsBefore, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -97,8 +97,6 @@ async function look(g: Grip, j: Job, v: Visit, from = 0): Promise<Result> {
 }
 
 // ---------- the sheet ----------
-const cash = (n: number | undefined): string => (n === undefined ? '' : n.toFixed(2))
-const byDay = (a: Known, b: Known): number => Number(b.state === 'found') - Number(a.state === 'found') || (a.date ?? '').localeCompare(b.date ?? '') || a.name.localeCompare(b.name)
 /**
  * The table and the zip beside the invoices, made in a worker that Stop ends. What the table counts is what went into
  * the zip: a paper that is gone or changed is marked missing first. Ours from before is replaced only as long as
@@ -124,15 +122,9 @@ async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string;
     g.check()
     for (const lost of p.lost) lostFile(id, j, lost)
     more = all.more.filter((r) => p.have.includes(r.id)).length
-    rows = known(id, j.month).filter((k) => k.state !== 'found' || p.have.includes(k.rec.id)).sort(byDay)
-    const cut = cutOf(id, j.month)
-    return (table = csv([
-      ['Date', 'Company', 'Invoice number', 'Amount', 'Tax', 'Currency', 'File', 'Note'],
-      ...rows.map((k) => (k.state === 'found' ? [k.date ?? '', k.name, k.number ?? '', cash(k.amount), cash(k.tax), k.cur ?? '', p.names[k.rec.id] ?? '', [k.remark, ...k.doubts.map((d) => d.say), ...(p.names[k.rec.id] === k.rec.file ? [] : ['In the folder this file has another name.'])].filter(Boolean).join(' ')] : ['', k.name, '', '', '', '', '', 'Missing'])),
-      ...resting(id, j.month).map((r) => [r.facts.date ?? '', r.name, r.facts.number ?? '', '', '', '', p.names[r.rec.id] ?? '', `Not counted${r.facts.amount === undefined ? '' : ` (${[r.facts.cur, cash(r.facts.amount / 100)].filter(Boolean).join(' ')})`}: ${r.why}`]),
-      ...mailsToSay(id, j.month).map((m) => ['', m.name, '', '', '', '', '', `Mail of ${dayWords(m.day)}: ${m.why}`]),
-      ...(cut ? [['', '', '', '', '', '', '', `Not everything was looked at: ${cut}`]] : [])
-    ]))
+    const t = tableOf(id, j.month, p)
+    rows = t.rows
+    return (table = csv(t.lines))
   }
   try {
     // Ends by itself with the run, once its worker is gone.
@@ -486,17 +478,12 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (!/^[^\s@<>,;]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(to) || (to !== recall('accountant', id) && !theySaid(personsWords(chatId), to))) return no('Only an address the person wrote themselves is used. Ask them for it.')
     if (!known(id, j.month).some((k) => k.state === 'found')) return no('There is no invoice for this month yet, so there is nothing to send.')
     const out = await makeSheet(g, j)
-    const left = leftOf(id, j.month, mailsToSay(id, j.month), cutForThem(cutOf(id, j.month)))
     const cut = cutOf(id, j.month)
     tellMails(id, j.month)
     tellMonth(id, 'done', { changed: false, zip: out.zip, sheet: out.sheet, cut: !!cut, left: cut, why: out.zip ? '' : TOO_BIG })
     if (!out.zip) return no(`${TOO_BIG} So no draft was made. Tell the person.`)
-    // Counted and added up from what is in the zip.
-    const t = tallyOf(out.rows)
-    if (!t.have) return no(`None of the invoices is in the folder any more, so there is nothing to send. ${words(id, j.month)}`)
-    const sum = t.sums.map(([c, n]) => `${c} ${n.toFixed(2)}`).join(' and ')
-    const dun = out.rows.filter((k) => k.remark === REMARK.reminder).map((k) => k.name)
-    const body = `Hello,\n\nattached are my invoices for ${monthWords(j.month)}: ${t.have} ${t.have === 1 ? 'file' : 'files'}${sum ? `, together ${sum}` : ''}, with a table.${t.missing.length ? `\n\nStill missing: ${t.missing.join(', ')}. I will send ${t.missing.length === 1 ? 'it' : 'them'} later.` : ''}${t.doubts ? `\n\nI still have to check ${t.doubts === 1 ? 'one of them' : `${t.doubts} of them`}: the table says which, and why.` : ''}${out.more ? `\n\nThe zip also has ${out.more === 1 ? 'one file that is' : `${out.more} files that are`} not counted: the table says why.` : ''}${dun.length ? `\n\n${dun.length === 1 ? 'One file is a reminder, not the invoice itself' : `${dun.length} files are reminders, not the invoices themselves`}: ${dun.join(', ')}.` : ''}${left ? `\n\nStill open: ${left}` : ''}\n\nBest regards`
+    if (!tallyOf(out.rows).have) return no(`None of the invoices is in the folder any more, so there is nothing to send. ${words(id, j.month)}`)
+    const body = letterOf(id, j.month, out.rows, out.more)
     // The last moment to stop it: what Mail was asked for cannot be taken back.
     g.check()
     const zip = inPlace(j.place, () => join(j.folder, j.month, out.zip))

@@ -75,6 +75,12 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
          every look and also while one is left out. Whether it is asked is worked out when it is shown (`twinDoubts` in the job, `asks` on the page): while
          both count and `two` (pairs of marks, `pairOf`) does not have it. So leaving out, taking back and dating only hide or show a question. "It is the
          same" is kept as `beside <mark>`, "Count it too" as `both` and that pair in `two`. The other month says "Still open in …" (`askedIn`).
+      - **Two addresses.** The pair question is asked across addresses too (`mayBeCompany`: a name, its start, or the word of a site), at once, before anyone says
+        "This address is theirs". It only asks: what makes one paper take another's place is still `sameCompany`, which two sites never pass (CC1).
+      - **One file, one month** (`countOnce`, after every filing and every lost file): of a file's lines the one dated last (`Rec.turn`) speaks for it, the others
+        rest beside that one and never beside another paper. A lost file that was dated into the month is fetched again in the same look (`fetchMoved`) (cc2).
+      - **Never all aside.** Lines that point at each other in a ring: one counts, an invoice before its receipt (`restsOn`, the page has the same rule) (cc3).
+      - **Table and letter** are `main/invoice-sheet.ts`, pure: every sum and open point of the page, `askedIn` too (cc1). The random test reads both.
          `both` never applies to the paper's own other line: one file counts in one month. Dated back, it gets a new line and the old ones rest.
       It runs when one was filed or read and only where one is unread or the person said something; everything else is `place`, once.
       `invoice-orders.test.ts` goes through every order of two and three papers, `invoice-random.test.ts` (with the page's real functions, `__fixtures__/invoices/page.ts`)

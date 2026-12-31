@@ -518,8 +518,8 @@ test('table: every mail and every paper is filed, named, or put aside by the per
     soft(text, 'R1 damaged').toMatch(/Mail of 20 \w+: a PDF in it is damaged/)
     soft(text, 'R1 link').toMatch(/Mail of 21 \w+: no invoice found in it/)
     soft(text, 'no false alarm').not.toMatch(/Mail of 22/)
-    // R2: both, each with a doubt.
-    soft((await rows()).filter((r) => r.name.startsWith('Acme')).map((r) => [r.name, r.amount, r.doubts?.length]).sort(), 'R2').toEqual([['Acme GmbH', 24, 1], ['Acme Ltd', 600, 1]])
+    // R2: both, each with a doubt; and one number from two addresses under one name is asked about as a pair (CC1).
+    soft((await rows()).filter((r) => r.name.startsWith('Acme')).map((r) => [r.name, r.amount, r.doubts?.length]).sort(), 'R2').toEqual([['Acme GmbH', 24, 1], ['Acme Ltd', 600, 2]])
     // R3: a stranger with a company address, and one without.
     soft(text, 'R3 address').toContain('This came from kestrel-pay.example, not from kestrel.example.')
     soft((await rows()).filter((r) => r.name === 'Kestrel Mobile').map((r) => [r.state, r.where?.replace(/.*\//, '')]).sort(), 'R3 the known site stays').toEqual([['found', `${day(M, 10)} Kestrel Mobile KM-9.pdf`], ['missing', 'kestrel.example']])
@@ -1512,6 +1512,79 @@ test('an answer about one copy leaves the question about the receipt open (BB1)'
     await t.run.app.close()
   }
 })
+test('one invoice from two addresses of a company is asked about until the person says that both count (CC1)', async () => {
+  const from = (at: string, d: number, mark: string): object => letter(`Fir Energy <billing@${at}>`, 'Your invoice', day(M, d), [pdf(['Fir Energy', 'Invoice', 'Invoice number: F-1', `Invoice date: ${long(day(M, d))}`, mark, 'Total amount 10.00 EUR'])])
+  const t = await begin([from('fir.example', 19, 'First print.'), from('fir-pay.example', 20, 'Second print.')], ROUND, { reads: true, gets: {} })
+  const soft = expect.configure({ soft: true })
+  const ASK = `Another paper of theirs ${LIKE}`
+  const pick = (d: string): Promise<unknown> => inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => odds(x).some((o) => o.say.startsWith('${d}'))).id)`)
+  try {
+    await startMonth(t, M)
+    await showMonth(t, M)
+    await inApp(t.run.app, t.id, `(() => { for (const x of DB.invoices.filter((y) => y.address)) theirs(x) })()`)
+    for (const look of [false, true]) {
+      if (look) await startMonth(t, M)
+      const now = await showMonth(t, M)
+      soft(now).toContain('2 invoices found, €20.00. 1 to check')
+      soft(now).toContain(`Check this: ${ASK}`)
+      soft(now).not.toMatch(WHOLE)
+    }
+    soft(tableOf(t)).toContain(ASK)
+    const { body, inside } = await draftOf(t, 'CC1')
+    soft(body).toContain('2 files, together EUR 20.00')
+    soft(body).toContain('I still have to check one of them')
+    soft(inside.match(/\.pdf/g)).toHaveLength(2)
+    await pick('Another')
+    await t.shot('90-CC1-asked')
+    soft(await pressed(t, 'I checked it')).toBe(true)
+    await startMonth(t, M)
+    const then = await showMonth(t, M)
+    soft(then).toMatch(/2 invoices found, €20\.00\s+Nothing is open\./)
+    soft(tableOf(t)).not.toContain('Another paper')
+    await t.shot('91-CC1-both-count')
+    // Or it is the same one: then the person leaves it out.
+    await inApp(t.run.app, t.id, `leaveOut(DB.invoices.find((x) => x.date === '${day(M, 20)}'))`)
+    soft(await showMonth(t, M)).toContain('1 invoice found, €10.00')
+    await t.shot('92-CC1-left-out')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+test('the table and the draft say what another month asks, and a paper dated twice counts once when its last file goes (cc1, cc2)', async () => {
+  const N = monthAfter(M, -1), O = monthAfter(M, -2)
+  const t = await begin([print('Larch Post', 'invoice', 'L-1', 10, day(N, 25)), bare('Larch Post', 'Receipt', day(M, 23), PRINTS.receipt), print('Birch Post', 'invoice', 'B-1', 7, day(O, 19))], ROUND, { reads: true, gets: {} })
+  const soft = expect.configure({ soft: true })
+  const date = (m: string, to: string): Promise<unknown> => inApp(t.run.app, t.id, `(() => { const x = DB.invoices.find((x) => x.name === 'Birch Post' && x.month === '${m}' && x.state === 'found'); says(x); x.date = '${to}'; x.mine = [...new Set([...x.mine, 'date'])]; stale(x.month); save(); redraw() })()`)
+  const birch = async (): Promise<string[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.name === 'Birch Post' && counts(x)).map((x) => x.month))`)))
+  try {
+    await startMonth(t, O); await date(O, day(N, 3)); await startMonth(t, M); await startMonth(t, N); await date(N, day(M, 3)); await startMonth(t, M)
+    soft(await birch()).toEqual([M])
+    const silent = `Still open in ${monthWords(N)}: whether a paper there is the same as one here.`
+    const now = await showMonth(t, M)
+    if (now.includes(silent)) {
+      soft(tableOf(t)).toContain(silent)
+      soft((await draftOf(t, 'cc1')).body).toContain(silent)
+    } else {
+      // The question stands here, then the other month says it.
+      soft(now).toContain(`Another paper of theirs in ${monthWords(N)} ${LIKE}`)
+      await startMonth(t, N)
+      const there = silent.replace(monthWords(N), monthWords(M))
+      soft(await showMonth(t, N)).toContain(there)
+      soft(readFileSync(join(t.folder, '..', N, `Invoices ${N}.csv`), 'utf8')).toContain(there)
+      await startMonth(t, M)
+    }
+    for (const f of readdirSync(t.folder).filter((f) => /Birch.*\.pdf$/.test(f))) rmSync(join(t.folder, f))
+    for (const m of [O, N, M, O, N, M]) { await startMonth(t, m); soft(await birch(), m).toHaveLength(1) }
+    soft(await birch()).toEqual([M])
+    for (const m of [O, N]) soft(await showMonth(t, m)).not.toContain('It counts there once you look')
+    await showMonth(t, O)
+    await t.shot('93-cc2-october')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
 test('left out and taken back, or dated far away, a paper is still asked about (BB2, BB3)', async () => {
   const N = monthAfter(M, -1), FAR = monthAfter(M, -4)
   const t = await begin([print('Birch Post', 'invoice', 'B-1', 10, day(N, 19)), bare('Birch Post', 'Receipt', day(M, 23), PRINTS.receipt), print('Dogwood Net', 'invoice', 'D-1', 7, day(N, 19)), letter('Dogwood Net <billing@dogwoodnet.example>', 'Your papers', day(M, 23), [pdf(['Dogwood Net', 'Receipt', `Date of issue: ${long(day(M, 23))}`, PRINTS.receipt, 'Total amount 7.00 EUR'])])], ROUND, { reads: true, gets: {} })

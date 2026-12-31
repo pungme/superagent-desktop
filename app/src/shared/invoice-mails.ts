@@ -166,7 +166,7 @@ export function samePaper(a: Facts, b: Facts): 'same' | 'twin' | 'like' | 'maybe
 }
 const worth = (f: Facts): number => f.amount ?? (f.unasked ? f.either?.amount : undefined) ?? 0
 /** A receipt or a reminder: it is about an invoice. */
-const aboutOne = (f: Facts): boolean => !!f.receipt || f.remark === 'reminder'
+export const aboutOne = (f: Facts): boolean => !!f.receipt || f.remark === 'reminder'
 /** The invoice counts, not its receipt or a reminder. Between any others the one that is here stays. */
 export const goesFirst = (a: Facts, b: Facts): boolean => !aboutOne(a) && aboutOne(b)
 /** An invoice and its receipt or reminder: exactly one of them is one, with the number and sum of the other, and not from before it. */
@@ -275,7 +275,8 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
   // One with the person's word is never taken for another that is here: that one makes room (`arrange`).
   const same = x.word ? undefined : near.find((h) => h.is === 'same' && h.certain)
   if (same) return { end: 'had', by: same.r }
-  const theirs = around.filter((r) => r.key === x.key || sameCompany(r, x))
+  // That very file is one paper, whoever sent it.
+  const theirs = around.filter((r) => r.key === x.key || r.mark === x.mark || sameCompany(r, x))
   // One the person dated into this month makes room for it here.
   const moved = theirs.filter((r) => r.mark === x.mark && r.moved)
   const far = compare(theirs.filter((r) => !moved.includes(r)))

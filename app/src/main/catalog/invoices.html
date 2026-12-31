@@ -45,9 +45,9 @@ li .view { padding: 14px 10px 22px; max-width: 420px } @media (min-width: 900px)
 </main>
 <script>
 // Superagent fills it from the papers themselves; the agent cannot. invoices: { id, month, name, state, settled, date, amount, cur, tax, number, file, where, picture, from, note, doubts, about, near, remark, remarkStays }; about[i] is the field doubts[i] is about, near[i] the line it speaks of ("-" is none: blank lines are dropped on the way in).
-// The person's: mine = the fields they corrected, seen = the doubts they checked, theirs = the address they said is that company's, out = left out (outFor: the paper that was there then), said = the paper mine and seen are about: another paper on the same line starts anew. mails: { id, month, name, day, subject, why, open }, those that gave no invoice; ok = 'have' or 'not' is the person's. beside = the line it does not count beside, since both are one expense (besidePaper: its paper then; sure: an invoice and its receipt), kept = its file, both = the paper the person said counts too. months: { id: '2026-12', folder, at, phase, zip, sheet, draft, aside: files the person saved that were left as they are, and why, quiet: mails of another month or without an invoice }. `picked` and `month` are read by Superagent.
+// The person's: mine = the fields they corrected, seen = the doubts they checked, theirs = the address they said is that company's, out = left out (outFor: the paper that was there then), said = the paper mine and seen are about: another paper on the same line starts anew. mails: { id, month, name, day, subject, why, open }, those that gave no invoice; ok = 'have' or 'not' is the person's. beside = the line it does not count beside, since both are one expense (besidePaper: its paper then; sure: an invoice and its receipt; after: it is a receipt or a reminder), kept = its file, both = the paper the person said counts too. months: { id: '2026-12', folder, at, phase, zip, sheet, draft, aside: files the person saved that were left as they are, and why, quiet: mails of another month or without an invoice }. `picked` and `month` are read by Superagent.
 const LISTS = {
-  invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', paper: 'line', date: 'day or none', amount: 'number or none', cur: 'currency or none', tax: 'number or none', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines', about: 'lines', near: 'lines', either: 'number or none', eitherTax: 'number or none', remark: 'line', remarkStays: 'yes', address: 'line', beside: 'line', besidePaper: 'line', kept: 'line', sure: 'yes', tell: 'line', twins: 'lines', which: 'line' }, needs: ['month', 'name', 'state'] },
+  invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', paper: 'line', date: 'day or none', amount: 'number or none', cur: 'currency or none', tax: 'number or none', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines', about: 'lines', near: 'lines', either: 'number or none', eitherTax: 'number or none', remark: 'line', remarkStays: 'yes', address: 'line', beside: 'line', besidePaper: 'line', kept: 'line', sure: 'yes', after: 'yes', tell: 'line', twins: 'lines', which: 'line' }, needs: ['month', 'name', 'state'] },
   months: { agent: { folder: 'line', at: 'number', phase: ['mail', 'sites', 'done', 'stopped'], cut: 'yes', left: 'line', why: 'line', zip: 'line', sheet: 'line', draft: 'line', changed: 'yes', aside: 'lines', quiet: 'lines' }, needs: ['at', 'phase'] },
   mails: { agent: { month: 'line', name: 'line', day: 'day or none', subject: 'line', why: 'line', open: 'yes' }, needs: ['month', 'name'] }
 }
@@ -111,29 +111,41 @@ const remark = (x) => (x.state === 'found' && x.remark && (x.remarkStays || !(ab
 const checked = (x, of) => { says(x); x.seen = [...new Set([...(x.seen || []), of])]; stale(x.month); save(); redraw() }
 /** For good, and for this address: the next paper from it, and their site. */
 const theirs = (x, on = true) => { if (on) { x.theirs = x.address; says(x); if ((x.about || []).filter((y) => y === 'name').length === 1) x.seen = [...new Set([...(x.seen || []), 'name'])] } else { delete x.theirs; x.seen = (x.seen || []).filter((y) => y !== 'name') } stale(x.month); save(); redraw(); if (on) toast(x.address + ' is theirs', () => theirs(x, false)) }
+/** An answer about two papers is said in the month of each. */
+const staleBoth = (x, paper) => { stale(x.month); for (const y of DB.invoices) if (y.paper === paper && y.month !== x.month) stale(y.month) }
 const stale = (m) => { const e = DB.months.find((y) => y.id === m); if (e?.sheet) e.old = e.at }
 /** Left out is the line as it was: a paper that came since is a new one. */
 const isOut = (x) => x.out && (x.outFor === undefined || x.outFor === (x.paper || ''))
 /** The line this one does not count beside, as long as that one is here. "Count it too" is about another paper: the same one counts once, where they dated it. */
-const restsOn = (x) => (x.beside && x.state === 'found' && (x.both !== x.paper || x.besidePaper === x.paper) ? DB.invoices.find((y) => y.id === x.beside && y.state === 'found' && y.paper === x.besidePaper) : undefined)
+const pointsAt = (x) => (x.beside && x.state === 'found' && (x.both !== x.paper || x.besidePaper === x.paper) ? DB.invoices.find((y) => y.id === x.beside && y.state === 'found' && y.paper === x.besidePaper) : undefined)
+/** Of lines that each point at the next and back at the first, one counts: an invoice before its receipt. main/invoices-job.ts has the same rule. */
+const restsOn = (x) => {
+  const o = pointsAt(x), ring = [x]
+  for (let y = o; y; y = pointsAt(y)) {
+    if (y === x) return ring.reduce((a, b) => ((!!a.after - !!b.after || (a.id < b.id ? -1 : 1)) < 0 ? a : b)) === x ? undefined : o
+    if (ring.includes(y)) break
+    ring.push(y)
+  }
+  return o
+}
 const doubtful = (x, o = restsOn(x)) => x.paper !== o.paper && (!x.sure || isOut(o)) && !about(x).seen?.includes('beside ' + x.besidePaper)
 /** The two are one expense: this one goes on resting. */
 const sameOne = (x, on = true) => {
   const key = 'beside ' + x.besidePaper
   says(x); x.seen = [...(x.seen || []).filter((y) => y !== key), ...(on ? [key] : [])]
-  stale(x.month); save(); redraw(); if (on) toast(x.name + ': the same expense', () => sameOne(x, false))
+  staleBoth(x, x.besidePaper); save(); redraw(); if (on) toast(x.name + ': the same expense', () => sameOne(x, false))
 }
 /** The two are two: both count, and it is not asked again about them. */
 const areTwo = (x, paper, on = true) => {
   const key = pairOf(x.paper, paper)
   if (on) x.two = [...new Set([...(x.two || []), key])]; else for (const y of DB.invoices) if (y.two) y.two = y.two.filter((z) => z !== key)
-  stale(x.month); save(); redraw(); if (on) toast('Both count', () => areTwo(x, paper, false))
+  staleBoth(x, paper); save(); redraw(); if (on) toast('Both count', () => areTwo(x, paper, false))
 }
 /** Two that look like one, and are two: from now on both count. */
 const countToo = (x, on = true, paper = x.besidePaper) => {
   const key = pairOf(x.paper, paper)
   if (on) { x.both = x.paper; x.two = [...new Set([...(x.two || []), key])] } else { delete x.both; x.two = (x.two || []).filter((y) => y !== key) }
-  stale(x.month); save(); redraw(); if (on) toast(x.name + ' counts here too', () => countToo(x, false, paper))
+  staleBoth(x, paper); save(); redraw(); if (on) toast(x.name + ' counts here too', () => countToo(x, false, paper))
 }
 /** Why it does not count, as things stand now. main/invoices-job.ts has the same words (`whyBeside`). */
 const whyBeside = (x, o) => {
@@ -141,7 +153,7 @@ const whyBeside = (x, o) => {
   return `You dated it ${isDay(o.date) && o.date.startsWith(o.month) ? dayOf(o.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) + (o.date.slice(0, 4) === x.month.slice(0, 4) ? '' : ' ' + o.date.slice(0, 4)) : 'into ' + monthName(o.month, true)}. ${isOut(o) ? 'You left it out there.' : 'It counts there.'}`
 }
 const restLine = (x, o) => el('li', '', el('div', 'row', el('span', '', el('b', '', x.name), el('small', '', whyBeside(x, o)), el('small', 'soft', [shortDay(x.date), x.number, x.amount !== undefined && money(x.amount, x.cur)].filter(Boolean).join(', ')), ...odds(x).filter((d) => d.of === 'name').map((d) => el('small', 'hot', d.say))), x.paper !== o.paper && el('span', 'acts', button('btn plain', 'Count it too', `Count it too: ${x.name}, ${shortDay(x.date)}`, () => countToo(x)), doubtful(x) && button('btn plain', 'It is the same', `It is the same expense: ${x.name}, ${shortDay(x.date)}`, () => sameOne(x)))))
-const leaveOut = (x, on = true) => { x.out = on; x.outFor = x.paper || ''; stale(x.month); for (const y of DB.invoices) if (y.beside === x.id || y.twins?.some((t) => t.includes(x.paper))) stale(y.month); if (on) superagent.data.set('picked', ''); save(); redraw(); if (on) toast(x.name + ' is left out', () => leaveOut(x, false)) }
+const leaveOut = (x, on = true) => { x.out = on; x.outFor = x.paper || ''; stale(x.month); for (const y of DB.invoices) if (y.beside === x.id || y.twins?.some((t) => t.includes(x.paper)) || x.twins?.some((t) => t.includes(y.paper))) stale(y.month); if (on) superagent.data.set('picked', ''); save(); redraw(); if (on) toast(x.name + ' is left out', () => leaveOut(x, false)) }
 
 /** Its sum is known, but not whether it is money back or money spent: it counts once they said which. */
 const waits = (x) => typeof x.either === 'number' && x.amount === undefined

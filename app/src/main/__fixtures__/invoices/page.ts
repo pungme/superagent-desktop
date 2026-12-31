@@ -15,6 +15,8 @@ export interface Page {
   countToo(x: Row): void
   leaveOut(x: Row, on?: boolean): void
   whyBeside(x: Row, o: Row): string
+  /** "This address is theirs". */
+  theirs(x: Row, on?: boolean): void
   askedIn(month: string): string[]
   /** "I checked it", beside a question. */
   yes(x: Row, d: Question): void
@@ -32,5 +34,5 @@ export function pageOf(lists: Record<string, unknown[]>, html = 'invoices.html')
     ${body}
     const yes = (x, d) => { if (d.yes) return d.yes(); checked(x, typeof askKey === 'function' ? askKey(d) : d.of); if (typeof alsoRests === 'function' && d.say.startsWith('A second paper')) alsoRests(x) }
     const why = typeof whyBeside === 'function' ? whyBeside : (x, o) => (x.note || '') + (isOut(o) ? ' You left that one out.' : '')
-    return { odds, restsOn, isOut, doubtful, says, checked, sameOne, countToo, leaveOut, whyBeside: why, askedIn: typeof askedIn === 'function' ? askedIn : () => [], yes, undo: () => { last(); last = () => {} } }`)(lists) as Page
+    return { odds, restsOn, isOut, doubtful, says, checked, sameOne, countToo, leaveOut, theirs, whyBeside: why, askedIn: typeof askedIn === 'function' ? askedIn : () => [], yes, undo: () => { last(); last = () => {} } }`)(lists) as Page
 }

@@ -258,6 +258,11 @@ export function issuerIn(text: string, issuer: string | undefined): string | und
 const oneName = (a: Company, b: Company): boolean => fitOf('', a.name, b) === 'theirs' || fitOf('', b.name, a) === 'theirs'
 /** One company under two names. Two different sites are two companies, whatever they are called. */
 export const sameCompany = (a: Company, b: Company): boolean => !(a.site && b.site && a.site !== b.site) && oneName(a, b)
+/** That name may be this company's: its name, one that begins with it, or the word of its site. */
+const mayBeName = (n: string, k: Company): boolean => oneName({ name: n, site: '' }, k) || nearly(n, k.name) || (!!ownWord(k.site) && nameOf(n)[0] === ownWord(k.site))
+/** Two that may be one company, whatever addresses they write from (`names`: all that each was called). Enough to ask, never to take one paper for another: that is `sameCompany`. */
+export const mayBeCompany = (a: { names: string[]; site: string }, b: { names: string[]; site: string }): boolean =>
+  a.names.some((n) => b.names.some((m) => mayBeName(n, { name: m, site: b.site }) || mayBeName(m, { name: n, site: a.site })))
 /**
  * How far a paper is this company's. `issuer`: who issued it, as a model read it and the paper says it. Theirs is only
  * one whose issuer has their name. `like`: nearly that name, or nobody could say and it stands alone on top. `named`:
@@ -303,7 +308,7 @@ export interface Sited extends Company { before: boolean; theirs?: string[] }
  * known before, while the other's was not, is free of it, and one the person said is theirs. `names`: whose it is said to be, first where it is booked, then by the mail and by the paper.
  */
 export function addressDoubt(via: string, names: string[], known: Sited[]): { of: 'name'; say: string } | undefined {
-  const others = known.filter((k) => k.site && k.site !== via && names.some((n) => oneName({ name: n, site: '' }, k) || nearly(n, k.name) || nameOf(n)[0] === ownWord(k.site))).sort((a, b) => Number(b.before) - Number(a.before))
+  const others = known.filter((k) => k.site && k.site !== via && names.some((n) => mayBeName(n, k))).sort((a, b) => Number(b.before) - Number(a.before))
   if (known.some((k) => via && k.site === via && k.theirs?.some((t) => oneName({ name: t, site: '' }, { name: names[0], site: '' })))) return undefined
   if (!others.length || (known.some((k) => k.site === via && k.before) && !others[0].before)) return undefined
   return { of: 'name', say: `This came from ${via || 'an unknown address'}, not from ${others[0].site}. Check that it is from ${names[0]}.` }
