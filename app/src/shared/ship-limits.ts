@@ -129,8 +129,11 @@ const SECRET =
 export const isSecret = (path: string): boolean =>
   path.split(/[/\\:=]+/).some((s) => SECRET.test(s) && !SAMPLE.test(s)) || /(^|\/)\.git\/config$/.test(path)
 
+type Row = Record<string, unknown>
 /** Entries the first round measured: main alone writes them. */
 const MEASURED = /^c-[0-9a-f]{8}-(s|m|x)\d/
+/** An id is told apart by its letters alone, in main and on the page: nothing that one of them would trim or fold gets as far as that. */
+const PLAIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,79}$/
 const MAY: Record<string, string[]> = {
   checks: ['id', 'changed', 'failed', 'ended', 'kind'],
   screens: ['id', 'check', 'name', 'state', 'why'],
@@ -138,28 +141,98 @@ const MAY: Record<string, string[]> = {
   skipped: ['id', 'check', 'what', 'why'],
   notes: ['id', 'check', 'version', 'better', 'fixed', 'new']
 }
-/** Why a hand-in of the agent is not taken; null when it is. What was measured stays as it was measured. */
-export function handInRefusal(put: Record<string, unknown>, check: string, kind = 'other'): string | null {
+/** What main knows when something is handed in. */
+export interface HandInAt {
+  /** The check that is under way. */
+  check: string
+  kind?: string
+  /** The day, as main has it. */
+  today: string
+  /** What is kept, with what still waits for the page. */
+  checks: Row[]
+  problems: Row[]
+}
+/**
+ * The id under which an entry of the agent is kept: the check's own id stands in front, so two checks never meet in
+ * one entry, and none has the shape of a measured one.
+ */
+export function shipId(id: unknown, check: string): { id: string } | { no: string } {
+  if (typeof id !== 'string' || !PLAIN.test(id)) return { no: 'Every entry needs an id of plain letters, digits and "-", up to 60 of them, such as "cart-total".' }
+  if (id.startsWith(`${check}-a-`)) return { id }
+  if (MEASURED.test(id)) return { no: `"${id.slice(0, 40)}" was measured by the first round and stays as it is. For what you saw yourself, use an id of your own, such as "cart-total".` }
+  if (/^c-[0-9a-f]{8}(-|$)/.test(id)) return { no: `"${id.slice(0, 40)}" belongs to another entry. Use an id of your own, such as "cart-total".` }
+  return id.length > 60 ? { no: 'An id has 60 letters at most.' } : { id: `${check}-a-${id}` }
+}
+/** Seen fixed, by a check that is still kept: with that check removed, nobody has seen it. */
+export const isGone = (p: Row, checks: Row[]): boolean => !!p.gone && (!p.goneIn || checks.some((c) => c.id === p.goneIn))
+
+/** Nothing that turns the words around it: they stand beside Superagent's own. */
+const words = (v: unknown): unknown =>
+  // eslint-disable-next-line no-control-regex
+  typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').slice(0, 4000) : Array.isArray(v) ? v.map(words) : v
+
+/**
+ * What the agent hands in, as it may be kept, or why not. What was measured stays as it was measured, and what an
+ * earlier check found stays its own. The ids are judged before anything else, and what comes back is what is handed on:
+ * the page never sees the raw one.
+ */
+export function shipHandIn(put: Row, at: HandInAt): { put: Record<string, Row[]> } | { no: string } {
+  const { check, kind = 'other' } = at
+  const out: Record<string, Row[]> = {}
+  const isOld = (list: string, x: Row): boolean => list === 'problems' && 'gone' in x
   for (const [list, all] of Object.entries(put)) {
-    if (!MAY[list]) return `There is no list "${list.slice(0, 20)}".`
-    for (const x of (Array.isArray(all) ? all : []) as Record<string, unknown>[]) {
-      const id = String(x?.id ?? '')
-      const extra = Object.keys(x ?? {}).find((k) => !MAY[list].includes(k))
-      if (extra) return `Only Superagent sets "${extra.slice(0, 20)}" of ${list}${/picture|after/.test(extra) ? ': use ship_picture' : ''}.`
-      if (list === 'checks') {
-        // What kind it is decides what a verdict needs: only an unknown one is the agent's to name.
-        if ('kind' in x && x.kind !== kind && kind !== 'other') return `This is a check of kind "${kind}", and stays one.`
-        if (id !== check) return `Checks are begun by the person. This one has the id "${check}".`
-        continue
-      }
-      // An old problem, tried again and gone.
-      const old = list === 'problems' && 'gone' in x
-      if (old && (id.startsWith(`${check}-`) || x.goneIn !== check || Object.keys(x).some((k) => !/^(id|gone|goneIn)$/.test(k))))
-        return `"gone" is only for a problem of an earlier check: hand in its id, gone, and goneIn "${check}", and nothing else.`
-      if (old) continue
-      if (MEASURED.test(id)) return `"${id.slice(0, 40)}" was measured by the first round and stays as it is. For what you saw yourself, use an id of your own, such as "cart-total".`
-      if (list !== 'notes' && 'check' in x && x.check !== check) return `This check has the id "${check}".`
+    if (!Object.hasOwn(MAY, list)) return { no: `There is no list "${list.slice(0, 20)}".` }
+    if (!Array.isArray(all) || all.some((x) => !x || typeof x !== 'object' || Array.isArray(x))) return { no: `"${list}" is a list of entries.` }
+    out[list] = []
+    for (const x of all as Row[]) {
+      if (typeof x.id !== 'string' || !PLAIN.test(x.id)) return shipId(x.id, check) as { no: string }
+      if (list === 'checks' && x.id !== check) return { no: `Checks are begun by the person. This one has the id "${check}".` }
+      if (list === 'checks' || isOld(list, x)) continue
+      const id = shipId(x.id, check)
+      if ('no' in id) return id
     }
   }
+  for (const [list, all] of Object.entries(put) as [string, Row[]][])
+    for (const x of all) {
+      const extra = Object.keys(x).find((k) => !MAY[list].includes(k))
+      if (extra) return { no: `Only Superagent sets "${extra.slice(0, 20)}" of ${list}${/picture|after/.test(extra) ? ': use ship_picture' : ''}.` }
+      const said = Object.fromEntries(Object.entries(x).map(([k, v]) => [k, words(v)]))
+      if (list === 'checks') {
+        // What kind it is decides what a verdict needs: only an unknown one is the agent's to name, and "live" is an address the person gave.
+        if ('kind' in x && x.kind !== kind && (kind !== 'other' || x.kind === 'live')) return { no: `This is a check of kind "${kind}", and stays one.` }
+        // Over is over: a check that is not would show no gaps.
+        if ('ended' in x && x.ended !== true) return { no: '"ended" is true, or is left out.' }
+        out[list].push(said)
+        continue
+      }
+      if (isOld(list, x)) {
+        const no = notGone(x, at)
+        if (no) return { no }
+        out[list].push({ id: x.id, gone: at.today, goneIn: check })
+        continue
+      }
+      if ('check' in x && x.check !== check) return { no: `This check has the id "${check}".` }
+      const { id } = shipId(x.id, check) as { id: string }
+      let screen: string | undefined
+      if (x.screen !== undefined && x.screen !== '') {
+        // One of this very check that was measured, or one of the agent's own.
+        const s = typeof x.screen === 'string' && PLAIN.test(x.screen) && MEASURED.test(x.screen) && x.screen.startsWith(`${check}-`) ? { id: x.screen } : shipId(x.screen, check)
+        if ('no' in s) return { no: `"screen" is the id of a screen of this check. ${s.no}` }
+        screen = s.id
+      }
+      out[list].push({ ...said, id, check, ...(screen ? { screen } : {}) })
+    }
+  return { put: out }
+}
+/** Seen fixed: only a problem that is there, of an earlier check of the same app, and nothing of it is changed but that. */
+function notGone(x: Row, at: HandInAt): string | null {
+  const only = `"gone" is only for a problem of an earlier check: hand in its id, gone, and goneIn "${at.check}", and nothing else.`
+  if (x.goneIn !== at.check || !/^(today|\d{4}-\d\d-\d\d)$/.test(String(x.gone)) || Object.keys(x).some((k) => !/^(id|gone|goneIn)$/.test(k))) return only
+  const p = at.problems.find((p) => p.id === x.id)
+  const [was, now] = [p?.check, at.check].map((id) => at.checks.findIndex((c) => c.id === id))
+  if (!p || was < 0 || now < 0 || was >= now) return `There is no problem of an earlier check with that id. ${only}`
+  if (at.checks[was].where !== at.checks[now].where) return 'That problem was found in another app, and this check says nothing about that one.'
+  if (isGone(p, at.checks) && p.goneIn !== at.check) return 'An earlier check saw that one fixed already.'
+  if (at.problems.some((q) => q.check === at.check && !q.gone && q.title === p.title)) return 'This check found the same problem itself, so it is not gone.'
   return null
 }

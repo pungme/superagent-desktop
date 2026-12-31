@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { handInRefusal, isFinal, isLogOut, isLogOutAddress, isSecret, linkStop, plainAddress, sameApp, shipRequest, viteSocket } from './ship-limits'
+import { isFinal, isLogOut, isLogOutAddress, isSecret, linkStop, plainAddress, sameApp, shipHandIn, shipId, shipRequest, viteSocket } from './ship-limits'
 
 const own = 'http://127.0.0.1:4173'
 const ask = (method: string, url: string, c: object = {}, page = false): string => shipRequest({ method, url, page }, { origin: own, live: false, ...c })
@@ -72,21 +72,69 @@ it('files with keys, and not their examples', () => {
   for (const p of ['/w/.env', '.env.local', 'a/id_rsa', 'x/.ssh/config', 'certs/a.pem', 'HEAD:.env', '.npmrc', 'credentials.json', '.git/config', 'config/database.yml', 'appsettings.json', 'appsettings.Production.json', 'terraform.tfvars', 'firebase-adminsdk.json', 'shop-firebase-adminsdk-x1.json', 'HEAD:config/prod.secrets.yml']) expect(isSecret(p), p).toBe(true)
   for (const p of ['.env.example', 'src/environment.ts', 'src/keyboard.ts', 'tokens.css', 'package.json']) expect(isSecret(p), p).toBe(false)
 })
+const C = 'c-0a1b2c3d'
+const OLD = 'c-99999999'
+const at = { check: C, today: '2026-12-31', checks: [{ id: OLD, where: '/shop' }, { id: 'c-88888888', where: '/blog' }, { id: C, where: '/shop' }], problems: [{ id: `${OLD}-s2-status`, check: OLD, title: 'A' }, { id: 'cart total', check: OLD, title: 'B' }, { id: 'old-one', check: OLD, title: 'C' }, { id: 'c-88888888-a-x', check: 'c-88888888', title: 'D' }, { id: `${C}-s1-status`, check: C, title: 'C2' }] as Record<string, unknown>[] }
+const handIn = (put: object, more: object = {}): Record<string, Record<string, unknown>[]> | string => {
+  const r = shipHandIn(put as Record<string, unknown>, { ...at, ...more })
+  return 'no' in r ? r.no : r.put
+}
 it('what was measured is not the agent’s to change', () => {
-  const c = 'c-0a1b2c3d'
-  const no = (put: object, kind?: string): string | null => handInRefusal(put as Record<string, unknown>, c, kind)
-  expect(no({ screens: [{ id: 'cart', check: c, name: 'Cart', state: 'fine' }], problems: [{ id: 'p', check: c, title: 'x', seen: 2 }] })).toBeNull()
-  expect(no({ problems: [{ id: `${c}-s2-status`, seen: 0 }] })).toMatch(/was measured/)
-  for (const id of [`${c}-s1`, `${c}-m1`]) expect(no({ screens: [{ id, state: 'fine' }] })).toMatch(/was measured/)
-  expect(no({ skipped: [{ id: `${c}-x1`, check: c, what: 'nothing' }] })).toMatch(/was measured/)
-  expect(no({ problems: [{ id: `${c}-s2-status`, gone: 'today', goneIn: c }] })).toMatch(/earlier check/)
-  expect(no({ problems: [{ id: 'c-99999999-s2-status', gone: 'today', goneIn: c }] })).toBeNull()
-  expect(no({ checks: [{ id: c, looked: true }] })).toMatch(/Only Superagent/)
-  expect(no({ checks: [{ id: 'c-99999999', ended: true }] })).toMatch(/begun by the person/)
-  expect(no({ checks: [{ id: c, kind: 'mac' }] }, 'web')).toMatch(/stays one/)
-  expect(no({ checks: [{ id: c, kind: 'mac' }] })).toBeNull()
-  expect(no({ screens: [{ id: 'a', check: c, picture: 'data:' }] })).toMatch(/ship_picture/)
+  for (const id of [`${C}-s2-status`, `${C}-s1`, `${C}-m1`, `${C}-x1`]) for (const l of ['problems', 'screens', 'skipped', 'notes']) expect(handIn({ [l]: [{ id, check: C }] }), `${l} ${id}`).toMatch(/was measured/)
+  expect(handIn({ problems: [{ id: `${C}-s1-status`, gone: 'today', goneIn: C }] })).toMatch(/earlier check/)
+  expect(handIn({ checks: [{ id: C, looked: true }] })).toMatch(/Only Superagent/)
+  expect(handIn({ checks: [{ id: OLD, ended: true }] })).toMatch(/begun by the person/)
+  expect(handIn({ checks: [{ id: C, kind: 'mac' }] }, { kind: 'web' })).toMatch(/stays one/)
+  expect(handIn({ checks: [{ id: C, kind: 'live' }] })).toMatch(/stays one/)
+  expect(handIn({ checks: [{ id: C, kind: 'mac' }] })).toEqual({ checks: [{ id: C, kind: 'mac' }] })
+  for (const ended of [false, 'true', 1, null]) expect(handIn({ checks: [{ id: C, ended }] })).toMatch(/ended/)
+  expect(handIn({ screens: [{ id: 'a', check: C, picture: 'data:' }] })).toMatch(/ship_picture/)
   // What stands in the headline as left alone on purpose is Superagent's list, never the agent's.
-  expect(no({ skipped: [{ id: 'a', check: c, what: 'Payment', aside: 'yes' }] })).toMatch(/Only Superagent/)
-  expect(no({ tofix: [] })).toMatch(/no list/)
+  expect(handIn({ skipped: [{ id: 'a', check: C, what: 'Payment', aside: 'yes' }] })).toMatch(/Only Superagent/)
+  for (const list of ['tofix', 'constructor', '__proto__x', 'toString']) expect(handIn({ [list]: [] })).toMatch(/no list/)
+  for (const all of [{}, 'x', [null], [[]], ['x']]) expect(handIn({ problems: all })).toMatch(/list of entries/)
+})
+it('an id is plain letters, digits and "-", in every list, before anything else is looked at', () => {
+  const m = `${C}-s2-status`
+  const odd = [` ${m}`, `${m} `, `\t${m}`, `\n${m}`, `x\n${m}`, `\u00a0${m}`, `\u200b${m}`, `\ufeff${m}`, `\u2003${m}`, `${C}-s٣`, 'с-0a1b2c3d-s1', 'cart total', 'cart_total', 'cart.total', 'é', '-a', '', 'a'.repeat(81), 7, null, undefined, true, [m], { toString: () => m }]
+  for (const id of odd) {
+    for (const l of ['checks', 'screens', 'problems', 'skipped', 'notes']) expect(handIn({ [l]: [{ id, nonsense: 1 }] }), `${l} ${JSON.stringify(id)}`).toMatch(/plain letters/)
+    // Nor as an old one that is gone, nor as the screen of a problem, nor behind a good entry.
+    expect(handIn({ problems: [{ id, gone: 'today', goneIn: C }] })).toMatch(/plain letters/)
+    expect(handIn({ screens: [{ id: 'fine', nonsense: 1 }], problems: [{ id }] })).toMatch(/plain letters/)
+    if (id !== undefined && id !== '') expect(handIn({ problems: [{ id: 'a', screen: id }] }), JSON.stringify(id)).toMatch(/plain letters/)
+  }
+  expect(shipId('a'.repeat(61), C)).toHaveProperty('no')
+})
+it('an entry of the agent is of its own check alone', () => {
+  const row = { title: 'x', weight: 'stops', seen: 2 }
+  expect(handIn({ problems: [{ id: 'cart-total', ...row }], screens: [{ id: 'cart', check: C, name: 'Cart', state: 'fine' }] })).toEqual({ problems: [{ id: `${C}-a-cart-total`, check: C, ...row }], screens: [{ id: `${C}-a-cart`, check: C, name: 'Cart', state: 'fine' }] })
+  // The same id in the next check is another entry, and the one it was given back is itself.
+  expect(shipId('cart-total', OLD)).toEqual({ id: `${OLD}-a-cart-total` })
+  expect(shipId(`${C}-a-cart-total`, C)).toEqual({ id: `${C}-a-cart-total` })
+  for (const id of [`${OLD}-a-cart-total`, `${OLD}-s1`, OLD, C, `${C}-s`, `${C}-a`]) expect(shipId(id, C), id).toHaveProperty('no')
+  for (const check of [OLD, ` ${C}`, `${C} `, '', null, 7]) for (const l of ['problems', 'screens', 'skipped', 'notes']) expect(handIn({ [l]: [{ id: 'a', check }] })).toMatch(/This check has the id/)
+  const screen = (s: string): unknown => { const r = handIn({ problems: [{ id: 'a', screen: s }] }); return typeof r === 'string' ? r : r.problems[0].screen }
+  expect([screen('cart'), screen(`${C}-s2`), screen(`${C}-a-cart`)]).toEqual([`${C}-a-cart`, `${C}-s2`, `${C}-a-cart`])
+  expect(screen(`${OLD}-s2`)).toMatch(/screen/)
+})
+it('gone is said of a problem that is there, of an earlier check of the same app, and changes nothing else', () => {
+  const gone = (id: string, more: object = {}, x: object = {}): unknown => handIn({ problems: [{ id, gone: 'today', goneIn: C, ...x }] }, more)
+  const ok = (id: string): object => ({ problems: [{ id, gone: '2026-12-31', goneIn: C }] })
+  for (const id of [`${OLD}-s2-status`, 'old-one']) expect(gone(id)).toEqual(ok(id))
+  // The day is main's.
+  expect(gone('old-one', {}, { gone: '2031-01-01' })).toEqual(ok('old-one'))
+  expect(gone('nobody')).toMatch(/no problem/)
+  expect(gone('c-88888888-a-x')).toMatch(/another app/)
+  for (const x of [{ gone: '' }, { gone: null }, { gone: 'yes' }, { goneIn: OLD }, { goneIn: ` ${C}` }, { title: 'x' }, { check: C }, { seen: 0 }]) expect(gone('old-one', {}, x), JSON.stringify(x)).toMatch(/nothing else/)
+  const p = (o: object): object => ({ problems: [{ ...at.problems[2], ...o }] })
+  expect(gone('old-one', p({ gone: '2026-12-30', goneIn: 'c-88888888' }))).toMatch(/already/)
+  expect(gone('old-one', p({ gone: '2026-12-30', goneIn: 'c-77777777' }))).toEqual(ok('old-one'))
+  expect(gone('old-one', { problems: [at.problems[2], { id: `${C}-s3-status`, check: C, title: 'C' }] })).toMatch(/itself/)
+  // Its check was removed, or came later.
+  expect(gone('old-one', { checks: at.checks.slice(1) })).toMatch(/no problem/)
+  expect(gone('old-one', { checks: [...at.checks].reverse() })).toMatch(/no problem/)
+})
+it('words that would turn what stands beside them are straightened', () => {
+  expect(handIn({ skipped: [{ id: 'a', what: 'Pay\u202ement\u0007', why: 'x' }] })).toEqual({ skipped: [{ id: `${C}-a-a`, check: C, what: 'Pay ment ', why: 'x' }] })
 })

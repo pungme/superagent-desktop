@@ -34,8 +34,9 @@ it('reads the project it checks and its own page, and no keys', () => {
 it('its page, which works out the verdict, is not changed while a check goes on', () => {
   expect(is('Edit', { file_path: 'index.html' })).toBe('no')
   h.state = { folder: shop, running: false }
-  expect(is('Edit', { file_path: 'index.html' })).toBe('go')
-  expect(is('Write', { file_path: 'from-agent.json' })).toBe('no')
+  // Later it is the person's to say: the results stand on that page.
+  expect(is('Edit', { file_path: 'index.html' })).toBe('ask')
+  for (const f of ['from-agent.json', 'From-Agent.JSON', './FROM-AGENT.json']) expect(is('Write', { file_path: f }), f).toBe('no')
   expect(is('Write', { file_path: join(shop, 'a.ts') })).toBe('no')
 })
 it('commands: the start goes, the unknown is asked, and of a live app there is nothing to run', () => {

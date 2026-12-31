@@ -80,6 +80,7 @@ const after = async (html: string, ...sel: string[]): Promise<object> => {
   }
   return names(l)
 }
+const WIZARD = '<h1>Sign up</h1><div id=a></div><script>let n=0;function d(){a.innerHTML=n<4?"<p>"+["Your name","Your address","Your card","All right"][n]+"</p><button id=s onclick=n++,d()>Next</button>":"<p>Thank you</p>"}d()</script>'
 const anew = (one: string, two: string): string => `<h1>Settings</h1><div id=a><h2>Profile</h2>${one}</div><button id=t onclick="a.innerHTML='<h2>Billing</h2>${two}'">Next tab</button>`
 it('only the very thing that was pressed, in that state, counts as tried', async () => {
   for (const [html, sel, rest] of [
@@ -101,7 +102,14 @@ it('only the very thing that was pressed, in that state, counts as tried', async
     // Sign-up without headings: the "Next" of the second step is another button. A calendar's "Next" is not asked for for ever.
     ['<h1>Sign up</h1><div id=a><p>Your name</p><button id=s onclick="a.innerHTML=\'<p>Your address</p><button id=s>Next</button>\'">Next</button></div>', ['#s'], { press: ['Next'] }],
     ['<h1>Dates</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+["May","June","July","August"][n]+"</p><button id=s onclick=n++,d()>Next</button>"}d()</script>', ['#s'], { press: ['Next'] }],
-    ['<h1>Dates</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+["May","June","July","August"][n]+"</p><button id=s onclick=n++,d()>Next</button>"}d()</script>', ['#s', '#s'], {}],
+    ['<h1>Dates</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+["May","June","July","August"][n]+"</p><button id=s onclick=n++,d()>Next</button>"}d()</script>', ['#s', '#s'], { later: ['Next'] }],
+    // A sign-up without headings, step by step: after two presses the third step is named, and at its end nothing is.
+    [WIZARD, ['#s', '#s'], { later: ['Next'] }],
+    [WIZARD, ['#s', '#s', '#s', '#s'], {}],
+    // Its steps differ by a number alone.
+    ['<h1>Sign up</h1><div id=a></div><script>let n=1;function d(){a.innerHTML="<p>Step "+n+" of 3</p><button id=s onclick=n++,d()>Next</button>"}d()</script>', ['#s'], { later: ['Next'] }],
+    // A counter that is drawn anew is no row of steps.
+    ['<h1>Cart</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+n+" teas</p><button id=s onclick=n++,d()>Add</button>"}d()</script>', ['#s', '#s', '#s'], {}],
     // A row of tabs counts once: each press brings up something else, and the buttons stay.
     ['<h1>Desk</h1><button id=x onclick="go(0)">Mail</button><button id=y onclick="go(1)">Notes</button><button id=z onclick="go(2)">Files</button><main id=m></main><script>function go(i){m.innerHTML="<h2>"+["Mail","Notes","Files"][i]+"</h2>"}go(0)</script>', ['#y', '#z', '#x'], {}],
     ['<nav><button id=x>Mail</button><button id=y onclick="document.querySelector(\'h1\').textContent=\'Notes\'">Notes</button></nav><h1>Mail</h1>', ['#x', '#y'], {}],

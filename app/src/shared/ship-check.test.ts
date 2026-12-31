@@ -136,6 +136,8 @@ it('the agent’s own tools: a short list, and everything else is refused', () =
   expect(v('Edit', { file_path: '/apps/x/files/index.html' })).toBeNull()
   expect(v('Read', { file_path: '/work/shop/a.ts' })).toBeNull()
   expect(v('Bash', { command: 'npm test' })).toEqual({ ask: 'npm test' })
+  const asks = { ...at, edit: () => ({ ask: 'its own page', note: 'x' }) }
+  expect(shipAgentVerdict('Edit', { file_path: '/apps/x/files/index.html' }, asks)).toEqual({ ask: 'its own page', note: 'x' })
   for (const [t, i] of [['Write', { file_path: '/work/shop/a.ts' }], ['Write', {}], ['Read', { file_path: '/work/.env' }], ['Glob', { pattern: '/Users/**' }], ['Glob', { pattern: '../*' }]] as const) expect(v(t, i), t).toHaveProperty('no')
   for (const t of ['Monitor', 'WebFetch', 'WebSearch', 'Grep', 'Task', 'Agent', 'Skill', 'CronCreate', 'mcp__claude_ai_Gmail__send', 'mcp__other__browser_click', 'SomethingNew']) expect(v(t), t).toHaveProperty('no')
   for (const t of ['TodoWrite', 'ToolSearch', 'TaskOutput', 'mcp__cove-browser__ship_look']) expect(v(t), t).toBeNull()

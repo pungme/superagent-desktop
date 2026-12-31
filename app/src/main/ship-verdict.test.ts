@@ -41,6 +41,18 @@ it('a problem counts only when it came back', () => {
   expect(verdictOf({}, [fine], [bug], []).is).toBe('fix')
   expect(verdictOf(done, [fine], [{ ...bug, gone: '2026-12-30' }], []).is).toBe('ready')
 })
+it('a measured screen that did not open is not made up for by the agent’s word', () => {
+  const m = { id: 'c-0a1b2c3d-s1', name: 'Start page', state: 'unopened', why: 'Nothing answered' }
+  const told = { id: 'c-0a1b2c3d-a-start', name: 'Start', state: 'fine' }
+  expect(verdictOf({ ...done, looked: undefined }, [m, told], [], [])).toMatchObject({ is: 'failed', opened: 0 })
+  expect(verdictOf(done, [{ ...m, state: 'fine' }, told, { ...told, name: 'Cart' }], [], [])).toMatchObject({ is: 'ready', opened: 1 })
+  // Named by both: Superagent's reason stands.
+  expect(verdictOf(done, [{ ...m, state: 'fine' }], [], [{ id: 'c-0a1b2c3d-x8000', what: 'Buttons: Buy', why: 'Nobody pressed it.' }, { id: 'c-0a1b2c3d-a-b', what: 'buttons: buy', why: 'It works.' }]).left).toMatchObject([{ why: 'Nobody pressed it.' }])
+})
+it('what a later check saw fixed was there in this one', () => {
+  const c = { ...done, id: 'c-1' }
+  expect(verdictOf(c, [fine], [{ ...bug, gone: '2026-12-30', goneIn: 'c-2' }], []).is).toBe('fix')
+})
 it('small things do not hold a release back, and the same gap is named once', () => {
   expect(verdictOf(done, [fine], [{ ...bug, weight: 'small' }], [])).toMatchObject({ is: 'ready', small: [{}] })
   expect(verdictOf(done, [fine, { name: 'Payment', state: 'unopened' }], [], [{ what: 'payment', why: 'never pays' }]).left).toHaveLength(1)

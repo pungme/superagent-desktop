@@ -55,7 +55,9 @@ tells the agent its id → `ship_look` opens the screens without a model → the
   for the newest one of another project that is looked at, by that project's name.
 - **The agent's own words on the page are said to be its words**: "What changed", and a screen Superagent did not measure ("Its agent says: fine").
 - **One press is one thing** (`as`), also when the page draws the button anew. A new "Next" beside other words is named once (`kin`); pressed
-  twice, it is no longer asked for: a calendar brings up a new one for ever. So a third step that is broken is not named.
+  twice, it is no longer asked for: a calendar brings up a new one for ever. Then "Later steps behind “Next”" stands under "Not checked"
+  (`later`, seventh review), until a press brings nothing new; also when the words beside it say "Step 1 of 3". So a calendar gets no clean pass
+  either. Not told: steps that keep the very same button element and have no heading.
 - **What only the plain line covers**: a next table page where only a number differs, links that one router breaks, rows with `data-id` and
   one handler on the document.
 - **"not tried: Log out"** (amber, in the headline): entries of `skipped` with `aside`, which main alone may set, from
@@ -109,8 +111,8 @@ knowledge and never the page's or the agent's: `main/ship-state.ts` (kv `shipChe
 - **The agent's tools** are a short list: `shipAgentVerdict`, `main/ship-guard.ts`, `main/ship-shell.ts`. Goes: reading git in
   the project and the exact start command. Refused: what is known to change or send, and files with keys. Everything else asks
   the person. Claude gets `--tools` and `--strict-mcp-config`, and `everyToolHook` sends every other tool through the hook.
-- **Measured entries** (`c-xxxxxxxx-s/m/x…`, `looked`) are written by main alone (`handInRefusal`); without `looked` a web app is
-  never the good result.
+- **Measured entries** (`c-xxxxxxxx-s/m/x…`, `looked`) are written by main alone (`shipHandIn`); without `looked` a web app is
+  never the good result. What the agent may write is the next section.
 - **Stop** and the end of the turn close the pane (`endShipRound`), crash-proof against a script that never ends.
 - No windows, downloads, other apps, permissions, devices or dialogs (`guardPage`). `browser.ts` has `setOwnPane` for this only.
 
@@ -118,6 +120,43 @@ knowledge and never the page's or the agent's: `main/ship-state.ts` (kv `shipChe
 person's yes. What its start script does. Reads of an app that was started from the home folder or in a container, from other programs. A GET to a
 server on the internet, also one whose name leads into the home network. Service workers were not tried for WebTransport. Keys written into ordinary code. In the simulator nothing
 can be read or held back, so pressing there needs the person's yes.
+
+## Every way an agent can write into this app, and whether it can make a result look better
+
+Seventh review, 2026-12-31. The question for each: can it make a measured fault, or another check's result, look better? The judge is
+`shipHandIn` in `shared/ship-limits.ts` (pure, tested); `around` in `main/ship-check.ts` puts its answer in place of what came, so the copy it is
+tried on, the page and the store get the same.
+
+| Way | Answer |
+| --- | --- |
+| `apps_hand_in`, the id of any entry | No. Judged first, in every list: a string of plain letters, digits and "-", 60 at most. Nothing is trimmed later. |
+| … an id of its own ("cart-total") | No. Kept as `<check>-a-cart-total`: two checks never meet, and it is never the shape of a measured one. |
+| … a measured id, or one of another check | No, refused. |
+| … `check`, `screen` | No. `check` is set by main, and refused when it names another. `screen` is one of this check. |
+| … `problems` with `gone` | No. Only a problem that is there, of an earlier check of the same app, that this check did not find itself; main writes the day and nothing else of it changes. The earlier check keeps its result (`verdictOf` counts it still), and on the new one it stands under "Its agent says:". With the check that saw it removed it is open again (`isGone`). That it is really fixed is the agent's word. |
+| … `checks` | No. Only this check: `changed` and `failed` stand there as the agent's words, `kind` only when main did not know it and never "live", `ended` only true. `looked`, `whole`, the counts and the times are main's. |
+| … `screens` | No. Where Superagent measured screens of a web app, they alone are counted. The agent's say "Its agent says:" and "Not measured". |
+| … `skipped` | No. It only takes away. Named by both, Superagent's reason stands. |
+| … `notes` | No. They are no part of a result. Only for this check, or the newest that is kept. |
+| … `say`, `doing` | No. In the chat and the note "From your agent", never in the line above. |
+| … words with signs that turn the text around them | No. Taken out by main. |
+| … other lists, `constructor`, no list at all | No, refused. |
+| … after Stop, or with no check | No, refused. After the end: it can only add what is worse. |
+| … so much that nothing else fits | No. What Superagent found waits (`unsaved`) and comes in when there is room; until then the check does not end. Doubts and faults have room of their own (`doubts`). Lost when Superagent is quit meanwhile: then the check is one it did not watch (`whole`), never a good one. Not covered: a fault found after the end, in a full app, shows only once there is room. |
+| `ship_picture` | No. The same rule for the id, only on an entry of its own that is there; `after` only on one this check saw gone. |
+| `ship_look`, browser and simulator tools | No. Main writes what it saw. What it opens after the end takes the good result back until the next end. |
+| Its files (`Write`, `Edit`): `from-agent.json` | No, refused, in any spelling. |
+| … its own page, which works out the verdict | While a check goes on: refused. Later: the person is asked, and told that the results stand on that page. **After a yes it could show anything.** The line above the app and the Apps page do not read that page. |
+| … `data.json`, the database, the project | No, refused: outside its own folder. |
+| Its shell | Reading git and the start command go. Everything else asks the person or is refused. **After a yes to a command it can do what any program on this Mac can.** |
+| The project's own start command | The same: it runs with the person's rights. What it does is not held (see above). |
+| `apps_undo`, `apps_change` | Not while a check goes on. Later: an older version of the page, or another name of the app; no entry changes. |
+| `apps_check` | No. It works on a copy. |
+| The page under test | No. A session of its own, no bridge to the app. |
+| Another conversation | No tool of ours reaches this store from there. An agent with full rights on the Mac could write the files of any app. |
+| The person | Remove, Undo and "Fix this" are only theirs, in Superagent's window. |
+
+Entries from before this rule keep their ids and open as they did. An old finding with an odd id cannot be said to be gone; it is found anew or not.
 
 ## "Fix this"
 
@@ -136,7 +175,7 @@ page's `next` key (which button stands out). Any app may use them.
 `e2e/ship-check.spec.ts` (the café in `_ship-samples.ts`, with planted bugs, without, and small enough for the good result; `SHIP_SHOTS`
 takes pictures), `e2e/ship-check-hostile.spec.ts` (made-up sites that mean harm: what the server received counts),
 `e2e/ship-check-again.spec.ts` (the second review: sockets, a wrong good result, whose yes, only Codex; helpers in `_ship-bad.ts`),
-`e2e/ship-check-verdict.spec.ts` (the third to fifth reviews: a table of made-up apps with an agent that reports nothing, and the good ones, one a real React app), `e2e/ship-check-return.spec.ts` (Return, and the line above the app), `e2e/ship-check-older.spec.ts` (an older check looked at while the newest ends, is stopped or dies), `e2e/ship-check-real.spec.ts` (first screen over a data copy). `phoneSample` is a tea timer for the simulator
+`e2e/ship-check-verdict.spec.ts` (the third to fifth reviews: a table of made-up apps with an agent that reports nothing, and the good ones, one a real React app), `e2e/ship-check-return.spec.ts` (Return, and the line above the app), `e2e/ship-check-older.spec.ts` (an older check looked at while the newest ends, is stopped or dies), `e2e/ship-check-store.spec.ts` (what the agent may write: odd ids, two checks with one id, `gone`, a full app, a third step), `e2e/ship-check-real.spec.ts` (first screen over a data copy). `phoneSample` is a tea timer for the simulator
 with two planted bugs. The store pictures: `SHIP=<SHIP_SHOTS>/entries.json CATALOG=1 node e2e/_shot-pages.cjs <out> ship-check`.
 No test shows what a real agent does. **Run hidden specs one after another, not side by side**: side by side a copy sometimes never starts.
 `toolsOf` starts the agent as a window's own, which writes no chat: to test what stands in the chat, start with the field.
@@ -151,16 +190,16 @@ guard, then the character. "keyDown with text" there sends the form before the g
 
 `setOwnPane`, `made` and the check's partition must be set before the page exists, main's own download listener runs before
 ours (a row and a holding file are made already), and a crashed page is brought back by itself, which a check's must not be.
-Run all of `ship-check-older`, `ship-check-return`, `ship-check-again`, `ship-check-verdict`, `ship-check-hostile`, `ship-check`, and the unit tests `ship-*` (with `ship-owner`,
+Run all of `ship-check-store`, `ship-check-older`, `ship-check-return`, `ship-check-again`, `ship-check-verdict`, `ship-check-hostile`, `ship-check`, and the unit tests `ship-*` (with `ship-owner`,
 `ship-session`, `ship-start`, `ship-ledger`), `received-app-phone`, hooks, codex/session, claude/ship-args, approval-words, app-catalog.
-From the reviews (`.superagent/ship-check/`): `security-6/zz-ship-eighth.spec.ts`, `zz-ship-ninth.spec.ts`; `security-5/zz-ship-sixth.spec.ts`, `zz-ship-seventh.spec.ts` (both with its `_zz-bad.ts`) and `zz-ship-sixth.test.ts`; `security-4/zz-ship-fourth.spec.ts`, `zz-ship-fifth.spec.ts` and `zz-ship-fourth.test.ts` (it replaces
+From the reviews (`.superagent/ship-check/`): `security-7/zz-ship-tenth.spec.ts`, `zz-ship-eleventh.spec.ts`, `zz-ship-twelfth.spec.ts` (they record, read what they say); `security-6/zz-ship-eighth.spec.ts`, `zz-ship-ninth.spec.ts`; `security-5/zz-ship-sixth.spec.ts`, `zz-ship-seventh.spec.ts` (both with its `_zz-bad.ts`) and `zz-ship-sixth.test.ts`; `security-4/zz-ship-fourth.spec.ts`, `zz-ship-fifth.spec.ts` and `zz-ship-fourth.test.ts` (it replaces
 `security-3/zz-ship-third.test.ts`); `security-3/zz-ship-third.spec.ts` without "a server that says it is Vite"; of `security-2/zz-ship-again.spec.ts`
 only "a wrong Ready", "an ordinary app" and "a key in an address". Look once at "Claude only" in the joined `AppStart.tsx`,
 `AppsPage.tsx`, `EasyChat.tsx`, `user-apps.ts`, `app-catalog.ts`. New to write then: a download in a check (no row, no holding
 file), and the check's pane after a restart of Superagent.
 
 Files: shared/ship-check.ts, main/ship-check.ts, main/ship-owner.ts, main/ship-start.ts, main/ship-look.ts, main/ship-ledger.ts, main/ship-result.ts, main/ship-facts-app.ts, main/ship-guard.ts, main/ship-shell.ts,
-main/ship-session.ts, main/ship-state.ts, shared/ship-limits.ts, main/catalog/ship-check.html, renderer/…/AppStart.tsx.
+main/ship-session.ts, main/ship-state.ts, shared/ship-limits.ts, main/catalog/ship-check.html, main/codex/session.ts, renderer/…/AppStart.tsx.
 
 ## Tried with a real agent (30 December 2026, once)
 

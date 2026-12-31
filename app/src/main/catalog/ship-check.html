@@ -57,28 +57,33 @@ CHECK.picture = (v) => (typeof v === 'string' && v.length < 600000 && /^data:ima
  * user even once, Superagent saw no error and watched it all (`whole`), and nothing it found was left out, but for what Superagent leaves alone on purpose (`aside`)
  * and what it cannot tell to be a button (`maybe`). Superagent alone sets those two, and both are named. It never says that an app is ready: no check can know that.
  */
+/** What Superagent measured itself (main/ship-look.ts); every other entry is the agent's word (MEASURED in shared/ship-limits.ts). */
+const measured = (s) => /^c-[0-9a-f]{8}-(s|m|x)\d/.test(s.id)
 function verdictOf(c, screens, problems, skipped) {
-  const open = problems.filter((p) => !p.gone), sure = open.filter((p) => (p.seen || 0) >= 2)
+  // What a later check saw fixed was there in this one: its result stays what it was.
+  const open = problems.filter((p) => !p.gone || (p.goneIn && p.goneIn !== c.id)), sure = open.filter((p) => (p.seen || 0) >= 2)
   const first = sure.filter((p) => p.weight === 'stops'), small = sure.filter((p) => p.weight !== 'stops'), once = open.filter((p) => !sure.includes(p))
   const shaky = once.filter((p) => p.weight === 'stops' && p.seen !== 0)
-  const opened = screens.filter((s) => s.state === 'fine' || s.state === 'problem').length
-  // The screens of a web app are measured by Superagent, whatever its agent says of them.
-  const web = c.kind === 'web' || c.kind === 'live'
+  // The screens of a web app are measured by Superagent, whatever its agent says of them: where there are such, they alone count.
+  const web = c.kind === 'web' || c.kind === 'live', own = web ? screens.filter(measured) : [], mine = web && (!!own.length || !!c.looked)
+  const opened = (own.length ? own : screens).filter((s) => s.state === 'fine' || s.state === 'problem').length
   // `whole`: Superagent watched from the first page to the last. Only it can say so, and without it nobody can tell.
   const unseen = !web || !c.ended || !opened ? [] : !c.looked ? [{ what: 'The first round', why: 'Superagent did not open the screens itself.' }] : !c.whole ? [{ what: 'Whether that was all', why: 'Superagent did not watch this check from its start to its end, so it cannot tell.' }] : []
-  const all = [...unseen, ...screens.filter((s) => s.state === 'unopened' || (c.ended && s.state === 'trying')).map((s) => ({ what: s.name, why: s.why || 'Not finished' })), ...skipped]
-  const aside = [...new Map(all.filter((x) => x.aside).map((x) => [x.what.toLowerCase(), x])).values()]
-  const left = [...new Map(all.filter((x) => !x.aside && !x.maybe && !aside.some((a) => a.what.toLowerCase() === x.what.toLowerCase())).map((x) => [x.what.toLowerCase(), x])).values()]
+  const all = [...unseen, ...screens.filter((s) => s.state === 'unopened' || (c.ended && s.state === 'trying')).map((s) => ({ id: s.id, what: s.name, why: s.why || 'Not finished' })), ...skipped]
+  // The same thing named twice stands there once, in Superagent's words when it is among them.
+  const each = (l) => [...new Map([...l.filter((x) => !measured(x)), ...l.filter(measured)].map((x) => [x.what.toLowerCase(), x])).values()]
+  const aside = each(all.filter((x) => x.aside))
+  const left = each(all.filter((x) => !x.aside && !x.maybe && !aside.some((a) => a.what.toLowerCase() === x.what.toLowerCase())))
   const maybe = all.filter((x) => x.maybe)
   const is = c.failed && !opened ? 'failed' : first.length ? 'fix' : !c.ended ? 'open' : !opened ? 'failed' : shaky.length ? 'shaky' : left.length || c.failed || !web ? 'part' : 'ready'
-  return { is, first, small, once, shaky, left, aside, maybe, opened, web }
+  return { is, first, small, once, shaky, left, aside, maybe, opened, web, mine }
 }
 const TITLE = {
   failed: () => 'It did not open',
   fix: (v, c) => plural(v.first.length, 'thing') + (c.ended ? ' to fix first' : ' to fix so far'),
   open: (v) => (v.opened ? plural(v.opened, 'screen') + ' opened so far' : 'No verdict yet'),
   shaky: (v) => plural(v.shaky.length, 'thing') + ' went wrong once',
-  part: (v) => (v.small.length ? `${plural(v.small.length, 'small thing')} in what ${v.web ? 'I' : 'the agent'} opened` : `No problem in what ${v.web ? 'I' : 'the agent'} opened`),
+  part: (v) => (v.small.length ? `${plural(v.small.length, 'small thing')} in what ${v.mine ? 'I' : 'the agent'} opened` : `No problem in what ${v.mine ? 'I' : 'the agent'} opened`),
   ready: (v) => (v.small.length || v.once.length ? 'No big problems found' : 'No problems found')
 }
 /** All that stands under "Not checked, and why". */
@@ -89,8 +94,8 @@ const lineOf = (v, c) => [TITLE[v.is](v, c), v.is === 'ready' && v.small.length 
 const nextOf = (v, noted) => (['ready', 'part'].includes(v.is) && !noted ? 'Write the release notes' : 'Check it again')
 /* end */
 
-/** What Superagent measured itself (main/ship-look.ts); every other screen is the agent's word (MEASURED in shared/ship-limits.ts). */
-const measured = (s) => /^c-[0-9a-f]{8}-(s|m|x)\d/.test(s.id)
+/** Seen fixed, by a check that is still kept (isGone in shared/ship-limits.ts). */
+const isGone = (p) => !!p.gone && (!p.goneIn || DB.checks.some((c) => c.id === p.goneIn))
 /** "today, 14:02": two checks of one day are told apart. */
 const clock = (ms, exact) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(exact ? { second: '2-digit' } : {}) })
 const when = (c) => low(c.date) + (c.began ? ', ' + clock(c.began, DB.checks.some((x) => x !== c && x.began && Math.floor(x.began / 60000) === Math.floor(c.began / 60000))) : '')
@@ -107,7 +112,7 @@ const img = (src, alt) => { const i = el('img'); i.src = src; i.alt = alt; retur
 function shot(s, over, small) {
   const SAYS = { trying: over ? 'Not finished' : 'On it now', fine: small ? plural(small, 'small thing') : 'Fine', problem: / sometimes does not open$/.test(s.why || '') ? 'Sometimes does not open' : 'Problem', unopened: 'Not checked' }, own = measured(s) || !/^(fine|problem)$/.test(s.state), look = s.state + (s.state === 'fine' && small ? ' minor' : '') + (own ? '' : ' told')
   const is = own ? SAYS[s.state] : `Its agent says: ${SAYS[s.state].toLowerCase()}`
-  const pic = el('span', 'pic', s.picture ? img(s.picture, '') : el('span', '', s.state === 'unopened' ? s.why || 'Not opened' : s.state === 'trying' ? '' : 'No picture')), words = [pic, el('span', 'name', s.name), el('span', 'is', is)]
+  const pic = el('span', 'pic', s.picture ? img(s.picture, '') : el('span', '', s.state === 'unopened' ? s.why || 'Not opened' : s.state === 'trying' ? '' : measured(s) ? 'No picture' : 'Not measured')), words = [pic, el('span', 'name', s.name), el('span', 'is', is)]
   if (!s.picture) return el('li', look, el('div', 'shot', ...words))
   const b = button('shot', '', `${s.name}: ${is}. Show it large`, () => big(s.picture, s.name)); b.append(...words); b.dataset.key = 's' + s.id
   return el('li', look, b)
@@ -116,10 +121,10 @@ function shot(s, over, small) {
 const sure = (p) => { const n = p.seen || 0, t = Math.max(p.tries || 0, n); return el('p', 'sure', n < 2 ? (p.weight === 'stops' && n ? el('b', '', t > 1 ? `1 of ${t} tries. Once can be enough for your users.` : 'Seen once. Once can be enough for your users.') : 'Seen once, and it did not come back. Not counted.') : n === t ? el('b', '', `Every time: ${n} of ${t} tries.`) : el('b', '', `Comes and goes: ${n} of ${t} tries.`)) }
 function problem(p, tall, canFix) {
   const pic = (src, name) => { const b = button('big', '', name + ': show it large', () => big(src, p.title)); b.append(img(src, '')); return b }
-  const left = p.after && p.picture ? el('div', 'pair', el('div', '', el('small', '', 'Before'), pic(p.picture, 'Before')), el('div', '', el('small', '', 'After'), pic(p.after, 'After'))) : p.picture ? pic(p.picture, p.title) : ''
+  const left = p.after && p.picture && isGone(p) ? el('div', 'pair', el('div', '', el('small', '', 'Before'), pic(p.picture, 'Before')), el('div', '', el('small', '', 'After'), pic(p.after, 'After'))) : p.picture ? pic(p.picture, p.title) : ''
   const chosen = superagent.data.get('picked', '') === p.id
   let act = ''
-  if (p.gone) act = el('div', 'do', el('span', '', 'Fixed, seen ' + low(p.gone)))
+  if (isGone(p)) act = el('div', 'do', el('span', '', 'Fixed, seen ' + low(p.gone)))
   else if (p.fixing) act = el('div', 'do', el('span', '', `An agent is on it in ${p.fixing}, on a branch of its own. Check again once you have kept its work.`))
   else if (canFix && AGENT) { const b = button('btn' + (chosen ? ' plain' : ''), chosen ? 'Chosen' : 'Choose to fix', '', () => { superagent.data.set('picked', chosen ? '' : p.id); redraw() }); b.dataset.key = 'p' + p.id; b.setAttribute('aria-pressed', chosen); act = el('div', 'do', b, chosen ? el('span', '', 'Press “Fix this” above.') : '') }
   return el('article', `prob${tall ? ' tall' : ''}${left ? '' : ' bare'}${chosen && !p.fixing ? ' picked' : ''}`, left, el('div', '', el('h3', '', p.title), p.meets ? el('p', '', p.meets) : '', p.steps?.length ? el('p', 'lab', 'To repeat it') : '', p.steps?.length ? el('ol', '', ...p.steps.map((s) => el('li', '', s))) : '', sure(p), act))
@@ -144,13 +149,13 @@ function draw() {
   // another app that is looked at: its problems are offered by its name. What a later check of the same app replaced is not.
   const newest = all.at(-1), last = c && all.filter((x) => x.where === c.where).at(-1) === c, of = last ? c : newest
   const vf = of && (of === c ? v : verdictOf(of, mine('screens', of), mine('problems', of), mine('skipped', of)))
-  const tofix = vf && of.where && !/^https?:/i.test(of.where) ? [...vf.first, ...vf.small].filter((p) => !p.fixing).map((p) => ({ id: p.id, text: p.title + (of === newest ? '' : ` (${of.project})`) })) : []
+  const tofix = vf && of.where && !/^https?:/i.test(of.where) ? [...vf.first, ...vf.small].filter((p) => !p.fixing && !isGone(p)).map((p) => ({ id: p.id, text: p.title + (of === newest ? '' : ` (${of.project})`) })) : []
   // The last stands first there, so what stops people is put last.
   tofix.reverse()
   if (JSON.stringify(superagent.data.get('tofix', [])) !== JSON.stringify(tofix)) superagent.data.set('tofix', tofix)
   if (!c) { box.replaceChildren(el('h1', '', 'Does it really work?'), el('p', 'sum', AGENT ? 'Pick a project above. It is opened and used like a new user would, before your users do.' : 'What a check of an app found.'), (() => { const u = el('ul', 'promise', ...['A problem counts only when it happens again', 'What it found and did not open or press is named', 'Before a web app saves or sends anything from the check’s browser, you are asked', 'An app that is online is only looked at'].map((t) => el('li', '', t))); return u })(), el('p', 'sum', 'Opening a page can already change something if your app is built that way. Starting your app runs its own start command, with everything that does. Use test data and test keys.')); return }
   const canFix = last && !!tofix.length
-  const screens = mine('screens', c), tall = c.kind === 'iphone', notes = mine('notes', c).at(-1), gone = DB.problems.filter((p) => p.gone && (p.goneIn || p.check) === c.id)
+  const screens = mine('screens', c), tall = c.kind === 'iphone', notes = mine('notes', c).at(-1), gone = DB.problems.filter((p) => isGone(p) && (p.goneIn || p.check) === c.id)
   // The last three projects stand here; the others behind one button.
   const past = [...all].reverse(), shown = whole ? past : past.slice(0, 4)
   const nav = all.length > 1 ? el('nav', '', ...shown.map((x) => { const b = button('', `${x.project}, ${when(x)}`, '', () => seeCheck(x.id)); b.setAttribute('aria-pressed', x === c); b.dataset.key = 'c' + x.id; return b }), past.length > 4 && !whole ? button('', `${past.length - 4} more`, '', () => { whole = true; redraw() }) : '') : ''
@@ -161,8 +166,8 @@ function draw() {
   const fine = v.small.length || v.once.length ? ` ${v.once.length && !v.small.length ? 'Something went wrong once, see below.' : 'Not everything was fine, see below.'}` : ''
   // What Superagent itself opened, pressed and filled in, where it counted.
   const did = c.opened ? [`opened ${plural(c.opened, 'page')}`, c.pressed ? `pressed ${plural(c.pressed, 'thing')}` : '', c.filled ? `filled in ${plural(c.filled, 'field')}` : ''].filter(Boolean) : [`opened ${plural(v.opened, 'screen')}`]
-  const counted = `I ${did.slice(0, -1).join(', ')}${did.length > 1 ? ' and ' : ''}${did.at(-1)}${c.kind === 'live' ? ', and pressed nothing, because it is online' : ''}.`
-  const count = plural(v.opened, 'screen') + (v.web ? ' opened' : ' opened by the agent')
+  const counted = `${c.opened || v.mine ? 'I' : 'Its agent'} ${did.slice(0, -1).join(', ')}${did.length > 1 ? ' and ' : ''}${did.at(-1)}${c.kind === 'live' ? ', and pressed nothing, because it is online' : ''}.`
+  const count = plural(v.opened, 'screen') + (v.mine ? ' opened' : ' opened by the agent')
   // Looked at while a newer one is there: said, with what the newest one says.
   const old = c === newest ? '' : el('p', 'old', el('b', '', 'An older check.'), ` The newest${newest.project === c.project ? '' : `, of ${newest.project}`}, ${when(newest)}: ${lineOf(verdictOf(newest, mine('screens', newest), mine('problems', newest), mine('skipped', newest)), newest)}. `, (() => { const b = button('link', 'Show it', '', () => seeCheck(newest.id)); b.dataset.key = 'newest'; return b })())
   const head = [nav, old, el('p', 'who', [c.project, KINDS[c.kind], since].filter(Boolean).join(' · ')), el('h1', v.is, TITLE[v.is](v, c), but.length ? el('span', 'but', but.join(', ')) : '')]
@@ -185,7 +190,7 @@ function draw() {
   const unfold = !v.first.length && c.ended
   if (v.small.length && unfold) box.append(el('h2', '', things[0].toUpperCase() + things.slice(1)), ...v.small.map((p) => problem(p, tall, canFix)))
   if (screens.length) box.append(v.first.length || v.shaky.length || v.small.length ? el('h2', '', 'Screens') : '', el('ul', 'shots' + (tall ? ' tall' : ''), ...upTo('shots' + c.id, screens, 24).map((s) => shot(s, c.ended, v.small.filter((p) => p.screen === s.id).length))), showRest('shots' + c.id, screens, 24))
-  if (gone.length) box.append(el('h2', '', 'Fixed since the last check'), ...gone.map((p) => problem(p, tall, false)))
+  if (gone.length) box.append(el('h2', '', 'Fixed since the last check'), el('p', 'says', 'Its agent says:'), ...gone.map((p) => problem(p, tall, false)))
   if (v.small.length && !unfold) box.append(fold('small', plural(v.small.length, 'small thing'), ...v.small.map((p) => problem(p, tall, canFix))))
   const rest = v.once.filter((p) => !c.ended || !v.shaky.includes(p))
   if (rest.length) box.append(fold('once', `Seen once, not counted (${rest.length})`, ...rest.map((p) => problem(p, tall, false))))

@@ -76,6 +76,8 @@ export interface ShipState extends Bound {
   shown?: Shown
   /** Problems main found while the agent went on, by what they are: how often tried and seen. */
   found: Map<string, { id: string; seen: number }>
+  /** How many of them are only doubts, for "Not checked". */
+  doubts: number
   acts: Map<string, number>
   /** The last tool, for what goes wrong after it. */
   last?: { ts: number; key: string; name: string; steps: string[]; pressed: boolean; guessed: boolean }
@@ -89,7 +91,7 @@ const KEPT = ['check', 'appId', 'name', 'kind', 'live', 'origin', 'folder', 'at'
 let visitor = 0
 
 export function newShipState(chatId: string, s: Pick<ShipState, 'check' | 'appId' | 'name' | 'live'> & Partial<ShipState>): ShipState {
-  const now: ShipState = { partition: `ship-check-${++visitor}`, running: false, stopped: false, waited: 0, round: 0, cut: new AbortController(), hosts: new Set(), held: [], told: 0, plain: new Set(), named: new Set(), judging: new Set(), flying: new Map(), slow: new Set(), ledger: newLedger(), found: new Map(), acts: new Map(), ...s }
+  const now: ShipState = { partition: `ship-check-${++visitor}`, running: false, stopped: false, waited: 0, round: 0, cut: new AbortController(), hosts: new Set(), held: [], told: 0, plain: new Set(), named: new Set(), judging: new Set(), flying: new Map(), slow: new Set(), ledger: newLedger(), found: new Map(), doubts: 0, acts: new Map(), ...s }
   states.set(chatId, now)
   keepShipState(chatId, now)
   return now

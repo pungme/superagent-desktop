@@ -95,10 +95,10 @@ const HARMLESS = /^(ToolSearch|TodoWrite|Task(Create|Update|Get|List|Output|Stop
 export function shipAgentVerdict(
   tool: string,
   input: Record<string, unknown>,
-  at: { read: (path: string) => string | null; edit: (path: string) => string | null; command: (cmd: string) => AgentVerdict }
+  at: { read: (path: string) => string | null; edit: (path: string) => string | AgentVerdict; command: (cmd: string) => AgentVerdict }
 ): AgentVerdict {
   const str = (v: unknown): string => (typeof v === 'string' ? v : '')
-  const not = (why: string | null): AgentVerdict => (why ? { no: why } : null)
+  const not = (why: string | AgentVerdict): AgentVerdict => (typeof why === 'string' && why ? { no: why } : (why as AgentVerdict) || null)
   if (HARMLESS.test(tool) || tool.startsWith('mcp__cove-browser__')) return null
   if (tool === 'Bash') return at.command(str(input.command))
   if (tool === 'Read') return not(at.read(str(input.file_path)))

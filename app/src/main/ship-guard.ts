@@ -47,8 +47,9 @@ export function shipBeforeAgent(chatId: string | null | undefined, tool: string,
       const p = realPath(resolve(files, path))
       if (!path || !p.startsWith(realPath(files) + sep)) return `${NO}: it changes nothing in your project. “Fix this” starts an agent for that.`
       // The page works out the verdict: it stays as it is while a check goes on, and what comes in comes by apps_hand_in.
-      if (p.endsWith(sep + FROM_AGENT)) return `${NO}: hand entries in with apps_hand_in.`
-      return s?.running ? `${NO}: its own page is not changed while a check goes on.` : null
+      if (p.toLowerCase().endsWith(sep + FROM_AGENT)) return `${NO}: hand entries in with apps_hand_in.`
+      // Later the person may want it changed, and hears that it is the page the results stand on.
+      return s?.running ? `${NO}: its own page is not changed while a check goes on.` : { ask: 'its own page', note: 'This changes the page that shows the results of your checks.' }
     },
     command: (cmd) => (s?.live ? { no: `${NO}: of a live app there is nothing to run.` } : shipCommand(cmd, { folder: s?.folder, at: s?.at, run: s?.run, asksRun: s?.asksRun, runs: s?.runs, secrets: s?.secrets, cwd: from }))
   })

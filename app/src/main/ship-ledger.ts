@@ -81,8 +81,10 @@ export interface Ledger {
   faults: Fault[]
   /** Said already, by kind and what. */
   met: Set<string>
+  /** Buttons whose press brings up something else beside the same button, and nobody has come to its end, by where they stand. */
+  later: Map<string, string>
 }
-export const newLedger = (): Ledger => ({ things: new Map(), tried: [], grey: new Map(), loading: new Map(), low: new Set(), docs: new Map(), opened: new Set(), unread: new Set(), blind: new Map(), more: new Map(), faults: [], met: new Set() })
+export const newLedger = (): Ledger => ({ things: new Map(), tried: [], grey: new Map(), loading: new Map(), low: new Set(), docs: new Map(), opened: new Set(), unread: new Set(), blind: new Map(), more: new Map(), faults: [], met: new Set(), later: new Map() })
 
 export const bare = (u: string): string => u.replace(/#(?!!?\/).*$/, '').replace(/\/$/, '')
 export const pathOf = (u: string): string => {
@@ -120,6 +122,8 @@ export function sawPage(l: Ledger, s: Shown): void {
 }
 /** The words beside it only count on, or a list there grew or shrank. */
 const kin = (a: string, b: string): boolean => digits(a) === digits(b) || (!!a && !!b && (a.includes(b) || b.includes(a)))
+/** "Step 1 of 3", without its numbers: other steps follow, however alike they look. */
+const STEPS = /# ?(of|\/|von|de|sur|di|van) ?#/i
 /** It was pressed, sent or filled in, there and in that state. */
 export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   const say = t.words.toLowerCase()
@@ -136,7 +140,12 @@ export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   if (t.el && beside && beside.by !== t.by) l.tried.push({ ...t, by: beside.by, sig: after!.sig, tab, as })
   // Drawn anew by its own press: the button that was pressed. Beside other words it may be the one of the next step.
   const anew = !now && after?.page === t.page && after.sig === t.sig ? after.things.find((x) => same({ ...x, page: t.page, sig: t.sig }, t) && x.el !== t.el) : undefined
-  if (anew && (twice || kin(t.by ?? '', anew.by ?? ''))) l.tried.push({ ...t, el: anew.el, by: anew.by, tab, as })
+  const akin = kin(t.by ?? '', anew?.by ?? '')
+  if (anew && (twice || akin)) l.tried.push({ ...t, el: anew.el, by: anew.by, tab, as })
+  // What the next press would bring up nobody has seen: a step that is broken there reads as none.
+  const place = [t.page, t.sig, t.kind, counts(t.words), t.n].join('\n')
+  if (anew && (akin ? STEPS.test(anew.by ?? '') : twice)) l.later.set(place, t.words)
+  else if (after) l.later.delete(place)
 }
 /** Fields that hold something else than before the tool: the tool filled them in. */
 export function wasFilled(l: Ledger, before: Shown | undefined, after: Shown | undefined): void {
@@ -187,6 +196,8 @@ export interface Rest {
   grey: string[]
   /** Lines of text that may react to a press. */
   rows: string[]
+  /** Buttons with more steps behind them. */
+  later: string[]
   /** Pages that said they were loading, and pages too long to be seen to their end. */
   loading: string[]
   low: string[]
@@ -217,6 +228,7 @@ export function restOf(l: Ledger): Rest {
     fields: names('field'),
     forms: names('form'),
     rows: names('row'),
+    later: [...new Set(l.later.values())],
     clicks: sorted(left.filter(clicked)),
     grey: sorted(grey),
     loading: [...new Set(l.loading.values())],
