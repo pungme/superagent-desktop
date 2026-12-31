@@ -1,3 +1,4 @@
+import { isIncognitoSession, isKnownIncognito } from './incognito-ids'
 import { isDirectory, realish } from './real-path'
 import { UPLOAD_TOOL, forgetUpload, uploadCard } from './upload-approval'
 import { riskAfterRead } from '../shared/injection-risk'
@@ -954,6 +955,16 @@ function stopLine(sessionId: string | undefined): string | undefined {
   }
 }
 
+function incognitoSession(sessionId: string | undefined): boolean {
+  if (!sessionId) return false
+  if (isIncognitoSession(sessionId)) return true
+  try {
+    return isKnownIncognito(getChatIdBySession(sessionId) ?? '')
+  } catch {
+    return false
+  }
+}
+
 /**
  * Report one agent lifecycle beat: the workspace's status badge, the companion's
  * event feed, and the desktop notifications for "needs you" and "is done".
@@ -971,6 +982,8 @@ export function reportAgentLifecycle(
 ): void {
   const status = EVENT_STATUS[event]
   const sessionId = typeof body.session_id === 'string' ? body.session_id : undefined
+  // macOS keeps its notifications: one about an incognito chat says no word of it, also after a delete.
+  const secret = incognitoSession(sessionId)
 
   broadcastToWindows('hook:event', { workspaceId, event, status, sessionId, body })
   hookBus.emit('event', {
@@ -990,9 +1003,10 @@ export function reportAgentLifecycle(
     const focused = BrowserWindow.getFocusedWindow()
     if (!focused && Notification.isSupported() && notifyPrefs.needsYou && inActiveSpace(workspaceId)) {
       const agent = agentNameFor(sessionId)
-      const message = typeof body.message === 'string' ? body.message : `${agent} needs your input`
+      const message =
+        !secret && typeof body.message === 'string' ? body.message : `${agent} needs your input`
       const name = getWorkspaceName(workspaceId)
-      const about = sessionId ? getChatTitleBySession(sessionId) : undefined
+      const about = secret ? 'An incognito chat' : sessionId ? getChatTitleBySession(sessionId) : undefined
       // Which project, and which conversation within it — with several agents
       // running, "needs you" alone doesn't say where to look.
       const n = new Notification({
@@ -1024,8 +1038,8 @@ export function reportAgentLifecycle(
       const name = getWorkspaceName(workspaceId)
       // Chats name themselves after what they turned out to be about, so the
       // title is the closest thing we have to "what was it about".
-      const about = sessionId ? getChatTitleBySession(sessionId) : undefined
-      const reply = stopLine(sessionId)
+      const about = secret ? 'An incognito chat' : sessionId ? getChatTitleBySession(sessionId) : undefined
+      const reply = secret ? undefined : stopLine(sessionId)
       const agent = agentNameFor(sessionId)
       const n = new Notification({
         title: name ? `${agent} is done — ${name}` : `Superagent — ${agent} is done`,

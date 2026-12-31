@@ -1,3 +1,4 @@
+import { namesIncognito } from '../lib/incognito-storage'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserBars } from './BrowserBars'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
@@ -235,9 +236,10 @@ export function BrowserPane({
   // The user's own browser, for the way out when Google refuses this one.
   const [yours, setYours] = useState<{ id: string; name: string } | null>(null)
   const [continueError, setContinueError] = useState<string | null>(null)
+  const incognito = namesIncognito(paneId)
   useEffect(() => {
-    void window.cove.browsersYours?.().then(setYours)
-  }, [])
+    if (!incognito) void window.cove.browsersYours?.().then(setYours)
+  }, [incognito])
   const [handsOff, setHandsOff] = useState<{ on: boolean; refused: boolean }>({
     on: false,
     refused: false
@@ -264,6 +266,12 @@ export function BrowserPane({
     setPageUrl(workspaceId, state.url || '')
     return () => setPageUrl(workspaceId, '')
   }, [workspaceId, state.url, setPageUrl])
+  // And under its own id: chats of one project share the key above, and each saves its own tabs.
+  useEffect(() => {
+    if (workspaceId === paneId) return
+    setPageUrl(paneId, state.url || '')
+    return () => setPageUrl(paneId, '')
+  }, [workspaceId, paneId, state.url, setPageUrl])
   const [crashed, setCrashed] = useState(false)
   const [zoom, setZoom] = useState(1)
   // Host-relative rect of the simulated device screen, so an HTML card can sit
@@ -1201,15 +1209,16 @@ export function BrowserPane({
   // one navigated last, and restore them all to it on a cold start.
   useEffect(() => {
     if (closable) return // closable === true means a code project (not browser)
+    if (incognito) return // the project's next chat would open an incognito chat's page
     if (!/^https?:\/\//i.test(state.url)) return
     const t = setTimeout(() => {
-      // Not an incognito chat's: the project's next chat would open there. Main refuses it too.
+      // Main says so too, and refuses it.
       void window.cove.libraryMayKeep(paneId).then((may) => {
         if (may) void window.cove.updateWorkspace(workspaceId, { browserUrl: state.url }, paneId)
       })
     }, 1000)
     return () => clearTimeout(t)
-  }, [state.url, paneId, closable, workspaceId])
+  }, [state.url, paneId, closable, workspaceId, incognito])
 
   const doZoom = async (action: 'in' | 'out' | 'reset'): Promise<void> => {
     setZoom(await window.cove.browserZoom(paneId, action))
@@ -1592,7 +1601,9 @@ export function BrowserPane({
                 Google still won’t sign in here, even with the agent paused.{' '}
                 {yours
                   ? `Carry on in ${yours.name} instead: you sign in there once, and this chat uses it from then on.`
-                  : 'Install Brave, Chrome or Edge to sign in to Google from Superagent.'}
+                  : incognito
+                    ? 'An incognito chat only uses its own browser: sign in to Google from an ordinary chat.'
+                    : 'Install Brave, Chrome or Edge to sign in to Google from Superagent.'}
                 {continueError ? ` ${continueError}` : ''}
               </span>
               {yours && (

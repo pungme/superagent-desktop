@@ -46,8 +46,10 @@ import {
   allowBrowserReopen,
   closeExternalBrowsers,
   windowCount,
+  switchBrowser,
   BrowserConnection
 } from './external-browser'
+import { noteIncognito, resetIncognito } from './incognito-ids'
 
 const BRAVE = '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'
 const haveBrave = existsSync(BRAVE)
@@ -107,6 +109,26 @@ describe('which browser a pane uses', () => {
     // Routines and the Computer chat stay built-in whatever the setting.
     expect(externalBrowserForPane('ws1::routine')).toBeNull()
     expect(externalBrowserForPane('__desktop_chat__::c1')).toBeNull()
+  })
+
+  it('an incognito chat stays on the built-in browser, also moved into a project', async () => {
+    noteIncognito('secret')
+    try {
+      kv.set('cove.agentBrowser', 'yours')
+      kv.set('browser:ws1::secret', 'brave')
+      kv.set('browser:ws1::plain', 'brave')
+      expect(browserFor('ws1::secret')).toBe('builtin')
+      expect(externalBrowserForPane('ws1::secret::t2')).toBeNull()
+      const brave = installedBrowsers().some((b) => b.id === 'brave')
+      if (brave) expect(browserFor('ws1::plain')).toBe('brave')
+      kv.delete('browser:ws1::secret')
+      const r = await switchBrowser('ws1::secret', 'brave', { userInitiated: true })
+      expect(r).toEqual({ ok: false, error: 'An incognito chat only uses its own browser, inside Superagent.' })
+      expect(kv.has('browser:ws1::secret')).toBe(false)
+      expect((await switchBrowser('ws1::secret', 'builtin')).ok).toBe(true)
+    } finally {
+      resetIncognito()
+    }
   })
 
   it('existing chats get the new default once: stored Brave picks go, built-in ones stay', () => {

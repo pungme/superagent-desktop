@@ -4,6 +4,11 @@ import { join } from 'path'
 
 /** Every launch of a test copy passes these, so it never asks for the login keychain. */
 export const NO_KEYCHAIN = ['--use-mock-keychain', '--password-store=basic']
+/**
+ * After the app's path, in a spec that kills the app: else macOS asks "reopen the windows?" at the next start of
+ * any test copy on this Mac, and that one never gets a window.
+ */
+export const NO_REOPEN = ['-ApplePersistenceIgnoreState', 'YES']
 
 /**
  * An empty home and a stand-in `claude` that is signed in and answers every message with "ok", for a

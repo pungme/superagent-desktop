@@ -12,6 +12,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { useStore, adoptSplits, applyAccent, applySavedIcon, type Accent } from './state'
 import { isMainOwnedKey, isSharedKey } from '../../shared/kv-owned'
 import { watchIntervals, watchSight } from './lib/sight'
+import { installIncognitoStorage, noteIncognito } from './lib/incognito-storage'
 import { installAgentGuard } from './lib/agent-guard'
 
 // Animations pause while nobody can see the window or another app is in front (lib/sight.ts).
@@ -28,6 +29,19 @@ if (import.meta.env.DEV) watchIntervals()
  * 2. Mirror every write/remove through to SQLite from then on.
  */
 async function hydrateStorage(): Promise<void> {
+  // First of all: what names an incognito chat is never written to the file below.
+  window.cove.onIncognitoChat?.(noteIncognito)
+  try {
+    for (const id of await window.cove.incognitoIds()) noteIncognito(id)
+  } catch {
+    // stale main: as before
+  }
+  // Heard once the two copies agree (step 2).
+  let mirroring = false
+  installIncognitoStorage(localStorage, {
+    set: (k, v) => void (mirroring && !isMainOwnedKey(k) && window.cove.kvSet?.(k, v)),
+    del: (k) => void (mirroring && !isMainOwnedKey(k) && window.cove.kvDel?.(k))
+  })
   try {
     // Copies of main's own settings left here by an older build are dropped:
     // written back by the seeding below, they overrode what main had saved.
@@ -61,16 +75,7 @@ async function hydrateStorage(): Promise<void> {
     // Unknown startup state: keep a saved choice, or show legacy tools in memory only.
     // Do not turn a failed/empty settings read into a permanently empty membership.
   }
-  const origSet = Storage.prototype.setItem
-  const origRemove = Storage.prototype.removeItem
-  Storage.prototype.setItem = function (k: string, v: string) {
-    origSet.call(this, k, v)
-    if (this === window.localStorage && !isMainOwnedKey(k)) window.cove.kvSet?.(k, v)
-  }
-  Storage.prototype.removeItem = function (k: string) {
-    origRemove.call(this, k)
-    if (this === window.localStorage && !isMainOwnedKey(k)) window.cove.kvDel?.(k)
-  }
+  mirroring = true
 }
 
 markPlatform()

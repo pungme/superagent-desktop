@@ -9,6 +9,7 @@ import { type ChoiceSpec } from '../shared/ask-block'
 import { askThread, type AskVia, type ThreadRow } from '../shared/ask-link'
 import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
 import { conductorOfMain, conductorOfWorker, listSessions } from './conductor-store'
+import { namesIncognito } from './incognito-ids'
 import { getDb, kvGet, kvSet, glanceChatTexts, lastChatEventSeq, onChatsCleared } from './store'
 import { broadcastToWindows } from './util'
 
@@ -93,7 +94,12 @@ export const ledger = createAskLedger({
     const raw = kvGet(KV)
     return raw ? (JSON.parse(raw) as LedgerData) : { records: {}, links: {} }
   },
-  save: (d) => kvSet(KV, JSON.stringify(d)),
+  save: (d) => {
+    // The words of an incognito chat's questions stay in memory (`d` itself).
+    const not = <T>(all: Record<string, T>): Record<string, T> =>
+      Object.fromEntries(Object.entries(all).filter(([k, v]) => !namesIncognito(k) && !namesIncognito(JSON.stringify(v))))
+    kvSet(KV, JSON.stringify({ records: not(d.records), links: not(d.links) }))
+  },
   workersOf: (chatId) => {
     const db = getDb()
     const info = conductorOfMain(db, chatId)

@@ -15,7 +15,8 @@ import { join } from 'path'
  *
  * Named by its content, so chats with the same prompt share one file and
  * nothing needs cleaning up after a session; rewritten on every start, so a
- * temp directory swept by the system costs nothing.
+ * temp directory swept by the system costs nothing. So nothing private to one
+ * chat may be in the prompt: the file stays (incognito-prompt.test.ts).
  */
 export function promptAsFile(
   args: string[],

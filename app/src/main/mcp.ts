@@ -1,3 +1,4 @@
+import { nameForOthers, namesEndedIncognito, namesIncognito } from './incognito-ids'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
@@ -107,6 +108,7 @@ import {
   openExternalTab,
   switchExternalTab,
   switchBrowser,
+  INCOGNITO_BROWSER,
   scopeOfPane,
   yourBrowser
 } from './external-browser'
@@ -181,6 +183,8 @@ const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
   browser_open_tab: (a) => a.url,
   browser_upload_file: (a) => a.paths
 }
+/** A deleted incognito chat's agent, still ending, would open a page that nothing closes. */
+const DRIVES_A_PAGE = /^(browser_|sign_in$)/
 function scrubOutputs(server: McpServer, chatId: string | null): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
@@ -189,6 +193,8 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      if (namesEndedIncognito(chatId) && DRIVES_A_PAGE.test(String(args[0])))
+        return { isError: true, content: [{ type: 'text', text: 'This chat was deleted: its browser is closed.' }] }
       const no =
         given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
@@ -210,11 +216,19 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
   }
 }
 
+/**
+ * Whether this conversation drives the Computer: its windows and its tabbed browser, which is the ordinary one.
+ * Every chat in Chats does (they live in the Computer's workspace) but an incognito one: that has a signed-out
+ * pane of its own beside it, as in a project, and must neither use nor read the Computer's.
+ */
+const drivesComputer = (workspaceId: string, chatId: string | null | undefined): boolean =>
+  workspaceId === DESKTOP_WORKSPACE_ID && !namesIncognito(chatId)
+
 /** The page an upload would go to, for the approval card: the one browser_upload_file acts on. */
 setUploadLook((workspaceId, chatId, input) => {
   const base = chatId ? `${workspaceId}::${chatId}` : workspaceId
   const pane =
-    workspaceId === DESKTOP_WORKSPACE_ID ? (activeDesktopTab() ?? base) : agentChatTab(base)
+    drivesComputer(workspaceId, chatId) ? (activeDesktopTab() ?? base) : agentChatTab(base)
   return auto.lookAtUpload(pane, input as auto.UploadPick)
 })
 
@@ -268,7 +282,7 @@ function buildServer(
    */
   // PANE_ID may now carry a chat suffix (workspace::chat) so each conversation
   // drives its own browser view — so compare the workspace part, not the raw id.
-  const isDesktop = workspaceIdFromPane(PANE_ID) === DESKTOP_WORKSPACE_ID
+  const isDesktop = drivesComputer(workspaceIdFromPane(PANE_ID), CHAT_ID)
   const incognito = !!chatId && isIncognitoChat(chatId)
 
   /**
@@ -285,7 +299,7 @@ function buildServer(
   const browserPane = (): string => {
     if (!isDesktop) return agentChatTab(PANE_ID)
     const tab = activeDesktopTab()
-    // An incognito chat in Chats works in the Computer's tabs, whose id does not say so.
+    // A second net: an incognito chat does not drive the Computer (above), whose tabs' ids would not say so.
     if (tab && incognito) keepComputerTabPrivate(tab)
     return tab ?? PANE_ID
   }
@@ -562,7 +576,7 @@ function buildServer(
     return {
       udid,
       note: other
-        ? `${handoffNote ? handoffNote + ' ' : ''}"${other.name}" (${other.udid}) is in use by "${(holder && getChat(holder)?.title) || 'another conversation'}", so this conversation has its own: "${name}" — ${udid}${'create' in choice ? ', newly created, so nothing is installed on it yet' : ''}. Build, install and launch onto THIS UDID, also in xcodebuild -destination and any simctl you run yourself; never "booted".`
+        ? `${handoffNote ? handoffNote + ' ' : ''}"${other.name}" (${other.udid}) is in use by "${(holder && nameForOthers(holder, getChat(holder)?.title)) || 'another conversation'}", so this conversation has its own: "${name}" — ${udid}${'create' in choice ? ', newly created, so nothing is installed on it yet' : ''}. Build, install and launch onto THIS UDID, also in xcodebuild -destination and any simctl you run yourself; never "booted".`
         : handoffNote || undefined
     }
   }
@@ -592,7 +606,7 @@ function buildServer(
           const mine = d.udid === simTarget(CHAT_ID) ? '  <-- YOURS' : ''
           const holder = mine ? null : chatHoldingSimulator(d.udid, CHAT_ID)
           const taken = holder
-            ? `  <-- in use by "${getChat(holder)?.title || 'another conversation'}"`
+            ? `  <-- in use by "${nameForOthers(holder, getChat(holder)?.title) || 'another conversation'}"`
             : ''
           lines.push(
             `${d.name} — ${d.state} — ${d.udid} (${runtime.split('.').pop()})${mine}${taken}`
@@ -708,7 +722,7 @@ function buildServer(
       // allowed — sometimes it is the point — but it has to be said, or the
       // first sign is your app being replaced by someone else's build.
       const other = chatHoldingSimulator(udid, CHAT_ID)
-      const otherName = other ? getChat(other)?.title || 'another conversation' : null
+      const otherName = other ? nameForOthers(other, getChat(other)?.title) || 'another conversation' : null
       // Phones mirror it too, and they cannot see the window's localStorage.
       noteSimulatorOpen(CHAT_ID, udid)
       // A build with a simulator destination opens Apple's window by itself.
@@ -1231,6 +1245,7 @@ function buildServer(
           }
           return text("Browser tools now drive Superagent's built-in browser pane.")
         }
+        if (namesIncognito(scope)) return text(INCOGNITO_BROWSER)
         const id = current !== 'builtin' ? current : yourBrowser()
         if (!id)
           return text(
@@ -2569,7 +2584,7 @@ export function startMcpServer(): Promise<{ url: string }> {
       // own tabbed browser, so it stays on the bare workspace id. workspaceIdFrom-
       // Pane() strips the chat suffix wherever the workspace itself is needed
       // (board cards, reveal broadcasts).
-      const paneId = chatId && ws !== DESKTOP_WORKSPACE_ID ? `${ws}::${chatId}` : ws
+      const paneId = chatId && !drivesComputer(ws, chatId) ? `${ws}::${chatId}` : ws
       // Stateless mode: fresh server+transport per request, no session tracking.
       // Every address this app hands an agent carries the token for its own
       // workspace and chat (workspaceMcpUrl). One that names them without it

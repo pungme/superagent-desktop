@@ -19,7 +19,7 @@ vi.mock('./store', () => ({
   lastChatEventSeq: () => h.rows.at(-1)?.seq ?? 0,
   glanceChatTexts: () => h.rows,
   onChatsCleared: (f: (ids: string[]) => void) => void h.cleared.push(f),
-  getDb: () => ({
+  wordsDb: () => ({
     prepare: () => ({
       all: (_id: string, after: number) =>
         h.rows

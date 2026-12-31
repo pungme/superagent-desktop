@@ -15,6 +15,7 @@ import {
   type VisitRow
 } from '../shared/browser-library'
 import { desktopState } from './desktop'
+import { namesIncognito } from './incognito-ids'
 import { isId, isOneOf, speaksFor, type Caller } from './pane-caller'
 import { broadcastToWindows } from './util'
 
@@ -119,6 +120,8 @@ function setPrivateTabs(db: Db, ids: string[]): void {
  */
 export function mayKeep(db: Db, paneId: unknown): boolean {
   if (!isId(paneId)) return false
+  // Known also after the chat was deleted, and whatever its row says.
+  if (namesIncognito(paneId)) return false
   const [scope, chat] = paneId.split('::')
   try {
     if (!scope) return false

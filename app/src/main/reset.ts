@@ -2,8 +2,9 @@ import { resetTranscripts } from './transcripts'
 import { app, ipcMain } from 'electron'
 import { readdirSync, rmSync } from 'fs'
 import { join } from 'path'
-import { getDb } from './store'
+import { getDb, purgeIncognitoChats } from './store'
 import { LIBRARY_TABLES } from '../shared/browser-library'
+import { sessionHomes } from './incognito'
 import { killAllAgents } from './agent'
 import { _resetLoopsForTests as stopAllLoops } from './loops'
 import { closeExternalBrowsers } from './external-browser'
@@ -36,13 +37,16 @@ const TABLES = [
   'groups'
 ]
 
-/** kv keys that survive: a setting, and a one-time migration marker. */
-const KEEP_KV = ['cove.betaUpdates', 'cove.partitions-merged']
+/** kv keys that survive: a setting, a one-time migration marker, and which incognito logs the next start removes (ids only). */
+const KEEP_KV = ['cove.betaUpdates', 'cove.partitions-merged', 'incognito.leftovers']
 
 export async function wipeAppData(userData = app.getPath('userData')): Promise<void> {
   stopAllLoops()
   killAllAgents()
   closeExternalBrowsers()
+  // The whole way first: their agents' logs are found through the rows that go below.
+  // The list of those logs stays: an agent still ending may write one more line, which the next start removes.
+  purgeIncognitoChats(sessionHomes(userData))
   const db = getDb()
   const existing = new Set(
     (

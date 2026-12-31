@@ -10,6 +10,7 @@ import {
   signInRetryUrl,
   setHandsOff
 } from './google-signin'
+import { namesIncognito } from './incognito-ids'
 import { spawn, ChildProcess, execFile, execFileSync } from 'child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs'
 import type { Readable, Writable } from 'stream'
@@ -178,6 +179,8 @@ export function browserScope(workspaceId: string, chatId?: string | null): strin
  * "My browser".
  */
 export function browserFor(scope: string): BrowserId {
+  // Whatever was picked or set: the person's own browser would keep what an incognito chat opens.
+  if (namesIncognito(scope)) return 'builtin'
   const v = kvGet(kvKey(scope)) as BrowserId | undefined
   if (v === undefined && agentBrowserOf(kvGet(AGENT_BROWSER_KEY)) === 'yours')
     return yourBrowserCached() ?? 'builtin'
@@ -245,6 +248,9 @@ export function yourBrowser(): Exclude<BrowserId, 'builtin'> | null {
   return (installed.find((a) => a.bundleId === dflt) ?? installed[0])?.id ?? null
 }
 
+/** What an incognito chat hears when it asks for the person's browser. */
+export const INCOGNITO_BROWSER = 'An incognito chat only uses its own browser, inside Superagent.'
+
 /**
  * Point a project's browser tools at `id` — the pill, and the agent's
  * browser_use. `open` also launches it and brings its window forward, which is
@@ -255,6 +261,7 @@ export async function switchBrowser(
   id: BrowserId,
   opts: { open?: boolean; userInitiated?: boolean } = {}
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (id !== 'builtin' && namesIncognito(scope)) return { ok: false, error: INCOGNITO_BROWSER }
   if (!installedBrowsers().some((b) => b.id === id)) return { ok: false, error: 'Not installed' }
   setBrowserFor(scope, id)
   if (opts.userInitiated) allowBrowserReopen(id)
@@ -1643,6 +1650,7 @@ export function registerExternalBrowserIpc(appIcon?: string): void {
    * Sign in yourself…".
    */
   ipcMain.handle('browsers:continue-in-yours', async (_e, paneId: string, url: string) => {
+    if (namesIncognito(String(paneId))) return { ok: false, error: INCOGNITO_BROWSER }
     const id = yourBrowser()
     if (!id) return { ok: false, error: 'Brave, Chrome or Edge is needed to sign in to Google.' }
     const r = await switchBrowser(scopeOfPane(String(paneId)), id, { userInitiated: true })

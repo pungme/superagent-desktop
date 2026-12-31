@@ -1,4 +1,5 @@
 // Before everything: what the released app will not be started with.
+import { sweepHeldDownloads } from './page-downloads'
 import { noAgentNear } from './login-hand'
 import { setHandOverAsk } from './external-browser'
 import { requestApprovalOutcome } from './hooks'
@@ -299,8 +300,9 @@ import { buildDiagnostics } from './diagnostics'
 import { startCrashRelaunch } from './crash-relaunch'
 // Last: it reaches into the companion's send path, which has to be loaded first.
 import { chatToken } from './mcp-token'
-import { appendChatEvent, clearIncognitoLeftovers, kvByPrefix, purgeIncognitoChats } from './store'
+import { appendChatEvent, clearIncognitoLeftovers, endIncognitoChats, kvByPrefix, purgeIncognitoChats } from './store'
 import { sessionHomes } from './incognito'
+import { alsoBeforeQuit } from './quit-drain'
 import { appHotkey, bringAppForward, registerAppHotkey } from './app-hotkey'
 import { askToOpen, registerOpenRequests } from './open-request'
 import {
@@ -1000,6 +1002,13 @@ app.whenReady().then(async () => {
   registerSidebarKeyIpc()
   startHookServer()
   startRoutines()
+  alsoBeforeQuit(() => endIncognitoChats(sessionHomes(app.getPath('userData'))))
+  // Downloads nobody said yes to, from any chat.
+  try {
+    sweepHeldDownloads()
+  } catch (e) {
+    console.error('download sweep failed', e)
+  }
   // Incognito chats do not outlive a session: any a crash left are gone now, with
   // the agents' own logs of them (and of the ones the last quit left behind).
   try {
@@ -2090,7 +2099,7 @@ ipcMain.handle('project:icon-offer', (_e, workspaceId: string) => {
   const titles = (
     db
       .prepare(
-        'SELECT title FROM chats WHERE workspaceId = ? AND title IS NOT NULL ORDER BY updatedAt DESC LIMIT 30'
+        'SELECT title FROM chats WHERE workspaceId = ? AND title IS NOT NULL AND incognito = 0 ORDER BY updatedAt DESC LIMIT 30'
       )
       .all(workspaceId) as { title: string }[]
   ).map((r) => r.title)

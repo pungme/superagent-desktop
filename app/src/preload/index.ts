@@ -670,6 +670,9 @@ export interface CoveApi {
   kvAll: () => Promise<Record<string, string>>
   kvSet: (key: string, value: string) => void
   kvDel: (key: string) => void
+  /** Incognito chats, open and just ended: what names one is never written to localStorage. */
+  incognitoIds: () => Promise<string[]>
+  onIncognitoChat: (cb: (chatId: string) => void) => () => void
   eventsDashboard: (rangeDays?: number) => Promise<{
     turnsToday: number
     tasksToday: number
@@ -2392,7 +2395,8 @@ export interface CoveApi {
   agentSuggestTitle: (
     cwd: string,
     excerpt: string,
-    provider?: AgentProvider
+    provider?: AgentProvider,
+    chatId?: string
   ) => Promise<string | null>
   agentSend: (
     id: string,
@@ -2688,6 +2692,12 @@ const cove: CoveApi = {
   kvAll: () => ipcRenderer.invoke('kv:all'),
   kvSet: (key, value) => ipcRenderer.send('kv:set', key, value),
   kvDel: (key) => ipcRenderer.send('kv:del', key),
+  incognitoIds: () => ipcRenderer.invoke('incognito:ids'),
+  onIncognitoChat: (cb) => {
+    const l = (_e: unknown, chatId: string): void => cb(chatId)
+    ipcRenderer.on('incognito:chat', l)
+    return () => ipcRenderer.removeListener('incognito:chat', l)
+  },
   eventsDashboard: (rangeDays) => ipcRenderer.invoke('events:dashboard', rangeDays),
   chatEnsureBranch: (chatId, projectPath, hint) =>
     ipcRenderer.invoke('chat:ensure-branch', chatId, projectPath, hint),
@@ -3488,8 +3498,8 @@ const cove: CoveApi = {
   agentStart: (opts) => ipcRenderer.invoke('agent:start', opts),
   agentStepStuck: (id, stepSince) => ipcRenderer.invoke('agent:step-stuck', id, stepSince),
   agentStopStep: (id, stepSince) => ipcRenderer.invoke('agent:stop-step', id, stepSince),
-  agentSuggestTitle: (cwd, excerpt, provider) =>
-    ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider),
+  agentSuggestTitle: (cwd, excerpt, provider, chatId) =>
+    ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider, chatId),
   agentSend: (id, text, images, replyTo, standalone, silent, msgId, about) =>
     ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent, msgId, about),
   onChatStopped: (cb) => subscribe('chat:stopped', (n) => cb(n as Parameters<typeof cb>[0])),

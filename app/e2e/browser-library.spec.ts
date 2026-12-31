@@ -338,7 +338,7 @@ test('an incognito chat writes to neither, and its pages are never offered', asy
   expect(offered).toEqual([[], [], []])
 })
 
-test('an incognito chat in Chats: its agent works in the Computer’s tabs, and nothing from them is written down', async () => {
+test('an incognito chat in Chats writes nothing down, and a private tab of the Computer stays private over every start', async () => {
   const [home, open, secret] = await window.evaluate(async () => {
     const ws = (await window.cove.desktopChatHome())!.workspaceId
     return [ws, await window.cove.chatCreate(ws), await window.cove.chatCreate(ws, undefined, true)]
@@ -357,35 +357,30 @@ test('an incognito chat in Chats: its agent works in the Computer’s tabs, and 
   await tool('computer_browser_open', { url: base + '/Plain%20tab' }, open, home)
   await at('/Plain%20tab')
   await expect.poll(async () => (await visits('Plain%20tab')).length).toBe(1)
-  // In a tab of its own from the first page on, and in that tab afterwards.
-  await tool('computer_browser_open', { url: base + '/Hush%20one', newTab: true }, secret, home)
-  await at('/Hush%20one')
-  await tool('browser_navigate', { url: base + '/Hush%20two' }, secret, home)
-  await at('/Hush%20two')
-  await tool('computer_browser_open', { url: base + '/Hush%20three' }, secret, home)
-  await at('/Hush%20three')
+  // The incognito chat's agent has a page of its own; the Computer's tab stays where it was.
+  await tool('browser_navigate', { url: base + '/Hush%20one' }, secret, home)
   await window.waitForTimeout(600)
+  await at('/Plain%20tab')
   expect(await visits('Hush')).toEqual([])
-  // Also after a start: the tab is still there.
-  await window.reload()
-  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  // A second net under that: tabs marked as private, one before a start and one after it.
+  await tool('computer_browser_open', { url: base + '/Plain%20two', newTab: true }, open, home)
+  await at('/Plain%20two')
   const tabs = await window.evaluate(() => (JSON.parse(localStorage.getItem('cove.desktopTabs')!) as { id: string }[]).map((t) => t.id))
   const may = (): Promise<boolean[]> => window.evaluate((ids) => Promise.all(ids.map((id) => window.cove.libraryMayKeep(id))), tabs)
-  await tool('app_open_view', { view: 'computer' })
+  await window.evaluate((id) => window.cove.libraryPrivateTab(id), tabs[1])
   await expect.poll(may).toEqual([true, false])
-  // The person's own tab, in front after the start: once its agent works there, that one is not either.
+  await window.reload()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  await tool('app_open_view', { view: 'computer' })
   await at('/Plain%20tab')
-  await tool('browser_navigate', { url: base + '/Hush%20four' }, secret, home)
-  await at('/Hush%20four')
-  await window.waitForTimeout(600)
-  expect(await visits('Hush')).toEqual([])
-  expect(await may()).toEqual([false, false])
+  await window.evaluate((id) => window.cove.libraryPrivateTab(id), tabs[0])
+  await expect.poll(may).toEqual([false, false])
   // The window writes its own copies of settings back at the next start: not of this one, or this tab were forgotten.
   for (const start of ['second', 'third']) {
     await window.reload()
     await window.waitForSelector('.sidebar', { timeout: 20_000 })
     await tool('app_open_view', { view: 'computer' })
-    await at('/Hush%20four')
+    await at('/Plain%20tab')
     expect(await may(), `${start} start`).toEqual([false, false])
   }
   await window.evaluate(([id, u]) => window.cove.browserNavigate(id, u), [tabs[0], base + '/Hush%20five'])

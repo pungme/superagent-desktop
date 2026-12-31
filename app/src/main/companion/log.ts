@@ -7,7 +7,7 @@ import { basename, extname, isAbsolute, relative } from 'path'
 import { statSync } from 'fs'
 import { agentBus, listSessions, getSessionOpts } from '../agent'
 import { keepThumbnails } from './attachments'
-import { keepReplyImages } from '../files'
+import { hideReplyImages, keepReplyImages } from '../files'
 import { getWorkspacePath, chatCwd } from '../store'
 import { discoverSkills } from '../skills'
 import { RoutingReceipts } from '../legacy-routing'
@@ -377,7 +377,8 @@ export function startCompanionLog(): void {
       // Same store the user's own sent pictures use (see attachments.ts):
       // bytes stay off to the side, keyed by the id the wire event carries,
       // fetched over chat.image on whichever device looks.
-      for (const img of out.images ?? []) keepThumbnails(img.id, img.images)
+      const secret = isIncognitoChat(chatId)
+      for (const img of out.images ?? []) keepThumbnails(img.id, img.images, secret ? chatId : undefined)
       if (!out.persist.length) return
       const enriched = out.persist.map((data) => {
         // The CLI's own slash_commands only covers its built-ins; the renderer
@@ -401,7 +402,11 @@ export function startCompanionLog(): void {
       const named = stored.filter((e) => e.data.kind === 'assistant' && e.data.text.includes(']('))
       if (named.length) {
         const base = chatCwd(chatId) ?? (workspaceId ? getWorkspacePath(workspaceId) : undefined)
-        setImmediate(() => {
+        // Of an incognito chat no copy is made, also not by the window that draws them.
+        if (secret) for (const e of named) {
+          if (e.data.kind === 'assistant') hideReplyImages(e.data.text, base)
+        }
+        else setImmediate(() => {
           for (const e of named)
             if (e.data.kind === 'assistant') void keepReplyImages(e.data.text, base)
         })
@@ -470,7 +475,7 @@ export function startCompanionLog(): void {
       const ev = record(chatId, data)
       // Keep a thumbnail under the id the event actually carries, so a device
       // that did not send this message can still show its pictures.
-      if (raw?.length) keepThumbnails(data.id, raw)
+      if (raw?.length) keepThumbnails(data.id, raw, isIncognitoChat(chatId) ? chatId : undefined)
       if (!isOwned(id, owned)) {
         void appendChatItems(chatId, toLegacyItems([ev.data])).catch(console.error)
         // appendChatItems broadcasts only after the durable commit.

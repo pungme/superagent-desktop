@@ -1,3 +1,4 @@
+import { isKnownIncognito } from './incognito-ids'
 import { linkPath } from './platform-shell'
 import { ipcMain } from 'electron'
 import { execFile } from 'child_process'
@@ -606,7 +607,8 @@ export async function cutChatBranch(
   projectPath: string,
   hint: string
 ): Promise<string | null> {
-  const cwd = await ensureChatBranch(projectPath, hint)
+  // A branch is named after the hint, and outlives the chat.
+  const cwd = await ensureChatBranch(projectPath, isKnownIncognito(chatId) ? 'work' : hint)
   if (!cwd) return null
   if (!getChat(chatId)) {
     await removeCopy(projectPath, cwd)

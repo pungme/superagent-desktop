@@ -51,4 +51,19 @@ describe('quit drain', () => {
     expect(preventDefault).not.toHaveBeenCalled()
     expect(task).toHaveBeenCalledTimes(1)
   })
+
+  it('waits for what else must happen before the app is gone, also when one of them fails', async () => {
+    const events = new EventEmitter()
+    fake.on.mockImplementation((name, cb) => events.on(name, cb))
+    const { registerQuitDrain, drainBeforeQuit, alsoBeforeQuit } = await import('./quit-drain')
+    const order: string[] = []
+    registerQuitDrain(async () => void order.push('terminals'))
+    alsoBeforeQuit(async () => {
+      order.push('fails')
+      throw new Error('no')
+    })
+    alsoBeforeQuit(async () => void order.push('incognito'))
+    await drainBeforeQuit()
+    expect(order).toEqual(['terminals', 'fails', 'incognito'])
+  })
 })

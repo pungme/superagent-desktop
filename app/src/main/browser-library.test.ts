@@ -34,8 +34,9 @@ import {
   searchBookmarks,
   visits
 } from './browser-library'
-import { stripCopiedCompanion } from './data-copy'
+import { copyStores, stripCopiedCompanion } from './data-copy'
 import { registerDesktopIpc } from './desktop'
+import { endIncognito, noteIncognito, resetIncognito } from './incognito-ids'
 
 const HISTORY = `CREATE TABLE history (url TEXT PRIMARY KEY, title TEXT, visitCount INTEGER NOT NULL DEFAULT 1, lastVisit INTEGER NOT NULL);
   CREATE TABLE chats (id TEXT PRIMARY KEY, incognito INTEGER NOT NULL DEFAULT 0);
@@ -71,6 +72,17 @@ describe('history', () => {
     expect(history()).toEqual([])
     for (const id of ['ws::open', 'ws::open::t17-ab', 'ws']) visit(G, 1, '', id)
     expect(visits(db)).toHaveLength(3)
+  })
+  it('writes nothing for a chat known as incognito, whatever its row says and also after it is gone', () => {
+    noteIncognito('open')
+    visit(G, 1)
+    endIncognito('open')
+    visit(G, 2, '', 'ws::open::t1')
+    expect(mayStartWith(db, 'ws', 'ws::open')).toBe(false)
+    expect(visits(db)).toEqual([])
+    resetIncognito()
+    visit(G, 3)
+    expect(visits(db)).toHaveLength(1)
   })
   it('writes nothing for an id nobody knows', () => {
     for (const id of ['what-is-this', 'dtab-1', 'gone-project', '__desktop_chat__', 'ws::', '::open::x::']) visit(G, 1, '', id)
@@ -271,6 +283,25 @@ it('a data copy for an agent goes out without them', async () => {
     d.close()
     await stripCopiedCompanion(file)
     for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f)).includes('orchid'), f).toBe(false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('a data copy holds no scrap of pages cleared before it was taken', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-library-'))
+  try {
+    const d = new Database(join(dir, 'cove.db'))
+    d.pragma('journal_mode = WAL')
+    d.exec(HISTORY)
+    ensureBrowserLibrary(d)
+    for (let i = 0; i < 2000; i++)
+      recordPage(d, { url: `https://orchid.test/${i}`, title: 'orchid', at: i + 1, paneId: 'ws', visited: true })
+    clearHistory(d, 0)
+    recordPage(d, { url: 'https://orchid.test/now', title: 'orchid', at: 1, paneId: 'ws', visited: true })
+    const c = await copyStores(dir, join(dir, 'copies'))
+    d.close()
+    expect(readFileSync(join(c.folder, 'cove.db')).includes('orchid')).toBe(false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -4,6 +4,7 @@ import { constants, existsSync, statSync } from 'fs'
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { LIBRARY_TABLES } from '../shared/browser-library'
+import { INCOGNITO_ROWS, incognitoIds } from './incognito-ids'
 
 /**
  * A consistent copy of Superagent's live stores, taken by the app itself, for agents that need real
@@ -35,6 +36,8 @@ export interface DataCopy {
 
 interface Manifest {
   companionStripped?: 1
+  /** 2: rewritten as well, so that no scrap of a chat deleted long ago is in it. 3: nor of the browsing history. */
+  incognitoStripped?: 3
   takenAt: number
   /** The chats that asked for this copy (the cleanup of store copies removes it once all are closed). */
   owners?: string[]
@@ -61,11 +64,11 @@ export async function snapshotStore(src: string, dest: string): Promise<void> {
 }
 
 /** Replay and fold the copy's WAL into its file, off the main thread (the system sqlite3, on the copy). */
-function foldWal(dest: string): Promise<void> {
+function foldWal(dest: string, rebuild = false): Promise<void> {
   return new Promise<void>((resolve, reject) =>
     execFile(
       '/usr/bin/sqlite3',
-      [dest, 'PRAGMA wal_checkpoint(TRUNCATE);'],
+      [dest, `${rebuild ? 'VACUUM; ' : ''}PRAGMA wal_checkpoint(TRUNCATE);`],
       { timeout: 5 * 60_000 },
       (err) => (err ? reject(err) : resolve())
     )
@@ -147,7 +150,7 @@ async function takeCopy(
     const folder = join(root, name)
     const m = await readManifest(folder)
     const age = m ? now() - m.takenAt : Infinity
-    if (!reuse && !fresh && m && m.companionStripped === 1 && age < REUSE_MS && untouched(folder, m)) {
+    if (!reuse && !fresh && m && m.companionStripped === 1 && m.incognitoStripped === 3 && age < REUSE_MS && untouched(folder, m)) {
       reuse = { folder, files: Object.keys(m.files), takenAt: m.takenAt, reused: true }
       continue
     }
@@ -160,13 +163,20 @@ async function takeCopy(
   let folder = join(root, stamp(takenAt))
   for (let i = 2; existsSync(folder); i++) folder = join(root, `${stamp(takenAt)}-${i}`)
   await mkdir(folder, { recursive: true })
-  const manifest: Manifest = { takenAt, companionStripped: 1, files: {} }
+  const manifest: Manifest = { takenAt, companionStripped: 1, incognitoStripped: 3, files: {} }
+  const secret = new Set<string>()
   try {
     for (const file of COPIED_STORES) {
       const src = join(dataDir, file)
       if (!existsSync(src)) continue
       await snapshotStore(src, join(folder, file))
-      if (file === 'cove.db') await stripCopiedCompanion(join(folder, file))
+      if (file === 'cove.db') {
+        await stripCopiedCompanion(join(folder, file))
+        for (const id of copiedIncognito(join(folder, file))) secret.add(id)
+      }
+      // Asked again for each store: a chat made since the first one was copied is only in the second.
+      for (const id of incognitoIds()) secret.add(id)
+      await stripCopiedIncognito(join(folder, file), [...secret])
       const st = statSync(join(folder, file))
       manifest.files[file] = { size: st.size, mtimeMs: st.mtimeMs }
     }
@@ -200,6 +210,54 @@ export async function stripCopiedCompanion(file: string): Promise<void> {
     db.close()
   }
   await foldWal(file)
+}
+
+const hasTable = (db: Database.Database, name: string): boolean =>
+  !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+
+/** The incognito chats a copied cove.db holds, also those a crash left. */
+function copiedIncognito(file: string): string[] {
+  const db = new Database(file, { readonly: true, fileMustExist: true })
+  try {
+    if (!hasTable(db, 'chats')) return []
+    const cols = db.pragma('table_info(chats)') as { name: string }[]
+    if (!cols.some((c) => c.name === 'incognito')) return []
+    return db.prepare('SELECT id FROM chats WHERE incognito = 1').pluck().all() as string[]
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * On the COPY only: every row of these chats, and their bytes. Works on either store. secure_delete is not
+ * enough: a page that was split keeps the old text in its unused part, so the copy is written anew.
+ */
+export async function stripCopiedIncognito(file: string, chats: string[]): Promise<void> {
+  const db = new Database(file, { fileMustExist: true })
+  try {
+    db.pragma('secure_delete = ON')
+    db.transaction(() => {
+      // The sessions of the ones already gone.
+      if (hasTable(db, 'kv')) db.prepare("DELETE FROM kv WHERE key = 'incognito.leftovers'").run()
+      for (const id of chats) {
+        for (const [table, column] of [
+          ...INCOGNITO_ROWS.map((t) => [t, 'chatId']),
+          ['transcript_items', 'chatId'],
+          ['transcripts', 'id'],
+          ['chat_counts', 'id'],
+          ['chat_data', 'id'],
+          ['chats', 'id']
+        ])
+          if (hasTable(db, table)) db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(id)
+        if (hasTable(db, 'kv')) db.prepare('DELETE FROM kv WHERE instr(key, ?) > 0').run(id)
+      }
+    })()
+    db.pragma('wal_checkpoint(TRUNCATE)')
+  } finally {
+    db.close()
+  }
+  // Always: a restart forgets that there ever was one, and the scraps in the live file are copied with it.
+  await foldWal(file, true)
 }
 
 /** What the agent is told. */

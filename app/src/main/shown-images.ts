@@ -68,6 +68,11 @@ export function replyImageTargets(text: string): string[] {
   return out
 }
 
+/** Pictures only an incognito chat showed: drawn, never copied. A copy an ordinary chat already has stays. */
+const notKept = new Set<string>()
+export const neverKeepShown = (path: string): void => void notKept.add(path)
+export const mayKeepShown = (path: string): void => void notKept.delete(path)
+
 /** Beside each copy, the path it is a copy of: what the cap checks before removing one. */
 function sourceNoteFor(copy: string): string {
   return copy.replace(/\.jpg$/, '.src')
@@ -80,7 +85,7 @@ function sourceNoteFor(copy: string): string {
  */
 export function keepShownImage(path: string, fileMtimeMs: number, jpeg: () => Buffer): void {
   const f = fileFor(path)
-  if (!f) return
+  if (!f || notKept.has(path)) return
   try {
     if (existsSync(f) && statSync(f).mtimeMs >= fileMtimeMs) return
     mkdirSync(root, { recursive: true })
@@ -169,6 +174,7 @@ export async function keepShownImageAside(
   const f = fileFor(path)
   if (!f || process.platform !== 'darwin') return false
   if (freshKeptShownImage(path, fileMtimeMs)) return true
+  if (notKept.has(path)) return false
   const tmp = join(root, `.tmp-${randomUUID()}`)
   // Neither ends in .jpg, or one left behind by a quit would count as a kept copy (sips looks inside).
   const src = `${tmp}-src`

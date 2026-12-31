@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { findSessionFiles, forgetAgentSession, sessionHomes } from './incognito'
+import { findSessionFiles, forgetAgentSession, forgetPastedPictures, pastedFolder, sessionHomes } from './incognito'
 
 /**
  * An incognito chat takes the agent's own log of its session with it. Against
@@ -48,6 +48,38 @@ describe('forgetting an agent session', () => {
     expect(existsSync(join(main, ID))).toBe(false)
     expect(existsSync(join(acct, `${ID}.jsonl`))).toBe(false)
     expect(existsSync(join(main, `${OTHER}.jsonl`))).toBe(true)
+  })
+
+  it('removes what Claude keeps beside its log under the same session, and nobody else’s', () => {
+    const c = join(root, 'home', '.claude')
+    homes.claudeTmp = [join(root, 'tmp-claude')]
+    const of = (id: string): string[] => [
+      join(c, 'file-history', id, 'a@v1'),
+      join(c, 'session-env', id, 'env'),
+      join(c, 'tasks', id, '1.json'),
+      join(c, 'debug', `${id}.txt`),
+      join(c, 'todos', `${id}.json`),
+      join(c, 'todos', `${id}-agent-${id}.json`),
+      join(root, 'tmp-claude', '-p', id, 'tasks', 'b.output')
+    ]
+    for (const p of [...of(ID), ...of(OTHER)]) put(p)
+    put(join(c, 'todos', `${OTHER}-agent-${ID}.json`)) // the other session's
+    put(join(c, 'history.jsonl'))
+    forgetAgentSession('claude', ID, homes)
+    expect(of(ID).filter(existsSync)).toEqual([])
+    expect([...of(OTHER), join(c, 'todos', `${OTHER}-agent-${ID}.json`), join(c, 'history.jsonl')].every(existsSync)).toBe(true)
+  })
+
+  it('pictures pasted into an incognito chat have a folder of their own, and only that goes', () => {
+    expect(pastedFolder(ID)).not.toBe(pastedFolder())
+    expect(pastedFolder('../x')).toBe(pastedFolder())
+    const mine = join(pastedFolder(ID), 'p.png')
+    const other = join(pastedFolder(OTHER), 'p.png')
+    put(mine)
+    put(other)
+    forgetPastedPictures(ID)
+    expect([existsSync(mine), existsSync(other)]).toEqual([false, true])
+    forgetPastedPictures(OTHER)
   })
 
   it("removes Codex's rollout file for that session", () => {

@@ -1,3 +1,4 @@
+import { nameForOthers } from './incognito-ids'
 import { getChat } from './store'
 import { simulatorWentOn } from './sim-handoff'
 import {
@@ -144,7 +145,7 @@ export async function simulatorBeforeShell(
     names: knownDeviceNames(),
     takenBy: (udid) => {
       const holder = chatHoldingSimulator(udid, chatId)
-      return holder ? getChat(holder)?.title || 'another conversation' : null
+      return holder ? nameForOthers(holder, getChat(holder)?.title) || 'another conversation' : null
     }
   })
   // Let through: whatever free device it names is this conversation's now.

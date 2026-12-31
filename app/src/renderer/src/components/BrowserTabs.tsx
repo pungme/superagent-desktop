@@ -94,19 +94,9 @@ export function BrowserTabs({
     if (activeId !== standId) setChosenId(standId)
   }
   const pageUrls = useStore((s) => s.pageUrl)
-  // pageUrl is keyed by whatever BrowserPane's own workspaceId resolved to —
-  // the real workspaceId for the base tab (so the sidebar's "has a page"
-  // badge etc. still key off it, same as before tabs existed), the tab's own
-  // id for every other tab (BrowserPane's default when workspaceId is
-  // omitted). Matches the same split in the JSX below.
-  const pageUrlKey = useCallback(
-    (t: Tab): string => (t.id === basePaneId && workspaceId ? workspaceId : t.id),
-    [basePaneId, workspaceId]
-  )
-  const urlOf = useCallback(
-    (t: Tab): string => pageUrls[pageUrlKey(t)] ?? '',
-    [pageUrls, pageUrlKey]
-  )
+  // By the tab's own id, never the project's: chats of one project share that one,
+  // so a page opened in one chat (an incognito one too) was saved as another's.
+  const urlOf = useCallback((t: Tab): string => pageUrls[t.id] ?? '', [pageUrls])
 
   // The project's page (the file's chip, the sidebar's badge) is the first tab's; without one, its stand-in's.
   const standUrl = standId === basePaneId ? null : (pageUrls[standId] ?? '')

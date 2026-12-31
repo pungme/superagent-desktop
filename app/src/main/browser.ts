@@ -33,7 +33,8 @@ import {
   app,
   Menu,
   clipboard,
-  dialog
+  dialog,
+  session
 } from 'electron'
 import { connect as tcpConnect } from 'net'
 import { fileURLToPath } from 'url'
@@ -44,7 +45,8 @@ import { appendFileSync, renameSync, statSync, writeFileSync } from 'fs'
 import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
-import { isIncognitoChat, kvGet, kvSet } from './store'
+import { kvGet, kvSet } from './store'
+import { incognitoProfile, namesEndedIncognito, namesIncognito, onIncognitoEnd, profileFor } from './incognito-ids'
 import { parseZooms, withZoom, zoomIn, zoomSite, type Zooms } from '../shared/page-zoom'
 import { isPdfPage, pdfZoom, pdfZoomReady } from './pdf-zoom'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
@@ -68,6 +70,11 @@ import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../sha
 // One line per event in userData/pane-debug.log, rotated once at ~512 KB.
 let paneLogWrites = 0
 export function paneLog(event: string, id: string, detail = ''): void {
+  // That something happened, not where: the details are mostly addresses.
+  if (namesIncognito(id) || namesIncognito(detail)) {
+    id = 'incognito'
+    detail = ''
+  }
   try {
     const file = join(app.getPath('userData'), 'pane-debug.log')
     // Looked at on the first line and every 500 lines after, not once per run: a run of days
@@ -245,9 +252,11 @@ async function fetchFavicon(id: string, url: string, onReady: () => void): Promi
     // served a page to "Chrome" then sees a favicon request from Electron on
     // the same connection — which is worse than either alone, and is the kind
     // of contradiction bot detection is built to spot.
-    const res = await recoveringFetch(url, {
-      headers: { 'User-Agent': chromeUserAgent(app.userAgentFallback) }
-    })
+    const options = { headers: { 'User-Agent': chromeUserAgent(app.userAgentFallback) } }
+    // The app's own session keeps a cache on disk, with the address of every icon.
+    const res = await (namesIncognito(id)
+      ? session.fromPartition(profileFor(id, 'incognito')).fetch(url, options)
+      : recoveringFetch(url, options))
     if (!res.ok) return
     const buf = Buffer.from(await res.arrayBuffer())
     if (buf.length === 0 || buf.length > 200_000) return // skip empty/absurd
@@ -418,7 +427,8 @@ function wirePdfSaveBack(ses: Electron.Session): void {
       const target = fileURLToPath(pageUrl.split('?')[0])
       item.setSavePath(target)
       item.once('done', (_ev, state) => {
-        if (!Notification.isSupported()) return
+        // macOS keeps notifications: an incognito chat's file is not named in one.
+        if (!Notification.isSupported() || namesIncognito(paneIdOfWebContents(wc) ?? popupOpener.get(wc))) return
         new Notification(
           state === 'completed'
             ? { title: 'PDF saved', body: basename(target) }
@@ -1266,6 +1276,10 @@ function makePane(
   partition: string,
   offscreen: boolean
 ): void {
+  // Asked for just before its chat was deleted: nothing would ever close it.
+  if (namesEndedIncognito(id)) return
+  // Decided here, where every page is made (shown, hidden, woken, revived), never by the window's word.
+  partition = profileFor(id, partition)
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
   const view = new WebContentsView({
     webPreferences: {
@@ -1650,12 +1664,6 @@ const ZOOMS_KEY = 'browser:zooms'
 let zooms: Zooms | undefined
 /** What an incognito chat zoomed, by its base pane: never written down, gone with the chat. It reads the saved ones. */
 const incognitoZooms = new Map<string, Zooms>()
-function isIncognitoPane(id: string): boolean {
-  const base = tabBase(id)
-  const chat = base.split('::')[1]
-  return incognitoZooms.has(base) || (!!chat && isIncognitoChat(chat))
-}
-
 /** The site a pane's zoom belongs to; also for a sleeping page, which the window asks about before it wakes. */
 function zoomSiteOf(id: string): string {
   return zoomSite(errorUrlByPane.get(id) ?? livePage(panes.get(id))?.getURL() ?? sleepingUrl(id))
@@ -1721,7 +1729,7 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
     return next
   }
   const site = zoomSiteOf(id)
-  if (isIncognitoPane(id)) {
+  if (namesIncognito(id)) {
     // 100% too: it may differ from the saved one.
     incognitoZooms.set(tabBase(id), { ...incognitoZooms.get(tabBase(id)), [site]: next })
   } else saveZoom(site, next)
@@ -1820,6 +1828,14 @@ function closePane(id: string): void {
     page.close()
   }
 }
+
+// An incognito chat is gone: its pages close (also those asleep), and its profile is emptied at once, not at quit.
+onIncognitoEnd((chatId) => {
+  for (const id of [...panes.keys(), ...sleeping.keys()]) if (id.includes(chatId)) destroyBrowserPane(id)
+  for (const id of incognitoZooms.keys()) if (id.includes(chatId)) incognitoZooms.delete(id)
+  const ses = session.fromPartition(incognitoProfile(chatId))
+  void Promise.all([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()]).catch(() => {})
+})
 
 /** Close a hidden page and keep where it was, to open it again on the next reach. */
 function sleepPane(id: string): void {

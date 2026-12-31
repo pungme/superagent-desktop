@@ -36,9 +36,9 @@ opening and going there `lib/browser-library.ts`). ⌘Y, ⌥⌘B, ⌘D (menu bar
 page makes no visit, and a new title only updates a row that exists, or a page just removed would come back. A visit counts when the page is there
 (`arrived`), not while it is on its way. Addresses go through `savedAddress`: no user name, password or `#access_token` / `#id_token`. `ensureBrowserLibrary` is one transaction and
 cleans and shows, at every start, what an older version wrote in between.
-`mayKeep(paneId)` is asked on every write from a page and says yes only to ids it knows: a chat that is there and not incognito, a project, an open tab of the Computer. An incognito chat
-in Chats works in the Computer's tabs (`dtab-…`), whose id does not say so: `keepTabPrivate` marks the tab, from `browserPane()` in mcp.ts and before `computer_browser_open` loads (the list `browser.privateTabs` is main's own in `shared/kv-owned.ts`, or the window's stale
-copy comes back over it at the second start).
+`mayKeep(paneId)` is asked on every write from a page and says yes only to ids it knows: a chat that is there and not incognito, a project, an open tab of the Computer. It asks `namesIncognito`
+first, so also after the delete. An incognito chat has its own pane, never the Computer's tabs (`drivesComputer`, incognito-chats.md); under that is a second net, `keepTabPrivate`:
+nothing from a marked `dtab-…` is saved until it is closed (the list `browser.privateTabs` is main's own in `shared/kv-owned.ts`, or the window's stale copy comes back over it).
 `mayStartWith` guards a project's `browserUrl` the same way. The new tab page is a page an agent can read, so it holds no list: the window draws the most visited over it
 (`NewTabPage.tsx`, the look of `EMPTY_PAGE` twice). Agents' screenshots cover other apps by window, not parts of ours: an open panel is still seen in them. Agents get neither: no tool, no kv
 row, the panel is `data-agent-off`, and a data copy goes out without `LIBRARY_TABLES`. The star is in the address field; under 360 px, and while an agent's Stop is there, it is not:
