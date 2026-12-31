@@ -1173,7 +1173,7 @@
     .wc-team h3 { font-size: 40px; line-height: 1.1; }
     .wc-team p { font-family: var(--display); font-size: 21px; line-height: 1.38; }
     .wc-team > img, .wc-app > .apps { flex: 1; min-width: 0; margin: 40px; border-radius: 12px; box-shadow: 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
-    /* An app just for you: three small apps in the tabs of one chat. The pictures take turns, three rounds, then rest on
+    /* An app just for you: three apps whose agent does the work (app/scripts/landing-apps). The pictures take turns, three rounds, then rest on
        the first; hovering holds them, and reduced motion shows only the first. */
     .wc-app { background: linear-gradient(135deg, #ecfeff, #f0fdf4 55%, #fff7ed); }
     .apps { position: relative; }
@@ -1569,11 +1569,11 @@
           <img src="shots/build-test-2-light-900.webp" srcset="shots/build-test-2-light-900.webp 900w, shots/build-test-2-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1223" loading="lazy" decoding="async" alt="Asked to try guest checkout on a phone size, the agent placed a test order in the page beside the chat, found the Pay button below the edge of the screen, fixed it and ran it again." />
         </article>
         <article class="wc wc-team wc-app" id="apps">
-          <div class="wc-t"><h3>Makes an app just for you.</h3><p>&ldquo;Make me a habit tracker and open it here.&rdquo; It builds a small app that works right beside the chat. A spending dashboard, a trip planner, whatever you need. To change it, just ask.</p></div>
+          <div class="wc-t"><h3>Makes an app just for you.</h3><p>&ldquo;Make an app that reads our rivals&rsquo; pricing pages and shows me what changed.&rdquo; An agent builds it, then does the work in it each time you ask. A lease to check, crash reports to sort: say what you need.</p></div>
           <div class="apps">
-            <img src="shots/app-spending-light-900.webp" srcset="shots/app-spending-light-900.webp 900w, shots/app-spending-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="A spending dashboard Superagent made from a bank export, open beside the chat: €7,812 spent since September, a chart by month and the biggest categories. A habit tracker and a Lisbon trip planner are open in the next tabs." />
-            <img src="shots/app-habits-light-900.webp" srcset="shots/app-habits-light-900.webp 900w, shots/app-habits-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
-            <img src="shots/app-lisbon-light-900.webp" srcset="shots/app-lisbon-light-900.webp 900w, shots/app-lisbon-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
+            <img src="shots/app-pricewatch-light-900.webp" srcset="shots/app-pricewatch-light-900.webp 900w, shots/app-pricewatch-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Price watch, an app made in Superagent, with its chat beside it. The agent read three rivals’ pricing pages: Halden went from €24 to €31 a person, Tidewater from €22 to €19. Two more apps take turns with it: Lease check marks four points in a 14-page lease, and Crash reader finds the change that causes most crashes." />
+            <img src="shots/app-leasecheck-light-900.webp" srcset="shots/app-leasecheck-light-900.webp 900w, shots/app-leasecheck-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
+            <img src="shots/app-crashreader-light-900.webp" srcset="shots/app-crashreader-light-900.webp 900w, shots/app-crashreader-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
           </div>
           <script>
             (function (a) { if (!window.IntersectionObserver) return; var o = new IntersectionObserver(function (e) { if (e[0].isIntersecting) { a.classList.add('on'); o.disconnect() } }, { threshold: 0.5 }); o.observe(a) })(document.querySelector('.apps'))
