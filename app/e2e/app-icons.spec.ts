@@ -12,7 +12,7 @@ import { inApp, openPage, onAppsPage, openFromPage, rig, shoot } from './_user-a
 const SHOTS = process.env.ICON_SHOTS
 const OURS = ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills', 'bug-triage', 'monday-report', 'release-notes']
 /** What the page offers; the others only stay with whoever has them. */
-const OFFERED = ['monday-report', 'bug-triage', 'bills', 'meetings', 'follow-ups']
+const OFFERED = ['monday-report', 'inbox', 'bug-triage', 'bills', 'meetings', 'follow-ups']
 
 for (const theme of ['light', 'dark'] as const)
   test(`the agents' icons everywhere, ${theme}`, async () => {

@@ -1,3 +1,4 @@
+import { agentsOf, forbidsStep, goOf, isBareGo, isStep, type Answered } from './answered-by'
 import { matchMemory, matchWords, type MemoryRow } from './conductor-state-block'
 
 /**
@@ -15,8 +16,11 @@ const MAX_LATE = 300
 
 const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 
-/** Words with no content of their own: a bare yes/ok/go carries nothing to quote. */
-const BARE = /^(?:yes+|yep|yeah|ok(?:ay)?|go|go ahead|do it|sure|alright|thanks?|please|continue|no|nope)[\s.!?]*$/i
+import { onlyHandsOver } from './who-builds'
+
+/** Words with nothing for an agent: a bare yes/ok/go, and "dont do it yourself", which is said to the Conductor. */
+const BARE = { test: (m: string): boolean => BARE_WORD.test(m) || onlyHandsOver(m) === 'bare' }
+const BARE_WORD = /^(?:yes+|yep|yeah|ok(?:ay)?|go|go ahead|do it|sure|alright|thanks?|please|continue|no|nope)[\s.!?]*$/i
 
 /**
  * Is this message about the brief? 2026-12-25: the person asked the Conductor "What use so much cpu
@@ -99,6 +103,8 @@ export interface PersonWord {
   text: string
   /** What the message answers, when the person replied to one: it says what a short answer is about. */
   replyTo?: string
+  /** A pick or a bare go: the question it answers, and whose (shared/answered-by.ts). */
+  answers?: Answered
 }
 
 export interface SendTo {
@@ -130,15 +136,25 @@ const GOES_ON = /^(?:actually|no+|nope|nah|nein|wait|sorry|instead)\b/i
  * A short answer is about what it replies to, whatever words it shares ("Merge into main", about #236).
  * What was written after a message about this send may take it back ("actually no, cancel that") and is
  * never left out. Bare acknowledgements count for nothing. Oldest first.
+ *
+ * A pick or a bare go belongs to the agent whose question it answered, whatever words it shares: for
+ * another agent it is `also`, and it never goes to a new one. Whose question it was unknown, a step that
+ * needs a go (merge, release, delete, mail) is `also`; so is a bare go beside a brief that forbids one.
  */
-export function sortPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): SortedWords {
+function sortOrders(messages: (string | PersonWord)[], brief: string, to: SendTo): SortedWords {
   const about = `${brief}\n${to.agent ?? ''}`
+  type Sorted = PersonWord & { a: 'yes' | 'no' | 'open'; put?: 'also' | 'out' }
   const all = messages
-    .map((m) => (typeof m === 'string' ? { text: m } : m))
-    .map((m) => ({ text: m.text.trim(), replyTo: m.replyTo }))
+    .map((m): PersonWord => (typeof m === 'string' ? { text: m } : m))
+    .map((m) => ({ text: m.text.trim(), replyTo: m.replyTo || m.answers?.question || undefined, answers: m.answers }))
     .filter((m) => m.text && !BARE.test(m.text))
-    .map((m) => {
+    .map((m): Sorted => {
+      const whose = m.answers && goOf(m.answers, to.agent)
+      if (whose === 'theirs') return { ...m, a: 'yes' }
+      if (whose === 'another' || whose === 'nobody') return { ...m, a: 'no', put: to.agent === undefined ? 'out' : 'also' }
+      if (m.answers && isStep(m.text, m.answers)) return { ...m, a: 'no', put: 'also' }
       const a = overlap(m.text, about)
+      if (a === 'everyday' && isBareGo(m.text) && forbidsStep(brief)) return { ...m, a: 'no', put: 'also' }
       if (a === 'yes' || !m.replyTo) return { ...m, a: a === 'everyday' ? 'yes' : a }
       const r = overlap(m.replyTo, about)
       if (r === 'open') return { ...m, a: a === 'everyday' ? 'yes' : a }
@@ -151,6 +167,8 @@ export function sortPersonWords(messages: (string | PersonWord)[], brief: string
   const latest = new Set<number>()
   if (to.agent === undefined && first < 0)
     for (let i = all.length - 1; i >= 0; i--) {
+      // Its take-back goes no further either.
+      if (all[i].put) break
       if (isQuestion(all[i].text)) continue
       latest.add(i)
       if (all[i].replyTo || !(TAKES_BACK.test(all[i].text) || GOES_ON.test(all[i].text))) break
@@ -160,14 +178,33 @@ export function sortPersonWords(messages: (string | PersonWord)[], brief: string
   const noTopic = all.every((x) => x.a === 'open') && (to.agent !== undefined || latest.size > 0 || all.every((x) => isQuestion(x.text)))
   const res: SortedWords = { own: [], also: [], out: [] }
   all.forEach((x, i) => {
-    const m: PersonWord = x.replyTo ? { text: x.text, replyTo: x.replyTo } : { text: x.text }
+    const m: PersonWord = {
+      text: x.text,
+      ...(x.replyTo ? { replyTo: x.replyTo } : {}),
+      ...(x.answers && goOf(x.answers, to.agent) !== 'unsure' ? { answers: x.answers } : {})
+    }
     const after = first >= 0 && i > first
-    if (x.a === 'yes' || noTopic || (after && x.a === 'open')) res.own.push(m)
+    if (x.put) res[x.put].push(m)
+    else if (x.a === 'yes' || noTopic || (after && x.a === 'open')) res.own.push(m)
     else if (after) res.also.push(m)
     else if (to.agent !== undefined) (x.a === 'no' && isQuestion(x.text) ? res.out : res.also).push(m)
     else (latest.has(i) ? res.own : res.out).push(m)
   })
   return res
+}
+
+/**
+ * `sortOrders`, with a limit set to the Conductor on a named thing ("dont do the release yourself") passed along
+ * as just that, never as this agent's order and never in the place of one.
+ */
+export function sortPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): SortedWords {
+  const all = messages.map((m) => (typeof m === 'string' ? { text: m } : m))
+  const limits = all.filter((m) => onlyHandsOver(m.text) === 'limit')
+  const res = sortOrders(all.filter((m) => !limits.includes(m)), brief, to)
+  if (!limits.length) return res
+  const at = (m: PersonWord): number => all.findIndex((x) => x.text.trim() === m.text)
+  const also = [...res.also, ...limits.map((m) => ({ text: m.text.trim(), ...(m.replyTo ? { replyTo: m.replyTo } : {}) }))]
+  return { ...res, also: also.sort((a, b) => at(a) - at(b)) }
 }
 
 /** The messages that are about this send (`sortPersonWords`). */
@@ -196,11 +233,16 @@ function repliedTo(text: string): string {
   return t.length > 160 ? `${t.slice(0, 159)}…` : t
 }
 
-/** One message's words, trimmed to a block quote, under what it replied to. */
-function quoted(m: PersonWord, max: number): string {
+/** One message's words, trimmed to a block quote, under what it replied to; `notYours`: said to another agent. */
+function quoted(m: PersonWord, max: number, notYours = false): string {
   const t = m.text.length > max ? `${m.text.slice(0, max)}…` : m.text
   const reply = m.replyTo ? repliedTo(m.replyTo) : ''
-  return `${reply ? `(in reply to: "${reply}")\n` : ''}${t}`
+  const whose = !notYours || !m.answers
+    ? ''
+    : m.answers.unclear
+      ? "\n(It is not clear whose question this answered: nobody's go)"
+      : `\n(This was said to ${agentsOf(m.answers).join(' and ')}, not to you)`
+  return `${reply ? `(in reply to: "${reply}")\n` : ''}${t}${whose}`
     .split('\n')
     .map((l) => `> ${l}`)
     .join('\n')
@@ -218,12 +260,12 @@ export function withPersonWords(brief: string, personMessages: (string | PersonW
     ms.filter((m) => m.text.length < 12 || !have.includes(norm(m.text).slice(0, 200)))
   let used = 0
   // Past the budget a message is cut short, never left out.
-  const block = (ms: PersonWord[]): string =>
+  const block = (ms: PersonWord[], notYours = false): string =>
     ms
       .map((m) => {
         const max = used >= MAX_ALL ? MAX_LATE : MAX_EACH
         used += Math.min(m.text.length, max)
-        return quoted(m, max)
+        return quoted(m, max, notYours)
       })
       .join('\n')
   const top: string[] = []
@@ -233,7 +275,7 @@ export function withPersonWords(brief: string, personMessages: (string | PersonW
     top.push(
       `The person's own words (verbatim). If this brief and their words differ, their words win:\n${block(mine)}`
     )
-  if (others.length) top.push(`${ALSO_WROTE}\n${block(others)}`)
+  if (others.length) top.push(`${ALSO_WROTE}\n${block(others, true)}`)
   return withPriority([...top, brief].join('\n\n'), own.map((m) => m.text))
 }
 

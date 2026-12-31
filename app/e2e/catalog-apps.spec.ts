@@ -11,7 +11,8 @@ import { inApp, openPage, rig, shoot, toolsOf } from './_user-apps'
  * SHOTS=<folder> also takes pictures (the entries in them are made up). Nothing here clicks or types.
  */
 const SHOTS = process.env.SHOTS
-const names = ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills', 'release-notes', 'bug-triage', 'monday-report']
+// Without Meetings: Superagent draws it itself, so it has no page to look into.
+const names = ['follow-ups', 'weekly-report', 'research', 'bills', 'release-notes', 'bug-triage', 'monday-report']
 const RETIRED = ['freezer', 'reading-list', 'workout-log', 'birthdays', 'habits']
 type Rig = ReturnType<typeof rig>
 type Launched = Awaited<ReturnType<Rig['launch']>>
@@ -141,7 +142,6 @@ test('what the agent hands in arrives once in each app, checked, and survives a 
   const r = rig()
   let run = await r.launch()
   const HAND: Record<string, { list: string; good: object; bad: object; shows: string }> = {
-    meetings: { list: 'items', good: { kind: 'todo', text: 'Send the plan', who: 'Mira', meeting: 'm1' }, bad: { kind: 'todo' }, shows: 'Send the plan' },
     'follow-ups': { list: 'people', good: { name: 'Ana Ruiz', company: 'Kontor 9', next: '2030-01-15', draft: 'Hi Ana' }, bad: { company: 'No name' }, shows: 'Ana Ruiz' },
     'weekly-report': { list: 'jots', good: { text: 'New checkout is live', kind: 'done', date: '' }, bad: { kind: 'done' }, shows: 'New checkout is live' },
     research: { list: 'topics', good: { question: 'Which country first?', answer: 'Germany.' }, bad: { answer: 'No question' }, shows: 'Which country first?' },
@@ -159,7 +159,6 @@ test('what the agent hands in arrives once in each app, checked, and survives a 
       // Empty means empty: nothing made up is ever kept for the person.
       expect(kept(r, id, list), c).toEqual([])
       expect(await text(run.app, id), c).not.toMatch(BROKEN)
-      if (c === 'meetings') await inApp(run.app, id, "{ DB.meetings.push({ id: 'm1', title: 'Plan', date: today(), notes: 'x', sorted: false }); save(); void 0 }")
       if (c === 'release-notes') await inApp(run.app, id, "{ DB.projects.push({ id: 'p1', name: 'checkout', folder: '~/checkout' }); save(); void 0 }")
       writeFileSync(at(r, id, 'files', 'from-agent.json'), JSON.stringify([{ id: 'one', say: 'hello from the test', put: { [list]: [good, bad] } }]))
       await expect.poll(() => kept(r, id, list).length, { message: c, timeout: 15_000 }).toBe(1)

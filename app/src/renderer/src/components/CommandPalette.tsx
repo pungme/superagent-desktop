@@ -8,7 +8,7 @@ import { holdPaletteFocus } from '../lib/palette-focus'
 import { MatchText } from './MatchText'
 import { fuzzyFilter, fuzzyScore } from '../lib/fuzzy'
 import { stateTone, titleWithoutKey } from '../../../shared/conductor'
-import { reviewedLabel } from '../../../shared/review-words'
+import { isUntested, reviewedLabel } from '../../../shared/review-words'
 import { STATE_WORD } from '../../../shared/conductor-state'
 import {
   agentScore,
@@ -1434,7 +1434,7 @@ function AgentRow({
         title={reviewed ?? (a.why ? `${STATE_WORD[a.state]} · ${a.why}` : undefined)}
       >
         <i />
-        {reviewed ? 'Reviewed' : STATE_WORD[a.state]}
+        {isUntested(a.why) && reviewed ? 'Not tested' : reviewed ? 'Reviewed' : STATE_WORD[a.state]}
       </span>
     </>
   )

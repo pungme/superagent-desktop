@@ -393,7 +393,7 @@ export function AppsPage(): React.JSX.Element {
             )}
             <div>
               <dt>Kept</dt>
-              <dd>On this Mac. Your agent reads what you give it.</dd>
+              <dd>{c.kept ?? 'On this Mac. Your agent reads what you give it.'}</dd>
             </div>
           </dl>
         )}
@@ -430,9 +430,9 @@ export function AppsPage(): React.JSX.Element {
                 </div>
                 <p>{c.agent.reads}</p>
                 <p>
-                  {c.self
+                  {c.runs ?? (c.self
                     ? 'What reads for it is started without tools, and its answer is thrown away if it uses one. Every send asks you first, whatever your permission setting.'
-                    : 'Its agent works with your current permission setting, like any chat.'}
+                    : 'Its agent works with your current permission setting, like any chat.')}
                 </p>
               </>
             ) : (

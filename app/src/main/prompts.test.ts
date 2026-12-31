@@ -9,6 +9,7 @@ import { NO_SELF_ANSWER_RULE } from '../shared/awaits-person'
 import { TODOS_TOOL_RULE } from '../shared/agent-todos'
 import { ASK_RULE } from '../shared/conductor-state'
 import { conductorPrompt } from '../shared/conductor'
+import { HEADLESS_RULE } from '../shared/headless'
 
 const times = (text: string, part: string): number => text.split(part).length - 1
 
@@ -40,6 +41,39 @@ describe('one rule per subject (audit F1, 2026-12-25)', () => {
     expect(p).toContain('just ask in prose')
     expect(p).toContain('TaskCreate')
     expect(times(p, NO_SELF_ANSWER_RULE)).toBe(1)
+  })
+})
+
+describe('headless by default (2026-12-30, "it should always do things headless please")', () => {
+  it.each(['claude', 'codex', 'antigravity'] as const)('%s: every kind of chat is told, once', (provider) => {
+    const contexts = [
+      { provider, workspaceId: 'w1' },
+      { provider, workspaceId: 'w1', browserProject: true },
+      { provider, workspaceId: '__desktop__' }
+    ]
+    for (const c of contexts) expect(times(buildAppendedPrompt(c), HEADLESS_RULE)).toBe(1)
+    // A Conductor and its worker: from the briefing, never a second time from their own rules.
+    for (const lead of [conductorPrompt('auto'), TODOS_TOOL_RULE]) {
+      setConductorProbe(() => lead)
+      const p = buildAppendedPrompt({ provider, workspaceId: 'w1', chatId: 'c' })
+      setConductorProbe(() => '')
+      expect(times(p, HEADLESS_RULE)).toBe(1)
+    }
+  })
+  it('says what to do instead, when to ask, and that the person\'s own request wins', () => {
+    for (const w of ['offscreen rendering', 'say it is untested', 'ask block', 'that wins, for that one thing'])
+      expect(HEADLESS_RULE).toContain(w)
+    expect(HEADLESS_RULE.length).toBeLessThan(900)
+  })
+  it.skipIf(process.platform !== 'darwin')('computer use: from behind unless they asked', () => {
+    const p = buildAppendedPrompt({ provider: 'claude', workspaceId: 'w1' })
+    expect(p).toContain('work from behind, always, unless the user asked for something on their screen')
+    expect(p).not.toContain('bring an app forward only for what needs a real click')
+  })
+  it('a Conductor does not repeat it in its briefs, nor ask for the screen by itself', () => {
+    const p = conductorPrompt('auto')
+    expect(p).toContain('Every agent has the headless rule in its own standing rules: do not repeat it')
+    expect(p).toContain('unless the person asked for that; then send their words along')
   })
 })
 

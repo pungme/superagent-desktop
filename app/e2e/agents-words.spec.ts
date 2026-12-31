@@ -102,6 +102,29 @@ for (const real of [false, true])
           await page.waitForTimeout(1500)
           expect(await saysApp(page.locator('body'))).toEqual([])
           await shot('open')
+          // Meetings, which Superagent draws itself: opened from here, and nothing in it is pressed.
+          await page.evaluate(async () => {
+            const m = await window.cove.userApps.addOurs('meetings', false)
+            window.cove.userApps.open(m!.id)
+          })
+          await expect(page.getByTestId('meetings').locator('h1')).toBeVisible({ timeout: 20_000 })
+          expect(await saysApp(page.locator('body'))).toEqual([])
+          await expect(page.getByTestId('app-agent')).toHaveCount(0)
+          // The start ready agents share is not a way into it.
+          const no = await page.evaluate(async () => {
+            const m = (await window.cove.userApps.list()).find((a) => a.catalogId === 'meetings')!
+            return window.cove.userApps.start(m.id, { words: 'record this' })
+          })
+          expect(no).toEqual({ ok: false, why: 'It starts from its own button.' })
+          await shot('meetings')
+          // Get my invoices: its start screen, and nothing on it is pressed.
+          await page.evaluate(async () => {
+            const m = await window.cove.userApps.addOurs('invoices', false)
+            window.cove.userApps.open(m!.id)
+          })
+          await expect(page.getByTestId('app-month').filter({ visible: true })).toBeVisible({ timeout: 20_000 })
+          expect(await saysApp(page.locator('body'))).toEqual([])
+          await shot('invoices')
         }
 
         if (real) {

@@ -129,7 +129,7 @@ const OSASCRIPT = (process.defaultApp && process.env.COVE_USER_DATA && process.e
 
 /** Any other quiet test copy never talks to Apple Mail either: its mailbox is a made-up file (main/mail-made-up.ts, COVE_E2E_MAILBOX). */
 let madeUpMail: ((input: { op: string } & Record<string, unknown>) => Promise<unknown>) | undefined
-if (process.env.COVE_E2E_QUIET === '1' && process.env.COVE_USER_DATA && !process.env.COVE_E2E_MAIL)
+if (process.env.COVE_E2E_QUIET === '1' && process.env.COVE_USER_DATA && OSASCRIPT === '/usr/bin/osascript')
   madeUpMail = async (input) => (await import('./mail-made-up')).madeUpMailbox(input)
 
 function runMail(

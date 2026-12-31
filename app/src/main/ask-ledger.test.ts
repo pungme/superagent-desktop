@@ -76,6 +76,21 @@ describe('one question across its copies (ask ledger)', () => {
     expect(w.sent).toHaveLength(1)
   })
 
+  it('says when a relayed question was closed at its agent, and nothing while it is open', async () => {
+    const w = world()
+    const l = w.make()
+    expect(l.closedElsewhere(copy)).toBeUndefined()
+    await l.answer(card, 'Yes, merge and deploy', { via: 'card', deliver: true })
+    expect(l.closedElsewhere(copy)).toBeGreaterThanOrEqual(5000)
+    // Closed by words in the agent's chat, no click anywhere.
+    const v = world()
+    v.setOpen(undefined)
+    v.chats.w[0] = { ...v.chats.w[0], closed: 'resolved', closedAt: 3000 }
+    expect(v.make().closedElsewhere(copy)).toBe(3000)
+    // Main's own question has no other place.
+    expect(l.closedElsewhere({ ...copy, spec: { question: 'Which colour?', options: [{ label: 'Red' }] } })).toBeUndefined()
+  })
+
   it('answered on the Conductor copy → sent straight to the agent, its card and chat show it', async () => {
     const w = world()
     const l = w.make()

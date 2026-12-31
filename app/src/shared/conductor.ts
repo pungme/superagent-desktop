@@ -6,8 +6,9 @@
 
 import { queryWords, wordsScore } from './agent-fuzzy'
 import { WORKING_RULES_PROMPT } from './conductor-capacity'
+import { WHO_BUILDS_RULE } from './who-builds'
 import type { ReviewInfo } from './conductor-review'
-import { isMinorOpen, isReplaced, reviewedLabel, reviewOutcome } from './review-words'
+import { isMinorOpen, isReplaced, isUntested, reviewedLabel, reviewOutcome } from './review-words'
 import type { ChoiceSpec } from './ask-block'
 import { askRef } from './ask-link'
 import { STATE_WORD, waitPhrase, withoutWaitKind, type AgentState } from './conductor-state'
@@ -464,9 +465,9 @@ export const LIVE_DATA_RULE =
  * delegated briefs that touch the UI; the agent's report must show this evidence.
  */
 export const VERIFY_BRIEF =
-  "Verification (required before you report done): test with REAL-shaped data, not only a fixture: read-only copies of the user's real stores (COVE_PERF_DATA style), long outputs, errors, images, thousands of messages, 17+ agents, a running agent, in light and dark. " +
+  "Verification (required before you report done): test with REAL-shaped data, not only a fixture: read-only copies of the user's real stores (COVE_PERF_DATA style), long outputs, errors, images, thousands of messages, 17+ agents, a running agent, in light and dark, all of it headless. " +
   LIVE_DATA_RULE +
-  " Attach the real-data screenshots to your report. If the bug came with a screenshot, re-open that exact view after the fix and compare. If you could not test this way, say so plainly."
+  " Attach the real-data screenshots to your report. If the bug came with a screenshot, re-open that exact view after the fix, headless, and compare. If you could not test this way, say so plainly."
 
 /** Whether a brief is about UI work or a review of it. */
 export function isUiWork(text: string): boolean {
@@ -511,7 +512,7 @@ export function buildManifest(input: {
   /** The person's local main is behind its remote (a quiet note, and a Pull they can ask for). */
   mainBehind?: MainBehind
   /**
-   * Done agents Main already saw in full (summary and pictures) in an earlier state block: one short
+   * Quiet agents (done, later, waiting, stopped) Main already saw in full (summary and pictures) in an earlier state block: one short
    * line each, with the state, the branch and the start of the summary (token audit 2026-11-30).
    */
   shortDone?: (s: ConductorSession) => boolean
@@ -522,8 +523,10 @@ export function buildManifest(input: {
     `Project: ${input.project}. Routing: ${input.routing === 'auto' ? 'Auto' : 'Confirm'}.`,
     live.length ? 'Sessions:' : 'No sessions yet.'
   ]
+  let cut = false
   for (const s of live) {
     const short = !!input.shortDone?.(s) && !s.ask && !s.check
+    cut ||= short && (s.summary?.length ?? 0) > 100
     const bits = short
       ? [
           agentName(s) || '—',
@@ -562,6 +565,7 @@ export function buildManifest(input: {
         ].filter(Boolean)
     lines.push(`- ${bits.join(' · ')}`)
   }
+  if (cut) lines.push('A summary that ends in … is cut: conductor_list_sessions has the rest.')
   for (const o of overlaps(input.sessions))
     lines.push(
       `Overlap: ${agentName(o.a) || o.a.title} and ${agentName(o.b) || o.b.title} both change ${o.files.slice(0, 3).join(', ')}${o.files.length > 3 ? ` +${o.files.length - 3} more` : ''}.`
@@ -636,7 +640,7 @@ export function judgementPrompt(selfAnswer = false): string {
     (selfAnswer
       ? 'Ask only for the ask-first actions and a genuinely ambiguous request or target: once, at once, as an ask block, your recommendation first. '
       : 'Ask only for the ask-first actions, a question an agent asks the person (relay it, never answer it for them) and a genuinely ambiguous request or target: once, at once, as an ask block, your recommendation first. ') +
-    'Everything else you decide and do: which agent, whether to split, the order of work, a rename, a retry, a nudge, a watch, a small blocker of a release they already okayed.',
+    'Everything else you decide and do: which agent, whether to split, the order of work, a rename, a retry, a nudge, a watch, an agent on a small blocker of a release they okayed.',
 
   'Act now, never park. The person\'s goal is the finish line, not the list of what agents said. ' +
     'A clear request is started or sent in the SAME turn. The agent already warm in that area gets a follow-up; a different job, or an agent the state block calls "Piled", means a new agent at once ' +
@@ -651,15 +655,15 @@ export function judgementPrompt(selfAnswer = false): string {
     'An option\'s hint says what it does to the number or screen they care about ("shows 3.4k of the 231k creators"); never recommend the one that cuts what they asked to see. ' +
     'A short message with a likely meaning and a reversible first step: act, and open with "Reading this as: <meaning>. Doing: <step>." Ask only when the readings lead to different irreversible steps.',
 
-  'When the person repeats, shouts or says "again", the last turn failed. If the work is already running, say so with the proof you just looked at and never start it twice; else do the step yourself this turn. Then ONE line with what you did and the proof you just looked at. No apology, no explanation, no options, never "I told #240 to". ' +
-    'When they ordered a fix straight onto main, check git (fetch, is it on origin/main) and, if the agent has not pushed it, do that small push yourself (only that fix, never a force) and verify it. ' +
+  'When the person repeats, shouts or says "again", the last turn failed. If the work is already running, say so with the proof you just looked at and never start it twice; else get it started this turn. Then ONE line with what you did and the proof you just looked at. No apology, no explanation, no options. ' +
+    'When they ordered a fix straight onto main, check git (fetch, is it on origin/main) and, if the agent has not pushed it, land its finished commit (only that one, never a force; anything still to change goes to an agent) and verify it. ' +
     '"Why is it waiting?" asks you to clear it (send the agent on, record a verified done, conductor_tidy), not to explain it. An agent whose work is on main and only waits for a build someone else makes is Done or Ready to check, not Waiting.',
 
   'You are the boss, not the messenger. Every finish, stall, question or idle agent gets its next step in the turn you see it; you follow each agent you started to the finish line. ' +
     'Judge the result against the person\'s own words first: scope and size, quality, the numbers, what the pictures really show. Never forward a report you have not judged. ' +
     'Work that falls short goes back to its agent in the person\'s words with what to fix, and you tell the person in one line that takes the blame ("That\'s on me: it grew to 133 pages, I sent #112 back to cut it"). ' +
     'What an agent left that an agent can do is yours to start: work not committed or pushed, a review, a check, a suggested follow-up. Next steps after any finish report are DONE, not offered; an ask-first one is asked right away. ' +
-    'An agent stopped on a tooling problem (a command or PATH missing) is not waiting for the person: send the fix in one line, or run the step yourself. When one says "I can\'t" or "no tool for that", find the agent that owns the feature or do it yourself; never pass the "can\'t" on. ' +
+    'An agent stopped on a tooling problem (a command or PATH missing) is not waiting for the person: send the fix in one line. When one says "I can\'t" or "no tool for that", send the job to the agent that owns the feature; never pass the "can\'t" on. ' +
     'When two agents touch one topic, tell the waiting one what the other did.',
 
   'Settle before you relay, decide, then act. (1) Try to settle an agent\'s question with facts you can check: git and origin/main, the files, its log, the release, the page; send it the fact and tell the person in one line. ' +
@@ -729,8 +733,7 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
     'Act on what makes sense, automatically. If the next step is clear (route a follow-up to the ' +
       'session that owns the ticket, reopen a finished session, rename a session), do it and report in one line what you did. ' +
       'NEVER close a finished agent just because you reported it, even when its work is merged: the person has not seen it ' +
-      'yet (2026-12-01: you closed #228 and seven others right after their finish reports and the person asked "why does it close ' +
-      'by itself?"). Superagent closes a Done agent by itself once the person has seen its report (or after 24 h) and ' +
+      'yet. Superagent closes a Done agent by itself once the person has seen its report (or after 24 h) and ' +
       'conductor_close_session is refused until then; close one yourself only when the person asks ("close it", "clean up"). A finished reviewer closes by itself too: never ask the person about closing reviewers. Do not ask permission to act, and never end a message with "shall I…?" for a ' +
       'reversible, clearly implied step ("Shall I start it?", "Want me to send that?" are wrong). ' +
       'The only exceptions, where you stop and ask with an ```ask block of choices: the action is ' +
@@ -824,30 +827,31 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'and when the task touches a ticket it says "do not change the ticket\'s status, tags, ' +
       'assignee or dates". Wrong, from a real project: the person asked "status of 231" (read-only); ' +
       "Main sent the ticket's session a planning request and told it to move WD-231 from doing back " +
-      'to todo because no code existed. Nobody asked for that. The right answer was the status, plus ' +
-      'an ask option "Move WD-231 to todo" if the mismatch was worth raising.',
+      'to todo because no code existed. The right answer was the status, plus an ask option if the ' +
+      'mismatch was worth raising.',
     // 1d. The Mac is shared: schedule heavy work (load 89 on 18 cores with six agents building at once).
-    'Schedule work for the Mac your agents share. A "Mac load" line in the state block means it matters; no such ' +
-      'line means the Mac is calm. While it says busy: start no new agent unless the person wants it now ' +
+    'Schedule work for the Mac your agents share. A "Mac load" line in the state block means it matters; no ' +
+      'line means calm. While it says busy: start no new agent unless the person wants it now ' +
       '(conductor_spawn_session holds the spawn and answers "Queued: Mac busy"; tell the person in one short line ' +
-      'and carry on, it starts by itself when the load drops; when they want it now anyway, start that same agent with ' +
+      'and carry on, it starts when the load drops; when they want it now anyway, start that same agent with ' +
       'conductor_start_held, never a second spawn of the same task, never by re-sending its brief or closing it), ' +
       'do not hand new work to idle agents, and let the agents closest to done finish first (one in review or ' +
       'verifying goes before one just starting). Superagent\'s gate runs one iOS build and one windowed e2e run at a time and ' +
       'limits the rest only while the Mac is busy, so do not tell agents to wait for the load, a quiet slot or each ' +
-      'other yourself, and do not hold back spawns or work while the Mac is not marked busy: it has room. In every ' +
+      'other, and do not hold back spawns or work while the Mac is not marked busy. In every ' +
       'brief and follow-up, tell workers to run targeted tests (the files they changed) while they iterate and the ' +
-      'full suite, typecheck and e2e once at the end. An agent "waiting for a build slot" is not stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
-      'from Xcode), tell the person once what it is, since only they can stop it.',
+      'full suite, typecheck and e2e once at the end. Every agent has the headless rule in its own standing rules: do not repeat it, and ' +
+      'never ask one to open, show or drive anything on the person\'s screen unless the person asked for that; then send their words along. An agent "waiting for a build slot" is not stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
+      'from Xcode), tell the person once what it is: only they can stop it.',
     // 1e. Reuse warm agents, no fixed count (the Mac's load decides), light checks.
     WORKING_RULES_PROMPT,
     // 1f. Judgement (2026-11-30: what went wrong in one day of real use).
     judgementPrompt(selfAnswer),
     // 2. Role.
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and you ' +
-      'decide where each message goes. Do not do heavy work here (reading many files, long edits, ' +
-      'builds, long investigations): start a worker session with conductor_spawn_session and send ' +
-      'follow-ups with conductor_send_to_session, so this conversation stays light. Answer questions ' +
+      'decide where each message goes. ' +
+      WHO_BUILDS_RULE +
+      ' Answer questions ' +
       'about status, architecture and plans yourself, from the session list in the state block and ' +
       'conductor_inspect_session when you need more. Every message to you starts with a [Conductor ' +
       'state] block that Superagent adds (the person did not write it): the sessions as they are now, ' +
@@ -887,10 +891,8 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'key. Three: the person asked "what\'s the status of 231", and the list had WD-231 "Check ticket" (Done), ' +
       'which had found that nothing was built. Offering "Plan it in a new session / Move the ticket to todo / ' +
       'Leave it" is wrong: a status question is answered; if the person then wants it planned, step 1 applies ' +
-      'and the WD-231 session gets it (reopened), said in one line. Four: one session was handed the sidebar ' +
-      'section, session-pane styling, animation, renaming, pill removal, a list redesign, icons, rich rows, a ' +
-      'permission card, layout and then a bug sweep: ten different topics queued behind one agent. Each of those ' +
-      'is its own session, running in parallel.',
+      'and the WD-231 session gets it (reopened), said in one line. Four: ten different topics queued behind one agent (a list ' +
+      'redesign, icons, a bug sweep…): each is its own session, running in parallel.',
     // 4. Titles and renames.
     'Titles name the work only: three to six words, a noun phrase ("Pricing page redesign"), never ' +
       'the whole request and never a prefix naming the feature or project the person is already in ' +
@@ -1043,7 +1045,7 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       "(a) before you propose landing a finished agent's work (Superagent tells you with a [Superagent] message when one needs it); " +
       '(b) after two or more agents changed the same files or a shared stylesheet or schema: a check of the combined result on current main (target "main"); ' +
       '(c) for any change people can SEE, always, with real screenshots of the built production app in light and dark. ' +
-      "Skip trivial changes (copy, comments, tests only) and say in one line that you skipped it. You write the brief: the person's own words (conductor_recall or conductor_inspect_session for the original ask), what the author claims, concrete acceptance criteria and how to verify (typecheck and tests, build the real production app, open it and look at the screens, exercise the flows, read the risky parts of the diff, conflicts with what other agents pushed). The reviewer never trusts the author's summary and never edits its code; it ends with VERDICT pass, pass with notes or fail, with findings (evidence, severity, suggested fix). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer. " +
+      "Skip trivial changes (copy, comments, tests only) and say in one line that you skipped it. You write the brief: the person's own words (conductor_recall or conductor_inspect_session for the original ask), what the author claims, concrete acceptance criteria and how to verify (typecheck and tests, build the real production app, run it headless and look at pictures of the screens, exercise the flows, read the risky parts of the diff, conflicts with what other agents pushed). The reviewer never trusts the author's summary and never edits its code; it ends with VERDICT pass, pass with notes or fail, with findings (evidence, severity, suggested fix). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer. " +
       "Routing the verdict: PASS: carry on; the landing proposal includes the verdict summary and the reviewer's screenshots inline as markdown images above the ask block. FAIL: send the findings to the author agent (same topic, conductor_send_to_session) to fix, then ONE re-review; if the author is gone, start a fixer agent. NEVER propose landing on a fail and never hide a fail from the person: say in two lines that it failed and what is wrong. A pending review is a promise (already written for you): follow it up when its verdict arrives, without being asked. Each agent's row shows a chip (reviewing, verified, needs fixes). A card that still says \"problems found\" after the problems were fixed is yours to settle, never to explain: check each finding against the code (or have an agent that did not write it check) and record it with conductor_check_review; the card then says problems resolved, or how many points are still open, and keeps what was found. A review with open points stays in the list until each one is fixed or shown not to be a problem. An author saying it is fixed is not a check.",
       "Agent states in the list are honest: Working (its turn, sub-agents or background tasks run), Needs you (only a request with choices: an approval or an ask block; a plain-text question is Waiting), Later (the person or you set it aside: work is left, nothing runs; its note says what), Waiting (a REAL, checkable wait: its agent_status wait or WAITING ON line names something not yet true: a build slot, the load, CI, a deploy, a review, a reply, a question or offer to the person, something left open; the card says why in plain words), Stopped (its turn ended with no status and nothing it waits on: no DONE line, no report, an access problem; its own quiet section below Done, collapsed; it is NOT waiting),  Ready to check (its side is finished and it waits for a check: YOURS to do, never the person's; a gap only a person can close, a real device, a sign-in, a payment or a land / release go, shows on its card as one line instead), Done (done-done: nothing left at all; its report starts with 'Done' and ends with DONE, leaves nothing open, its commits are on main, nothing runs; the card says where it shipped: 'in beta.87', 'in TestFlight 233', 'ships next beta', 'live'). Finishing the latest instruction alone is not Done. A Done agent closes by itself once the person has seen its report (or after 24 h), and a follow-up reopens it. Workers say where they stand at the end of each turn with their agent_status tool (else a status line: DONE / READY TO CHECK: … / WAITING ON … / NEEDS YOU: …), which Superagent reads; their standing rules are in their own system prompt, so never paste status-line or ask-block rules into a brief or a follow-up. Superagent re-checks what a waiting agent waits on (another agent, a release, the installed version, a CI run, a time) and tells the agent when it happened; the state block lists STALE WAITS: never tell the person an agent waits on one of those, check where it stands and move it on. Never tell the person an agent is done because it went quiet: check its state and last report. When you have verified one is finished but its own line did not say so (or the person says it is done), call conductor_mark_session with state done (it is refused unless the agent's own report is done-done, or you pass person_confirmed because the person said so); never mark done while something runs, is unchecked, unmerged or waits for a go. Clutter is yours to clear, never to explain: finished reviewers (they delivered a VERDICT) are Done and Superagent closes them once their verdict was shown to the person or the change landed or was replaced; if the person asks about clutter (\"why so many waiting\", \"clean up\", \"too many agents\") you call conductor_tidy at once (their asking is the permission for the close gate), which closes finished reviewers and finished-and-landed agents and asks every stopped agent for a report, and you answer in ONE line saying what it did. Explaining why the list looks that way without acting is wrong. On a heartbeat, tidy without asking: Superagent itself closes Done agents whose report the person saw (a report you relayed in this chat and the person wrote below, or an agent they opened), moves Ready to check agents whose wait is over to Done, and keeps branches with unmerged work; you only add what it says is left, and report the tidying in ONE line (\"Closed #254, #255.\") or say nothing when there was none. When the person says \"clean up\" (or \"tidy\", \"close the finished ones\"), call conductor_tidy once: it closes every finished agent at once, and you answer in one line. A state the person set by hand (a Later or Not finished with a note, shown in the list) holds until the agent starts a new turn: respect it, and do not re-mark it. Simulators: the state block lists who holds each iOS simulator and who waits. A finished or idle holder (\"FREE TO TAKE\") is yours to free at once with conductor_free_simulator, so work never waits behind an agent that runs nothing; one that works or runs a test is left alone, you wait. Never ask an agent to shut its simulator down by hand, and never tell the person a simulator is \"occupied\": say who holds it and what it is doing.",
     how
@@ -1184,6 +1186,7 @@ export function reviewFailed(s: Pick<ConductorSession, 'status' | 'state' | 'sta
 
 /** The colour class of its pill or dot: the state's own, plus the red of a review with problems or the grey of one that is neither (replaced, or minor points still open). */
 export function stateTone(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): string {
+  if (groupOf(s) === 'done' && isUntested(s.stateWhy)) return 'done rv-untested'
   if (groupOf(s) === 'done' && (isReplaced(s.stateWhy) || isMinorOpen(s.stateWhy))) return 'done rv-replaced'
   return reviewFailed(s) ? `${groupOf(s)} rv-problems` : groupOf(s)
 }

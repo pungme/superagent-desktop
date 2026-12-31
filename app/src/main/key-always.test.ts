@@ -11,7 +11,7 @@ import {
 } from 'fs'
 import { tmpdir } from 'os'
 import { basename, dirname, join } from 'path'
-import { stampOf, sameStamp, standingFor, type Standing } from './key-always'
+import { stampOf, sameStamp, standingFor, wideHash, type Standing } from './key-always'
 import { isReally, wordsHere, type Given } from './key-programs'
 import { commandHash } from './key-run'
 
@@ -57,7 +57,7 @@ const why = (...a: Parameters<typeof look>): string => (look(...a) as { no?: str
 /** Only the system's curl counts. */
 const CURL = process.platform !== 'win32' && existsSync('/usr/bin/curl')
 
-it('is offered for a plain command and for a script it can keep an eye on', () => {
+it('is pinned for a plain command and for a script it can keep an eye on', () => {
   for (const [argv, cwd, script] of [
     [['kubectl', '--kubeconfig={key}', 'get', 'pods'], null, false],
         [['python3', '-I', join(proj, 's/x.py'), '1'], proj, true],
@@ -66,7 +66,7 @@ it('is offered for a plain command and for a script it can keep an eye on', () =
     expect(look(argv, cwd), argv.join(' ')).toEqual({ hash: expect.any(String), script, places: script ? [join(proj, 's')] : [], whole: [] })
 })
 
-it('is not offered when what runs is not named in the command', () => {
+it('is not pinned when what runs is not named in the command', () => {
   for (const argv of [
     [join(proj, 'tool')], // its own program: what it loads is not known
     ['perl', '-S', 'x.pl'],
@@ -85,6 +85,124 @@ it('is not offered when what runs is not named in the command', () => {
     ['kubectl', 'get', 'pods'] // asked to run in the project folder
   ])
     expect(look(argv), argv.join(' ')).toHaveProperty('no')
+})
+
+const tools = join(proj, 'tools/node_modules')
+const pkg = (folder: string, name: string, files: string[]): void => {
+  for (const f of files) {
+    mkdirSync(dirname(join(folder, f)), { recursive: true })
+    writeFileSync(join(folder, f), '')
+  }
+  writeFileSync(join(folder, 'package.json'), JSON.stringify({ name }))
+}
+const TSX = ['dist/loader.mjs', 'dist/esm/index.mjs', 'dist/cjs/index.cjs', 'dist/cli.mjs']
+pkg(join(tools, 'tsx'), 'tsx', TSX)
+pkg(join(tools, 'ts-node'), 'ts-node', ['register/index.js', 'esm.mjs'])
+mkdirSync(join(proj, 'ts'))
+for (const n of ['run.mts', 'run.ts', 'run.cts', 'run.js']) writeFileSync(join(proj, 'ts', n), '1')
+const loader = join(tools, 'tsx/dist/loader.mjs')
+
+it('TypeScript: node with the loader of an installed tsx or ts-node is pinned, its whole package too', () => {
+  // As pnpm lays it out: a link in node_modules to a node_modules further in.
+  pkg(join(proj, 'pn/node_modules/.pnpm/tsx@4/node_modules/tsx'), 'tsx', TSX)
+  symlinkSync(join(proj, 'pn/node_modules/.pnpm/tsx@4/node_modules/tsx'), join(proj, 'pn/node_modules/tsx'))
+  const tsx = join(tools, 'tsx')
+  for (const [argv, whole] of [
+    [['--import', loader, 'ts/run.mts'], tsx],
+    [[`--import=${loader}`, join(proj, 'ts/run.ts'), '--port', '1'], tsx],
+    [['--no-warnings', '--import', './tools/node_modules/tsx/dist/esm/index.mjs', 'ts/run.cts'], tsx],
+    [['--require', join(tools, 'tsx/dist/cjs/index.cjs'), 'ts/run.js'], tsx],
+    [['--require', './tools/node_modules/ts-node/register/index.js', 'ts/run.ts'], join(tools, 'ts-node')],
+    [['--import', './pn/node_modules/tsx/dist/loader.mjs', 'ts/run.ts'], join(proj, 'pn/node_modules/.pnpm/tsx@4/node_modules/tsx')]
+  ] as [string[], string][])
+    expect(look(['node', ...argv]), argv.join(' ')).toEqual({ hash: expect.any(String), script: true, places: [join(proj, 'ts')], whole: [whole] })
+})
+
+it('TypeScript: every other form is not pinned', () => {
+  const evil = join(proj, 'evil')
+  pkg(join(evil, 'tsx'), 'tsx', TSX) // not installed
+  pkg(join(evil, 'node_modules/tsx'), 'not-tsx', TSX)
+  pkg(join(evil, 'made'), 'tsx', TSX)
+  mkdirSync(join(evil, 'b/node_modules'), { recursive: true })
+  symlinkSync(join(evil, 'made'), join(evil, 'b/node_modules/tsx'))
+  writeFileSync(join(proj, 'ts/loader.mjs'), '')
+  const run = 'ts/run.mts'
+  for (const argv of [
+    ['--import', 'tsx', run], // node looks it up
+    ['--import', 'tools/node_modules/tsx/dist/loader.mjs', run], // a name too: no ./
+    ['--import', `file://${loader}`, run],
+    ['--import', 'data:text/javascript,1', run],
+    ['--import', 'https://example.com/x.mjs', run],
+    ['--import', loader.replace('/dist/', '%2Fdist/'), run],
+    ['--import', `${loader}?x`, run],
+    ['--import', `${loader}#x`, run],
+    ['--import', `${loader} `, run],
+    ['--import', `/${loader}`, run], // //host/path
+    ['--import', join(tools, 'tsx/dist/cli.mjs'), run],
+    ['--import', join(tools, 'ts-node/esm.mjs'), run],
+    ['--import', './ts/loader.mjs', run], // beside the script, and no package
+    ['--import', './evil/tsx/dist/loader.mjs', run],
+    ['--import', './evil/node_modules/tsx/dist/loader.mjs', run],
+    ['--import', './evil/b/node_modules/tsx/dist/loader.mjs', run], // a link to a folder somebody made
+    ['--import', loader, '--import', loader, run],
+    ['--import', loader, '--require', join(tools, 'tsx/dist/cjs/index.cjs'), run],
+    ['--import', loader, '--import', './ts/loader.mjs', run],
+    ['--require', loader, run],
+    ['-r', join(tools, 'tsx/dist/cjs/index.cjs'), run],
+    ['--loader', loader, run],
+    ['--experimental-loader', loader, run],
+    ['--import', loader, '--env-file=.env', run],
+    ['--import', loader, '--conditions=x', run],
+    ['--import', loader, '-e', '1'],
+    ['--import', loader, '--eval', '1'],
+    ['--import', loader, '--', run],
+    ['--import', loader],
+    ['--import']
+  ])
+    expect(look(['node', ...argv]), argv.join(' ')).toHaveProperty('no')
+  for (const argv of [['tsx', run], ['npx', 'tsx', run], ['python3', '--import', loader, 's/x.py'], ['NODE_OPTIONS=--import=x', 'node', run]])
+    expect(standingFor('h', [{ argv, path: find(argv[0]) ?? join(bin, 'other') }], proj, [proj], find, KEY), argv.join(' ')).toHaveProperty('no')
+  expect(look(['node', '--import', loader, run], null)).toHaveProperty('no')
+})
+
+it('TypeScript: the loader’s package, the script’s folder or a tsconfig in it changed, it is another mark', () => {
+  const argv = ['node', '--import', loader, 'ts/run.mts']
+  const c = [{ argv, path: join(bin, 'node') }]
+  const marks = (): [string, unknown] => {
+    const s = look(argv) as Extract<Standing, { hash: string }>
+    return [s.hash, stampOf(c, proj, s)?.files]
+  }
+  let was = marks()
+  expect(marks()).toEqual(was)
+  for (const f of ['tools/node_modules/tsx/dist/register.mjs', 'tools/node_modules/tsx/package.json', 'ts/lib.mts', 'ts/tsconfig.json']) {
+    writeFileSync(join(proj, f), f.endsWith('json') ? '{"name":"tsx","x":1}' : 'x')
+    const now = marks()
+    expect(now[0], f).not.toBe(was[0])
+    expect(now[1], f).not.toBe(was[1])
+    was = now
+  }
+})
+
+it('a wide mark holds the words, the folder and how the key is given, and nothing of the files', () => {
+  const c = { argv: ['npm', 'run', 'x'], path: join(bin, 'npm') }
+  const use = { key: 'K', as: 'env' as const, env: 'A' }
+  const was = wideHash([c], [use], proj)
+  program(join(bin, 'npm'), 'changed')
+  expect(wideHash([c], [use], proj)).toBe(was)
+  const others = [
+    wideHash([{ ...c, argv: ['npm', 'run', 'y'] }], [use], proj),
+    wideHash([{ ...c, argv: ['npm', 'run x'] }], [use], proj),
+    wideHash([{ ...c, path: '/other/npm' }], [use], proj),
+    wideHash([c, c], [use], proj),
+    wideHash([c], [use], bin),
+    wideHash([c], [use], null),
+    wideHash([c], [{ ...use, key: 'L' }], proj),
+    wideHash([c], [{ ...use, as: 'file' }], proj),
+    wideHash([c], [{ ...use, env: 'B' }], proj),
+    wideHash([c], [{ ...use, template: '{{key}}' }], proj),
+    wideHash([c], [use, use], proj)
+  ]
+  expect(new Set([was, ...others]).size).toBe(others.length + 1)
 })
 
 const kube = (...args: string[]): string[] => ['kubectl', '--kubeconfig={key}', ...args]
@@ -549,7 +667,7 @@ it('kubectl, curl and aws can be switched off in one place; scripts keep theirs'
   const one = (argv: string[], cwd: string | null): string =>
     (off('h', [{ argv, path: find(argv[0])! }], cwd, [proj], find, KEY) as { no?: string }).no ?? 'Always'
   for (const argv of [kube('get', 'pods'), ['aws', 's3', 'ls'], ...(CURL ? [curlOf('-sS')] : [])]) {
-    expect(one(argv, null)).toContain('script given as a file can be, so it asks')
+    expect(one(argv, null)).toMatch(/script given as a file can be$/)
     expect(one(argv, null)).not.toContain('kubectl')
   }
   expect(one(['python3', join(proj, 's/x.py')], proj)).toBe('Always')
@@ -594,7 +712,7 @@ it('a program counts by its real file: a copy or a link under a listed name is n
     expect(why([join(as, n), ...args]), `script ${n}`).toContain('can’t tell what this program really is')
     rmSync(join(as, n))
     symlinkSync(join(bin, 'other'), join(as, n))
-    expect(why([join(as, n), ...args]), `link ${n}`).toContain('It can’t be always allowed')
+    expect(why([join(as, n), ...args]), `link ${n}`).not.toBe('Always')
   }
 })
 

@@ -25,6 +25,10 @@ export interface FindingCheck {
   quote?: string
   /** The fix took the quoted line out (else it put it in). */
   gone?: boolean
+  /** How the quote was compared (`Reading`); left out: with line breaks and indentation ignored. */
+  reading?: Reading
+  /** The repository it is in, by its folder's name: only in a project that is a folder of several. */
+  repo?: string
   evidence: string
   /** Full hash of the revision the checker looked at. */
   revision: string
@@ -49,6 +53,8 @@ export interface ReviewCheck {
   authorHas: boolean
   /** The author's commit that was on main with everything settled: that far it owes nothing, whatever main does next. */
   authorLanded?: string
+  /** Several repositories: the version that was reviewed in each one a check was recorded for. `reviewed` is null then. */
+  reviewedIn?: Record<string, string>
 }
 
 const LEVELS = ['blocker', 'major', 'minor'] as const
@@ -137,6 +143,68 @@ export function passLeaves(reply: string): { severe?: true; unverified?: string;
   return !stated.length || stated.some((x) => x.is === 'unclear') || severe(reply.slice(0, at)) ? { unclear: true } : null
 }
 
+/** A word that says something is wrong with the work. Failing itself is not one: a review "fails" for a missing run too. */
+const TROUBLE = String.raw`(?:bugs?|defects?|problems?|issues?|regressions?|errors?|blockers?|majors?|findings?)`
+const NONE_OF = new RegExp(
+  String.raw`\b(?:no|zero|0|without(?: any)?|not (?:a|any)|nor)\s+(?:(?:supported|new|other|more|real|further|open|known|confirmed|actual|remaining|product|code|functional|visible|single|severe|serious|or|nor|and|any|${TROUBLE})[\s,/]+)*${TROUBLE}\b`,
+  'gi'
+)
+/** "It fails only because the iPhone tests could not be checked": the review's own fail, not the work's. */
+const FAILS_FOR_THAT = /\b(?:it|this|(?:the|this) (?:review|verdict))(?: is a)? fails? (?:only|solely|just) (?:because|for|since)\b/gi
+/** A test's own error is not one of the work. */
+const MADE_UP = /\b(?:synthetic|simulated|mock(?:ed)?|fake|made-up|injected)\s+(?:errors?|failures?|crash\w*|bugs?)\b/gi
+const SAYS_TROUBLE = new RegExp(
+  String.raw`\b(?:${TROUBLE}|broken|breaks?|crash\w*|los(?:es?|t|ing)|wrong\w*|incorrect\w*|contradict\w*|violat\w*|jumps?|freez\w*|hangs?|leaks?|fail(?:s|ed|ing|ures?)?|(?:does|do|did|is|are|was|were)(?:n't| not) (?:work|save|show|appear|open|load|start|fixed|correct|right|implemented|done))\b`,
+  'i'
+)
+const saysTrouble = (t: string): boolean => SAYS_TROUBLE.test(t.replace(NONE_OF, ' ').replace(FAILS_FOR_THAT, ' ').replace(MADE_UP, ' '))
+
+const NOT_TESTED_VERDICT = /^not[ -]tested\b/i
+/** What its last VERDICT line says, in its own words. */
+const verdictWord = (report: string): string =>
+  [...report.matchAll(/^[\s>*_`#-]*VERDICT\s*:[\s*_`]*([^\n]*)/gim)].at(-1)?.[1] ?? ''
+/** The SUMMARY line, up to the next part. */
+const summaryIn = (report: string): string => {
+  const lines = report.split('\n')
+  const n = lines.findLastIndex((l) => /^[\s>#*_`-]*summary[\s*_`]*:/i.test(l))
+  if (n < 0) return ''
+  const end = lines.findIndex((l, i) => i > n && (NEXT_PART.test(l) || NOT_VERIFIED.test(l)))
+  return bare([lines[n].replace(/^[^:]*:/, ''), ...lines.slice(n + 1, end < 0 ? undefined : end)].join(' '))
+}
+
+/** The run in two or three words: what the reviewer put before a colon or a dash, else the device it names. */
+export function runName(words: string): string | undefined {
+  const own = /^([A-Za-z][\w /+-]{2,30}?\b(?:run|runs|test|tests|check))\s*(?::|\s[–—-]\s)/.exec(words)?.[1]
+  if (own) return own.trim()
+  if (/\b(?:iphones?|ipads?|ios|(?:phone |ios )?simulators?)\b/i.test(words)) return 'iPhone run'
+  return /\bandroid\b|\bemulators?\b/i.test(words) ? 'Android run' : undefined
+}
+
+/** The same for the gap a pass left, which names no problem by itself. */
+export const untestedGap = (words: string): { untested?: string } => (words === UNSAID || saysTrouble(words) ? {} : { untested: words })
+
+/**
+ * A review that found nothing wrong and could not do one part of its job ("how do we fix this", 2026-12-31: three
+ * cards said "problems found" because the iPhone simulator was busy). `words`: what is missing, as written; `run`:
+ * the same in two or three words, when it is a run on a device or named so. Null for everything else, and whenever
+ * the words leave any doubt: a finding, a problem named outside the list, a summary that says something is wrong.
+ * It settles nothing: such a card holds its work back exactly like a failed one.
+ */
+export function untestedIn(report: string): { words: string; run?: string } | null {
+  const said = NOT_TESTED_VERDICT.test(verdictWord(report))
+  const summary = summaryIn(report)
+  const words = unverifiedIn(report) ?? (said ? summary : undefined)
+  if (!words) return null
+  const { findings, unread } = readFindings(report)
+  // Minor points beside a missing run fail nothing; without the verdict of its own nobody can tell which it was.
+  if (unread.length || findings.some((f) => f.level !== 'minor') || (findings.length && !said)) return null
+  // "FINDINGS: none" has to stand there: nothing said about findings is not the same.
+  if (!said && !(/^[\s>#*_`-]*findings[\s*_`]*:?/im.test(report) && listsNothing(report))) return null
+  if (saysTrouble(summary) || saysTrouble(words)) return null
+  const run = runName(words)
+  return { words, ...(run ? { run } : {}) }
+}
+
 /** It failed the work and names no finding at all: nothing can be checked off, only another review can tell. */
 export function listsNothing(report: string): boolean {
   const { findings, unread } = readFindings(report)
@@ -211,6 +279,20 @@ export function checkLine(c: ReviewCheck): string | undefined {
 
 /** The same code whatever its indentation and line breaks. */
 export const squeeze = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+/**
+ * How a quote is looked for in a file. Ignoring line breaks is right for code that was only laid out anew, and blind
+ * to a fix that IS a line break: code a `//` comment had swallowed, back on a line of its own (2026-12-31, a fixed
+ * point refused three times). So when a commit makes no difference to a quote that way, its line breaks count
+ * (`breaks`), and then it has to be whole lines (`lines`).
+ */
+export const READINGS = [undefined, 'breaks', 'lines'] as const
+export type Reading = 'breaks' | 'lines'
+export function quoteIn(text: string, quote: string, reading?: Reading): boolean {
+  if (!reading) return squeeze(text).includes(squeeze(quote))
+  const byLine = (s: string): string => s.trim().split(/\r?\n/).map(squeeze).join('\n')
+  return reading === 'breaks' ? byLine(text).includes(byLine(quote)) : `\n${byLine(text)}\n`.includes(`\n${byLine(quote)}\n`)
+}
 
 /** The findings with what is recorded about each, for the agent that checks them. */
 export function describeCheck(name: string, c: ReviewCheck): string {

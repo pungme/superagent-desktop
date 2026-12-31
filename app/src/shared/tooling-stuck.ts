@@ -1,7 +1,7 @@
 /**
  * "conductor should never get stuck" (2026-12-11). An agent that stops on a tooling problem (the `gh`
  * command is not found, a PATH without Homebrew, a missing node, a refused permission) is not waiting for
- * the person: the Conductor unblocks it or takes the step over. `toolingStuckIn` reads the agent's last
+ * the person: the Conductor unblocks it or gives the step to another agent. `toolingStuckIn` reads the agent's last
  * words; `toolingNote` is the line added to the idle and stalled notices that go to Main.
  */
 export interface ToolingStuck {
@@ -51,5 +51,5 @@ export function toolingStuckIn(text: string | undefined | null): ToolingStuck | 
 export function toolingNote(text: string | undefined | null): string {
   const s = toolingStuckIn(text)
   if (!s) return ''
-  return ` THIS LOOKS LIKE A TOOLING PROBLEM, NOT A QUESTION FOR THE PERSON: it stopped on ${s.tool} (${s.fix}). Unblock it now: send it the fix in one line (conductor_send_to_session), or run the missing step yourself (git, gh and the page checks with conductor_check or Bash) and tell it to carry on. Tell the person only if it still cannot go on after that, in one line.`
+  return ` THIS LOOKS LIKE A TOOLING PROBLEM, NOT A QUESTION FOR THE PERSON: it stopped on ${s.tool} (${s.fix}). Unblock it now: send it the fix in one line (conductor_send_to_session), and tell it to carry on; if it cannot go on, give the step to another agent. Your own checks (git, the page) stay yours. Tell the person only if it still cannot go on after that, in one line.`
 }

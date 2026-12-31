@@ -439,6 +439,8 @@ export function gitSubrepos(root: string): SubRepo[] {
 // Cap the in-app text viewer so a stray huge/binary file can't lock up the
 // renderer. Bigger files fall back to opening in the OS.
 const MAX_TEXT_BYTES = 2 * 1024 * 1024
+/** The file viewer's own: above 1.5 MB it shows plain text (lib/code-document.ts), so it can hold more. */
+const MAX_VIEW_BYTES = 8 * 1024 * 1024
 
 /** Local branches, the current one flagged, with the worktree that holds each. */
 export function gitBranches(cwd: string): Promise<GitBranch[]> {
@@ -1639,7 +1641,9 @@ export function registerFilesIpc(): void {
   ipcMain.handle('git:subrepos', (_e, root: string) => gitSubrepos(root))
   // Read a text file for the in-app viewer/editor. Returns null if it's missing,
   // too large, or not decodable as UTF-8 text (so the caller can fall back to the OS).
-  ipcMain.handle('files:read', (_e, path: string): string | null => readTextFile(path))
+  ipcMain.handle('files:read', (_e, path: string): string | null =>
+    readTextFile(path, MAX_VIEW_BYTES)
+  )
   /**
    * A picture small enough to sit in the transcript.
    *

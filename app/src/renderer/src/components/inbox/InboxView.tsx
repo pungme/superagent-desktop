@@ -35,7 +35,7 @@ export function InboxView({ app, visible }: { app: UserApp; visible: boolean }):
     setAppSolo(id, true)
   }, [id])
   return (
-    <div className="ibx" data-testid="inbox" data-app-id={id}>
+    <div className="ibx" data-testid="inbox" data-app-id={id} data-agent-off="">
       <div className="ibx-in">{st && <Inside app={app} st={st} load={load} />}</div>
     </div>
   )

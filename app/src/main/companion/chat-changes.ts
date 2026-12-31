@@ -720,5 +720,9 @@ export async function mergeBranch(
     return stays(last?.refused ?? 'It is on another branch now.')
   if (!(await saveKeepsakes(folder))) return stays(UNSAVED)
   const gone = await removeAndSay(root, folder)
-  return existsSync(folder) ? stays(gone.stays ?? 'git could not remove its folder.') : done
+  if (!existsSync(folder)) return done
+  // Its own words say already that the folder stays.
+  return gone.stays
+    ? { kept: false, why: `Its changes are on ${now.base}. ${gone.stays} The branch stays too.` }
+    : stays('git could not remove its folder.')
 }
