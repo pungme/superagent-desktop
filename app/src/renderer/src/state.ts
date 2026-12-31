@@ -1981,7 +1981,9 @@ export const useStore = create<CoveState>((set, get) => ({
     if (res.ok) {
       window.dispatchEvent(new CustomEvent('cove:workspace-idle', { detail: { workspaceId } }))
       // The merge already removed the worktree, or said it stays; force skips the unkept-guard.
-      await get().removeChat(workspaceId, chatId, true, folderStays || !!res.stays)
+      const stays = await get().removeChat(workspaceId, chatId, true, folderStays || !!res.stays)
+      // Nothing to land: the folder was tried only here, and whether it went is news.
+      if (stays) res = { ...res, stays }
       get().setActive(workspaceId)
     }
     return res

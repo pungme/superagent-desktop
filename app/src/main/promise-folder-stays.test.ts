@@ -25,7 +25,19 @@ const h = vi.hoisted(() => ({
   alerts: [] as string[],
   /** Runs while the person reads the question of app_delete_chat. */
   onAsk: () => {},
+  /** Runs right before git is asked to remove a worktree. */
+  onRemove: () => {},
 }))
+vi.mock('./files', async (actual) => {
+  const files = await actual<typeof import('./files')>()
+  return {
+    ...files,
+    removeWorktree: (...a: Parameters<typeof files.removeWorktree>) => {
+      h.onRemove()
+      return files.removeWorktree(...a)
+    }
+  }
+})
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   return {
@@ -62,6 +74,7 @@ vi.mock('./hooks', async (actual) => ({
 }))
 
 const store = await import('./store')
+const { staysAfterMerge } = await import('../shared/folder-stays')
 const { registerAppTools } = await import('./app-tools')
 const { registerChatCopyIpc, createWorktreeSet, cutRepo, removeCopy } = await import('./chat-copy')
 
@@ -152,6 +165,7 @@ beforeEach(() => {
   h.asked = []
   h.alerts = []
   h.onAsk = () => {}
+  h.onRemove = () => {}
   project = join(h.dir, `proj-${++n}`)
   repo(project)
   ws = `ws-${n}`
@@ -276,6 +290,35 @@ describe('git would not remove the folder, and nobody else is in it: the person 
     expect(existsSync(join(project, 'unsaved.txt'))).toBe(true)
     expect(h.alerts).toEqual([`Its changes are kept and the chat is closed. ${WORDS}`])
     expect(existsSync(copy)).toBe(true)
+  })
+
+  it('Keep with nothing to add: said too', async () => {
+    rmSync(secret())
+    inWindow()
+    await (await import('../renderer/src/state')).keepChatChanges(ws, id)
+    expect(store.getChat(id)).toBeUndefined()
+    expect(h.alerts).toEqual([`Its changes are kept and the chat is closed. ${WORDS}`])
+    expect(existsSync(copy)).toBe(true)
+  })
+
+  it('a branch merged from the phone: once, not twice', async () => {
+    store.deleteChat(id)
+    git(project, 'worktree', 'unlock', copy)
+    // A lock it finds beforehand is refused before the merge; this one comes in between.
+    h.onRemove = () => void git(project, 'worktree', 'lock', copy)
+    const { mergeBranch } = await import('./companion/chat-changes')
+    expect(await mergeBranch(project, 'work', () => undefined)).toEqual({
+      kept: false,
+      why: `Its changes are on main. ${WORDS} The branch stays too.`
+    })
+    expect(existsSync(copy)).toBe(true)
+  })
+
+  it('a Conductor merge names no other chat when only git refused', () => {
+    expect(staysAfterMerge(WORDS)).toBe(WORDS)
+    expect(staysAfterMerge(`${WORDS} Its copy of web is gone.`)).toBe(`${WORDS} Its copy of web is gone.`)
+    const other = 'Its folder stays, with everything in it: “Other” works there too.'
+    expect(staysAfterMerge(other)).toBe(`${other} Everything changed there was added, whichever chat did it.`)
   })
 
   it('a copy of several repos: which of them went', async () => {

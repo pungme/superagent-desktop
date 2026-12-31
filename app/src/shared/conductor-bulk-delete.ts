@@ -1,5 +1,5 @@
 import { keptLabel, type RefuseReason } from './conductor-cleanup'
-import { FOLDER_STAYED, gitRefusedWords } from './folder-stays'
+import { FOLDER_STAYED, gitRefusedWords, listed } from './folder-stays'
 
 /**
  * Deleting several agents at once (the Conductor's `conductor_delete_sessions` tool and the Closed
@@ -127,16 +127,29 @@ export interface BulkItem {
  * Undefined when there is nothing to say. `one`: a single agent was deleted.
  */
 export function stayedNote(
-  stays: readonly { refused: boolean }[],
+  /** `gone`: repos of a copy that went before git refused the next. */
+  stays: readonly { refused: boolean; gone?: readonly string[] }[],
   one: boolean
 ): string | undefined {
   if (!stays.length) return undefined
-  const refused = stays.filter((s) => s.refused).length
-  if (one) return refused ? gitRefusedWords() : FOLDER_STAYED
-  const n = stays.length
-  const head = n === 1 ? 'One folder stays, with everything in it' : `${n} folders stay, with everything in them`
-  if (!refused) return `${head}.`
-  return `${head}: git would not remove ${refused < n ? `${refused} of them` : n === 1 ? 'it' : 'them'}.`
+  const refused = stays.filter((s) => s.refused)
+  const gone = [...new Set(refused.flatMap((s) => s.gone ?? []))]
+  if (one) return refused.length ? gitRefusedWords(gone) : FOLDER_STAYED
+  const whole = stays.length - refused.length
+  const out: string[] = []
+  if (whole)
+    out.push(whole === 1 ? 'One folder stays, with everything in it.' : `${whole} folders stay, with everything in them.`)
+  // Nothing about what is in these: git may have taken a part.
+  if (refused.length) {
+    const more = whole ? ' more' : ''
+    out.push(
+      refused.length === 1
+        ? `One${more} folder stays: git would not remove it.`
+        : `${refused.length}${more} folders stay: git would not remove them.`
+    )
+    if (gone.length) out.push(`The copy of ${listed(gone)} in ${refused.length === 1 ? 'it' : 'them'} is gone.`)
+  }
+  return out.join(' ')
 }
 
 /** For the line over a list of agents: which of their folders do not go. */

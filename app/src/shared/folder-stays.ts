@@ -15,17 +15,22 @@ export function folderStaysWords(use: FolderUse): string | undefined {
 /** Said to stay before the delete, so it did, though nobody else is in it any more. */
 export const FOLDER_STAYED = 'Its folder stays, with everything in it.'
 
+const GIT_REFUSED = 'Its folder stays: git would not remove it.'
+
 /** Nobody else is in it, but git refused (a locked worktree, a broken link to its repo). `gone`: repos that went. */
 export function gitRefusedWords(gone: readonly string[] = []): string {
-  const words = 'Its folder stays: git would not remove it.'
-  return gone.length ? `${words} Its copy of ${listed(gone)} is gone.` : words
+  return gone.length ? `${GIT_REFUSED} Its copy of ${listed(gone)} is gone.` : GIT_REFUSED
 }
 
-const listed = (names: readonly string[]): string =>
+export const listed = (names: readonly string[]): string =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 
 /** Said with it after a merge or a Keep: git cannot tell whose edits they were. */
 export const ALL_ADDED = 'Everything changed there was added, whichever chat did it.'
+
+/** Why a folder stays after its work landed. Whose edits they were matters only when another chat is in it. */
+export const staysAfterMerge = (stays: string): string =>
+  stays.startsWith(GIT_REFUSED) ? stays : `${stays} ${ALL_ADDED}`
 
 /**
  * A chat came while a copy of several repos was going: these had gone already. Each is the project's own

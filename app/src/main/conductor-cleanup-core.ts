@@ -1027,8 +1027,8 @@ export async function planBulk(
 export interface BulkResult {
   removed: { chatId: string; workspaceId: string; title: string }[]
   kept: { chatId: string; workspaceId: string; title: string; reason: RefuseReason }[]
-  /** Of the removed: whose folder is still there. `refused`: git would not remove it. */
-  stays?: { chatId: string; refused: boolean }[]
+  /** Of the removed: whose folder is still there. `refused`: git would not remove it, `gone`: but these repos of it went. */
+  stays?: { chatId: string; refused: boolean; gone?: string[] }[]
 }
 
 /** Folder, branch and a rescued .superagent go; then the history line. 'refused': git would not remove it. */
@@ -1112,6 +1112,8 @@ export async function applyBulk(
       folder = false
     }
     let refused = false
+    const repos = (): string[] => (c.cwd && isRepoSet(c.cwd) ? setMembers(c.cwd).map((m) => m.name) : [])
+    const had = folder ? repos() : []
     if (folder) {
       const went = await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now)
       refused = went === 'refused'
@@ -1133,8 +1135,11 @@ export async function applyBulk(
     }
     out.removed.push({ chatId: c.chatId, workspaceId: c.workspaceId, title: c.title })
     // A folder of its own that is still there: said to the person, who may have had no question at all.
-    if (hasFolder(c) && !sharesProjectFolder(c, ctx.projects) && allowed(c, deps))
-      (out.stays ??= []).push({ chatId: c.chatId, refused })
+    if (hasFolder(c) && !sharesProjectFolder(c, ctx.projects) && allowed(c, deps)) {
+      const still = refused ? repos() : had
+      const gone = had.filter((r) => !still.includes(r))
+      ;(out.stays ??= []).push({ chatId: c.chatId, refused, ...(gone.length ? { gone } : {}) })
+    }
   }
   return out
 }

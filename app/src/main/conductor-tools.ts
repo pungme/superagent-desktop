@@ -299,7 +299,7 @@ import { judgeIdle } from '../shared/conductor-keepgoing'
 import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
 import { refreshUnreleased, unreleasedOf } from './release-overview'
 import { unreleasedBlock } from '../shared/release-overview'
-import { ALL_ADDED } from '../shared/folder-stays'
+import { staysAfterMerge } from '../shared/folder-stays'
 import {
   WAIT_TICK_MS,
   checkWaits,
@@ -8105,7 +8105,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         const r = await whileMerging(ws, () =>
           mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
         )
-        if (r.ok && r.stays) stays = `${r.stays} ${ALL_ADDED}`
+        if (r.ok && r.stays) stays = staysAfterMerge(r.stays)
         forgetGit(chat.cwd)
         if (!r.ok && r.reason !== 'nothing')
           return said(
@@ -8634,7 +8634,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           true
         )
       }
-      const also = r.ok && r.stays ? ` ${r.stays} ${ALL_ADDED}` : ''
+      const also = r.ok && r.stays ? ` ${staysAfterMerge(r.stays)}` : ''
       return said(
         `Merged ${label} into the main branch. The session stays open.${also}`,
         false,
@@ -9695,7 +9695,7 @@ export async function conductorMergeFor(
   if (r.ok || r.reason === 'nothing' || r.reason === 'late') changed(workspaceId)
   if (!r.ok && r.reason !== 'nothing')
     return { ok: false, error: mergeWords(r) ?? String(r.reason) }
-  return r.ok && r.stays ? { ok: true, stays: `${r.stays} ${ALL_ADDED}` } : { ok: true }
+  return r.ok && r.stays ? { ok: true, stays: staysAfterMerge(r.stays) } : { ok: true }
 }
 
 /** A session's latest messages, for the phone's inspector (only sessions of a Conductor). */

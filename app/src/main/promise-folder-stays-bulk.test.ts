@@ -39,7 +39,7 @@ import { applyBulk, planBulk, type Deps } from './conductor-cleanup-core'
 import { triageAgents } from './conductor-triage-core'
 import { createBulkFlow, type BulkEvent, type BulkFlow } from './conductor-bulk-flow'
 import { BulkAsks } from './conductor-bulk-asks'
-import { foldersThatStay, type BulkPlan } from '../shared/conductor-bulk-delete'
+import { foldersThatStay, stayedNote, type BulkPlan } from '../shared/conductor-bulk-delete'
 import type { TriageItem } from '../shared/conductor-triage'
 import type { WireBulkEvent } from '../shared/companion-protocol'
 
@@ -317,6 +317,43 @@ describe('a folder that stays without a word before the delete is said after it'
     expect(left()).toEqual([])
     untouched(wt)
   })
+})
+
+describe('several agents: the words claim only what is true', () => {
+  it.each([
+    [[{ refused: false }, { refused: false }], '2 folders stay, with everything in them.'],
+    [[{ refused: true }], 'One folder stays: git would not remove it.'],
+    [
+      [{ refused: false }, { refused: true, gone: ['web'] }],
+      'One folder stays, with everything in it. One more folder stays: git would not remove it. The copy of web in it is gone.'
+    ],
+    [
+      [{ refused: true, gone: ['web'] }, { refused: true, gone: ['api', 'web'] }],
+      '2 folders stay: git would not remove them. The copy of web and api in them is gone.'
+    ]
+  ])('%j', (stays, words) => expect(stayedNote(stays, false)).toBe(words))
+})
+
+it('one repo of a copy is locked: the delete says which one went, not that everything is there', async () => {
+  // A project that is a folder of repos.
+  const many = join(root, 'many')
+  const set = join(many, '.worktrees', 'both')
+  mkdirSync(set, { recursive: true })
+  for (const r of ['api', 'web']) {
+    const repo = join(many, r)
+    mkdirSync(repo)
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init')
+    git(repo, 'worktree', 'add', '-q', '-b', 'both', join(set, r))
+  }
+  writeFileSync(join(set, 'api', 'unsaved.txt'), 'only here')
+  git(join(many, 'api'), 'worktree', 'lock', join(set, 'api'))
+  db.prepare("UPDATE workspaces SET path = ? WHERE id = 'w1'").run(many)
+  const { end } = await dialog([agent(set)])
+  expect(end).toBe(
+    'Deleted 1 agent. Its folder stays: git would not remove it. Its copy of web is gone.'
+  )
+  untouched(join(set, 'api'))
 })
 
 it('the phone gets whose folder goes and whose stays, with the question and with the check', async () => {
