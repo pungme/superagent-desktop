@@ -504,7 +504,7 @@ export function userAppPrompt(chatId?: string): string {
   ].join(' ')
 }
 
-/** What a page had for entries the phone changed too: the person takes it along, or lets it go. */
+/** What a page had for entries changed somewhere else since (the phone, a newer page here): the person takes it along, or lets it go. */
 async function showAside(win: BrowserWindow | null, id: string): Promise<void> {
   const a = userApp(id)
   if (!a?.aside) return
@@ -514,7 +514,7 @@ async function showAside(win: BrowserWindow | null, id: string): Promise<void> {
   const o = {
     type: 'question' as const,
     message: `${a.name}: older entries from this Mac`,
-    detail: `Your phone changed the same entries, and the phone's were kept. This is what its page on this Mac had:\n\n${text.length > 600 ? `${text.slice(0, 600)}…` : text}${gone}`,
+    detail: `The same entries were changed somewhere else since, and those were kept. This is what a page on this Mac had:\n\n${text.length > 600 ? `${text.slice(0, 600)}…` : text}${gone}`,
     buttons: ['Copy', 'Delete Them', 'Not Now'],
     defaultId: 0,
     cancelId: 2

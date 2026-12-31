@@ -47,6 +47,11 @@ export function LoginAsk({ ask, agentName, who, tools, inside, answered, boxRef,
       <p className="easy-guard-why">
         Superagent fills the password itself; the agent never sees it, only whether the sign-in worked.
       </p>
+      {ask.why && (
+        <p className="easy-guard-why" data-testid="login-why">
+          {ask.why}
+        </p>
+      )}
       {help && (
         <p className="easy-guard-why" role="status">
           {CLICK_HELP}
@@ -58,12 +63,15 @@ export function LoginAsk({ ask, agentName, who, tools, inside, answered, boxRef,
             Deny
           </button>
           <div className="easy-guard-spacer" />
-          <button className="easy-guard-once" data-testid="login-once" onClick={(e) => yes(e, false)}>
+          <button className={ask.why ? 'easy-guard-trust' : 'easy-guard-once'} data-testid="login-once" onClick={(e) => yes(e, false)}>
             Allow once
           </button>
-          <button className="easy-guard-trust" data-testid="login-always" onClick={(e) => yes(e, true)}>
-            Always for this project
-          </button>
+          {/* With a reason of its own it asks each time. */}
+          {!ask.why && (
+            <button className="easy-guard-trust" data-testid="login-always" onClick={(e) => yes(e, true)}>
+              Always for this project
+            </button>
+          )}
         </div>
       )}
     </div>

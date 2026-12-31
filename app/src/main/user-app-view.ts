@@ -20,6 +20,8 @@ import {
   applyData,
   listSource,
   readAppFile,
+  STYLE_ADDRESSES,
+  styleAddresses,
   readData,
   writeData,
   type AppData,
@@ -389,11 +391,14 @@ function freshen(l: Live): void {
   l.view.webContents.reload()
 }
 
+/** A page that loads itself again and again is asked, and its style files are read, no more often than this. */
+const GROUND_EVERY_MS = 500
 const DARK_RULE = /prefers-color-scheme\s*:\s*dark/i
 /**
  * Whether the page is made for the dark: it says so, has rules for it, or its words are light. If not
  * known, its style files, which a page without an origin cannot read itself. Asked in a world of our
- * own, so it only reads. The phone asks the same (AppPageScripts.swift, saysDark).
+ * own, so it only reads. The page writes the addresses, and what it says is read by main, which runs every
+ * window: a few short ones only (STYLE_ADDRESSES), looked at again there (styleAddresses). The phone asks the same (AppPageScripts.swift, saysDark).
  */
 const SAYS_DARK = String.raw`(() => {
   const says = (t) => /\bdark\b/i.test(t), query = (t) => ${DARK_RULE}.test(t ?? '')
@@ -404,23 +409,36 @@ const SAYS_DARK = String.raw`(() => {
   return says(getComputedStyle(document.documentElement).colorScheme) ||
     [...document.querySelectorAll('meta[name="color-scheme" i]')].some((m) => says(m.content)) ||
     [...document.styleSheets, ...document.adoptedStyleSheets].some(within) ||
-    !!c && 0.3 * c[1] + 0.6 * c[2] + 0.1 * c[3] > 140 || files.slice(0, 50).map(String)
+    !!c && 0.3 * c[1] + 0.6 * c[2] + 0.1 * c[3] > 140 ||
+    [...new Set(files.map(String))].filter((u) => u.length < ${STYLE_ADDRESSES.chars}).slice(0, ${STYLE_ADDRESSES.count})
 })()`
 /** One that is not has the engine's black words, and nothing behind them: on the dark ground nobody can read it. */
 function groundOf(id: string, view: WebContentsView): void {
   const wc = view.webContents
-  const darkFile = (url: unknown): boolean => {
-    const f = readAppFile(paths(id).files, id, String(url))
+  const darkFile = (url: string): boolean => {
+    const f = readAppFile(paths(id).files, id, url)
     return f.ok && DARK_RULE.test(f.body.toString('utf8'))
   }
-  wc.on('dom-ready', () => {
+  let last = -Infinity
+  let later: ReturnType<typeof setTimeout> | undefined
+  const look = (): void => {
+    later = undefined
+    if (wc.isDestroyed()) return
+    last = performance.now()
     void wc.executeJavaScriptInIsolatedWorld(1001, [{ code: SAYS_DARK }]).then(
       (r) => {
-        const dark = Array.isArray(r) ? r.some(darkFile) : r === true
+        const dark = r === true || styleAddresses(r).some(darkFile)
+        last = performance.now()
         if (!wc.isDestroyed()) view.setBackgroundColor(dark ? '#00000000' : '#ffffff')
       },
       () => undefined
     )
+  }
+  wc.on('dom-ready', () => {
+    if (later) return
+    const wait = last + GROUND_EVERY_MS - performance.now()
+    if (wait > 0) later = setTimeout(look, wait)
+    else look()
   })
 }
 

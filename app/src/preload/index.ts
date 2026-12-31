@@ -577,7 +577,7 @@ export interface CoveApi {
       bounds: { x: number; y: number; width: number; height: number } | null
     ) => void
     still: (id: string) => Promise<string | null>
-    /** Shows what a page here had for entries the phone changed too: Copy, or delete them. */
+    /** Shows what a page here had for entries changed somewhere else since: Copy, or delete them. */
     aside: (id: string) => Promise<void>
     onChanged: (cb: (apps: UserApp[]) => void) => () => void
     onOpen: (cb: (p: { id: string; chatId: string }) => void) => () => void

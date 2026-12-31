@@ -579,6 +579,9 @@ test('what the phone took the place of is offered, not lost', async () => {
     await answer(0)
     await older.click()
     await expect.poll(said).toHaveLength(2)
+    // It may have been a newer page on this Mac: the phone is not blamed.
+    expect((await said())[0]).toContain('changed somewhere else since')
+    expect((await said())[0] + (await older.getAttribute('title'))).not.toMatch(/phone/i)
     expect((await said())[0]).toMatch(/list \(1 of 2\): \["soup"\]\nlist \(2 of 2\): \["soup","rice"\]\n\n3 more versions did not fit/)
     expect((await said())[1]).toBe('list (1 of 2): ["soup"]\nlist (2 of 2): ["soup","rice"]')
     await expect(older).toBeVisible()

@@ -30,6 +30,9 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   files change. The card says that in one sentence, Settings names the kind, the vault keeps it (`wide`), and `isAllowed` never
   takes one for the other. A wide yes still counts when the command could later be pinned; a pinned one never becomes wide, the person
   has to press it on a card that says so. Below, "no Always" means "not pinned". Only without the Keychain there is no button.
+- **Work an Apple Watch message started** (`isWatchTurn`, watch-turn.ts; security review 872): a kept yes of either kind does not count, the
+  card says why and offers no Always, and a yes there is for once: nothing is kept or made longer. An unused late yes from other work does
+  not count there either (`mark` starts with `watch`), and the other way round. The kept yes itself stays, for ordinary turns.
 - **TypeScript** (`loaderOf`): node with ONE `--import` / `--require` of the loader file of an installed tsx or ts-node, given as a path. Its
   real path has to be `…/node_modules/<package>/<known file>` and the whole package counts (`whole`). `--import` is read as an address:
   `%`, `?`, `#`, `//` are not taken. All other forms are wide. A tsconfig above the script's folder is a setting, not checked.

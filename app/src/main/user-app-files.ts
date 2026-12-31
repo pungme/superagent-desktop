@@ -123,6 +123,17 @@ export const appHeaders = (type: string, strict = false): Record<string, string>
     'camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), serial=(), hid=(), bluetooth=(), clipboard-read=(), payment=()'
 })
 
+/** How many of its style files a page may name to main, and how long an address may be. */
+export const STYLE_ADDRESSES = { count: 50, chars: 2000 } as const
+/** Those a page named, which is not to be trusted: few, short, and each file once whatever stands after `?`. */
+export function styleAddresses(said: unknown): string[] {
+  if (!Array.isArray(said)) return []
+  const short = said
+    .slice(0, STYLE_ADDRESSES.count)
+    .filter((u): u is string => typeof u === 'string' && u.length < STYLE_ADDRESSES.chars)
+  return [...new Set(short.map((u) => u.split(/[?#]/, 1)[0]))]
+}
+
 export type Served =
   | { ok: true; body: Buffer; type: string }
   | { ok: false; status: 403 | 404 | 413; why: string }

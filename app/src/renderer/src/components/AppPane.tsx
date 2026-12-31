@@ -166,7 +166,7 @@ export function AppActions({
       {app.aside && (
         <button
           className="uapp-act"
-          title="Your phone changed the same entries, and the phone's were kept. See or copy what this Mac had."
+          title="The same entries were changed somewhere else since, and those were kept. See or copy what a page on this Mac had."
           onClick={() => void window.cove.userApps.aside(app.id)}
         >
           Older entries

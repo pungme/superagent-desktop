@@ -17,7 +17,8 @@ Superagent fills the page itself and answers only "Signed in" or why not.
 - **The person's go**: first use per login per project asks in the chat (`requestLoginApproval`, kind
   'login', Mac-only like computer use: Deny / Allow once / Always for this project). "Always" is bound to
   that sign-in PAGE (`allowedPages`, origin + path); another page of the site asks again with its path on
-  the card. A routine cannot ask. Every use leaves an audit line in the chat.
+  the card. A routine cannot ask. Every use leaves an audit line in the chat. In work an Apple Watch message started
+  (`isWatchTurn`) a kept "Always" does not count and none can be given: it asks each time and says why.
 - **The seal** (automation.ts `sealPane`): while filling, every browser tool on that chat's pane and its
   tabs is refused (checked again on every driver call), console/network entries recorded meanwhile are
   dropped, unload is always allowed, and EVERY `computer_*` tool holds (`holdWhileSigningIn` in

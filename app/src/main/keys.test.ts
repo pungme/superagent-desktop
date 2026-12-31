@@ -485,6 +485,59 @@ describe('Always allow', () => {
     expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
     expect(await asks(a.call('run_with_key', js()))).toBe(true)
   })
+  it('work an Apple Watch message started: a kept yes does not count, and none is given, pinned or wide', async () => {
+    const turn = await import('./watch-turn')
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const pinned = js()
+    const wide = cmd('python3', '-m', 'json.tool', '--help')
+    const kept = async (): Promise<unknown> => (await ipc<Kept>('keys:list'))[0].allowed
+    expect((await always(a, pinned)).card.always).toContain('code in the script’s folder changes')
+    expect((await always(a, wide)).card.always).toContain('even when its code or files change')
+    const before = await kept()
+    expect(before).toHaveLength(2)
+    // An ordinary turn: the kept yes counts, with no card.
+    const ordinary = async (): Promise<void> => {
+      const n = keyCards()
+      for (const c of [pinned, wide]) expect(await a.call('run_with_key', c)).toContain('(ended with 0)')
+      expect(keyCards()).toBe(n)
+    }
+    await ordinary()
+
+    turn.noteSend('c1', { watch: true })
+    const other = { ...pinned, timeout_seconds: 60, commands: [[...(pinned as { commands: string[][] }).commands[0], 'again']] }
+    for (const [c, yes] of [[pinned, false], [pinned, true], [pinned, true], [wide, true], [other, true]] as const) {
+      const r = a.call('run_with_key', c)
+      // "Always" pressed all the same: it is for this once.
+      const g = (await answer(yes, true)) as unknown as { why?: string; card: Card & { short: { always?: string } } }
+      expect(g.why).toContain('Apple Watch')
+      expect([g.card.always, g.card.short.always]).toEqual([undefined, undefined])
+      expect(g.card.noAlways).toContain('each use asks')
+      expect(await r).toContain(yes ? '(ended with 0)' : 'the person said no')
+    }
+    expect(await kept()).toEqual(before)
+
+    // The person writes there themself again: as before, and what the Watch's work was allowed is not kept.
+    turn.noteSend('c1', { person: true })
+    await ordinary()
+    expect(await asks(a.call('run_with_key', other))).toBe(true)
+  })
+  it('a yes left over from other work is not one for the Watch’s, and its own late yes is for once', async () => {
+    const turn = await import('./watch-turn')
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    await lateYes(a, false)
+    turn.noteSend('c1', { watch: true })
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    h.said.length = 0
+    await lateYes(a, true)
+    expect(JSON.stringify(h.said)).not.toContain('also from now on')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    expect(await a.call('run_with_key', js())).toContain('(ended with 0)')
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
   for (const forever of [true, false])
     it(`M2 a late ${forever ? 'Always' : 'Allow once'} is not for the key that replaces this one`, async () => {
       const a = await agent()

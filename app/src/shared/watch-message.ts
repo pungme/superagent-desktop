@@ -9,3 +9,6 @@ export const isWatchMessage = (text: string): boolean => text.startsWith(WATCH_M
 export const carriesWatchMessage = (text: string): boolean => text.includes(WATCH_MESSAGE_PREFIX.trim())
 /** In front of a command on its approval card, so it is there on every screen that shows one. */
 export const WATCH_CARD_LINE = '# Started from your Apple Watch: this needs your yes here.\n'
+/** A kept key or a saved login: a kept "Always allow" does not count in such a turn, and none is given there. */
+export const watchSecretWhy = (what: 'key' | 'login'): string =>
+  `A message from your Apple Watch started this work. A Watch message is never a go to use a ${what}, so it asks you here, each time, also when you always allow it.`

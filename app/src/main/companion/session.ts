@@ -730,7 +730,7 @@ export class ClientConn {
           )
           return
         }
-        // Running a Conductor, and Auto-allow above all, is for the app itself: never the share sheet's link.
+        // Running a Conductor, Auto-allow above all, and the person's own agents (apps.*) are for the app itself: never the share sheet's link.
         if (forFullPhone(frame.method) && !(this.deviceId && this.helloDone && !this.sendOnly)) {
           this.send({
             t: 'res',

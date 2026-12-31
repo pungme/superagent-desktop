@@ -416,7 +416,7 @@ Review note: `.superagent/apps-ios/PLAN.md`. iOS side: `SuperAgent/Sources/Featu
 
 - `companion/apps-rpc.ts`: `apps.list / open / state / piece / save`, offered as `packages.apps` (1). **Only rows whose origin is
   `made` or `ours`, and never Inbox or Meetings** (Superagent draws those itself; what they keep is not a page's): a received app is counted (`others`), never named, opened, read or saved. Nothing here makes, adds, shares
-  or deletes an app. `companion/apps-core.ts` is the pure part (pieces that fit a relay frame, versions, joining changes).
+  or deletes an app. For the whole app only, never the share sheet's link (`forFullPhone`, `history-gate.test.ts`). `companion/apps-core.ts` is the pure part (pieces that fit a relay frame, versions, joining changes).
 - **One truth, on the Mac.** The phone sends `[key, value or null, fingerprint of the value it started from or null]`. All of a
   save is written or none. A value that is there already is fine (a lost answer sent twice); a different one is `conflict`, which
   the phone asks the person about. "Saved" is said only after `keep.flush` wrote the disk; else `unsaved`, `full` or `busy`.
@@ -424,7 +424,7 @@ Review note: `.superagent/apps-ios/PLAN.md`. iOS side: `SuperAgent/Sources/Featu
   in the preload), then loads again with the phone's entries. Half-typed words in a form there are lost in that load. An older
   page that still writes one of those keys gets it put in `kept-aside.json` in the app's folder, not over the phone's. One file per app under the app's own
   5 MB limit, so a page cannot fill the disk with it: per entry the first version and the newest four, and a count of what did
-  not fit (`addAside`). The person finds it under "Older entries" on the app; a disk that takes nothing keeps it in memory.
+  not fit (`addAside`). The person finds it under "Older entries" (its words name no culprit: it may have been the phone or a newer page here) on the app; a disk that takes nothing keeps it in memory.
   Only the browser's own `pagehide`/`visibilitychange` (`isTrusted`) hand over, never one the page makes up.
 - **Who may save, and what is newer** (`lockPage`): each start of a page has a record of what the phone or a newer page changed since
   it took its entries. A page that is slow to go saves when the next is there already: what is newer stays, and its own goes to
@@ -432,7 +432,9 @@ Review note: `.superagent/apps-ios/PLAN.md`. iOS side: `SuperAgent/Sources/Featu
   not push the page that is still going off the list, so its second save counts.
   The records are per app, not per view (`pagesOf`): a view that is closing (up to 3 s) still saves while the phone does or the app is open again.
 - **Ground:** the view is clear, so a page that is not made for the dark (`color-scheme`, a `prefers-color-scheme: dark` rule, also in its style files, or light words) had black words on the dark. It gets white
-  (`groundOf`; on the phone `LockedPage.setGround`). Asked in an isolated world, on `dom-ready`.
+  (`groundOf`; on the phone `LockedPage.setGround`). Asked in an isolated world, on `dom-ready`. **What the page says is read by main,
+  which runs every window, agent and phone link**: at most 50 addresses under 2000 characters (`styleAddresses`), each file once, and no
+  more than one look in half a second, however often a page starts itself again (`e2e/user-app-ground.spec.ts`).
 - **Text goes to the phone whole** (`wellFormed`, apps-core.ts): half an emoji, which JavaScript cuts without a word, becomes
   U+FFFD, names that would collide get one more. Only in what is sent: a phone's change is written under the
   name the entry has here (`joinChanges`), and nothing else is touched. Swift cannot read it otherwise. The phone compares names and values by bytes.

@@ -517,6 +517,7 @@ export function KeyUseCard({
               <span data-testid="key-use-scroll-hint"> · Scroll to its end to allow.</span>
             )}
           </p>
+          {ask.why && <p data-testid="key-use-why">{ask.why}</p>}
           {/* How far an Always goes is read before it is pressed. */}
           {short.always && <p data-testid="key-use-always-short">{short.always}</p>}
         </div>
