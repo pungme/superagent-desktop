@@ -349,6 +349,64 @@ for (const [what, by] of [['sign-in', 'dot'], ['sign-in', 'menu'], ['agent', 'do
 })
 
 // 3: ⌘↩ allows the open card over any other text; over "stop" it must not.
+for (const [first, ms] of [['message', 0], ['message', 60], ['message', 400], ['stop', 0], ['"stop"', 0]] as const) test(`restart: ${first === 'message' ? `a message, then the dot's Stop ${ms} ms later` : first === 'stop' ? "the dot's Stop, then a message" : '"stop", then a message'}`, async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ app, page, say, read }) => {
+    await say('Run the film test')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run film-test', { timeout: 30_000 })
+    const chatId = await page.evaluate(async ([first, ms]) => {
+      const ws = (await window.cove.storeTree()).flatMap((g) => g.workspaces).find((w) => w.path.endsWith('/lantern'))!
+      const id = (await window.cove.conductorOverview()).find((c) => c.workspaceId === ws.id)!.mainChatId
+      const box = [...document.querySelectorAll('textarea.easy-input')].find((e) => (e as HTMLElement).offsetParent) as HTMLTextAreaElement
+      const tick = (n = 0): Promise<unknown> => new Promise((r) => setTimeout(r, n))
+      const type = async (text: string): Promise<void> => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text)
+        box.dispatchEvent(new Event('input', { bubbles: true }))
+        await tick()
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      }
+      window.cove.onAccountsResume(async () => {
+        await tick()
+        if (first === 'message') {
+          await type('Make the timeline taller')
+          await tick(ms as number)
+          return void window.cove.dotStop(id)
+        }
+        if (first === 'stop') await window.cove.dotStop(id)
+        else await type('stop')
+        await tick()
+        await type('Make the timeline taller')
+      })
+      return id
+    }, [first, ms] as const)
+    await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('accounts:resume', { chatId: id, text: 'CARRY ON with the film', quiet: true }), chatId)
+    const stop = page.locator('.easy-stop:visible')
+    const later = (): string => read().slice(1).join('\n')
+    if (first === 'message') {
+      // Taken back, and the chat says so once.
+      await expect(msg(page, 'Not read, because you pressed Stop: "Make the timeline taller"')).toHaveCount(1, { timeout: 15_000 })
+      await page.waitForTimeout(4000)
+      await expect(msg(page, 'Not read,')).toHaveCount(1)
+      await expect(stop).toHaveCount(0)
+      await shoot(page, `taken-back-${ms}`)
+      await say('Make the timeline taller')
+    }
+    // It runs, and there is a button to stop it.
+    await expect.poll(later, { timeout: 15_000 }).toContain('Make the timeline taller')
+    await expect(stop).toHaveCount(1)
+    await page.waitForTimeout(4000)
+    await expect(stop).toHaveCount(1)
+    await expect(page.getByText(/^Working/).filter({ visible: true }).first()).toBeVisible()
+    // 400 ms later the run was up, and had it already.
+    if (ms !== 400) expect(later()).not.toContain('CARRY ON')
+    if (first === '"stop"') expect(later()).toMatch(/(^|\n)stop(\n|$)/)
+    if (first !== 'message') await shoot(page, first === 'stop' ? 'stop-then-message' : 'typed-stop-then-message')
+    await stop.click()
+    await expect(stop).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByText(/^Working/).filter({ visible: true })).toHaveCount(0, { timeout: 10_000 })
+  }, { FAKE_BOOT_MS: '250' })
+})
+
 test('"stop" with ⌘↩ while a card waits: nothing is allowed, and it is a stop', async () => {
   test.setTimeout(90_000)
   await conductor(async ({ page, say, read }) => {

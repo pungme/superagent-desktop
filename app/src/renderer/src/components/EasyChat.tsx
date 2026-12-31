@@ -13,6 +13,7 @@ import {
   MOVE_RETRY_MS,
   PAUSED_LINE,
   STOPPED_LINE,
+  notReadLine,
   WAITS_LINE,
   fromCutRun,
   isKeyBoxStep,
@@ -24,7 +25,7 @@ import {
   type CutWhy
 } from '../../../shared/queued-interrupt'
 import { answersPerson, progressUpdates } from '../../../shared/progress-update'
-import { interjectionNote } from '../../../shared/interjection'
+import { interjectionNote, stripInterjection } from '../../../shared/interjection'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
@@ -3676,8 +3677,33 @@ export const EasyChat = memo(function EasyChat({
       /** See agentSend: the place of the work a carry-on carries, or the stop known when a message was put aside. */
       place?: number
       held?: number
+      /** It is the stop itself: the one it makes does not take it back. */
+      stops?: boolean
     }[]
   >([])
+  /** A Stop takes back what waits here for the next run, and the chat says which words were not read. */
+  const takeBackWaiting = useCallback((before = Infinity): boolean => {
+    const waits = pendingSendsRef.current
+    // Written after that stop, or the stop itself: that goes in.
+    pendingSendsRef.current = waits.filter((m) => !m.silent && (m.stops || (m.held ?? 0) > before))
+    const theirs = waits.filter((m) => !pendingSendsRef.current.includes(m) && (!m.silent || m.place === Infinity) && m.text !== CARRY_ON_NUDGE)
+    for (const m of pendingSendsRef.current) m.stops = false
+    if (theirs.length)
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: 'msg',
+          msg: {
+            id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            at: Date.now(),
+            role: 'assistant',
+            text: notReadLine(theirs.map((m) => stripInterjection(m.text))),
+            system: true
+          }
+        }
+      ])
+    return pendingSendsRef.current.length < waits.length
+  }, [])
   /** Work goes on in the next run, unless the person stopped it since: `place` is the work's. */
   const carryOnNext = (m: { text: string; images: { mediaType: string; data: string }[]; replyTo?: { role: 'user' | 'assistant'; text: string } }, place?: number): void => {
     if (place !== undefined && stopPlaceRef.current > place) return
@@ -6475,9 +6501,11 @@ export const EasyChat = memo(function EasyChat({
   // A turn this view never saw start (it was opened, or let go and opened again, while main ran it): only an
   // agent has a published status, so a Conductor's own chat looked idle through it.
   const [mainTurn, setMainTurn] = useState(false)
+  const mainTurnRef = useRef(false)
+  mainTurnRef.current = mainTurn
   useEffect(() => {
     setMainTurn(false)
-    if (generating || !visible || publishedStatus !== null) return
+    if (generating || !visible) return
     let alive = true
     const look = (): void =>
       void window.cove
@@ -6494,7 +6522,7 @@ export const EasyChat = memo(function EasyChat({
       alive = false
       off()
     }
-  }, [generating, visible, publishedStatus, chatId])
+  }, [generating, visible, chatId])
   const localStatus = agentStatus({
     closed: false,
     approval: !!myGuardrailAsk || myKeyAsks.length > 0,
@@ -6756,7 +6784,7 @@ export const EasyChat = memo(function EasyChat({
       // the background — so delivery happens here rather than through a cached id.
       if (agentIdRef.current) window.cove.agentSend(agentIdRef.current, detail.text)
       else {
-        pendingSendsRef.current.push({ text: detail.text, images: [] })
+        pendingSendsRef.current.push({ text: detail.text, images: [], held: stopPlaceRef.current + 0.5 })
         wake()
       }
       setItems((prev) => [
@@ -6984,12 +7012,18 @@ export const EasyChat = memo(function EasyChat({
     const back = pendingSwitchBackRef.current
     const backgroundBusy = bgTasks.length > 0 || runningAgents.some((a) => a.background)
     if (queueForRestart) {
+      // A bare "stop" between two runs is a Stop: main hears it now, and the next run reads the word.
+      const stops = !payload.length && !files.length && saysStop(text)
+      if (stops) void window.cove.agentHardInterrupt?.('', false, undefined, { why: 'typed-stop', chatId })
+      // Told to main now: the next run may be up before this window hears of a Stop on the phone.
+      if (opts?.held === undefined) window.cove.agentWrote?.(msgId)
       pendingSendsRef.current.push({
         text: agentText,
         images: payload,
         replyTo: reply ?? undefined,
         msgId,
-        held: opts?.held
+        held: opts?.held ?? stopPlaceRef.current + 0.5,
+        stops
       })
       if (agentFailed === true) retry()
       else if (suspendedRef.current) wake()
@@ -7005,7 +7039,7 @@ export const EasyChat = memo(function EasyChat({
         images: payload,
         replyTo: reply ?? undefined,
         msgId,
-        held: opts?.held
+        held: opts?.held ?? stopPlaceRef.current + 0.5
       })
       wake()
     }
@@ -7032,11 +7066,11 @@ export const EasyChat = memo(function EasyChat({
       const waited = !takingOver && restartingRef.current && pendingSendsRef.current.length > 0
       if (!takingOver) {
         // Between two runs the next one would start with this: "carry on", mostly.
-        if (restartingRef.current) pendingSendsRef.current = []
+        if (restartingRef.current) takeBackWaiting()
       }
       if (cutId !== null && fromCutRun(cutId, id)) {
         // A second one while this one ends: its message joins, or Stop takes back what waits.
-        if (!takingOver) pendingSendsRef.current = []
+        if (!takingOver) takeBackWaiting()
         takingOverRef.current = takingOver
         setThinking(takingOver)
         setGenerating(takingOver)
@@ -7044,12 +7078,12 @@ export const EasyChat = memo(function EasyChat({
         if (!thenSend || how?.took || how?.stopped) return
         const up = agentIdRef.current
         if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images, undefined, undefined, undefined, thenSend.msgId)
-        else pendingSendsRef.current.push(thenSend)
+        else pendingSendsRef.current.push({ ...thenSend, held: stopPlaceRef.current + 0.5 })
         return
       }
       if (!id) {
         // Main hears it also when nothing waits here yet: a sign-in may be under repair.
-        if (!waited && !restartingRef.current) return
+        if (!waited && !restartingRef.current && !mainTurnRef.current) return
         void window.cove.agentHardInterrupt?.('', false, undefined, { why, chatId })
         setThinking(false)
         setGenerating(false)
@@ -7075,14 +7109,18 @@ export const EasyChat = memo(function EasyChat({
         chatId,
         ...(conductorMainRef.current && takingOver && cutCommand ? { step: cutCommand } : {})
       })
-      if (how?.stopped) pendingSendsRef.current = []
-      else if (thenSend && !how?.took) pendingSendsRef.current.push(thenSend)
+      if (how?.stopped) takeBackWaiting()
+      else if (thenSend && !how?.took) pendingSendsRef.current.push({ ...thenSend, held: stopPlaceRef.current + 0.5 })
       const goesOn = takingOver && !how?.stopped
       takingOverRef.current = false
-      agentIdRef.current = null
-      setReady(false)
-      setRestarting(true)
-      restartingRef.current = true
+      // An account switch that was due has started the next run already: a second start would end it, and what it was given.
+      const replaced = !!agentIdRef.current && agentIdRef.current !== id
+      if (!replaced) {
+        agentIdRef.current = null
+        setReady(false)
+        setRestarting(true)
+        restartingRef.current = true
+      }
       setItems((prev) => [
         ...prev,
         {
@@ -7096,6 +7134,7 @@ export const EasyChat = memo(function EasyChat({
           }
         }
       ])
+      if (replaced) return
       // Respawn against the same session; queued sends flush once it's up.
       suspendedRef.current = true
       setSuspended(true)
@@ -7108,7 +7147,7 @@ export const EasyChat = memo(function EasyChat({
         setGenerating(false)
       }
     },
-    [wake, chatId]
+    [wake, chatId, takeBackWaiting]
   )
 
   /** The step that cannot give way to a message without ending background work (StepWaiting says so). */
@@ -8064,27 +8103,29 @@ export const EasyChat = memo(function EasyChat({
     if (!shouldAutoRestart(recent.length)) return false
     recent.push(now)
     autoRestartsRef.current = recent
-    const carryOn = wasWorking && !loop && !awaitsPersonNow()
+    const asks = wasWorking && !loop && !awaitsPersonNow()
     setRestarting(true)
     restartingRef.current = true
-    setItems((prev) => [
-      ...prev,
-      {
-        kind: 'msg',
-        msg: {
-          id: `sys-restart-${now}`,
-          at: now,
-          role: 'assistant',
-          text: carryOn
-            ? `↻ The ${agentName} session ended in the middle of a reply. Restarted it and asked it to carry on.`
-            : `↻ The ${agentName} session ended by itself. Restarted it; nothing in the conversation is lost.`,
-          system: true
+    // Main knows whether a stop stands: then nothing carries on, and the line does not say so. Well before the restart.
+    void Promise.resolve(asks && window.cove.agentStoppedSince?.(chatId)).then((stopped) => {
+      const carryOn = asks && !stopped
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: 'msg',
+          msg: {
+            id: `sys-restart-${now}`,
+            at: now,
+            role: 'assistant',
+            text: carryOn
+              ? `↻ The ${agentName} session ended in the middle of a reply. Restarted it and asked it to carry on.`
+              : `↻ The ${agentName} session ended by itself. Restarted it; nothing in the conversation is lost.`,
+            system: true
+          }
         }
-      }
-    ])
-    if (carryOn) {
-      carryOnNext({ text: CARRY_ON_NUDGE, images: [] })
-    }
+      ])
+      if (carryOn) carryOnNext({ text: CARRY_ON_NUDGE, images: [] })
+    })
     // A moment longer each time, so a session dying on arrival is not respawned in a blur.
     window.setTimeout(() => retryRef.current(), 1000 * recent.length)
     return true
@@ -8323,15 +8364,16 @@ export const EasyChat = memo(function EasyChat({
     return window.cove.onChatStopped?.((n) => {
       if (n.chatId !== chatId) return
       stopPlaceRef.current = Math.max(stopPlaceRef.current, n.place)
-      const waits = pendingSendsRef.current
-      // Written by the person, or pressed for: that stays.
-      pendingSendsRef.current = waits.filter((m) => !m.silent || m.place === Infinity)
-      if ((n.dropped || pendingSendsRef.current.length < waits.length) && !pendingSendsRef.current.length) {
+      const took = !n.dropped && takeBackWaiting(n.place)
+      if ((!n.dropped && !took) || pendingSendsRef.current.length) return
+      // A message that went in right behind the dropped work runs now: then the chat is at work, and Stop stays.
+      void Promise.resolve(window.cove.agentPhase?.(chatId)).then((info) => {
+        if (info?.inTurn || pendingSendsRef.current.length) return
         setGenerating(false)
         setThinking(false)
-      }
+      })
     })
-  }, [chatId])
+  }, [chatId, takeBackWaiting])
   useEffect(() => {
     return window.cove.onAccountsLimit?.((n) => {
       if (n.chatId !== chatId) return
@@ -8694,7 +8736,7 @@ export const EasyChat = memo(function EasyChat({
     ])
     if (n.provider !== provider) pickProvider(n.provider)
     else applyRespawnRef.current()
-    pendingSendsRef.current.push(send)
+    pendingSendsRef.current.push({ ...send, held: stopPlaceRef.current + 0.5 })
   }
   const switchBackRef = useRef(switchBack)
   switchBackRef.current = switchBack
@@ -10142,7 +10184,7 @@ export const EasyChat = memo(function EasyChat({
             )}
           </button>
         </div>
-        {generating && (
+        {(generating || mainTurn) && (
           <button
             className="easy-stop"
             // Keep the cursor in the composer: a click would move focus here,

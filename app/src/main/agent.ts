@@ -11,9 +11,9 @@ import { TurnPhase, type PhaseCall, type PhaseInfo } from '../shared/turn-phase'
 import { pressureNow } from './health'
 import { PASSED_ON, askedAgainLine, namesFiles, quickNote, quickPassedOn, saysStop, silentAfterStop, silentNote, stopNote, stoppedLine, waitingWords, withQuickNote, withoutGoOn, type Quick, type StoppedCall } from '../shared/quick-reply'
 import { isNudge } from '../shared/system-notice'
-import { nextPlace, personStopped, placeNow, stopOf, stopOver, stoppedSince, workGiven, workPlace } from './stop-place'
+import { lastStop, nextPlace, personStopped, placeNow, stopOf, stopOver, stoppedSince, workGiven, workPlace } from './stop-place'
 import * as phoneQueue from './phone-queue'
-import { ACT_STEP_MAX_MS, MAIN_MOVE_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
+import { ACT_STEP_MAX_MS, MAIN_MOVE_MS, cutStepNote, isActingStep, notReadLine, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
 import { actingCall, forgetCallIds } from './acting-calls'
 import { OpenCalls } from './open-calls'
 import { ipcMain, WebContents } from 'electron'
@@ -176,6 +176,10 @@ interface AgentSession {
   opts: AgentStartOptions
   /** The last `system/init` event, replayed to a window that adopts the session. */
   lastInit?: Record<string, unknown>
+  /** It has said something: before that it has read nothing. */
+  spoke?: boolean
+  /** It is about to be replaced and its work sent on (a limit, a sign-in): what is written to it after these goes to the next run. */
+  passes?: Set<NextSend>
   /** What was last sent, so a chat no window has open can send it again after a limit. */
   /** `place`: of the work it is (stop-place.ts). */
   lastSend?: { text: string; images: AgentImage[]; midTurn?: boolean; place?: number }
@@ -661,7 +665,6 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
   // Which subscription this run is on. The chat's own pick when it still has
   // allowance, else the first that does; the CLI's own login by default.
   const account = accountForChat(provider, opts.chatId, { switchBack: true })
-  let limitReported = false
   /** The CLI said, on stderr, that this account is refused as a whole. */
   let blockedSaid: string | null = null
   /** The CLI said this account's credentials were refused (stderr or the result); acted on once. */
@@ -741,6 +744,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       }
       /** This result ends our own /compact: nothing was asked, so nothing is ever sent again for it. */
       const own = !!session?.tidying && event?.type === 'result' && !event.parent_tool_use_id
+      if (session && event) session.spoke = true
       session?.unanswered.event(event)
       if (event && session?.owed.event(event)) markAnswers(event)
       session?.calls.event(event)
@@ -891,8 +895,9 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
             `chat=${opts.chatId ?? '-'} provider=${provider} is_error=${String(event.is_error)}`
           )
         // Once per process: a second notice would offer the switch twice.
-        if (out && !limitReported && opts.chatId) {
-          limitReported = true
+        if (out && opts.chatId && limitTold.has(id)) waitsAgain(id, opts.chatId)
+        else if (out && opts.chatId) {
+          limitTold.add(id)
           // Before the result goes to the window, so the card is what it shows
           // for this turn rather than the generic "hit an error" note.
           // A limit that did not name its model is the one this session runs
@@ -1046,11 +1051,12 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       const session = sessions.get(id)
       // Ended on "organization has disabled … access" with no failed result to act on:
       // move the chat on now, as a result carrying it would have.
-      if (blockedSaid && !limitReported && opts.chatId && session && !session.killed) {
-        limitReported = true
+      if (blockedSaid && !limitTold.has(id) && opts.chatId && session && !session.killed) {
+        limitTold.add(id)
         carryOnAfterLimit(id, opts.chatId, blockedNotice(id, opts.chatId, provider, account.id, blockedSaid))
       }
       sessions.delete(id)
+      limitTold.delete(id)
       forgetStuckSamples(id)
       agentLog(
         'exit',
@@ -1249,7 +1255,11 @@ export function setResendWithoutWindow(fn: Resend): void {
 /** Send what a limit cut off, in a chat no window drives: silent so no second user bubble is logged. */
 function resendCarryOn(chatId: string, carry: CarryOn | null): void {
   // Stopped since that work was given: nothing carries it on, and what a phone queued waits for the next turn's end.
-  if (stoppedSince(chatId, carry?.place)) return phoneQueue.turnStarted(chatId)
+  if (stoppedSince(chatId, carry?.place)) {
+    phoneQueue.turnStarted(chatId)
+    // What the person wrote since, "stop" itself too.
+    return passOn(chatId, 0)
+  }
   // Nothing to send again: a phone's queued message is what comes next.
   if (!carry || !resendWithoutWindow) return phoneQueue.unpark(chatId)
   void resendWithoutWindow(
@@ -1307,6 +1317,11 @@ function otherAccountCanTake(s: AgentSession, current: string): boolean {
   }
 }
 
+/** This run is about to be replaced: what is written to it from now on and still unread when it ends goes to the next one (stopAgent). */
+function passesOn(s: AgentSession): void {
+  s.passes = new Set(s.unanswered.open().map((o) => o.item))
+}
+
 /** Chats waiting for an account to reset, with what to send then. One timer each. */
 const resumes = new Map<string, { at: number; timer: ReturnType<typeof setTimeout>; carry?: CarryOn }>()
 
@@ -1324,8 +1339,11 @@ function sessionOfChat(chatId: string): AgentSession | undefined {
 function scheduleResume(chatId: string, at: number, carry: CarryOn | null): boolean {
   const had = resumes.get(chatId)
   if (had) {
-    // A message held while waiting replaces the carry-on: it is what the person wants next.
-    if (carry && (!carry.quiet || !had.carry)) had.carry = carry
+    // The newest one is what the person wants next; only a message that no agent has had yet stays before "carry on".
+    // With the place of the newest in any case: the older one may be from before a stop (R1, 2026-12-31).
+    if (carry && had.carry && !had.carry.quiet && carry.quiet && !stoppedSince(chatId, had.carry.place))
+      had.carry.place = carry.place ?? had.carry.place
+    else if (carry) had.carry = carry
     return false
   }
   // A minute after the reset, so the account really is free again.
@@ -1334,7 +1352,12 @@ function scheduleResume(chatId: string, at: number, carry: CarryOn | null): bool
     const r = resumes.get(chatId)
     resumes.delete(chatId)
     if (!r?.carry) return phoneQueue.unpark(chatId)
-    if (stoppedSince(chatId, r.carry.place)) return phoneQueue.turnStarted(chatId)
+    if (stoppedSince(chatId, r.carry.place)) {
+      // The run stays: its next limit is a new one.
+      const still = sessionOfChat(chatId)
+      if (still) limitTold.delete(still.id)
+      return phoneQueue.turnStarted(chatId)
+    }
     agentLog('limit-resume', chatId.slice(0, 8), `chat=${chatId} quiet=${r.carry.quiet}`)
     const s = sessionOfChat(chatId)
     if (s?.owner && !s.owner.isDestroyed()) {
@@ -1354,6 +1377,17 @@ function scheduleResume(chatId: string, at: number, carry: CarryOn | null): bool
 export function noteCarryOn(chatId: string, text: string): void {
   agentLog('carry-on', chatId.slice(0, 8), `chat=${chatId} ${text}`)
   agentBus.emit('carry-on', { chatId, text })
+}
+
+/** Runs whose limit was acted on: a second notice for it would offer the switch twice. */
+const limitTold = new Set<string>()
+/** The same run tried a later message while its chat waits, and was refused again: that one goes on at the reset. */
+function waitsAgain(id: string, chatId: string): void {
+  const s = sessions.get(id)
+  const wait = resumes.get(chatId)
+  if (!s || !wait) return
+  passesOn(s)
+  scheduleResume(chatId, wait.at, limitCarryOn(s.lastSend, canResume(chatId)))
 }
 
 /** Waiting for a reset, and when (the phone and the panel can say so). */
@@ -1411,6 +1445,7 @@ function carryOnAfterLimit(
   // agent, gets the message itself.
   const fresh = undelivered || !!notice?.switchedToAgent || !canResume(chatId)
   const carry = limitCarryOn(s.lastSend, !fresh)
+  passesOn(s)
   if (notice && !notice.switchedTo && !notice.switchedToAgent && notice.resumeAt) {
     phoneQueue.park(chatId)
     const first = scheduleResume(chatId, notice.resumeAt, carry)
@@ -1490,6 +1525,7 @@ export function applyAccountMove(
     (s?.id ?? chatId).slice(0, 8),
     `chat=${chatId} to=${accountId} resend=${resend && !!carry} by=${s?.owner ? 'window' : 'main'}`
   )
+  if (s && resend && carry) s.passes ??= new Set()
   if (s?.owner && !s.owner.isDestroyed()) {
     // The window restarts its own agent: with the carry-on when it ended on a limit.
     if (resend && carry)
@@ -1634,6 +1670,9 @@ function startAuthRecovery(
   const s = sessions.get(id) ?? ended
   const byWindow = !!(s?.owner && !s.owner.isDestroyed())
   const carry = limitCarryOn(s?.lastSend ?? lastInstruction(chatId), canResume(chatId))
+  if (s) passesOn(s)
+  /** Asked when the line is written: a stop meanwhile, and nothing is sent again. */
+  const stopped = (): boolean => stoppedSince(chatId, carry?.place)
   const who = whoOf(provider, accountId)
   agentLog('auth-refused', id, `chat=${chatId} account=${accountId} reason=${reason.slice(0, 120)}`)
   const tell = (n: Omit<import('../shared/auth-expired').AuthNotice, 'chatId' | 'account' | 'byWindow'>): void =>
@@ -1660,7 +1699,7 @@ function startAuthRecovery(
     if (Date.now() - last > AUTH_RETRY_EVERY_MS && (await credentialsWorkAgain(accountId))) {
       authRetried.set(chatId, Date.now())
       markAuth(accountId, null)
-      const note = authRefreshedNote(who)
+      const note = authRefreshedNote(who, stopped())
       agentLog('auth-recovered', id, `chat=${chatId} how=renewed`)
       tell({ phase: 'refreshed', note, carryOn: carry ? { text: carry.text, quiet: carry.quiet, place: carry.place } : null })
       sendOn(note)
@@ -1669,7 +1708,7 @@ function startAuthRecovery(
     const to = moveAfterAuthFailure(chatId, provider, accountId)
     if (to) {
       const toWho = accountWho(to)
-      const note = authSwitchNote(who, toWho)
+      const note = authSwitchNote(who, toWho, stopped())
       agentLog('auth-recovered', id, `chat=${chatId} how=moved to=${to.id}`)
       tell({
         phase: 'switched',
@@ -1837,7 +1876,8 @@ export function sendToAgent(
   } else if ((origin.place !== undefined || again) && stoppedSince(chat, origin.place)) {
     agentLog('stopped-since', id, `chat=${chat} not sent: ${text.slice(0, 80).replace(/\s+/g, ' ')}`)
     // Its window looks at work already.
-    if (again && !session.inTurn) broadcastToWindows('chat:stopped', { chatId: chat, place: stopOf(chat), dropped: true })
+    if (!origin.silent) sayNotRead(chat, [{ text, images, origin }])
+    if (origin.from === 'desktop' && !session.inTurn) broadcastToWindows('chat:stopped', { chatId: chat, place: lastStop(chat), dropped: true })
     return false
   }
   // The person wrote something new to a chat waiting on a sign-in: that is what goes next, not
@@ -1853,12 +1893,21 @@ export function sendToAgent(
     const ws = getChat(session.chatId)?.workspaceId
     if (ws && isProjectArchived(ws)) archiveProject(ws, false)
   }
+  // A bare "stop" with no turn to end stops what would be carried on: a limit or a sign-in under repair, a run that
+  // is being replaced (T1 to T3, 2026-12-31). With a turn it is stopTurn's, with a run being cut holdForNextRun's; one that waited in a
+  // window (it has a place) was heard when it was written.
+  if (chat && !cut && !session.inTurn && origin.place === undefined && !images.length && !origin.source && !origin.via && !origin.silent && !origin.standalone && !origin.announced && !origin.notifyOwner && saysStop(stripInterjection(text))) {
+    takeBackSends(chat)
+    agentBus.emit('interrupted', { chatId: chat, takingOver: false, typed: true, closed: [] })
+  }
   // A message that waited keeps the place it had.
   if (origin.nth === undefined && origin.place === undefined && !origin.source && !origin.via && !origin.silent && !origin.announced && !origin.notifyOwner)
     origin = { ...origin, nth: nextPlace() }
   const place = origin.place ?? (again ? workPlace(chat) : placeNow())
   if (!origin.source) workGiven(chat, place)
   if (cut) return holdForNextRun(cut, text, images, origin)
+  // An older one is on its way into this run ("stop", for one): it is read first, this one right behind it.
+  if (startingWith.has(chat) && origin.nth !== undefined) return holdForNextRun(session, text, images, origin)
   // What waited for this run was sent before this message: it is read first, or an old request
   // would land after the correction that replaced it.
   if (session.chatId && forNextRun.has(session.chatId) && !startingWith.has(session.chatId)) handOver(session)
@@ -2832,16 +2881,27 @@ function leaveForNextRun(
 }
 
 /** Stopped: what the person sent for the next run is taken back. True when something was. */
-export function takeBackSends(chatId: string): boolean {
+export function takeBackSends(chatId: string, unread: NextSend[] = []): boolean {
   // The Stop buttons end here: the phone's and the dot's also between two runs, the Mac's through hardInterruptAgent,
   // which knows the chat when the window still names a run that is gone.
   personStopped(chatId)
   const waiting = forNextRun.get(chatId) ?? []
   const keep = waiting.filter((w) => w.origin.source === 'superagent')
+  sayNotRead(chatId, [...waiting, ...unread])
   if (keep.length) forNextRun.set(chatId, keep)
   else forNextRun.delete(chatId)
   // On its way into a run that is being started: `stoppedSince` drops it there.
   return keep.length < waiting.length || startingWith.has(chatId) || phoneQueue.onItsWay(chatId)
+}
+
+/** A Stop took these back before an agent had read them: the chat says so, in the window and on the phone. */
+function sayNotRead(chatId: string, items: NextSend[]): void {
+  // An order of the Conductor's is not the person's to send again; "stop" itself has done its work.
+  const theirs = items.filter((w) => !w.origin.source && !w.origin.via && !w.note && !saysStop(stripInterjection(w.text)))
+  if (!theirs.length) return
+  const text = notReadLine(theirs.map((w) => stripInterjection(w.text).replace(STILL_OPEN, '')))
+  agentBus.emit('carry-on', { chatId, text })
+  broadcastToWindows('chat:notice', { chatId, text })
 }
 
 /** Refused this often, the chat says so and the message waits for the next run, however it starts. */
@@ -2870,6 +2930,8 @@ function passOn(chatId: string, wait: number): void {
   setTimeout(() => {
     const waiting = personFirst(forNextRun.get(chatId) ?? [])
     if (!waiting.length) return
+    // An older one is on its way in: the end of that passes on the rest.
+    if (startingWith.has(chatId)) return
     // Being interrupted again: the end of that one passes it on.
     for (const c of cutRuns.values()) if (!c.over && c.session.chatId === chatId) return
     const next = sessionOfChat(chatId)
@@ -2901,6 +2963,7 @@ function passOn(chatId: string, wait: number): void {
         startingWith.delete(chatId)
         if (ok) return passOn(chatId, 0)
         if (!source && stoppedSince(chatId, place)) {
+          sayNotRead(chatId, first)
           const news = first.filter((w) => w.origin.source === 'superagent')
           if (news.length) forNextRun.set(chatId, [...news, ...(forNextRun.get(chatId) ?? [])])
           return passOn(chatId, 0)
@@ -2912,6 +2975,9 @@ function passOn(chatId: string, wait: number): void {
       })
   }, wait)
 }
+
+/** The place of each message that waits in a window for the next run (stop-place.ts). */
+const wroteAt = new Map<string, number>()
 
 /** Chats whose next run is being started with what waited: anything left follows it. */
 const startingWith = new Set<string>()
@@ -3146,7 +3212,8 @@ export function hardInterruptAgent(
     agentBus.emit('interrupted', { chatId: by.chatId, takingOver: false })
     return Promise.resolve(true)
   }
-  if (!by.takingOver && session.chatId) takeBackSends(session.chatId)
+  if (!by.takingOver && session.chatId)
+    takeBackSends(session.chatId, session.spoke ? session.unanswered.unread() : session.unanswered.open().map((o) => o.item))
   if (running?.done) {
     // The cut under way was "stop, and do this instead"; this one is a plain Stop.
     if (!by.takingOver && !running.stopped && session.chatId) agentBus.emit('stopped-idle', { chatId: session.chatId })
@@ -3218,6 +3285,13 @@ export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boole
     noteStopping(session.chatId, session.backend.pid)
     // A switch of account or model during a recovery pause: what was kept goes to the next run, as it was.
     const kept = opts.final ? [] : (session.backend.takeKept?.() ?? [])
+    const { passes } = session
+    const late = passes && !opts.final && !kept.length ? session.unanswered.take().filter(({ item }) => !passes.has(item) && !isNudgeSend(item)) : []
+    if (session.chatId && late.length)
+      forNextRun.set(session.chatId, [
+        ...late.map(({ item, held }) => (held || item.origin.source ? item : forTakeover(item))),
+        ...(forNextRun.get(session.chatId) ?? [])
+      ])
     if (session.chatId && kept.length)
       forNextRun.set(session.chatId, [
         ...kept.map((part) => ({ text: part.text, images: part.images, part, origin: { from: 'desktop' as const, silent: true, announced: true } })),
@@ -3343,7 +3417,10 @@ export function registerAgentIpc(): void {
       silent?: boolean,
       msgId?: string,
       about?: { place?: number; held?: number }
-    ) =>
+    ) => {
+      // Written while the chat had no run: its place is of then, so a stop in between takes it back.
+      const wrote = msgId ? wroteAt.get(msgId) : undefined
+      if (msgId) wroteAt.delete(msgId)
       sendToAgent(id, text, images ?? [], {
         from: 'desktop',
         replyTo,
@@ -3351,9 +3428,12 @@ export function registerAgentIpc(): void {
         silent,
         ...(msgId ? { localId: msgId } : {}),
         ...(about?.place !== undefined ? { place: about.place } : {}),
-        ...(about?.held !== undefined ? { nth: about.held } : {})
+        ...(about?.held !== undefined ? { nth: about.held } : {}),
+        ...(wrote !== undefined ? { place: wrote, nth: wrote } : {})
       })
+    }
   )
+  ipcMain.on('agent:wrote', (_e, msgId: string) => void wroteAt.set(String(msgId), nextPlace()))
   ipcMain.on('agent:interrupt', (_e, id: string) => interruptAgent(id))
   // A claude.ai connector was just connected from the chat's card: the agent
   // dials it again, so the next message can use it without a restart.
@@ -3369,6 +3449,7 @@ export function registerAgentIpc(): void {
   ipcMain.on('agent:release', (_e, id: string, why?: string) =>
     releaseAgent(id, `window: ${why ?? 'unspecified'}`)
   )
+  ipcMain.handle('agent:stopped-since', (_e, chatId: string) => stoppedSince(String(chatId)))
   ipcMain.handle('agent:phase', (_e, chatId: string) => phaseOf(chatId))
   ipcMain.handle('agent:background-step', (_e, id: string, toolUseId: string, why: CutWhy) =>
     backgroundStep(id, toolUseId, why)

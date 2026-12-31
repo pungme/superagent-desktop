@@ -29,6 +29,8 @@ export function personStopped(chatId: string): void {
 }
 /** The place of the stop that stands in this chat, if one does. */
 export const stopOf = (chatId: string): number | undefined => (standing.has(chatId) ? stops.get(chatId) : undefined)
+/** The place of the chat's last stop, also once it is over. */
+export const lastStop = (chatId: string): number => stops.get(chatId) ?? 0
 export const stopOver = (chatId: string): void => void standing.delete(chatId)
 
 /** The chat was given work; a notice is none. */

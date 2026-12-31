@@ -29,6 +29,9 @@ const state = vi.hoisted(() => ({
   checkMs: 0,
   limit: {} as object,
   told: [] as [string, any][],
+  /** A window that hears them, as EasyChat does; and whether the conversation can be resumed. */
+  hear: null as ((ch: string, p: any) => void) | null,
+  resumable: false,
   main: false,
   limits: [] as unknown[],
   heldOut: [] as string[],
@@ -52,6 +55,7 @@ vi.mock('electron', () => ({
 vi.mock('./util', () => ({
   broadcastToWindows: (ch: string, p: { text?: string }) => {
     state.told.push([ch, p])
+    state.hear?.(ch, p)
     if (ch === 'chat:notice') state.notices.push(p.text ?? '')
   }
 }))
@@ -74,7 +78,7 @@ vi.mock('./store', () => ({
   clearChatSession: () => undefined,
   // A store with nothing in it: one that cannot be read starts a chat with no tools.
   getDb: () => ({ prepare: () => ({ get: () => undefined }) }),
-  getChat: (id: string) => (state.chats.has(id) ? { id } : undefined),
+  getChat: (id: string) => (state.chats.has(id) ? { id, ...(state.resumable ? { claudeSessionId: 's1' } : {}) } : undefined),
   getChatModel: () => null,
   swapAgentSession: () => null,
   takeCatchUp: () => null,
@@ -205,7 +209,8 @@ const {
   setQuickContext,
   agentBus,
   tidyPass,
-  interruptAgent
+  interruptAgent,
+  applyAccountMove
 } = await import('./agent')
 const { noteActing } = await import('./acting-calls')
 const { nextPlace, placeNow } = await import('./stop-place')
@@ -569,6 +574,7 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
 
   it('a refused run keeps the message, says so once, and the next run gets it', async () => {
     const id = await working(null)
+    state.procs.at(-1)!.host.event({ type: 'system', subtype: 'init' })
     let refuse = true
     setResendWithoutWindow(async (chatId, text, images, source, silent) =>
       refuse
@@ -591,6 +597,7 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
 
   it('a chat deleted meanwhile gets nothing and says nothing', async () => {
     const id = await working(null)
+    state.procs.at(-1)!.host.event({ type: 'system', subtype: 'init' })
     setResendWithoutWindow(async () => false)
     void hardInterruptAgent(id)
     sendToAgent(id, 'GONE', [], { from: 'ios' })
@@ -2106,5 +2113,264 @@ describe('a quick reply beside a Conductor’s turn', () => {
       const copies = state.procs[0].got.filter((t) => t.includes('Answer me') && !t.includes('This is about their message'))
       expect(copies.length - state.took.length).toBe(1)
     })
+  })
+})
+
+/**
+ * Every way to stop, in everything a chat can be doing, with everything that can come after (four reviews found one
+ * missing case each, 2026-12-31). Two rules, in every row: work from before the stop never runs again, and what the
+ * person writes after it is read once, or the chat says why not.
+ */
+describe('a stop, whatever the chat was doing and whatever comes next', () => {
+  const STOPS = ['button', 'dot', 'phone', 'typed on the Mac', 'typed on the phone'] as const
+  const DOING = ['a turn', 'the restart is due', 'the run is starting', 'a sign-in is checked', 'a limit is waited out', 'the account is moved'] as const
+  const AFTER = ['nothing', 'a message', 'a message that hits the limit', 'a notice'] as const
+  type Row = { by: (typeof STOPS)[number]; doing: (typeof DOING)[number]; after: (typeof AFTER)[number] }
+  const NEXT = 'Draw the bar'
+  const CARRIED = /cut off by a usage limit/
+  const LIMIT = { result: 'usage limit', limit: true }
+  const allOut = (): object => ({ provider: 'claude', account: { id: 'a', name: 'A' }, window: '5h', until: 1, resumeAt: Date.now() + 600_000 })
+  const moved = { provider: 'claude', account: { id: 'a', name: 'A' }, switchedTo: { id: 'b', name: 'B' }, window: '5h', until: 1 }
+  const opts = { chatId: 'c1', provider: 'claude' } as const
+  const lines: string[] = []
+  const onLine = ({ text }: { text: string }): number => lines.push(text)
+  let hours = 100
+  let answered: Map<object, number>
+  let busy: Set<object>
+  /** What the next turns of these words end on. */
+  let refuse: (text: string) => boolean
+  /** The window on the chat: it restarts its own runs and keeps what is written meanwhile. */
+  let win: { id: string; up: boolean; stop: number; pending: { text: string; silent?: boolean; place?: number }[] } | null
+  const respawn = (ms = 500): void => {
+    stopAgent(win!.id, 'account changed')
+    win!.up = false
+    setTimeout(() => {
+      if (!win || win.up) return
+      Object.assign(win, { id: startAgent(window_, opts), up: true })
+      for (const q of win.pending.splice(0)) sendToAgent(win.id, q.text, [], { from: 'desktop', silent: q.silent, place: q.place })
+    }, ms)
+  }
+  const carries = (c: { text: string; place?: number } | null | undefined): void => {
+    if (c && !(c.place !== undefined && win!.stop > c.place)) win!.pending.push({ text: c.text, silent: true, place: c.place })
+    respawn()
+  }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.now() + 3600_000 * ++hours)
+    killAllAgents()
+    for (const l of [state.procs, state.told, state.notices, lines]) l.length = 0
+    Object.assign(state, { main: true, resumable: true, ends: true, side: 'ORDER', checkMs: 0, limit: {}, read: false })
+    state.chats.add('c1')
+    answered = new Map()
+    busy = new Set()
+    refuse = () => false
+    win = null
+    setApprovalOpenProbe(() => false)
+    if (!state.handlers.has('agent:start')) registerAgentIpc()
+    agentBus.on('carry-on', onLine)
+    state.hear = (ch, p) => {
+      if (!win) return
+      if (ch === 'chat:stopped') {
+        win.stop = Math.max(win.stop, p.place)
+        win.pending = win.pending.filter((m) => !m.silent)
+      }
+      if (ch === 'accounts:resume') carries(p)
+      if (ch === 'accounts:limit' || (ch === 'accounts:auth' && p.carryOn)) setTimeout(() => carries(p.carryOn), 300)
+    }
+    setResendWithoutWindow(async (chatId, text, images, source, silent, place) => {
+      await new Promise((r) => setTimeout(r, 200))
+      return sendToAgent(findSessionByChat(chatId)?.id ?? startAgent(null, opts), text, images, { from: 'ios', source, silent, place })
+    })
+  })
+  afterEach(async () => {
+    win = null
+    killAllAgents()
+    await vi.advanceTimersByTimeAsync(20 * 60_000)
+    agentBus.off('carry-on', onLine)
+    Object.assign(state, { main: false, resumable: false, side: null, checkMs: 0, limit: {}, hear: null })
+    vi.useRealTimers()
+  })
+  /** Time goes by, and a run answers what it was given, one after the other, a second each. */
+  const go = async (ms: number): Promise<void> => {
+    for (let t = 0; t < ms; t += 100) {
+      await vi.advanceTimersByTimeAsync(100)
+      for (const p of alive()) {
+        const seen = answered.get(p) ?? 0
+        if (p.got.length <= seen || busy.has(p)) continue
+        const news = p.got[seen]
+        answered.set(p, seen + 1)
+        busy.add(p)
+        setTimeout(() => {
+          busy.delete(p)
+          if (!p.alive) return
+          p.host.event({ type: 'assistant', message: { id: `m${seen}-${state.procs.indexOf(p)}`, content: [{ type: 'text', text: 'Ok.' }] } })
+          p.host.event({ type: 'result', subtype: 'success', is_error: false, ...(refuse(news) ? { is_error: true, ...LIMIT } : {}) })
+        }, 1000)
+      }
+    }
+  }
+  const fromPhone = (text: string, more: object = {}): boolean =>
+    sendToAgent(findSessionByChat('c1')?.id ?? startAgent(null, opts), text, [], { from: 'ios', ...more })
+  const write = (text: string): void => {
+    if (!win) return void fromPhone(text)
+    if (win.up) return void sendToAgent(win.id, text)
+    // EasyChat's submit: a bare "stop" between two runs is a stop, and is answered.
+    if (text === 'stop' && !OLD) void hardInterruptAgent('', { window: true, why: 'stop', chatId: 'c1' })
+    win.pending.push({ text })
+  }
+  const OLD = !!process.env.STOP_TABLE_OLD
+  const stop = (by: Row['by']): void => {
+    if (by.startsWith('typed')) return write('stop')
+    if (by === 'button') {
+      const cut = win!.up ? win!.id : ''
+      win!.pending = []
+      void hardInterruptAgent(cut, { window: true, why: 'stop', chatId: 'c1' }).then(() => cut && (OLD || win?.id === cut) && respawn(100))
+      return
+    }
+    const live = findSessionByChat('c1')
+    if (live) void hardInterruptAgent(live.id, { why: by as 'phone' })
+    else takeBackSends('c1')
+  }
+  /** "Long work" was given and answered in part; then what the row says happens to it. */
+  const begin = async (by: Row['by'], doing: Row['doing']): Promise<void> => {
+    const owner = by === 'button' || by === 'typed on the Mac' ? window_ : null
+    const id = startAgent(owner, opts)
+    if (owner) win = { id, up: true, stop: 0, pending: [] }
+    sendToAgent(id, 'Long work')
+    await vi.advanceTimersByTimeAsync(1500)
+    const { host } = state.procs[0]
+    answered.set(state.procs[0], 1)
+    host.event({ type: 'assistant', message: { id: 'w', content: [{ type: 'text', text: 'On it.' }, { type: 'tool_use', id: 't', name: 'Bash', input: { command: 'swift test' } }] } })
+    if (doing === 'a turn') return void (await vi.advanceTimersByTimeAsync(3000))
+    host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't' }] } })
+    if (doing === 'a sign-in is checked') {
+      state.checkMs = 1000
+      host.event({ type: 'result', subtype: 'success', is_error: true, refused: true, result: 'Failed to authenticate. API Error: 401 OAuth token has expired' })
+      return void (await vi.advanceTimersByTimeAsync(500))
+    }
+    const waits = doing === 'a limit is waited out' || doing === 'the account is moved'
+    state.limit = waits ? allOut() : moved
+    host.event({ type: 'result', subtype: 'success', is_error: true, ...LIMIT })
+    // accounts.ts tells the window; here the one account that is left takes over.
+    if (win && !waits) state.hear!('accounts:limit', { carryOn: { text: 'Your turn was cut off by a usage limit.', place: placeNow() } })
+    await vi.advanceTimersByTimeAsync(waits ? 5000 : doing === 'the restart is due' ? 100 : 400)
+    if (doing !== 'the account is moved') return
+    applyAccountMove('c1', 'b', true)
+    await vi.advanceTimersByTimeAsync(100)
+  }
+  const rows: Row[] = STOPS.flatMap((by) => DOING.flatMap((doing) => AFTER.map((after) => ({ by, doing, after }))))
+  it.each(rows)('$by, while $doing, then $after', async ({ by, doing, after }) => {
+    await begin(by, doing)
+    const before = state.procs.map((p) => p.got.length)
+    stop(by)
+    await go(300)
+    const limit = after === 'a message that hits the limit'
+    if (limit) {
+      state.limit = allOut()
+      let once = false
+      refuse = (text) => !once && text.includes(NEXT) && (once = true)
+    }
+    if (after === 'a notice') fromPhone('[Superagent] Agent #720 finished.', { source: 'superagent' })
+    else if (after !== 'nothing') write(NEXT)
+    await go(15_000)
+    const got = (): string[] => state.procs.flatMap((p, i) => p.got.slice(before[i] ?? 0))
+    const told = (): string => [...lines, ...state.notices].join('\n')
+    // Work from before the stop never runs again.
+    const early = got().filter((t) => /Long work/.test(t) || CARRIED.test(t))
+    expect(early).toEqual([])
+    // The chat never says that it does.
+    if (after === 'nothing' && !by.startsWith('typed')) expect(told().split('\n').filter((l) => /sent again|carries on\.$/.test(l) && state.checkMs)).toEqual([])
+    // What the person writes after it is read once, "stop" included.
+    if (by.startsWith('typed')) expect(got().filter((t) => /(^|\n)stop(\n|$)/.test(t)).length).toBeGreaterThan(0)
+    if (after === 'a message' || limit) expect(got().join('\n').split(NEXT)).toHaveLength(2)
+    if (after === 'a notice') expect(got().join('\n')).toContain('#720 finished')
+    // After the reset: that message goes on, once; nothing else does.
+    const n = got().length
+    await go(12 * 60_000)
+    const late = got().slice(n)
+    if (limit) expect(late).toHaveLength(1)
+    else expect(late.filter((t) => CARRIED.test(t) || /Long work/.test(t))).toEqual([])
+    // A stop always has a place.
+    for (const [ch, p] of state.told) if (ch === 'chat:stopped') expect(p.place).toEqual(expect.any(Number))
+  }, 20_000)
+  // The probes of the last look at 9ff33224.
+  const said = (): string => [...lines, ...state.notices].join('\n')
+  const allGot = (): string[] => state.procs.slice(1).flatMap((p) => p.got)
+  /** Every account is out, and NEXT is written and refused too; `stopped` before it. */
+  const refusedTwice = async (stopped: boolean): Promise<void> => {
+    await begin('phone', 'a limit is waited out')
+    if (stopped) stop('phone')
+    await go(300)
+    let once = false
+    refuse = (text) => !once && text.includes(NEXT) && (once = true)
+    write(NEXT)
+    await go(5000)
+  }
+  it.each([['R1', true], ['R2, no stop', false]] as const)('%s: refused by the limit again, it goes on at the reset; moved to another account by hand, now', async (_n, stopped) => {
+    await refusedTwice(stopped)
+    const n = state.procs.flatMap((p) => p.got).length
+    applyAccountMove('c1', 'b', true)
+    await go(5000)
+    const late = state.procs.flatMap((p) => p.got)
+    expect(late.length).toBe(n + 1)
+    expect(late.filter((t) => CARRIED.test(t))).toHaveLength(1)
+    await go(12 * 60_000)
+    expect(state.procs.flatMap((p) => p.got)).toHaveLength(n + 1)
+  })
+  it('T3: "stop" from the phone between two runs; what the window sends on after it is dropped, with a place (K1 too)', async () => {
+    await begin('phone', 'a turn')
+    stopAgent(findSessionByChat('c1')!.id, 'account changed')
+    const place = placeNow()
+    write('stop')
+    await go(3000)
+    const id = findSessionByChat('c1')!.id
+    expect(sendToAgent(id, 'CARRY ON', [], { from: 'desktop', silent: true, place })).toBe(false)
+    write(NEXT)
+    await go(5000)
+    // The stop is over: an old one is dropped all the same.
+    state.told.length = 0
+    expect(sendToAgent(id, 'CARRY ON', [], { from: 'desktop', silent: true, place })).toBe(false)
+    expect(state.told).toEqual([['chat:stopped', { chatId: 'c1', place: expect.any(Number), dropped: true }]])
+    expect(allGot().join()).not.toContain('CARRY ON')
+  })
+  it('N3: the window asks main before it says that work goes on', async () => {
+    const stands = (): unknown => state.handlers.get('agent:stopped-since')!({}, 'c1')
+    await begin('phone', 'a turn')
+    expect(stands()).toBe(false)
+    stop('phone')
+    await go(2000)
+    fromPhone('[Superagent] Agent #720 finished.', { source: 'superagent' })
+    await go(500)
+    expect(stands()).toBe(true)
+    write(NEXT)
+    expect(stands()).toBe(false)
+  })
+  it.each(['phone', 'dot', 'button'] as const)('sent, and cut before any agent read it: the chat says so once (%s)', async (by) => {
+    await begin(by, 'the restart is due')
+    await go(3000)
+    // A run that has not said a word.
+    stopAgent(findSessionByChat('c1')!.id, 'account changed')
+    const id = startAgent(win ? window_ : null, opts)
+    if (win) Object.assign(win, { id, up: true })
+    sendToAgent(id, NEXT)
+    await vi.advanceTimersByTimeAsync(60)
+    stop(by)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(state.notices).toEqual([`Not read, because you pressed Stop: "${NEXT}". Send it again if you still want it.`])
+    expect(lines.filter((l) => l.startsWith('Not read'))).toHaveLength(1)
+    expect(state.procs.slice(-1)[0].got.join()).not.toContain(NEXT)
+  })
+  it('what an agent has begun to answer is not called unread', async () => {
+    await begin('phone', 'a turn')
+    stop('phone')
+    await go(3000)
+    expect(said()).not.toContain('Not read')
+  })
+  it('no stop, but written while the sign-in is checked: read once, and the work goes on', async () => {
+    await begin('phone', 'a sign-in is checked')
+    write(NEXT)
+    await go(15_000)
+    expect(allGot().join('\n').split(NEXT)).toHaveLength(2)
+    expect(allGot().filter((t) => CARRIED.test(t))).toHaveLength(1)
   })
 })

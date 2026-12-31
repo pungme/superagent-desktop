@@ -1097,6 +1097,10 @@ export interface CoveApi {
     about?: { why?: CutWhy; step?: string; chatId?: string }
   ) => Promise<{ stopped: boolean; took: boolean }>
   /** Move the running step to the background, so what waits is read now. False: it cannot move. */
+  /** A message of the person's waits here for the next run: main notes its place now. */
+  agentWrote: (msgId: string) => void
+  /** The person stopped the chat's work and nothing was asked since: nothing carries it on (main/stop-place.ts). */
+  agentStoppedSince: (chatId: string) => Promise<boolean>
   agentPhase: (chatId: string) => Promise<import('../shared/turn-phase').PhaseInfo | null>
   agentBackgroundStep: (id: string, toolUseId: string, why: CutWhy) => Promise<boolean>
   /** End only the step, never the background work (`background`: what the window sees of it). See EndStep. */
@@ -2685,6 +2689,8 @@ const cove: CoveApi = {
   agentHardInterrupt: (id, takingOver, message, about) =>
     ipcRenderer.invoke('agent:hard-interrupt', id, takingOver, message, about),
   agentEndStep: (id, about) => ipcRenderer.invoke('agent:end-step', id, about),
+  agentWrote: (msgId) => ipcRenderer.send('agent:wrote', msgId),
+  agentStoppedSince: (chatId) => ipcRenderer.invoke('agent:stopped-since', chatId),
   agentPhase: (chatId) => ipcRenderer.invoke('agent:phase', chatId),
   agentBackgroundStep: (id, toolUseId, why) => ipcRenderer.invoke('agent:background-step', id, toolUseId, why),
   onBrowserActivity: (cb) => subscribe('browser:activity', (id) => cb(id as string)),

@@ -324,6 +324,17 @@ ends with a terminal failure too; not rerun in the targeted-tests-only review fo
     stamps them for the same check.
   - loops end at `interrupted` and `stopped-idle`; a round on its way is stamped.
   - `model-recovery.ts` retries inside one run: a Stop cuts that run, and with it the retry.
+  2026-12-31, the table ("a stop, whatever the chat was doing", agent-interrupt.test.ts): every way to stop x what the chat
+  was doing x what comes next. A new way to stop, to carry on or to wait is a new row there first. What it asks for:
+  - A bare "stop" with no turn running (a repair, a reset, two runs) is a stop in every chat (`sendToAgent`); the window tells
+    main at once when it is typed between two runs.
+  - What is written to a run that is about to be replaced (`passes`) and unread when it ends goes to the next one (`stopAgent`).
+    An older message on its way into a run is read before a newer one (`startingWith`).
+  - The wait for a reset keeps the newest carry-on (`scheduleResume`), also when the same run is refused again (`waitsAgain`).
+  - A message that waits in the window has the place of when it was written (`agent:wrote`). A Stop takes back what no agent
+    has read, wherever it waits, and the chat says so: `notReadLine` (`sayNotRead` in main, `takeBackWaiting` in EasyChat).
+  - Words like "sent again", "carries on" are chosen after `stoppedSince` (the window asks `agentStoppedSince`).
+  - The Stop button shows while `generating` or main runs a turn (`mainTurn`), so never "Working" for a turn without it.
   A carry-on written before the Stop is not dropped any more, its run is cut; one that has not said `init` is killed at once
   (`hardInterrupt`, claude/session.ts), or it read the carry-on in the 0.7 s it was given to end.
   The stop holds until a turn that read a message the person wrote AFTER it has ended without an error (`turnRead`). A turn
