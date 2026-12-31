@@ -54,7 +54,7 @@ import { fileURLToPath } from 'url'
 import { basename, join } from 'path'
 import { EventEmitter } from 'events'
 import { randomUUID } from 'crypto'
-import { appendFileSync, renameSync, statSync, writeFileSync } from 'fs'
+import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs'
 import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
@@ -70,16 +70,32 @@ import {
 } from './site-permissions'
 import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
 import { loadAddress } from './typed-login'
-import { bareAddress, bareText } from '../shared/bare-address'
+import { bareAddress, bareLog, bareText, loggedAddress } from '../shared/bare-address'
 import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
 // the bug has never reproduced on demand, so leave breadcrumbs where it happens.
 // One line per event in userData/pane-debug.log, rotated once at ~512 KB.
 let paneLogWrites = 0
+
+/** Lines from before names and passwords were kept out of the log (2026-12-31). */
+export function cleanPaneLogs(file: string): void {
+  for (const f of [file, file + '.old']) {
+    try {
+      const was = readFileSync(f, 'utf8')
+      const now = bareLog(was)
+      if (now === was) continue
+      writeFileSync(f + '.new', now)
+      renameSync(f + '.new', f)
+    } catch {
+      /* not there, or tried again at the next start */
+    }
+  }
+}
 export function paneLog(event: string, id: string, detail = ''): void {
   try {
     const file = join(app.getPath('userData'), 'pane-debug.log')
+    if (paneLogWrites === 0) cleanPaneLogs(file)
     // Looked at on the first line and every 500 lines after, not once per run: a run of days
     // that logs heavily (an error loop) grew the file without limit.
     if (paneLogWrites++ % 500 === 0) {
@@ -1477,7 +1493,7 @@ function makePane(
   // show the error page in its place (keeping the intended URL in the omnibox).
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3 /* ERR_ABORTED: superseded navigation, normal */) return
-    paneLog('did-fail-load', id, `${code} ${desc} ${bareAddress(url).slice(0, 200)}`)
+    paneLog('did-fail-load', id, `${code} ${desc} ${loggedAddress(url, 200)}`)
     // The error page itself failing (a data: page) must not get an error page of its own: each one
     // wraps the last, and the address grew until main threw "Invalid string length" and quit.
     if (url.startsWith('data:') || restoring.has(id)) return
@@ -1755,7 +1771,7 @@ function sleepPane(id: string): void {
     empty: emptyPanes.has(id),
     offscreen: !!pane.offscreen
   }
-  paneLog('pane-sleep', id, bareAddress(s.url).slice(0, 100))
+  paneLog('pane-sleep', id, loggedAddress(s.url, 100))
   destroyBrowserPane(id)
   sleeping.set(id, s)
 }
@@ -1770,7 +1786,7 @@ function wakePane(id: string): BrowserPane | undefined {
   else createBrowserPane(s.window, id, s.partition)
   const pane = panes.get(id)
   const wc = livePage(pane)
-  paneLog('pane-wake', id, bareAddress(s.url).slice(0, 100))
+  paneLog('pane-wake', id, loggedAddress(s.url, 100))
   if (!wc) return pane
   if (s.empty) {
     emptyPanes.add(id)
@@ -1781,7 +1797,7 @@ function wakePane(id: string): BrowserPane | undefined {
       .restore(s.history)
       .catch(() => {
         // The history would not come back: the page itself, without it.
-        paneLog('pane-wake-restore-failed', id, bareAddress(s.url).slice(0, 100))
+        paneLog('pane-wake-restore-failed', id, loggedAddress(s.url, 100))
         restoring.delete(id)
         if (!wc.isDestroyed() && !/^https?:|^file:/i.test(wc.getURL()) && isNavigable(s.url))
           return wc.loadURL(s.url)
@@ -1996,7 +2012,7 @@ function reviveDeadPane(pane: BrowserPane, url?: string): BrowserPane | null {
   const recent = Date.now() - (revivedAt.get(id) ?? 0) < 10_000
   revivedAt.set(id, Date.now())
   const was = url ?? (recent ? undefined : lastState.get(id)?.url)
-  paneLog('pane-revived', id, `${recent ? 'again, blank: ' : ''}${bareAddress(was ?? '').slice(0, 100)}`)
+  paneLog('pane-revived', id, `${recent ? 'again, blank: ' : ''}${was ? loggedAddress(was, 100) : ''}`)
   destroyBrowserPane(id)
   if (window.isDestroyed()) return null
   createBrowserPane(window, id, partition)
@@ -2057,7 +2073,7 @@ export function registerBrowserIpc(): void {
   // (no URL yet) so the pane isn't an empty white card.
   ipcMain.on('browser:show-empty', (_e, id: string) => {
     const wc = getPaneWebContents(id)
-    paneLog('show-empty', id, wc ? `over=${bareAddress(wc.getURL()).slice(0, 80)}` : 'NO-PANE')
+    paneLog('show-empty', id, wc ? `over=${loggedAddress(wc.getURL(), 80)}` : 'NO-PANE')
     if (!wc) return
     emptyPanes.add(id)
     const blank = emptyStateUrl(getRecentHistory(6))
@@ -2369,7 +2385,7 @@ export function registerBrowserIpc(): void {
     // The mount's URL restore, arriving after the agent already loaded a page
     // here — dropping it keeps the agent's page on screen.
     if (agentLoadedRecently(id) && wc && bareAddress(url) !== bareAddress(wc.getURL())) {
-      paneLog('navigate-skipped-stale-restore', id, bareAddress(url).slice(0, 100))
+      paneLog('navigate-skipped-stale-restore', id, loggedAddress(url, 100))
       return
     }
     const ok = isNavigable(url) || isLocalFile(url)
@@ -2379,7 +2395,7 @@ export function registerBrowserIpc(): void {
       reviveDeadPane(dead, url)
       return
     }
-    if (!wc || !ok) paneLog('navigate-dropped', id, `${wc ? '' : 'NO-PANE '}${bareAddress(url).slice(0, 120)}`)
+    if (!wc || !ok) paneLog('navigate-dropped', id, `${wc ? '' : 'NO-PANE '}${loggedAddress(url, 120)}`)
     if (!wc) return
     if (!ok) return
     personRetriesHttpAuth(id)

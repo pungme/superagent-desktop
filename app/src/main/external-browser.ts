@@ -1,3 +1,4 @@
+import { bareAddress, bareText } from '../shared/bare-address'
 import {
   CLOUDFLARE_COOKIE,
   checkNeedsPerson,
@@ -531,7 +532,8 @@ export async function signInYourself(
         `--user-data-dir=${profile}`,
         '--no-first-run',
         '--no-default-browser-check',
-        url
+        // Every program on the Mac can read this line: the person signs in by hand.
+        bareAddress(url)
       ],
       { stdio: 'ignore', detached: true }
     )
@@ -1267,8 +1269,13 @@ export class ExternalPage {
       }, 20000)
     })
     const res = await this.session.send<{ errorText?: string }>('Page.navigate', { url })
-    if (res.errorText) throw new Error(`Couldn't open ${url}: ${res.errorText}`)
+    if (res.errorText) throw new Error(`Couldn't open ${bareAddress(url)}: ${res.errorText}`)
     await loaded
+  }
+
+  /** Its address with a typed name and password still in it: only to take those out of what a script read. */
+  get fullURL(): string {
+    return this.conn.tabs.get(this.targetId)?.url ?? ''
   }
 
   async getURL(): Promise<string> {
@@ -1438,8 +1445,9 @@ export async function externalTabs(paneId: string, id: BrowserId): Promise<Exter
   for (const id of live.keys()) if (!order.includes(id)) order.push(id)
   return order.map((targetId) => ({
     targetId,
-    title: live.get(targetId)!.title,
-    url: live.get(targetId)!.url,
+    // Chromium reports the name and password an address was typed with, and any chat may ask for this list.
+    title: bareText(live.get(targetId)!.title),
+    url: bareAddress(live.get(targetId)!.url),
     mine: targetId === mine,
     taken: others.has(targetId)
   }))
@@ -1586,7 +1594,8 @@ async function startScreencast(paneId: string, page: ExternalPage, to: WebConten
       page.session.send('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {})
     } else if (method === 'Page.frameNavigated') {
       const frame = params.frame as { parentId?: string; url?: string }
-      if (!frame.parentId && frame.url) to.send('browsers:url', { paneId, url: frame.url })
+      if (!frame.parentId && frame.url)
+        to.send('browsers:url', { paneId, url: bareAddress(frame.url) })
     }
   })
   const stop = (): void => {
@@ -1619,7 +1628,7 @@ async function startScreencast(paneId: string, page: ExternalPage, to: WebConten
       .catch(() => {})
   }, 1200)
   const url = await page.getURL().catch(() => '')
-  if (url && !to.isDestroyed()) to.send('browsers:url', { paneId, url })
+  if (url && !to.isDestroyed()) to.send('browsers:url', { paneId, url: bareAddress(url) })
 }
 
 export function registerExternalBrowserIpc(appIcon?: string): void {
