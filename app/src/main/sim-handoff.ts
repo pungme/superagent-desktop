@@ -1,3 +1,4 @@
+import { beforeSimAppUse, beforeSimAppHandoff, simAppNote } from './sim-app-activity'
 /**
  * Handing a simulator from one agent to the next (the rules and words are shared/sim-handoff.ts).
  *
@@ -115,6 +116,26 @@ const JUST_TOLD_MS = 15_000
 export const UNTOLD_MS = 2 * 60_000
 
 let queue = new SimLine()
+/** Every agent that wants a simulator, and which: in line, promised one, or with a call open. */
+function simWants(): { udid: string; chatId: string }[] {
+  return [
+    ...queue.udids().flatMap((udid) => queue.of(udid).map((e) => ({ udid, chatId: e.chatId }))),
+    ...[...promised].map(([udid, p]) => ({ udid, chatId: p.chatId })),
+    ...[...waiters].map(([chatId, w]) => ({ udid: w.udid, chatId }))
+  ]
+}
+/** The agents that want this device: their apps on it stay. */
+export function simWaiters(udid: string): string[] {
+  return simWants().flatMap((w) => (w.udid === udid.toUpperCase() ? [w.chatId] : []))
+}
+/** This agent wants a simulator, any of them, or has a tool or background work running (not known: it has). */
+export function simWanted(chatId: string): boolean {
+  return simWants().some((w) => w.chatId === chatId) || (lineDeps.runs?.(chatId) ?? true)
+}
+/** Includes queued calls and reserved handoffs, even when their agents are waiting. */
+export function simHasWaiters(udid: string): boolean {
+  return simWaiters(udid).length > 0
+}
 interface LineDeps {
   tell: (chatId: string, text: string) => Promise<{ ok: boolean }>
   /** The person stopped it: theirs to start again. */
@@ -282,8 +303,24 @@ export function reservationOver(chatId: string | null, udid: string): void {
   if (promisedTo(udid)?.chatId === chatId) promised.delete(udid.toUpperCase())
 }
 
+/** Devices between two agents while one old app is removed: nobody has them, and nobody can take them. */
+const granting = new Map<string, Promise<void>>()
+
 /** Nobody holds `udid` any more: the first in line has it from this moment, so nobody can come in between. */
 export function afterRelease(udid: string): void {
+  const device = udid.toUpperCase()
+  if (granting.has(device)) return
+  const n = queue.next(device)
+  const cleaned = n && beforeSimAppHandoff(device, n.chatId)
+  if (!cleaned) return grant(device)
+  const done = (): void => {
+    granting.delete(device)
+    grant(device)
+  }
+  granting.set(device, cleaned.then(done, done))
+}
+
+function grant(udid: string): void {
   const key = udid.toUpperCase()
   promised.delete(key)
   // It had the device and let it go before it began: whom it was to test for go before the next one.
@@ -336,6 +373,7 @@ async function pumpOnce(): Promise<void> {
   judgeRuns(now)
   await askAboutQuiet(now)
   for (const [udid, p] of [...promised]) {
+    if (granting.has(udid)) continue // between two agents: `grant` settles it
     const owner = simOwners.entries().find(([u]) => u.toUpperCase() === udid)?.[1]
     // Used since (a sim tool, or a command that names it), or no longer its own: the ordinary rules again.
     if (owner?.chatId !== p.chatId) {
@@ -355,7 +393,7 @@ async function pumpOnce(): Promise<void> {
       const name = (await listDevices().catch(() => [])).find((d) => d.udid.toUpperCase() === udid)?.name
       const sent = outOfLine(p.chatId)
         ? { ok: false }
-        : await lineDeps.tell(p.chatId, yoursNowText(deviceWord(name ?? 'iPhone'), udid)).catch(() => ({ ok: false }))
+        : await lineDeps.tell(p.chatId, [yoursNowText(deviceWord(name ?? 'iPhone'), udid), simAppNote(udid)].filter(Boolean).join(' ')).catch(() => ({ ok: false }))
       // It waits on the person, or cannot be reached: the next one.
       if (!sent.ok && promised.get(udid) === p) releaseSimulatorClaims(udid)
     } else if (
@@ -481,8 +519,11 @@ export async function waitForSimulator(
   if (askerChatId) runs.uncover(askerChatId, device.udid)
   let off = false
   const udid = device.udid
+  await beforeSimAppUse(udid)
   const r = await handOff(device.name, {
     holder: async () => {
+      // Between two agents: whose it is shows once it has been given on.
+      await granting.get(udid.toUpperCase())
       const h = await holderOf(udid, askerChatId)
       // Free, or free to take, but somebody asked before: theirs.
       const mine = askerChatId && simOwners.ownerOf(udid) === askerChatId
@@ -491,7 +532,11 @@ export async function waitForSimulator(
         ? { chatId: first, name: agentLabel(first), kind: 'working' }
         : h
     },
-    takeOver: async (h) => takeOver(udid, h),
+    takeOver: async (h) => {
+      takeOver(udid, h)
+      // The place in line is given up (below) only when the device is really this agent's.
+      await granting.get(udid.toUpperCase())
+    },
     waiting: (line, since, h) => {
       if (!askerChatId) return
       // It let the device go while it built: the place it had for the others is its own until the results are in.
@@ -877,6 +922,7 @@ export async function simBusyState(chatId: string): Promise<SimBusyState> {
 
 /** The person picked a free device from the busy card: it becomes this conversation's to look at. */
 export async function takeFreeDevice(chatId: string, udid: string): Promise<boolean> {
+  await beforeSimAppUse(udid)
   const taken = simOwners.takenBy(chatId)
   if (taken.has(udid.toUpperCase())) return false
   const d = (await listDevices().catch(() => [])).find((x) => x.udid === udid)

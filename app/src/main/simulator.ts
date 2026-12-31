@@ -1,3 +1,4 @@
+import { beforeSimAppUse, simAppReleased } from './sim-app-activity'
 import {
   endHidSession,
   hidReady,
@@ -798,6 +799,7 @@ export function noteSimulatorClosed(udid: string): void {
  */
 export function releaseSimulatorClaims(udid: string): void {
   const key = udid.toUpperCase()
+  simAppReleased(key, simOwners.ownerOf(key))
   simOwners.forgetDevice(key)
   windowAskOver(key)
   for (const [chatId, id] of [...simByChat]) {
@@ -1553,7 +1555,8 @@ export function registerSimulatorIpc(): void {
   // The window's own pane announcing what it shows, so the phone can mirror a
   // simulator the USER opened — the agent's MCP tools record theirs, but a
   // pane opened by hand was invisible to the phone (simByChat never learned).
-  ipcMain.handle('sim:note-open', (_e, chatId: string, udid: string) => {
+  ipcMain.handle('sim:note-open', async (_e, chatId: string, udid: string) => {
+    await beforeSimAppUse(String(udid))
     noteSimulatorOpen(String(chatId), String(udid))
     return true
   })
