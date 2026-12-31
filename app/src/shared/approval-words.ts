@@ -159,6 +159,12 @@ function words(cmd: string): string[] {
   return out
 }
 
+/** Off with the brackets around a group: `(set +x` → `set +x`. They hid what a command is from its name and its risk. */
+const ungroup = (cmd: string): string => cmd.replace(/^(?:\(\s*|\{\s+)+/, '')
+
+/** Inside brackets only these are passed over for the title: whatever else is there (`. some/file`) is named. */
+const GROUP_SETUP = /^(cd|set|shopt|unset|true|:)(\s|$)/
+
 interface Script {
   /** The meaningful commands, in order (heredoc bodies left out, continuations joined). */
   commands: string[]
@@ -176,9 +182,11 @@ function parseScript(script: string): Script {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const doc = /<<-?\s*(['"]?)([A-Za-z_][\w]*)\1/.exec(line)
-    for (const cmd of splitCommands(line)) {
+    for (const raw of splitCommands(line)) {
+      const cmd = ungroup(raw)
+      if (!cmd) continue
       all.push(cmd)
-      if (isSetup(cmd)) continue
+      if (cmd === raw ? isSetup(cmd) : GROUP_SETUP.test(cmd)) continue
       const c = core(cmd)
       const lang = interpreter(c, !!doc && cmd.includes('<<'))
       if (lang) inline.set(commands.length, lang)

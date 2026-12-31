@@ -51,6 +51,17 @@ describe('describeShell', () => {
     expect(r.risk).toBe('pushes')
   })
 
+  it('a group in brackets is named by what it runs, and its risk is seen', () => {
+    const r = describeShell('cd ~/work; cat a.txt; grep -n x b.yml | head -3; (set +x; . ./example.sh; echo ready)')
+    expect(r.line).toBe('Wants to run: . ./example.sh and 2 more')
+    expect(r.command).toContain('(set +x; . ./example.sh; echo ready)')
+    // What a file sourced in brackets does is never passed over.
+    expect(describeShell('ls; (. ~/.env; true)').line).toContain('. ~/.env')
+    expect(describeShell('ls; (rm -rf build)').risk).toBe('deletes recursively')
+    expect(describeShell('(cd app && git push --force)').risk).toBe('force push')
+    expect(describeShell('{ sudo rm x; }').risk).toBe('runs as administrator')
+  })
+
   it('marks force pushes, hard resets and sudo', () => {
     expect(describeShell('git push --force origin main').risk).toBe('force push')
     expect(describeShell('git push -f').risk).toBe('force push')
