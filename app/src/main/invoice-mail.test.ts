@@ -223,15 +223,32 @@ describe('every mail and every paper is filed, named, or put aside by the person
   const known: Senders = { 'kestrel.example': { name: 'Kestrel Mobile', site: 'kestrel.example', months: ['2026-10', '2026-11'] } }
   const km = inv({ company: 'Kestrel Mobile', number: 'KM-9' })
   const DAMAGED = 'a PDF in it is damaged'
-  interface Case { box: M[]; lines?: Line[]; senders?: Senders; open?: MailDeps<M>['open']; filed?: string[]; named?: string[]; quiet?: string[] }
+  interface Case { box: M[]; lines?: Line[]; senders?: Senders; open?: MailDeps<M>['open']; filed?: string[]; named?: string[]; quiet?: string[]; missing?: string[] }
+  const LOOSE = 'the day on its invoice is not clear, so it may be of another month'
+  const loose = (line: string): Buffer => pdf(['Northwind Cloud', 'Invoice number: LO-77', line, 'Total amount 30.00 EUR'])
   it.each<[string, Case]>([
     ['thanks for the old one, its own file damaged (R1)', { box: [first, m(NW, 'Your new invoice', '2026-12-20', [nw('NW-2').subarray(0, 300)], 'Thank you for paying invoice NW-1.')], filed: ['Northwind Cloud NW-1'], named: [`20: ${DAMAGED}`] }],
     ['the same, with the old number in the subject', { box: [first, m(NW, 'Reminder: invoice NW-1', '2026-12-20', [nw('NW-2').subarray(0, 300)])], filed: ['Northwind Cloud NW-1'], named: [`20: ${DAMAGED}`] }],
     ['thanks for the old one, the new one only on the site (R1)', { box: [first, m(NW, 'Payment received for NW-1', '2026-12-20', [], 'Your new invoice is ready.')], filed: ['Northwind Cloud NW-1'], named: ['20: no invoice found in it'] }],
     ['the old number only in its words', { box: [first, m(NW, 'Your bill', '2026-12-20', [], 'We received your payment for NW-1.')], filed: ['Northwind Cloud NW-1'], named: ['20: no invoice found in it'] }],
-    ['a reminder of one that is here', { box: [first, m(NW, 'Reminder: invoice NW-1', '2026-12-20')], filed: ['Northwind Cloud NW-1'] }],
+    ['a reminder of one that is here', { box: [first, m(NW, 'Reminder: invoice NW-1', '2026-12-20')], filed: ['Northwind Cloud NW-1'], quiet: ['Speaks of NW-1, which is here: Northwind Cloud'] }],
+    ['the same reminder, in words that also bring another one (S1)', { box: [first, m(NW, 'Zahlung erhalten: Rechnung NW-1', '2026-12-20', [], 'Die Rechnung für Dezember liegt in Ihrem Kundenkonto.')], filed: ['Northwind Cloud NW-1'], quiet: ['Speaks of NW-1, which is here: Northwind Cloud'] }],
+    ['a day it is due, and no other (S2)', { box: [m(NW, 'Invoice', '2026-12-11', [loose('Payment due 2027-01-15')])], named: [`11: ${LOOSE}`] }],
+    ['a day it was ordered (S2)', { box: [m(NW, 'Invoice', '2026-12-11', [loose('Order date 2026-11-28')])], named: [`11: ${LOOSE}`] }],
+    ['a contract, a period, a day it was paid (S2)', { box: ['Contract of 2026-11-02', 'Service period 2026-11-01', 'Paid on 2026-11-30', 'Date of order: 2026-11-30'].map((l, i) => m(NW, 'Invoice', `2026-12-1${i}`, [loose(l)])), named: [0, 1, 2, 3].map((i) => `1${i}: ${LOOSE}`) }],
+    ['mailed ahead, on 29 November', { box: [m(NW, 'Your invoice', '2026-11-29', [nw('NW-1', { date: '2026-12-01' })])], filed: ['Northwind Cloud NW-1'] }],
+    ['of the days before, with nothing for this month', { box: [m(NW, 'Your invoice', '2026-11-29', [nw('NW-0', { date: '2026-11-29' })]), m(NW, 'Your invoice', '2026-11-28', [nw('NW-0').subarray(0, 300)])], quiet: ['Came in November 2026, with nothing for this month: Northwind Cloud'] }],
+    ['mailed on 30 December, dated 1 January', { box: [m(NW, 'Your invoice', '2026-12-30', [nw('NW-3', { date: '2027-01-01' })])], quiet: ['Belongs to January 2027: Northwind Cloud'] }],
+    ['a November paper, and words about December’s', { box: [m(NW, 'Invoice', '2026-12-01', [nw('NW-0', { date: '2026-11-30' })], 'Your December invoice is in your account.')], named: ['1: it also speaks of an invoice of this month'], quiet: ['Belongs to November 2026: Northwind Cloud'] }],
+    ['an invoice and its receipt, two days later (s3)', { box: [first, m(NW, 'Your receipt', '2026-12-05', [nw('NW-1', { date: '2026-12-05' })])], filed: ['Northwind Cloud NW-1', 'not counted: Northwind Cloud'] }],
+    ['two pictures the reader gives up on, and one after them (s1)', { box: [m(NW, 'Your invoices', '2026-12-04', [nw('NW-5'), nw('NW-6', { total: '1.00' }), nw('NW-7'), nw('NW-8')])], open: async (b) => (/NW-5|NW-8/.test(b.toString('latin1')) ? words(b) : 'failed'), filed: ['Northwind Cloud NW-5'], named: ['4: a file in it could not be read on this Mac just now'] }],
+    ['a paper from a private address while the company is missing (S3)', { box: [m('J Smith <jsmith@gmail.com>', 'Invoice', '2026-12-09', [km])], senders: known, lines: [{ id: 'k', key: 'kestrel.example', name: 'Kestrel Mobile', site: 'kestrel.example', state: 'missing', here: false }], filed: ['Kestrel Mobile KM-9 ? This came from gmail.com, not from kestrel.example. Check that it is from Kestrel Mobile.'], missing: ['kestrel.example'] }],
+    ['the stranger first, then the company with the same number, day and sum (S3)', { box: [m('Kestrel Mobile <a@gmail.com>', 'Invoice', '2026-12-08', [km]), m('Kestrel Mobile <billing@kestrel.example>', 'Invoice', '2026-12-09', [inv({ company: 'Kestrel Mobile', number: 'KM-9' }, ['Thank you'])])], senders: known, filed: ['Kestrel Mobile KM-9', 'Kestrel Mobile KM-9 ? This came from gmail.com, not from kestrel.example. Check that it is from Kestrel Mobile.'] }],
+    ['known by the word of its site only (s4)', { box: [m('Kestrel Mobile <billing@kestrel-pay.example>', 'Invoice', '2026-12-09', [km])], senders: { 'kestrel.example': { name: 'Kestrel Service', site: 'kestrel.example', months: ['2026-11'] } }, filed: ['Kestrel Mobile KM-9 ? This came from kestrel-pay.example, not from kestrel.example. Check that it is from Kestrel Mobile.'] }],
+    ['an address the person said is theirs (s2)', { box: [m('Kestrel Mobile <billing@kestrel-pay.example>', 'Invoice', '2026-12-09', [km])], senders: { ...known, 'kestrel-pay.example': { name: 'Kestrel Mobile', site: 'kestrel-pay.example', months: [], theirs: ['Kestrel Mobile'] } }, filed: ['Kestrel Mobile KM-9'] }],
+    ['an advert by its subject, an invoice by its words', { box: [m('Mailpost <billing@mailpost.example>', 'Invoice for your webinar plan', '2026-12-13', [], 'The amount of 49.00 EUR was charged.')], named: ['13: no invoice found in it'] }],
     ['one name and one number at two companies (R2)', { box: [m('Acme GmbH <billing@acme-print.example>', 'Invoice 2026-104', '2026-12-03', [inv({ company: 'Acme GmbH', number: '2026-104' })]), m('Acme Ltd <billing@acmetools.example>', 'Invoice 2026-104', '2026-12-03', [inv({ company: 'Acme Ltd', number: '2026-104' })])], filed: ['Acme GmbH 2026-104 ? This came from acme-print.example, not from acmetools.example. Check that it is from Acme GmbH.', 'Acme Ltd 2026-104 ? This came from acmetools.example, not from acme-print.example. Check that it is from Acme Ltd.'] }],
-    ['one number, two sums, one company (R2)', { box: [first, m(NW, 'Your invoice', '2026-12-05', [nw('NW-1', { total: '600.00' })])], filed: ['Northwind Cloud NW-1', 'Northwind Cloud NW-1 ? Another paper of theirs has the same number, with another day or sum. Check that both count.'] }],
+    ['one number, two sums, one company (R2)', { box: [first, m(NW, 'Your invoice', '2026-12-05', [nw('NW-1', { total: '600.00' })])], filed: ['Northwind Cloud NW-1', 'Northwind Cloud NW-1 ? Another paper of theirs looks like this one. Check that both count.'] }],
     ['the same invoice again, another file', { box: [first, m(NW, 'Your receipt', '2026-12-05', [inv({ company: 'Northwind Cloud', number: 'NW-1' }, ['Amount paid 24.00 EUR'])])], filed: ['Northwind Cloud NW-1'] }],
     ['a stranger’s address (R3)', { box: [m('Kestrel Mobile <billing@kestrel-pay.example>', 'Invoice', '2026-12-09', [km])], senders: known, filed: ['Kestrel Mobile KM-9 ? This came from kestrel-pay.example, not from kestrel.example. Check that it is from Kestrel Mobile.'] }],
     ['a stranger without a company’s address (R3)', { box: [m('J Smith <jsmith@gmail.com>', 'Invoice', '2026-12-09', [km])], senders: known, filed: ['Kestrel Mobile KM-9 ? This came from gmail.com, not from kestrel.example. Check that it is from Kestrel Mobile.'] }],
@@ -261,8 +278,9 @@ describe('every mail and every paper is filed, named, or put aside by the person
       read: (x, mailed) => readPaper(x, async () => JSON.stringify({ company: x.text.split('\n')[0] }), mailed),
       found: (f) => {
         const to = place({ ...f, name: f.company, from: 'mail' }, lines, Object.values(senders).map((s) => ({ ...s, before: s.months.some((x) => x < '2026-12') })))
+        if (to.end === 'second') return void names.push(`not counted: ${to.like.name}`)
         if (to.end !== 'filed') return
-        const line: Line = { id: f.mark, key: to.old?.key ?? f.key, name: to.old?.name ?? f.company, site: to.old?.site || f.site, state: 'found', facts: f.facts, mark: f.mark, here: true }
+        const line: Line = { id: f.mark, key: to.key, name: to.old?.name ?? f.company, site: to.site, via: to.via, strange: to.strange, state: 'found', facts: f.facts, mark: f.mark, here: true }
         if (to.old) lines.splice(lines.indexOf(to.old), 1, line)
         else lines.push(line)
         names.push([`${line.name} ${f.facts.number}`, ...to.doubts.map((d) => d.say)].join(' ? '))
@@ -275,6 +293,7 @@ describe('every mail and every paper is filed, named, or put aside by the person
     for (const l of lines) if (l.state === 'found' && l.facts?.number) here.set(l.key, (here.get(l.key) ?? new Set()).add(plainNumber(l.facts.number)))
     const { open, quiet } = endsOf(p.open, lines, here, new Set())
     expect({ filed: names.sort(), named: open.map((x) => `${Number(x.day.slice(8))}: ${x.why}`).sort(), quiet: quietWords(quiet) }).toEqual({ filed: c.filed ?? [], named: c.named ?? [], quiet: c.quiet ?? [] })
+    if (c.missing) expect(lines.filter((l) => l.state === 'missing').map((l) => l.key)).toEqual(c.missing)
     // No mail changes where the app goes for a company it knew.
     if (c.senders) expect(senders['kestrel.example'].site).toBe('kestrel.example')
   })

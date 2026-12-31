@@ -552,10 +552,83 @@ test('table: every mail and every paper is filed, named, or put aside by the per
   }
 })
 
+/** The fifth look: what was settled, put aside or hidden without a word. */
+test('table: nothing is settled by a word, a loose day or another one’s paper (S1 to S3, s2 to s5)', async () => {
+  const from = (name: string, host: string): string => `${name} <billing@${host}>`
+  const NW = from('Northwind Cloud', 'northwind.example')
+  const TIDE = from('Tidewater Phone', 'tidewater.example')
+  const [before, after] = [monthAfter(M, -1), monthAfter(M, 1)]
+  const loose = (company: string, line: string): Buffer => pdf([company, 'Invoice number: LO-77', line, 'Total amount 30.00 EUR'])
+  const box = [
+    letter(NW, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),
+    letter(NW, 'Payment received for invoice NW-1', day(M, 20), [], 'A further invoice has been issued. Please log in to download it.'),
+    // Its receipt, two days later.
+    letter(NW, 'Your receipt', day(M, 4), [inv('Northwind Cloud', 'NW-1', 4, '20.00', '4.00', '24.00')]),
+    letter(from('Willow Domains', 'willow.example'), 'Invoice', day(M, 11), [loose('Willow Domains', `Payment due ${day(after, 15)}`)]),
+    letter(from('Harbor Hosting', 'harbor.example'), 'Invoice', day(M, 12), [loose('Harbor Hosting', `Order date ${day(before, 28)}`)]),
+    letter(from('Mailpost', 'mailpost.example'), 'Invoice for your webinar plan', day(M, 13), [], 'Your invoice of 49.00 EUR is ready.'),
+    ...[1, 2].map((b) => letter(TIDE, 'Invoice', day(monthAfter(M, -b), 6))),
+    letter('J Smith <jsmith@gmail.com>', 'Invoice', day(M, 9), [inv('Tidewater Phone', 'TP-9', 9, '30.00', '6.00', '36.00')]),
+    ...[1, 2].map((b) => letter(from('Kestrel Service', 'kestrel.example'), 'Invoice', day(monthAfter(M, -b), 7))),
+    letter(from('Kestrel Mobile', 'kestrel-pay.example'), 'Invoice', day(M, 10), [inv('Kestrel Mobile', 'KM-9', 10, '400.00', '80.00', '480.00')]),
+    // Mailed in the last days of the month before, dated in this one.
+    letter(from('Early Ltd', 'early.example'), 'Your invoice', day(before, 29), [inv('Early Ltd', 'E-1', 1, '5.00', '1.00', '6.00')])
+  ]
+  const t = await begin(box, [{ when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'Finished.' }, { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('finish')], say: 'Looked again.' }], { reads: true })
+  const soft = expect.configure({ soft: true })
+  const rows = async (): Promise<{ id: string; name: string; state: string; file?: string; doubts?: string[] }[]> => JSON.parse(String(await inApp(t.run.app, t.id, 'JSON.stringify(DB.invoices.filter((x) => !isOut(x)))')))
+  const lookAgain = async (): Promise<void> => {
+    const n = t.calls().length
+    await t.page.waitForTimeout(1200)
+    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThan(n)
+    await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
+    await t.page.waitForTimeout(800)
+  }
+  const TIDE_LINES = async (): Promise<string[]> => (await rows()).filter((r) => r.name === 'Tidewater Phone').map((r) => r.state).sort()
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('Finished.', { timeout: 90_000 })
+    await t.page.waitForTimeout(800)
+    const text = await t.text()
+    soft(text, 'S1').toContain('Speaks of NW-1, which is here: Northwind Cloud')
+    soft((await rows()).filter((r) => r.name === 'Northwind Cloud').map((r) => r.doubts), 's3: counted once, and said').toEqual([['A second paper with the same number and sum came too, with another day. It is not counted.']])
+    for (const who of ['Willow Domains', 'Harbor Hosting']) soft((await rows()).find((r) => r.name === who)?.state, `S2 ${who}`).toBe('missing')
+    soft(text, 'S2').not.toContain('Belongs to')
+    soft((await rows()).find((r) => r.name === 'Mailpost')?.state, 'an advert by its subject only').toBe('missing')
+    soft((await rows()).find((r) => r.name === 'Early Ltd')?.state, 'mailed before the month').toBe('found')
+    soft(await TIDE_LINES(), 'S3 its own line').toEqual(['found', 'missing'])
+    soft(text, 's4').toContain('This came from kestrel-pay.example, not from kestrel.example.')
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => (x.doubts || []).join().includes('kestrel-pay')).id)`)
+    await inApp(t.run.app, t.id, `[...document.querySelectorAll('.quiet')].at(-1)?.scrollIntoView({ block: 'end' })`)
+    await t.shot('22-quiet-and-address')
+
+    // S3: the wrong paper is left out: the company is still missing. s5: one left out by an older version stays out.
+    await inApp(t.run.app, t.id, `leaveOut(DB.invoices.find((x) => x.name === 'Tidewater Phone' && x.file)); { const x = DB.invoices.find((x) => x.name === 'Northwind Cloud'); x.out = true; delete x.outFor; save(); redraw() }`)
+    await lookAgain()
+    soft(await TIDE_LINES(), 'S3 left out').toEqual(['missing'])
+    soft((await rows()).some((r) => r.name === 'Northwind Cloud'), 's5').toBe(false)
+    // s2: the person says once that the address is theirs, and it holds for the next look and its site.
+    const press = `[...document.querySelectorAll('button')].find((b) => b.textContent === 'This address is theirs')`
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => (x.doubts || []).join().includes('kestrel-pay')).id)`)
+    soft(await inApp(t.run.app, t.id, `!!${press}`), 's2').toBe(true)
+    await inApp(t.run.app, t.id, `${press}?.click()`)
+    const km = t.files().find((f) => f.includes('KM-9'))!
+    rmSync(join(t.folder, km))
+    await lookAgain()
+    soft((await rows()).filter((r) => r.name === 'Kestrel Mobile').map((r) => [r.state, r.doubts?.length]), 's2 for good').toEqual([['found', 0]])
+    await inApp(t.run.app, t.id, `document.querySelector('.gone').scrollIntoView()`)
+    await t.shot('23-still-missing')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
 test('the site of a stranger who writes under a known name is never opened (R3)', async () => {
   const ready = (host: string, d: number): object => letter(`Kestrel Mobile <billing@${host}>`, 'Your invoice is ready', day(M, d))
   const t = await begin([...[1, 2].map((b) => letter('Kestrel Mobile <billing@kestrel.example>', 'Invoice', day(monthAfter(M, -b), 6))), ready('kestrel-pay.example', 5)], [
-    { when: 'Find my invoices', steps: [T('from_mail'), T('open', { id: row('', 'kestrel-pay.example') }), T('finish')], say: 'Finished.' }
+    { when: 'Find my invoices', steps: [T('from_mail'), T('open', { id: row('', 'kestrel-pay.example') }), T('finish')], say: 'Finished.' },
+    { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('open', { id: row('', 'kestrel-pay.example') }), T('finish')], say: 'Looked again.' }
   ])
   try {
     await t.go()
@@ -563,6 +636,16 @@ test('the site of a stranger who writes under a known name is never opened (R3)'
     expect(t.calls().map((c) => c.said).join()).toContain('Its address is not the one that company is known by')
     await expect.poll(() => inApp(t.run.app, t.id, `DB.invoices.find((x) => x.id.endsWith('kestrel-pay.example')).note`)).toContain('This came from kestrel-pay.example, not from kestrel.example.')
     expect(await inApp(t.run.app, t.id, `DB.invoices.find((x) => x.id.endsWith(':kestrel.example')).state`)).toBe('missing')
+    // Until the person says that it is theirs (s2).
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.id.endsWith('kestrel-pay.example')).id)`)
+    await t.shot('24-address-not-opened')
+    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === 'This address is theirs').click()`)
+    await t.page.waitForTimeout(1200)
+    const n = t.calls().length
+    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await expect(panel(t.page)).toContainText('Looked again.', { timeout: 90_000 })
+    expect(t.calls().slice(n).map((c) => c.said).join()).toContain('did not open')
+    expect(t.calls().slice(n).map((c) => c.said).join()).not.toContain('Its address is not the one')
   } finally {
     await t.run.app.close()
   }

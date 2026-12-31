@@ -1,5 +1,5 @@
-import { NAMED, unknownTongue, type Doubt, type Facts } from './invoice-facts'
-import { addressDoubt, nameDoubt, sameCompany, type RowState } from './invoices'
+import { hasAmount, NAMED, unknownTongue, type Doubt, type Facts } from './invoice-facts'
+import { addressDoubt, isGoBetween, nameDoubt, sameCompany, type Sited, type RowState } from './invoices'
 
 /**
  * How every mail that was looked at and every paper ends. This is the one place that says so; the mail step
@@ -8,9 +8,9 @@ import { addressDoubt, nameDoubt, sameCompany, type RowState } from './invoices'
  * - A paper is filed on a line of the month (`place`), unless it is proven to be one that is here: the same bytes, or
  *   the same company, number, day and sum. Anything short of that is filed with a doubt, or said on the line it is like.
  * - A mail is open from the start (`endsOf`). It ends when its papers were filed, when a line stands for that very mail,
- *   when it is proven to speak only of an invoice that is here, or when the person settles it. Else it is named, and
- *   while one is, no month is called whole.
- * - What is known to be of another month, or no invoice, keeps nothing open and is still said, in a quiet line.
+ *   or when the person settles it. Else it is named, and while one is, no month is called whole.
+ * - What is of another month by its own invoice date, speaks of an invoice that is here, or is an advert, keeps nothing
+ *   open and is still said, in a quiet line. No mail ends without a word: words can be misread.
  *
  * Settling by itself needs proof; where there is a doubt, it is named. Pure.
  */
@@ -79,6 +79,9 @@ export function isHere(m: Pick<OpenMail, 'numbers' | 'others' | 'about' | 'unrea
   return m.about.some(known) && m.numbers.every((n) => known(n) || isYear(n)) && m.others.every((n) => known(n) || isYear(n) || !kinds.has(kind(n)))
 }
 
+/** The number as the mail writes it. */
+const hereIn = (m: OpenMail, here: ReadonlySet<string>): string => (m.subject.match(/[\p{L}\p{N}][\p{L}\p{N}._/-]*/gu) ?? []).find((w) => here.has(plainNumber(w))) ?? 'an invoice'
+
 /**
  * How the mails stand now. `here`: the numbers of the invoices that are filed, per company, also of the months around.
  * `settled`: those the person said something about. A line stands for the one mail it was made for (`mail`), whether it
@@ -90,7 +93,7 @@ export function endsOf(mails: OpenMail[], rows: Held[], here: ReadonlyMap<string
   for (const m of mails) {
     if (settled.has(m.id) || taken.has(m.id)) continue
     if (m.quiet) out.quiet.push(m)
-    else if (isHere(m, here.get(m.key) ?? new Set())) continue
+    else if (isHere(m, here.get(m.key) ?? new Set())) out.quiet.push({ ...m, quiet: `Speaks of ${hereIn(m, here.get(m.key)!)}, which is here` })
     // The next month's bill of a company that has this month's here, most likely: said, and nothing waits for it.
     else if (m.late && !m.unread && rows.some((r) => r.key === m.key && r.state === 'found')) out.quiet.push({ ...m, quiet: m.late })
     else out.open.push(m)
@@ -118,50 +121,67 @@ export function mailFor(mails: OpenMail[], rows: Held[], key: string, number?: s
 }
 
 // ---------- papers ----------
-export interface Line { id: string; key: string; name: string; site: string; state: RowState; mark?: string; facts?: Facts; mail?: string; via?: string; /** Its file is in the folder. */ here: boolean; /** The person left it out: nobody would see what is said on it. */ out?: boolean }
+export interface Line { id: string; key: string; name: string; site: string; state: RowState; mark?: string; facts?: Facts; mail?: string; via?: string; /** Its file is in the folder. */ here: boolean; /** The person left it out: nobody would see what is said on it. */ out?: boolean; /** Its paper came from an address that is not known for that name. */ strange?: boolean; /** The papers that were not counted because of it, and whether the person has checked that. */ seconds?: string[]; heard?: boolean }
 export interface Coming { key: string; name: string; site: string; facts: Facts; text: string; mark: string; from: 'mail' | 'site' | 'before'; /** The site of the address it was mailed from; '' when there is none. */ via?: string }
 export type Placed =
   | { end: 'had' }
   /** Not counted, and said on the line it is like. */
   | { end: 'second'; like: Line }
-  | { end: 'filed'; old?: Line; doubts: Doubt[]; via?: string }
-/** How two papers of one company stand. 'same' is proof; 'like' says the same day and sum, without two numbers to tell by. */
+  | { end: 'filed'; old?: Line; /** Its own line, when it may not take the company's. */ key: string; site: string; doubts: Doubt[]; via?: string; strange?: true }
+/** How two papers of one company stand. 'same' is proof; 'like': the same number and sum with another day, as an invoice and its receipt, or the same day and sum without two numbers to tell by. */
 export function samePaper(a: Facts, b: Facts): 'same' | 'twin' | 'like' | null {
   const [m, n] = [plainNumber(a.number), plainNumber(b.number)]
-  const sum = a.amount !== undefined && a.amount === b.amount && a.cur === b.cur && !!a.date && a.date === b.date
-  if (m && n) return m !== n ? null : sum ? 'same' : 'twin'
-  return sum ? 'like' : null
+  const sum = a.amount !== undefined && a.amount === b.amount && a.cur === b.cur
+  const day = !!a.date && a.date === b.date
+  if (m && n) return m !== n ? null : !sum ? 'twin' : day ? 'same' : 'like'
+  return sum && day ? 'like' : null
 }
-export const TWIN = 'Another paper of theirs has the same number, with another day or sum. Check that both count.'
+export const TWIN = 'Another paper of theirs looks like this one. Check that both count.'
+/** On the line a second paper is like. */
+export const second = (a: Facts, b: Facts): string => (a.date === b.date ? 'A second paper with the same day and sum came too. It is not counted.' : 'A second paper with the same number and sum came too, with another day. It is not counted.')
 /** Where one paper goes. `known`: the companies known by their site, and whether they were before this month. */
-export function place(x: Coming, lines: Line[], known: { name: string; site: string; before: boolean }[]): Placed {
+export function place(x: Coming, lines: Line[], known: Sited[]): Placed {
   if (lines.some((r) => r.mark === x.mark && r.here)) return { end: 'had' }
   const own = lines.filter((r) => r.key === x.key || sameCompany(r, x)).sort((a, b) => Number(b.key === x.key) - Number(a.key === x.key))
-  const how = own.filter((r) => r.here && r.facts).map((r) => ({ r, is: samePaper(r.facts!, x.facts) }))
-  if (how.some((h) => h.is === 'same')) return { end: 'had' }
-  const like = how.find((h) => h.is === 'like' && !h.r.out)
-  if (like) return { end: 'second', like: like.r }
-  // The line it had, or one that waits for a paper. A line whose own paper has gone waits for that one, not for another.
-  const waits = own.filter((r) => r.state !== 'found')
-  const old = own.find((r) => r.mark === x.mark) ?? waits.find((r) => r.mark && r.facts && /^(same|like)$/.test(samePaper(r.facts, x.facts) ?? '')) ?? waits.find((r) => !r.mark)
-  const name = old?.name ?? x.name
   // Where it was mailed from is asked again when the same paper comes back from the folder.
-  const via = x.via ?? (old?.mark === x.mark ? old.via : undefined)
-  const unread = x.facts.doubts.some((d) => d.of === 'unread')
+  const back = own.find((r) => r.mark === x.mark)
+  const via = x.via ?? back?.via
   const sites = [...known, ...lines.map((r) => ({ name: r.name, site: r.site, before: false }))]
+  const address = via === undefined ? undefined : addressDoubt(via, [back?.name ?? x.name, x.name, ...(x.facts.company ? [x.facts.company] : [])], sites)
+  // A paper from an address nobody knows proves nothing about one that comes from another.
+  const how = own.filter((r) => r.here && r.facts && !(r.strange && r.via !== via)).map((r) => ({ r, is: samePaper(r.facts!, x.facts) }))
+  if (how.some((h) => h.is === 'same')) return { end: 'had' }
+  // Said once is enough; on a line the person left out or has checked, nobody would see a new one.
+  const like = how.find((h) => h.is === 'like' && (h.r.seconds?.includes(x.mark) || (!h.r.out && !h.r.heard)))
+  if (like) return { end: 'second', like: like.r }
+  // The line it had, or one that waits for a paper. A line whose own paper has gone waits for that one, not for another,
+  // and one of a company that is known by its address does not take a paper from elsewhere: it is still missing.
+  const waits = own.filter((r) => r.state !== 'found' && !(address && r.site !== via))
+  const old = back ?? waits.find((r) => r.mark && r.facts && /^(same|like)$/.test(samePaper(r.facts, x.facts) ?? '')) ?? waits.find((r) => !r.mark)
+  const apart = !!address && !old && x.site !== via
+  const name = old?.name ?? x.name
+  const site = old ? old.site || x.site : apart ? '' : x.site
   const doubts = [
-    via === undefined ? undefined : addressDoubt(via, [name, x.name, ...(x.facts.company ? [x.facts.company] : [])], sites),
+    address,
     // Nobody could read it at all: that doubt says it already.
-    unread ? undefined : nameDoubt(x.text, x.facts.company, { name, site: old?.site || x.site }, x.from),
-    how.some((h) => h.is === 'twin') ? { of: 'second' as const, say: TWIN } : undefined
+    x.facts.doubts.some((d) => d.of === 'unread') ? undefined : nameDoubt(x.text, x.facts.company, { name, site: site || x.site }, x.from),
+    how.some((h) => h.is === 'twin' || h.is === 'like') ? { of: 'second' as const, say: TWIN } : undefined
   ].filter((d) => !!d)
-  return { end: 'filed', ...(old ? { old } : {}), doubts, ...(via === undefined ? {} : { via }) }
+  return { end: 'filed', ...(old ? { old } : {}), key: old?.key ?? (apart ? `${x.key}@${via || 'unknown'}` : x.key), site, doubts, ...(via === undefined ? {} : { via }), ...(address ? { strange: true as const } : {}) }
 }
-/** Left out by the person: that line as it was. A paper that came since ends it. */
-export const isOut = (p: { out?: boolean; outFor?: string } | undefined, mark: string | undefined): boolean => !!p?.out && (p.outFor ?? '') === (mark ?? '')
+/** Whether the person can say "This address is theirs": not of one that anybody can have. */
+export const ownable = (via: string | undefined): boolean => !!via && !isGoBetween(via)
+/** Left out by the person: that line as it was. A paper that came since ends it. Said by an older version, without the paper: it stays. */
+export const isOut = (p: { out?: boolean; outFor?: string } | undefined, mark: string | undefined): boolean => !!p?.out && (p.outFor === undefined || p.outFor === (mark ?? ''))
 const MINE = new RegExp(`(?<!\\p{L})(your|ihre?|votre|su|tu|uw|je|vostra|tua)\\s+(?:\\p{L}+\\s+)?(?:${NAMED.source})`, 'iu')
-/** "Invoice template", and nothing in it: a leaflet, unless it has a number or speaks of the person's own invoice. */
-export const isAd = (subject: string): boolean => !numbersIn(subject).numbers.length && (!MINE.test(subject) || /your invoice to|you sent/i.test(subject))
+/** "Invoice template", and nothing in it: a leaflet, unless it has a number or a sum, or speaks of the person's own invoice. */
+export const isAd = (subject: string, text = ''): boolean => {
+  const none = (s: string): boolean => !MINE.test(s.replace(/your invoices? to|invoices? you sent/gi, ''))
+  return !numbersIn(subject).numbers.length && none(subject) && none(text) && !hasAmount(text)
+}
+/** A mail with a paper of another month that also speaks of this month's: "Your December invoice is in your account". */
+export const alsoSpeaksOf = (month: string, others: string[], text: string): boolean =>
+  text.split(/[\n!?]|\.\s/).some((s) => NAMED.test(s) && speaksOf(month, s) && !others.some((o) => speaksOf(o, s)))
 
 export const dayWords = (d: string): string => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })
 /** For the chat, the draft: the first three by name. The page and the table have them all. */

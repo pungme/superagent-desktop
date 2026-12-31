@@ -3,7 +3,7 @@
  * both are handed in, so the tests run it on made-up mailboxes. What it finds goes out one by one (`found`).
  */
 import { isCreditNote, looksLikeInvoice, mayBeInvoice, type Facts } from '../shared/invoice-facts'
-import { isAd, NOTHING, samePaper, speaksOf, spokenOf, type OpenMail } from '../shared/invoice-mails'
+import { alsoSpeaksOf, isAd, NOTHING, samePaper, speaksOf, spokenOf, type OpenMail } from '../shared/invoice-mails'
 import { fitOf, isGoBetween, issuerIn, keyOf, maybeAd, mayBill, monthAfter, monthWords, passesOn, remember, sameCompany, senderOf, type Senders } from '../shared/invoices'
 import { kindOf, markOf, type Kind } from './invoice-files'
 import { openMail, PAPER, type MailPart } from './invoice-mime'
@@ -70,6 +70,7 @@ const ORDER: Kind[] = ['pdf', 'jpg', 'png', 'xml', 'csv']
 /** The mails to open: of this month and a little after it, since December's invoice often comes in January. The three months before only say who bills. */
 export async function beginMail<H extends Head>(month: string, senders: Senders, d: MailDeps<H>): Promise<MailPass<H>> {
   const start = `${month}-01`
+  const ahead = new Date(Date.parse(`${start}T00:00:00Z`) - 7 * 864e5).toISOString().slice(0, 10)
   const end = new Date(Math.min(d.now() + 864e5, Date.parse(`${monthAfter(month, 1)}-26T00:00:00Z`))).toISOString()
   d.doing('Looking through your mail')
   const { messages, cut } = await d.between(`${monthAfter(month, -3)}-01T00:00:00.000Z`, end)
@@ -86,7 +87,8 @@ export async function beginMail<H extends Head>(month: string, senders: Senders,
     const s = whoOf(m.sender)
     if (m.date < start || (s.site && !isGoBetween(s.site))) remember(senders, keyOf(s.site, s.name), { name: s.name, site: isGoBetween(s.site) ? '' : s.site }, m.date < start ? m.date.slice(0, 7) : undefined)
   }
-  const due = bills.filter((m) => m.date >= start).sort((a, b) => a.date.localeCompare(b.date))
+  // Also the last days before: an invoice of the 1st is often mailed ahead.
+  const due = bills.filter((m) => m.date >= ahead).sort((a, b) => a.date.localeCompare(b.date))
   const queue = due.slice(0, 400)
   return { month, queue, all: queue.length, at: 0, cut: cut || due.length > queue.length, open: [], done: queue.length === 0, marks: new Set(), papers: [], sent: new Set(), senders }
 }
@@ -127,14 +129,14 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
     const all = mail.files
       .map((f) => ({ data: f.data, kind: kindOf(f.data), logo: aside(f) }))
       .filter((f): f is { data: Buffer; kind: Kind; logo: boolean } => !!f.kind)
-      .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
+      .sort((a, b) => Number(a.logo) - Number(b.logo) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
     const papers = all.slice(0, 12)
     const left = mail.files.find((f) => !kindOf(f.data) && !aside(f))
     if (mail.partly) not('a part of it is too large or cut off')
     if (all.length > papers.length) not('it has more files than are looked at')
     if (left) not(refused(left), refused(left) === 'a PDF in it is damaged' ? DAMAGED : papers.length ? undefined : 'The file in their mail is not a PDF, a picture or an XML, so it was left there.')
     const alone = papers.filter((f) => !f.logo).length === 1
-    for (const { data, kind, logo } of papers) {
+    for (const [at, { data, kind, logo }] of papers.entries()) {
       if (d.stopped()) return
       const mark = markOf(data)
       if (p.marks.has(mark)) { kept = true; continue }
@@ -143,8 +145,9 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
       if (paper === 'failed') {
         // The reader gave up, which says nothing about the paper. A mail made to wear it out does so twice, not twelve times.
         if (!logo || data.length > 40_000) not('a file in it could not be read on this Mac just now', LATER)
-        if (++gaveUp > 1) break
-        continue
+        if (++gaveUp < 2) continue
+        if (at < papers.length - 1) not('not every file in it could be read on this Mac just now', LATER)
+        break
       }
       if (!paper) {
         if (!logo) not(`a ${kind === 'pdf' ? 'PDF' : 'file'} in it is damaged`, DAMAGED)
@@ -164,7 +167,8 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
       if (d.stopped()) return
       const of = (facts.date ?? mailed).slice(0, 7)
       if (of !== p.month) {
-        if (facts.date && !facts.doubts.some((x) => x.of === 'date')) elsewhere.add(of)
+        // Only its own invoice date puts a paper into another month; a day it is due, or was ordered, does not.
+        if (facts.date && facts.dated && !facts.doubts.some((x) => x.of === 'date')) elsewhere.add(of)
         else not('the day on its invoice is not clear, so it may be of another month', 'The day on the invoice in their mail is not clear. Look at it yourself.')
         continue
       }
@@ -194,6 +198,7 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
     if (d.stopped()) return
     not('it did not open', 'That mail could not be read. Look again later.')
   }
+  if (elsewhere.size && !kept && alsoSpeaksOf(p.month, [...elsewhere], text)) not('it also speaks of an invoice of this month')
   const open: OpenMail = {
     id: markOf(Buffer.from(idOf(m))).slice(0, 16),
     key, name: who.name, site, day: mailed, subject: m.subject.slice(0, 160),
@@ -203,9 +208,14 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
     ...spokenOf(m.subject, text)
   }
   const quiet = (id: string, words: string): void => void p.open.push({ ...open, id: `${open.id}${id}`, quiet: words })
+  // Of the days before: it had its look with its own month. Here only a paper of this month counts.
+  if (mailed < `${p.month}-01`) {
+    if (!kept) quiet('ahead', `Came in ${monthWords(mailed.slice(0, 7))}, with nothing for this month`)
+    return
+  }
   for (const of of elsewhere) quiet(of, `Belongs to ${monthWords(of)}`)
   if (!unread && (kept || elsewhere.size)) return
-  if (!unread && !files && !mayBill(m.subject, m.sender) && isAd(m.subject)) return quiet('ad', 'Read as advertising')
+  if (!unread && !files && !mayBill(m.subject, m.sender) && isAd(m.subject, text)) return quiet('ad', 'Read as advertising')
   if (!unread && !mailed.startsWith(p.month) && !speaksOf(p.month, `${m.subject}\n${text}`)) {
     const of = [1, 0, -1, -2].map((n) => monthAfter(mailed.slice(0, 7), n)).find((x) => x !== p.month && speaksOf(x, m.subject))
     if (of) return quiet(of, `Belongs to ${monthWords(of)}`)

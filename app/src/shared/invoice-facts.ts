@@ -8,6 +8,8 @@ export interface Facts {
   number?: string
   /** 2026-12-03 */
   date?: string
+  /** The paper itself calls that day its invoice date, and no other. Else it may be when it is due, or was ordered. */
+  dated?: true
   /** In cents. */
   amount?: number
   cur?: string
@@ -118,6 +120,8 @@ export function datesIn(line: string): Dated[] {
   return out.sort((a, b) => a.at - b.at)
 }
 const DATED = /invoice date|date of (issue|invoice)|issue date|issued|billing date|receipt date|date paid|paid on|payment date|rechnungsdatum|belegdatum|ausgestellt|date de (la )?facture|date d['’]émission|fecha( de (la )?(factura|emisión))?|data (fattura|di emissione|documento)|factuurdatum|számla kelte|kiállítás|^\W*(date|datum|data)\b/i
+/** Of those, the ones that say nothing else than when the invoice was made; not when it was paid, and no "Date of order". */
+const DATED_SURE = /invoice date|date of (issue|invoice)|issue date|billing date|receipt date|rechnungsdatum|belegdatum|date de (la )?facture|date d['’]émission|fecha de (la )?(factura|emisión)|data (fattura|di emissione)|factuurdatum|számla kelte|^\W*(date|datum|data|fecha)\s*[:.]?\s*(?=\d|\p{L}+\.? \d|$)/iu
 const DATED_NOT = /\bdue\b|fällig|zahlbar|échéance|vencimiento|scadenza|verval|period|zeitraum|next|nächste|határid|order date|service date|leistungsdatum/i
 
 /** "03/04/2026" is settled when another date on the same paper can only be read one way. */
@@ -171,7 +175,7 @@ const said = (c: number): string => (c / 100).toFixed(2)
 
 /** What an invoice is called: the one list, for a paper's words and for a mail's subject (`mayBill`). */
 export const NAMED = /(?<![\p{L}\p{N}])(e-?invoice|invoice[sd]?|receipts?|credit note|\p{L}*rechnung(?:en)?|gutschrift|quittung(?:en)?|beleg|factures?|reçus?|avoir|facturas?|fatura(?:s|nız|niz)?|recibos?|fattur[ae]|ricevut[ae]|factu(?:ur|ren)|faktur[ayę]?|faktúr[ay]|faktura|kvitto|kvittering|\p{L}*lasku(?:si|nne)?|račun[aiu]?|arve|rēķins|sąskaita)(?!\p{L})|számla|фактура|счёт|счет|рахунок|τιμολόγιο|חשבונית|فاتورة|請求書|领收|領収書|发票|發票|청구서/iu
-const hasAmount = (text: string): boolean => linesOf(text).some((l) => amountsIn(l).length > 0)
+export const hasAmount = (text: string): boolean => linesOf(text).some((l) => amountsIn(l).length > 0)
 /** Whether a text is an invoice or a receipt at all: general terms, a leaflet or a delivery note is not. */
 export const looksLikeInvoice = (text: string): boolean => NAMED.test(text) && hasAmount(text)
 const COMMON = /(?<!\p{L})(the|and|of|to|is|for|und|der|die|das|mit|für|de|la|le|les|et|des|el|los|y|en|il|di|che|e|het|van|een|os|da|i|w|na|z|je|se|a|az|és|och|att|det|og|er|ja|on|şi|cu|ve|bir)(?!\p{L})/giu
@@ -232,11 +236,14 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
     return { date: off(d.other) < off(d.date) ? d.other : d.date, unsure: true }
   }
   const named: Dated[] = []
+  const sure = new Set<string>()
   lines.forEach((l, i) => {
     const m = DATED.exec(l)
     if (!m || DATED_NOT.test(l)) return
     const here = datesIn(l).filter((d) => d.at >= m.index)
-    named.push(...(here.length ? here.slice(0, 1) : datesIn(lines[i + 1] ?? '').filter((d) => d.at < 3).slice(0, 1)))
+    const its = here.length ? here.slice(0, 1) : datesIn(lines[i + 1] ?? '').filter((d) => d.at < 3).slice(0, 1)
+    if (DATED_SURE.test(l)) for (const d of its) sure.add(pick(d).date)
+    named.push(...its)
   })
   const by = [...new Map(named.map((d) => [pick(d).date, d])).values()]
   const only = [...new Map(every.map((d) => [pick(d).date, d])).values()]
@@ -245,6 +252,7 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
   if (chosen) {
     const r = pick(chosen)
     f.date = r.date
+    if (!r.unsure && sure.size === 1 && sure.has(r.date)) f.dated = true
     if (r.unsure) doubt('date', 'Its date can be read two ways. Check the day.')
     else if (!by.length && only.length > 1) doubt('date', 'More than one date is on it. Check the day.')
   } else doubt('date', 'Its date could not be read.')

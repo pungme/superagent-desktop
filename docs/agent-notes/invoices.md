@@ -7,7 +7,7 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
 
 - **Mail:** `mailBetween` / `mailSource` (`main/mail.ts`) are for main only, not tools. Apple Mail is sandboxed and cannot
   save into the person's folder, so the raw mail is unpacked by us (`main/invoice-mime.ts`). From three months before
-  (only to learn who bills) to the 25th of the month after (`main/invoice-mail.ts`). The date on the paper decides the month.
+  (only to learn who bills) to the 25th of the month after (`main/invoice-mail.ts`); opened from seven days before the month, since the invoice of the 1st is often mailed ahead. The date on the paper decides the month.
 - **Reading:** PDFKit and Vision in a process without internet that sees only one empty folder (`main/invoice-read.ts`), then
   a model with no tools. `settle` (`shared/invoice-facts.ts`) takes nothing that is not letter by letter on the paper;
   two totals mean no amount and a doubt. Vision takes up to 40 s on a busy Mac and sometimes gives up: `again` makes it
@@ -37,15 +37,18 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
 - **How everything ends** (`shared/invoice-mails.ts`, the one place; do not settle anything elsewhere): every looked-at mail and
   every paper is filed, named as open, or put aside by the person's own press. Settling by itself needs proof; a doubt is named.
   - `place` (papers, asked by `fileInvoice`, the only way in): "had" only for the same bytes, or one company with the same number, day and
-    sum. One number with another day or sum: both filed, with a doubt. Two sites are two companies (`sameCompany`). A line whose own paper has
+    sum. The same number and sum with another day (a receipt): not counted, and said on the line. Another sum: both filed, with a doubt. Two sites are two companies (`sameCompany`). A line whose own paper has
     gone waits for that paper, not for another.
   - `endsOf` (mails): open until filed; until a line stands for that very mail (`Rec.mail`, set by `standFor`; a left-out line keeps only the
-    mail it had); until `isHere` proves it speaks only of one that is here (every file read, the number in its subject, no word of a new one); or
+    mail it had); or
     until the person settles it ("I have it" / "Not an invoice"). Named on the page, in the table and the draft; while one is, no month is whole.
-  - Quiet lines (`months.quiet`): surely of another month, an advert, a mail of the next month that names none while the company has one here.
+  - No mail ends without a word on the page: word lists (`FRESH`, `PAST`) only choose between "open" and a quiet line.
+  - Quiet lines (`months.quiet`): of another month by its own invoice date (`Facts.dated`; a due or order day is no proof), speaks of one that is
+    here (`isHere`), an advert, a mail of the next month that names none while the company has one here.
 - **The issuer** (`nameDoubt`, `addressDoubt` in `shared/invoices.ts`, asked by `place` for mail, site, saved and returned files): the name on the paper,
   and the address it was mailed from (`Rec.via`) against the sites known by that name. `remember` never replaces a known site, and
-  `strangeSite` keeps the app from opening one that only a mail gave under a known name. A forwarded paper goes under its issuer (`passesOn`). Only the person removes a
+  `strangeSite` keeps the app from opening one that only a mail gave under a known name. A paper from an address that is not known for its name gets a line of its own (`Rec.strange`), so the company stays missing.
+  "This address is theirs" (`learnTheirs`, `Sender.theirs`) settles one site for one name for good; never for gmail or a billing service. A forwarded paper goes under its issuer (`passesOn`). Only the person removes a
   doubt: `said`, `outFor` tie `mine`/`seen`/`out` to that one paper. Doubts say what they are about (`openDoubts`).
 - **Which mails:** only those whose subject or sender speaks of an invoice (`mayBill`; `NAMED` is the one word list, for papers too). The page says so.
 - **Saved files:** every one not taken is listed by name (`takeIn`), also links, folders and pictures we cannot read.

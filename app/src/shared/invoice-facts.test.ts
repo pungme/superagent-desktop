@@ -25,8 +25,8 @@ USt-IdNr. DE000000000`
 
 describe('the paper itself is what counts', () => {
   it('reads an English and a German invoice with no model at all', () => {
-    expect(settle(STRIPE, null)).toEqual({ number: '7F3A-0012', date: '2026-12-03', amount: 2400, cur: 'USD', tax: 400, doubts: [] })
-    expect(settle(GERMAN, null)).toEqual({ number: 'R-2026-1188', date: '2026-12-05', amount: 119000, cur: 'EUR', tax: 19000, doubts: [] })
+    expect(settle(STRIPE, null)).toEqual({ number: '7F3A-0012', date: '2026-12-03', dated: true, amount: 2400, cur: 'USD', tax: 400, doubts: [] })
+    expect(settle(GERMAN, null)).toEqual({ number: 'R-2026-1188', date: '2026-12-05', dated: true, amount: 119000, cur: 'EUR', tax: 19000, doubts: [] })
   })
   it('takes a company only when it stands there', () => {
     expect(settle(GERMAN, { company: 'Musterhost GmbH' }).company).toBe('Musterhost GmbH')
@@ -38,7 +38,7 @@ describe('the paper itself is what counts', () => {
     expect(f.doubts.map((d) => d.say).join()).toMatch(/More than one total is on it: 1190.00 and 1000.00/)
   })
   it('two totals: no amount, but the money they are in, and a short number after its label', () => {
-    expect(settle('Invoice number: 17\nInvoice date: 2026-12-16\nTotal amount 90.00 EUR\nTotal amount 95.00 EUR', null)).toEqual({ number: '17', date: '2026-12-16', cur: 'EUR', doubts: [{ of: 'amount', say: 'More than one total is on it: 90.00 and 95.00.' }] })
+    expect(settle('Invoice number: 17\nInvoice date: 2026-12-16\nTotal amount 90.00 EUR\nTotal amount 95.00 EUR', null)).toEqual({ number: '17', date: '2026-12-16', dated: true, cur: 'EUR', doubts: [{ of: 'amount', say: 'More than one total is on it: 90.00 and 95.00.' }] })
     expect(settle('Invoice 17 December 2026\nTotal 5.00 EUR', null).number).toBeUndefined()
   })
   it('never takes an amount that is not on the paper', () => {

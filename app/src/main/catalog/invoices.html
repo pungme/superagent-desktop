@@ -45,9 +45,9 @@ li .view { padding: 14px 10px 22px; max-width: 420px } @media (min-width: 900px)
 </main>
 <script>
 // Superagent fills it from the papers themselves; the agent cannot. invoices: { id, month, name, state, settled, date, amount, cur, tax, number, file, where, picture, from, note, doubts, about }; about[i] is the field doubts[i] is about.
-// The person's: mine = the fields they corrected, seen = the doubts they checked, out = left out (outFor: the paper that was there then), said = the paper mine and seen are about: another paper on the same line starts anew. mails: { id, month, name, day, subject, why, open }, those that gave no invoice; ok = 'have' or 'not' is the person's. months: { id: '2026-12', folder, at, phase, zip, sheet, draft, aside: files the person saved that were left as they are, and why, quiet: mails of another month or without an invoice }. `picked` and `month` are read by Superagent.
+// The person's: mine = the fields they corrected, seen = the doubts they checked, theirs = the address they said is that company's, out = left out (outFor: the paper that was there then), said = the paper mine and seen are about: another paper on the same line starts anew. mails: { id, month, name, day, subject, why, open }, those that gave no invoice; ok = 'have' or 'not' is the person's. months: { id: '2026-12', folder, at, phase, zip, sheet, draft, aside: files the person saved that were left as they are, and why, quiet: mails of another month or without an invoice }. `picked` and `month` are read by Superagent.
 const LISTS = {
-  invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', paper: 'line', date: 'day or none', amount: 'number or none', cur: 'currency or none', tax: 'number or none', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines', about: 'lines' }, needs: ['month', 'name', 'state'] },
+  invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', paper: 'line', date: 'day or none', amount: 'number or none', cur: 'currency or none', tax: 'number or none', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines', about: 'lines', address: 'line' }, needs: ['month', 'name', 'state'] },
   months: { agent: { folder: 'line', at: 'number', phase: ['mail', 'sites', 'done', 'stopped'], cut: 'yes', left: 'line', why: 'line', zip: 'line', sheet: 'line', draft: 'line', aside: 'lines', quiet: 'lines' }, needs: ['at', 'phase'] },
   mails: { agent: { month: 'line', name: 'line', day: 'day or none', subject: 'line', why: 'line', open: 'yes' }, needs: ['month', 'name'] }
 }
@@ -90,9 +90,11 @@ const about = (x) => (x.said === x.paper ? x : {})
 const says = (x) => { if (x.said !== x.paper) { x.mine = []; x.seen = []; x.said = x.paper } }
 const odds = (x) => (x.doubts || []).map((say, i) => ({ say, of: x.about?.[i] || '' })).filter((d) => !d.of || !(about(x).mine?.includes(d.of) || about(x).seen?.includes(d.of)))
 const checked = (x, of) => { says(x); x.seen = [...new Set([...(x.seen || []), of])]; stale(x.month); save(); redraw() }
+/** For good, and for this address: the next paper from it, and their site. */
+const theirs = (x, on = true) => { if (on) { x.theirs = x.address; says(x); if ((x.about || []).filter((y) => y === 'name').length === 1) x.seen = [...new Set([...(x.seen || []), 'name'])] } else { delete x.theirs; x.seen = (x.seen || []).filter((y) => y !== 'name') } stale(x.month); save(); redraw(); if (on) toast(x.address + ' is theirs', () => theirs(x, false)) }
 const stale = (m) => { const e = DB.months.find((y) => y.id === m); if (e?.sheet) e.old = e.at }
 /** Left out is the line as it was: a paper that came since is a new one. */
-const isOut = (x) => x.out && (x.outFor || '') === (x.paper || '')
+const isOut = (x) => x.out && (x.outFor === undefined || x.outFor === (x.paper || ''))
 const leaveOut = (x, on = true) => { x.out = on; x.outFor = x.paper || ''; stale(x.month); if (on) superagent.data.set('picked', ''); save(); redraw(); if (on) toast(x.name + ' is left out', () => leaveOut(x, false)) }
 
 /** A mail that gave no invoice, settled by the person: that very mail and no other, until they take it back. */
@@ -101,6 +103,7 @@ const mailLine = (m) => { const day = m.day ? dayOf(m.day).toLocaleDateString('e
 /** The paper beside its line. */
 function view(x) {
   const has = x.state === 'found', tidy = odds(x).map((d) => el('p', 'hot', d.say, ' ', d.of && button('ok', 'I checked it', 'I checked it: ' + d.say, () => checked(x, d.of))))
+  if (x.address && x.theirs !== x.address && (!has || tidy.length)) tidy.push(el('p', '', button('btn plain', 'This address is theirs', `${x.address} is an address of ${x.name}`, () => theirs(x))))
   const facts = [x.number && 'Number ' + x.number, x.tax !== undefined && x.cur && 'of that ' + money(x.tax, x.cur) + ' tax', { mail: 'from your mail', site: 'from their site', before: 'was in the folder' }[x.from]].filter(Boolean).join(', ')
   let top = ''
   if (x.picture) { top = el('img'); top.src = x.picture; top.alt = 'First page of the invoice from ' + x.name } else if (has) top = el('div', 'blank', 'Press Show the file above to see it')

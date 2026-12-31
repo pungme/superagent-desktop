@@ -5,6 +5,7 @@ import { basename, join } from 'node:path'
 import { cleanCompany, openDoubts, type Doubt, type Facts } from '../shared/invoice-facts'
 import {
   addressDoubt,
+  type Sited,
   INVOICES_ID,
   isMonth,
   monthAfter,
@@ -21,7 +22,7 @@ import {
   type Senders,
   type Why
 } from '../shared/invoices'
-import { endsOf, isOut, mailFor, mailWords, place, plainNumber, quietWords, type OpenMail } from '../shared/invoice-mails'
+import { endsOf, isOut, mailFor, mailWords, ownable, place, plainNumber, quietWords, second, type OpenMail } from '../shared/invoice-mails'
 import type { AppGiven } from '../shared/user-apps'
 import { markFromWeb, markOf, nameFor, partName, plainFiles, putFile, realFolder, sameIn, type Kind } from './invoice-files'
 import { inPlace, reach, takePlace, type Place } from './invoice-place'
@@ -65,8 +66,11 @@ export interface Rec {
   from?: Row['from']
   /** The one mail this line stands for: the one it was made for, or the one its paper answers when it came another way. */
   mail?: string
-  /** The site of the address its paper was mailed from. */
+  /** The site of the address its paper was mailed from, and whether that is not one known for its name. */
   via?: string
+  strange?: true
+  /** The papers that were not counted because of this one. */
+  seconds?: string[]
 }
 const paths = (id: string): AppPaths => appPaths(join(app.getPath('userData'), 'apps'), id)
 const json = <T>(key: string, or: T): T => {
@@ -153,6 +157,7 @@ export function powersOf(g: AppGiven): { powers: Power[]; row?: string } {
   return { powers: ['add', 'sites', 'table', ...(AN_ADDRESS.test(g.words ?? '') ? (['draft'] as const) : [])] }
 }
 function begin(a: { id: string; chatId: string }, was: Job): undefined {
+  learnTheirs(a.id)
   const run = grant(a.id, a.chatId, was.powers, was.row)
   if (!run.powers.includes('mail')) return void setJob(a.id, was)
   const { [was.month]: _, ...looked } = was.looked ?? {}
@@ -205,7 +210,7 @@ const monthName = (j: Job): string => tilde(join(j.folder, j.month))
 
 // ---------- the rows ----------
 /** The entries as the page has them, with what the person changed: `mine` names those fields, `out` leaves one out. */
-interface Page { id: string; mine?: string[]; /** Doubts they said they checked, by what they are about. */ seen?: string[]; out?: boolean; /** The paper that was there when they left it out. */ outFor?: string; date?: string; amount?: number; cur?: string; tax?: number; number?: string; name?: string; /** The paper `mine` and `seen` were said about. */ said?: string }
+interface Page { id: string; mine?: string[]; /** Doubts they said they checked, by what they are about. */ seen?: string[]; out?: boolean; /** The paper that was there when they left it out. */ outFor?: string; /** The site they said is that company's. */ theirs?: string; date?: string; amount?: number; cur?: string; tax?: number; number?: string; name?: string; /** The paper `mine` and `seen` were said about. */ said?: string }
 /** What the person said counts for the paper they said it about, never for the next one on the same line. */
 const saidOf = (p: Page | undefined, r: Rec): Page | undefined => (p && p.said === r.mark ? p : undefined)
 const onPage = (id: string): Map<string, Page> => new Map((keptIn(paths(id)).lists('invoices') as unknown as Page[]).map((r) => [r.id, r]))
@@ -291,7 +296,9 @@ export function putRow(id: string, month: string, r: Rec, picture?: Buffer | nul
     from: r.from,
     note: r.note ?? (r.why ? WHY[r.why] : ''),
     doubts: f?.doubts.map((d) => d.say) ?? [],
-    about: f?.doubts.map((d) => d.of) ?? []
+    about: f?.doubts.map((d) => d.of) ?? [],
+    // The page offers "This address is theirs" with it.
+    address: (r.strange || r.note?.includes(NOT_OPENED)) && ownable(r.via ?? r.site) ? (r.via ?? r.site) : ''
   }
   for (const k of mine) delete row[k]
   const put = (o: object): boolean => handIn(paths(id), { say: '', mine: true, put: { invoices: [{ ...row, ...o }] } }).ok
@@ -341,11 +348,25 @@ export function standFor(id: string, j: Job): void {
 }
 
 /** Who is known by which site, and whether that was so before this month, or the person said it. */
-const knownSites = (s: Senders, month: string): { name: string; site: string; before: boolean }[] => Object.values(s).map((k) => ({ name: k.name, site: k.site, before: !!k.added || k.months.some((m) => m < month) }))
+const knownSites = (s: Senders, month: string): Sited[] => Object.values(s).map((k) => ({ name: k.name, site: k.site, before: !!k.added || k.months.some((m) => m < month), ...(k.theirs ? { theirs: k.theirs } : {}) }))
+/** "This address is theirs", as the page has it now: taken back there, it is gone here too. */
+function learnTheirs(id: string): void {
+  const s = sendersOf(id)
+  for (const k of Object.values(s)) delete k.theirs
+  for (const p of onPage(id).values()) {
+    const r = p.theirs && rowsOf(id, p.id.slice(0, 7)).find((x) => x.id === p.id)
+    const site = r && (r.via ?? r.site)
+    if (!r || !site || site !== p.theirs || !ownable(site)) continue
+    const had = (s[site] ??= { name: r.name, site, months: [] })
+    had.theirs = [...new Set([...(had.theirs ?? []), r.name])]
+  }
+  saveSenders(id, s)
+}
+const NOT_OPENED = 'So their site is not opened, unless you say that this address is theirs.'
 /** A line whose site only a mail gave, under a name that is known from another: the app does not open that one. */
 export const strangeSite = (id: string, j: Job, r: Rec): string | undefined => {
   const doubt = r.site ? addressDoubt(r.site, [r.name], [...knownSites(sendersOf(id), j.month), ...rowsOf(id, j.month).map((o) => ({ name: o.name, site: o.site, before: false }))]) : undefined
-  return doubt && `${doubt.say} So their site is yours to open.`
+  return doubt && `${doubt.say} ${NOT_OPENED}`
 }
 
 /**
@@ -360,19 +381,19 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
   const mark = markOf(x.data)
   const s = sendersOf(id)
   const page = onPage(id)
-  const to = place({ ...x, name: x.company, mark }, all.map((r) => ({ ...r, out: isOut(page.get(r.id), r.mark), here: r.state === 'found' && !!r.file && names.includes(r.file) })), knownSites(s, j.month))
+  const to = place({ ...x, name: x.company, mark }, all.map((r) => ({ ...r, out: isOut(page.get(r.id), r.mark), heard: !!saidOf(page.get(r.id), r)?.seen?.includes('second'), here: r.state === 'found' && !!r.file && names.includes(r.file) })), knownSites(s, j.month))
   if (to.end === 'had') return 'had'
   if (to.end === 'second') {
     const like = all.find((r) => r.id === to.like.id)!
-    const said = 'A second paper with the same day and sum came too. It is not counted.'
-    if (!like.facts!.doubts.some((d) => d.say === said)) putRow(id, j.month, { ...like, facts: { ...like.facts!, doubts: [...like.facts!.doubts, { of: 'second', say: said }] } })
+    const say = second(like.facts!, x.facts)
+    if (!like.seconds?.includes(mark)) putRow(id, j.month, { ...like, seconds: [...(like.seconds ?? []), mark], facts: { ...like.facts!, doubts: [...like.facts!.doubts.filter((d) => d.say !== say), { of: 'second', say }] } })
     return 'second'
   }
   const old = all.find((r) => r.id === to.old?.id)
-  const key = old?.key ?? x.key
+  const key = to.key
   const name = old?.name ?? x.company
   // Where the app goes for them stays: no mail changes it.
-  const site = old?.site || x.site || ''
+  const site = to.site
   const facts = { ...x.facts, doubts: [...to.doubts, ...x.facts.doubts] }
   const file = inPlace(j.place, (dir) => {
     const same = sameIn(dir, x.data)
@@ -387,13 +408,14 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
   putRow(
     id,
     j.month,
-    { id: old?.id ?? `${j.month}:${key}${free ? '' : `:${mark.slice(0, 6)}`}`, key, name, site, state: 'found', note: '', facts, file, mark, from: x.from, ...(mail ? { mail } : {}), ...(to.via === undefined ? {} : { via: to.via }) },
+    { id: old?.id ?? `${j.month}:${key}${free ? '' : `:${mark.slice(0, 6)}`}`, key, name, site, state: 'found', note: '', facts, file, mark, from: x.from, ...(mail ? { mail } : {}), ...(to.via === undefined ? {} : { via: to.via }), ...(to.strange ? { strange: true as const } : {}) },
     x.picture ?? null
   )
   if (x.from !== 'mail') tellMails(id, j.month)
-  remember(s, key, { name, site }, j.month)
+  // One from an address nobody knows says nothing about when that company bills.
+  if (!to.strange || site) remember(s, key, { name, site }, j.month)
   // Something came after all.
-  delete s[key].quiet
+  if (s[key]) delete s[key].quiet
   saveSenders(id, s)
   return 'filed'
 }
