@@ -17,7 +17,7 @@ export function KeysSettings({
 }): React.JSX.Element {
   const [keys, setKeys] = useState<KeyMeta[]>([])
   const [confirm, setConfirm] = useState<string | null>(null)
-  /** The key whose "Ask again" could not be written. */
+  /** The key whose "Remove" could not be written. */
   const [unsaved, setUnsaved] = useState<string | null>(null)
   useEffect(() => {
     let live = true
@@ -62,24 +62,26 @@ export function KeysSettings({
             </span>
             {k.allowed?.map((a) => (
               <span className="logins-meta key-allowed" key={a.id} data-testid="key-allowed">
-                Always allowed, for every agent in this project:
+                {a.wide
+                  ? 'Always allowed for every agent in this project, also when its code or files change:'
+                  : 'Always allowed for every agent in this project, until its code or files change:'}
                 <code>{a.label}</code>
                 <button
                   className="logins-x"
                   title="Superagent asks you again before this command gets the key"
-                  aria-label={`Ask again for ${a.label}`}
+                  aria-label={`Remove Always allow for ${a.label}`}
                   onClick={() => {
                     setUnsaved(null)
                     window.cove.keysDisallow(k.id, a.id).catch(() => setUnsaved(k.id))
                   }}
                 >
-                  Ask again
+                  Remove
                 </button>
               </span>
             ))}
             {unsaved === k.id && (
               <span className="key-unsaved" role="alert" data-testid="key-unsaved">
-                That could not be saved. It asks until Superagent restarts; press Ask again once
+                That could not be saved. It asks until Superagent restarts; press Remove once
                 more to keep it that way.
               </span>
             )}
