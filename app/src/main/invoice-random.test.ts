@@ -39,7 +39,7 @@ import { markOf } from './invoice-files'
 import { beginMail, goOnMail, type Head, type MailDeps } from './invoice-mail'
 import { readPaper, type Paper as Read } from './invoice-read'
 import type { Facts } from '../shared/invoice-facts'
-import { monthAfter, monthWords } from '../shared/invoices'
+import { monthAfter, monthWords } from '../shared/months'
 import type { Grip } from './invoice-run'
 
 const ID = '0123456789ab'

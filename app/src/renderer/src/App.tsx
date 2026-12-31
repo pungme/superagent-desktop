@@ -1,3 +1,4 @@
+import { reportSavedTabs } from './lib/chat-tabs'
 import { useSidebarKey } from './lib/sidebar-key'
 import { defaultChat } from './lib/default-chat'
 import { isSidebarKeyEvent } from '../../shared/shortcuts'
@@ -928,6 +929,7 @@ function App(): React.JSX.Element {
     startHookListener()
     startGuardrailListener()
     startBrowsingListener()
+    reportSavedTabs()
     startRoutinesListener()
     // Dev-server chips: keep the ones still listening, drop the rest. On a
     // timer, not just at startup — a server that dies mid-session used to keep

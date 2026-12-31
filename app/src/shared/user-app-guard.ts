@@ -8,7 +8,7 @@ const FILE_TOOL = /^(Read|Edit|MultiEdit|Write|NotebookEdit|Glob|Grep|LS|view_fi
 const SHELL = /^(Bash|run_command|run_terminal_command|shell)$/i
 
 export const APP_DATA_HINT =
-  'Blocked by Superagent: what the person keeps in their apps is not read from the disk. Use apps_check: in the app’s own conversation it answers at once, anywhere else the person is asked first.'
+  'Blocked by Superagent: what the person keeps in their own agents (the Agents page) is not read from the disk. Use apps_check: in the agent’s own conversation it answers at once, anywhere else the person is asked first.'
 
 /** `a/b/../c` made plain; no file system. */
 function plain(path: string): string {

@@ -45,6 +45,8 @@ async function work(plan) {
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ tool: name, said }) + '\\n')
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: said }] } })
   }
+  // As long as the test itself plays the agent's tools.
+  while (plan.until && !fs.existsSync(plan.until)) await wait(100)
   await wait(plan.last ?? 300)
   if (plan.end === 'die') process.exit(1)
   const bad = { auth: 'Not logged in · Please run /login', limit: "You've hit your weekly limit · resets 9pm (Europe/Berlin)", net: 'API Error: Connection error.' }[plan.end]
@@ -176,13 +178,38 @@ export async function openFromPage(page: Page, id: string): Promise<void> {
   await (await onAppsPage(page, id)).locator('.appsp-tile').click()
 }
 
+/** A ready app's own page, also while it is empty: there its first screen shows, with a way to the page. */
+export async function openPage(app: ElectronApplication, page: Page, id: string): Promise<void> {
+  await expect(async () => {
+    if ((await inApp(app, id, '1')) === '(not open)') await page.evaluate((id) => window.cove.userApps.open(id), id)
+    const byHand = page.getByRole('button', { name: 'Fill it in by hand' }).filter({ visible: true })
+    await expect.poll(async () => (await byHand.count()) > 0 || (await inApp(app, id, '1')) !== '(not open)', { timeout: 5000 }).toBe(true)
+    if (await byHand.count()) await byHand.click()
+    await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 5000 }).toBe('complete')
+  }).toPass({ timeout: 40_000 }).catch(async (e: Error) => {
+    // What was there instead, for whoever reads the failure.
+    const seen = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="app"]')].map((x) => `${x.getAttribute('data-testid')} ${x.getAttribute('data-app-id') ?? ''} ${(x as HTMLElement).offsetWidth}: ${(x as HTMLElement).innerText.slice(0, 80)}`).join('\n'))
+    throw new Error(`${e.message}\n${id} did not open. On screen:\n${seen}`)
+  })
+}
+
+/** The same from its first screen with one press and one wait: a press that does nothing fails here. */
+export async function pressToPage(app: ElectronApplication, page: Page, id: string): Promise<void> {
+  await page.getByRole('button', { name: 'Fill it in by hand' }).filter({ visible: true }).click()
+  await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 30_000, message: `${id}: one press opens its page` }).toBe('complete')
+}
+
 /** Runs a script in an app's own page (its main world, as its own code would run). */
 export const inApp = (app: ElectronApplication, id: string, code: string): Promise<unknown> =>
   app.evaluate(
     async ({ webContents }, { id, code }) => {
       const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(`sa-app://${id}/`))
       if (!wc) return '(not open)'
-      return wc.executeJavaScript(code, true).catch((e: Error) => `threw: ${e.message}`)
+      // Asked just as the page loads, it never answers: then the next look does.
+      return Promise.race([
+        wc.executeJavaScript(code, true).catch((e: Error) => `threw: ${e.message}`),
+        new Promise((r) => setTimeout(r, 4000, '(no answer)'))
+      ])
     },
     { id, code }
   )

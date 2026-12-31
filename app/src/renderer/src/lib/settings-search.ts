@@ -139,6 +139,7 @@ const DOCS: Doc[] = [
       title: flat(d.title),
       fields: [
         { words: plain(d.title), weight: 10 },
+        { words: plain(d.aka ?? ''), weight: 10 },
         { words: plain(d.words), weight: 5 },
         { words: plain(group), weight: 4 },
         { words: plain(d.desc), weight: 3 },

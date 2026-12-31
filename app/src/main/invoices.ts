@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { z } from 'zod'
 import { cleanCompany, looksLikeInvoice } from '../shared/invoice-facts'
-import { expected, followRefusal, INVOICES_ID, keepsOut, keyOf, fitOf, mayName, monthWords, saysKeepOut, siteOfHost, whose, type Why } from '../shared/invoices'
+import { expected, followRefusal, INVOICES_ID, keepsOut, keyOf, fitOf, mayName, saysKeepOut, siteOfHost, whose, type Why } from '../shared/invoices'
+import { monthWords } from '../shared/months'
 import { accountEnv, accountForChat } from './accounts'
 import { agentBus } from './agent'
 import * as auto from './automation'
@@ -21,7 +22,7 @@ import { openPaper, readPaper, type Ask } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
 import { letterOf, tableOf } from './invoice-sheet'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, standFor, strangeSite, cutOf, fetchMoved, fileInvoice, forZip, invoicesOver, jobOf, keepInMind, known, mailsBefore, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, standFor, strangeSite, cutOf, fetchMoved, fileInvoice, forZip, invoicesOver, jobOf, keepInMind, known, mailsBefore, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, registerInvoiceSteps, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -51,7 +52,7 @@ const visits = new WeakMap<Run, Visit>()
 const paneOf = (chatId: string): string => `${DESKTOP_WORKSPACE_ID}::${chatId}`
 function pageOf(chatId: string): Electron.WebContents {
   const id = paneOf(chatId)
-  if (externalBrowserForPane(id)) throw new Error('This app works in Superagent’s own browser. Tell the person to choose Built-in under Browser for this chat.')
+  if (externalBrowserForPane(id)) throw new Error('This agent works in Superagent’s own browser. Tell the person to choose Built-in under Browser for this chat.')
   const win = BrowserWindow.getAllWindows()[0]
   if (!getPaneWebContents(id) && win && !win.isDestroyed()) ensureBackgroundPane(win, id)
   const wc = getPaneWebContents(id)
@@ -204,6 +205,7 @@ let watching = false
 export function registerInvoices(): void {
   if (watching) return
   watching = true
+  registerInvoiceSteps()
   onRevoke((r) => {
     const wc = getPaneWebContents(paneOf(r.chatId))
     if (wc) void letGo(wc)
@@ -289,7 +291,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
   }
   const rowOf = (j: Job, row: string): Rec | undefined => rowsOf(id, j.month).find((r) => r.id === row)
   /** The person pressed "Get it" for one: only that one. */
-  const notIts = (g: Grip, row: string): Result | undefined => (g.run.row && g.run.row !== row ? no(`This job is only about ${g.run.row}. The person starts another one above the app.`) : undefined)
+  const notIts = (g: Grip, row: string): Result | undefined => (g.run.row && g.run.row !== row ? no(`This job is only about ${g.run.row}. The person starts another one above its page.`) : undefined)
   /** Every tool: only within a run that may do this, and what breaks off is said as it is. */
   const tool = <S extends z.ZodRawShape>(name: string, need: Power, description: string, inputSchema: S, run: (g: Grip, j: Job, a: z.infer<z.ZodObject<S>>) => Promise<Result>): void => {
     server.registerTool(name, { description, inputSchema }, (async (a: z.infer<z.ZodObject<S>>, extra: { signal: AbortSignal }) => {
@@ -297,7 +299,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
       try {
         g = grip(id, need, extra.signal)
         const j = jobOf(id)
-        if (!j) return no('The person has not started a month yet. They do it with the button above the app.')
+        if (!j) return no('The person has not started a month yet. They do it with the button above its page.')
         return await run(g, j, a)
       } catch (e) {
         // The folder is another one: nothing goes on, and the page says why.
@@ -351,7 +353,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     return said(`${words(id, j.month)}\n${aside.length ? 'The page says which files the person saved were left as they are, and why.\n' : ''}${missing(j)}`)
   })
 
-  tool('invoices_open', 'sites', 'Opens the site of a missing company in this app’s own browser, with the person’s sign-ins, and shows the page with the links that may be followed, numbered. With link: follows that one of the page that is open. Nothing is ever pressed, typed or sent there.', { id: z.string().max(120), link: z.number().int().min(0).max(200).optional() }, async (g, j, a) => {
+  tool('invoices_open', 'sites', 'Opens the site of a missing company in this agent’s own browser, with the person’s sign-ins, and shows the page with the links that may be followed, numbered. With link: follows that one of the page that is open. Nothing is ever pressed, typed or sent there.', { id: z.string().max(120), link: z.number().int().min(0).max(200).optional() }, async (g, j, a) => {
     const r = rowOf(j, a.id)
     if (!r) return no(`There is no missing company with that id.\n${missing(j)}`)
     const other = notIts(g, a.id)

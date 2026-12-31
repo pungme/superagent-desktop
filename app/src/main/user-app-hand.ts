@@ -68,12 +68,12 @@ export function handIn(
   if (Buffer.byteLength(text) > ALL)
     return {
       ok: false,
-      why: 'Too much is waiting already: the person has to open the app first, so that it takes in what came before.'
+      why: 'Too much is waiting already: the person has to open the agent’s page first, so that it takes in what came before.'
     }
   // Written beside the app's files, then put in place: the page never reads half of it.
   const tmp = join(p.dir, `.${FROM_AGENT}.tmp`)
   try {
-    if (!existsSync(p.files)) return { ok: false, why: 'That app is gone.' }
+    if (!existsSync(p.files)) return { ok: false, why: 'That agent is gone.' }
     writeFileSync(tmp, text, { mode: 0o600 })
     renameSync(tmp, join(p.files, FROM_AGENT))
   } catch {

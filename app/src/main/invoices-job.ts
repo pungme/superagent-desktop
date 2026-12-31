@@ -7,10 +7,7 @@ import {
   addressDoubt,
   type Sited,
   INVOICES_ID,
-  isMonth,
-  monthAfter,
   keepsOut,
-  likelyMonth,
   remember,
   mayBeCompany,
   sameCompany,
@@ -19,15 +16,15 @@ import {
   tallyWords,
   WHY,
   expected,
-  monthWords,
   type Row,
   type RowState,
   type Tally,
   type Senders,
   type Why
 } from '../shared/invoices'
+import { isMonth, likelyMonth, monthAfter, monthWords } from '../shared/months'
 import { aboutOne, arrange, besideWords, dayWords, endsOf, groupOf, isIn, isOut, mailFor, mailWords, mayBeOne, ownable, pairOf, place, plainNumber, quietWords, second, twinIn, goesFirst, type Line, type OpenMail, type Own } from '../shared/invoice-mails'
-import type { AppGiven } from '../shared/user-apps'
+import type { AppAgentState, AppGiven } from '../shared/user-apps'
 import { kindOf, markFromWeb, markOf, nameFor, partName, plainFiles, putFile, realFolder, sameIn, type Kind } from './invoice-files'
 import { MAX_FILE } from './invoice-mime'
 import { inPlace, reach, readIn, takePlace, type Place } from './invoice-place'
@@ -37,6 +34,7 @@ import { getChatProvider, getDb, kvGet, kvSet } from './store'
 import { appPaths, type AppPaths } from './user-app-files'
 import { handIn } from './user-app-hand'
 import { keptIn, type Kept } from './user-app-start'
+import { registerAppSteps } from './user-app-steps'
 
 /**
  * The month "Get my invoices" is on, and what is known of it. The rows are main's own (kv), told to the page as
@@ -112,16 +110,28 @@ export const keepInMind = (what: 'accountant' | 'sheet', id: string, v: string):
 const documents = (): string => (process.env.COVE_USER_DATA ? join(process.env.COVE_USER_DATA, 'Documents') : app.getPath('documents'))
 const lastFolder = (id: string): string => kvGet(`invoices.folder:${id}`) || join(documents(), 'Invoices')
 
-export function invoicesOffer(a: { id: string; origin: string; catalogId: string | null }): { offer?: { month: string; folder: string; first?: true } } {
-  return a.origin === 'ours' && a.catalogId === INVOICES_ID ? { offer: { month: likelyMonth(new Date()), folder: lastFolder(a.id), ...(jobOf(a.id) ? {} : { first: true as const }) } } : {}
-}
+const invoicesOffer = (a: { id: string }): AppAgentState['offer'] => ({ month: likelyMonth(new Date()), folder: lastFolder(a.id), ...(jobOf(a.id) ? {} : { first: true }) })
+/** What it does itself around a start (user-app-steps.ts). Only one start at a time, so a run after `ready` is that start's. */
+export const registerInvoiceSteps = (): void =>
+  registerAppSteps(INVOICES_ID, {
+    ready: async (a, given, kept) => {
+      try {
+        return await readyInvoices(a, given, kept)
+      } catch (e) {
+        // Allowed and then not kept: nothing stays allowed.
+        invoicesOver(a.id)
+        throw e
+      }
+    },
+    over: (id) => invoicesOver(id),
+    offer: invoicesOffer
+  })
 
 /** Before its agent hears of it. Nothing but the person's own start comes here (user-app-start.ts). */
 export async function readyInvoices(a: { id: string; catalogId: string | null; chatId: string }, g: AppGiven, kept: Kept): Promise<{ why: string; mail?: true } | undefined> {
-  if (a.catalogId !== INVOICES_ID) return undefined
-  if (process.platform !== 'darwin') return { why: 'This app reads Apple Mail, so it needs a Mac.' }
+  if (process.platform !== 'darwin') return { why: 'This agent reads Apple Mail, so it needs a Mac.' }
   // Codex has a shell nobody can hold back here (shared/invoices.ts invoicesToolRefusal).
-  if (getChatProvider(a.chatId) === 'codex') return { why: 'This app reads what strangers wrote, so its agent has to be Claude. Choose Claude under its chat.' }
+  if (getChatProvider(a.chatId) === 'codex') return { why: 'This agent reads what strangers wrote, so it has to run on Claude. Choose Claude under its chat.' }
   if (!mailConnected()) return { why: 'Apple Mail is not connected yet.', mail: true }
   const was = jobOf(a.id)
   // "Get it", a button or a follow-up is about the month on the page.
@@ -158,7 +168,7 @@ export async function readyInvoices(a: { id: string; catalogId: string | null; c
   kvSet(`invoices.folder:${a.id}`, folder)
   return begin(a, { month: g.month, folder, place, at: Date.now(), phase: 'mail', powers: ['mail', 'sites', 'table'], looked: was?.looked })
 }
-const GONE = 'The folder is not the one you chose any more. Press Start a new one and choose it again.'
+const GONE = 'The folder is not the one you chose any more. Press New and choose it again.'
 const AN_ADDRESS = /[^\s@<>,;]+@[a-z0-9-]+(\.[a-z0-9-]+)+/i
 /** What a press may do: its own work and nothing else. Typed words may add a company and fetch; a draft only with an address in them. */
 export function powersOf(g: AppGiven): { powers: Power[]; row?: string } {

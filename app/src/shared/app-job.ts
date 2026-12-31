@@ -5,7 +5,7 @@
 import { agentOf, type AppStart } from './app-catalog'
 import { authFailureIn } from './auth-expired'
 import { stepWords } from './app-agent-words'
-import { isMonth, monthWords } from './invoices'
+import { isMonth, monthWords } from './months'
 import { friendlyFailure, isNetworkFailure, isOfflineBubble } from './network-failure'
 import type { AppJobState, AppOpenItem, AppTrouble } from './user-apps'
 
@@ -20,6 +20,8 @@ export interface GivenJob {
   had: number
   /** The entry of the app it is about. */
   item?: string
+  /** The entries that waited already when it began. */
+  open?: string[]
 }
 export type JobEvent = { ts: number; kind: string; data: string }
 type Lists = (list: string) => Record<string, unknown>[]
@@ -40,9 +42,10 @@ export function troubleOf(
 ): AppTrouble | undefined {
   if (o.signIn) return { why: 'signin', text: `${o.signIn.who} is signed out.`, accountId: o.signIn.accountId }
   const end = after.findLast((e) => e.kind === 'turn_end')
-  const ended = !!end && read(end).ok !== false
-  // A turn that is cut off by Stop still ends "well" a moment later: only one that ended before was finished.
-  if (o.stopped && (!ended || (!!o.stoppedAt && end.ts >= o.stoppedAt))) return { why: 'stopped', text: 'You stopped it.' }
+  // Stopped before a word came back, or in the middle: some runs still end that turn as a good one, a moment later.
+  const cut = o.stopped && (!after.some((e) => e.kind === 'assistant') || (!!o.stoppedAt && !!end && end.ts >= o.stoppedAt))
+  const ended = !!end && read(end).ok !== false && !cut
+  if (o.stopped && !ended) return { why: 'stopped', text: 'You stopped it.' }
   const said = after
     .filter((e) => e.kind === 'notice')
     .map((e) => String(read(e).text ?? ''))
@@ -52,7 +55,7 @@ export function troubleOf(
   const words = last ? String(read(last).text ?? '') : ''
   const limit = [said, words.length < 300 ? words : ''].find((t) => LIMIT.test(t))
   if (limit) {
-    const until = /resets?\s+([^\n.⚠]{3,40})/i.exec(limit.replace(/\s*Your message is still[\s\S]*/, ''))?.[1]?.trim()
+    const until = /resets?\s+([^\n.·⚠]{3,80})/i.exec(limit.replace(/\s*Your message is still[\s\S]*/, ''))?.[1]?.trim()
     return { why: 'limit', text: `Your agent has used up its allowance${until ? `. It resets ${until}` : ''}.` }
   }
   if (ended) return undefined
@@ -92,10 +95,8 @@ function stepsOf(after: JobEvent[]): { text: string; done: boolean }[] {
 }
 
 /** How many of what it finds are there. */
-export const countFound = (s: AppStart, lists: Lists): number => {
-  const { list, having } = s.found
-  return having ? lists(list).filter((x) => x[having]).length : lists(list).length
-}
+export const countFound = ({ found: { list, having } }: AppStart, lists: Lists): number =>
+  having ? lists(list).filter((x) => x[having]).length : lists(list).length
 
 /** The job as the person sees it. Nothing once the chat has gone on to something else. */
 export function jobState(
@@ -118,7 +119,7 @@ export function jobState(
   return {
     what: job.what,
     at: job.at,
-    ...(n ? { found: `${n} ${job.had ? 'new ' : ''}${n === 1 ? start.found.one : start.found.many}` } : {}),
+    ...(n ? { found: `${n} ${n === 1 ? start.found.one : start.found.many}` } : {}),
     ...(job.item ? { item: job.item } : {}),
     ...(steps.length ? { steps } : {}),
     ...(waits ? { waits } : {}),
@@ -137,10 +138,22 @@ export function openItems(a: { origin: string; catalogId: string | null }, lists
     .sort((a, b) => Number(b.id === picked) - Number(a.id === picked))
 }
 
+/**
+ * How far an entry with no result is. `begun`: the last job was about it, or it came in since that job began, so an
+ * agent had it. `new`: nothing was ever done in this app. Otherwise only that there is no result is known.
+ */
+export function howFar(id: string, given: GivenJob | undefined, answered: boolean): AppOpenItem['how'] {
+  if (!given) return answered ? 'open' : 'new'
+  return given.item === id || (given.open && !given.open.includes(id)) ? 'begun' : 'open'
+}
+
+/** `//server/…` or `\\server\…`: only looking whether it is there would call that server, on Windows with the person's sign-in. */
+export const onServer = (path: string): boolean => /^[\\/]{2}/.test(path)
+
 /** Where the entry picked in the page is: a web address or a file on this Mac, nothing else. */
 export function pickedPlace(a: { origin: string; catalogId: string | null }, lists: Lists, picked: unknown): { text: string; where: string } | undefined {
   const o = agentOf(a)?.opens
   const x = o && picked ? lists(o.list).find((x) => x.id === picked) : undefined
   const where = String((o && x?.[o.where]) ?? '').trim()
-  return o && x && /^(https?:\/\/[^\s/]|~?\/)/i.test(where) && where.length < 2000 ? { text: String(x[o.text] ?? '').slice(0, 200), where } : undefined
+  return o && x && /^(https?:\/\/[^\s/]|~?\/)/i.test(where) && !onServer(where) && where.length < 2000 ? { text: String(x[o.text] ?? '').slice(0, 200), where } : undefined
 }

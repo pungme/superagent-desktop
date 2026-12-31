@@ -18,6 +18,7 @@ import {
   applyData,
   keepVersion,
   listSource,
+  newAppId,
   readAppFile,
   readData,
   undoSteps,
@@ -29,6 +30,11 @@ import {
 
 const ID = 'aaaaaaaaaaaa'
 const OTHER = 'bbbbbbbbbbbb'
+it('a new app never gets an id its page cannot be opened at', () => {
+  const made = ['907182622736', '845628931483', '90718262273a']
+  expect(newAppId(() => made.shift()!)).toBe('90718262273a')
+  expect(newAppId()).toMatch(/^(?=.*[a-f])[0-9a-f]{12}$/)
+})
 let root: string
 let p: AppPaths
 const at = (path: string, id = ID): ReturnType<typeof readAppFile> =>

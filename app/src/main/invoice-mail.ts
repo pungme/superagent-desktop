@@ -4,7 +4,8 @@
  */
 import { looksLikeInvoice, mayBeInvoice, type Facts } from '../shared/invoice-facts'
 import { alsoSpeaksOf, isAd, isIn, NOTHING, samePaper, speaksOf, spokenOf, type OpenMail } from '../shared/invoice-mails'
-import { fitOf, isGoBetween, issuerIn, keyOf, maybeAd, mayBill, monthAfter, monthWords, passesOn, remember, sameCompany, senderOf, type Senders } from '../shared/invoices'
+import { fitOf, isGoBetween, issuerIn, keyOf, maybeAd, mayBill, passesOn, remember, sameCompany, senderOf, type Senders } from '../shared/invoices'
+import { monthAfter, monthWords } from '../shared/months'
 import { kindOf, markOf, type Kind } from './invoice-files'
 import { openMail, PAPER, type MailPart } from './invoice-mime'
 import type { Paper } from './invoice-read'

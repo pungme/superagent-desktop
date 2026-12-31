@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { isMonth } from '../shared/invoices'
+import { isMonth } from '../shared/months'
 
 /**
  * The chosen folder and its month's folder, known by what they are and not only by their path. Both are looked at

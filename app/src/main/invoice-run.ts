@@ -41,11 +41,11 @@ export function revoke(id: string, only?: Run): boolean {
 }
 
 const NEEDS: Record<Power, string> = {
-  mail: 'Looking through the mail needs the person’s “Find my invoices” or “Look again” above the app.',
-  sites: 'Going to a company’s site needs the person’s “Get it”, “Look again” or their own words above the app.',
-  add: 'Adding a company needs the person to write it above the app.',
-  table: 'Making the table needs the person’s “Update the table” above the app.',
-  draft: 'A draft needs the person’s “Send to my accountant” above the app, or the address written there.'
+  mail: 'Looking through the mail needs the person’s “Find my invoices” or “Look again” above its page.',
+  sites: 'Going to a company’s site needs the person’s “Get it”, “Look again” or their own words above its page.',
+  add: 'Adding a company needs the person to write it above its page.',
+  table: 'Making the table needs the person’s “Update the table” above its page.',
+  draft: 'A draft needs the person’s “Send to my accountant” above its page, or the address written there.'
 }
 /** One tool call's hold on the run. */
 export class Grip {
@@ -74,7 +74,7 @@ export class Grip {
 }
 export function grip(id: string, need: Power, call?: AbortSignal): Grip {
   const r = runs.get(id)
-  if (!r) throw new Ended('Nothing runs now. The person starts it with a button above the app.')
+  if (!r) throw new Ended('Nothing runs now. The person starts it with a button above its page.')
   if (!r.powers.includes(need)) throw new Error(`Not in this job. ${NEEDS[need]}`)
   const g = new Grip(r, call)
   g.check()

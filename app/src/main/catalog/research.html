@@ -87,7 +87,7 @@ const adding = el('form', 'add', line, el('button', 'btn', 'Add'))
 adding.onsubmit = (e) => { e.preventDefault(); const t = line.value.trim(); if (!t) return; const url = /^(https?:\/\/|www\.)\S+$|^[\w-]+(\.[\w-]+)+\/\S*$/.test(t); DB.sources.push({ id: uid(), topic: picked, title: url ? site(t).split('/')[0] : t, where: url ? t : '', take: '', side: 'background' }); save('sources'); line.value = ''; redraw(); line.focus() }
 
 // The agent brings the sources; one of the person's own is folded away.
-const byAdd = byHand('+ Add a source by hand', adding)
+const byAdd = byHand('Add a source by hand', adding)
 
 function draw() {
   const box = $('main'), t = DB.topics.find((x) => x.id === picked) || DB.topics.at(-1)

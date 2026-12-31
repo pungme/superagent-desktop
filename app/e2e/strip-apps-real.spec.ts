@@ -17,18 +17,18 @@ test('new installation starts with zero apps through onboarding', async () => {
       removed: []
     })
     await page.getByTestId('sidebar-apps').click()
-    await expect(page.getByRole('region', { name: 'Your apps' })).toContainText('None yet')
+    await expect(page.getByRole('region', { name: 'Your agents' })).toContainText('None yet')
     for (const name of ['Files', 'Todo', 'Terminal', 'Browser', 'Contacts', 'Builds'])
       await expect(page.getByRole('button', { name: `Add ${name}`, exact: true })).toBeVisible()
     for (const name of ['Files', 'Todo', 'Terminal', 'Browser'])
       await page.getByRole('button', { name: `Add ${name}`, exact: true }).click()
     await expect(
-      page.getByRole('region', { name: 'Your apps' }).locator('[data-builtin]')
+      page.getByRole('region', { name: 'Your agents' }).locator('[data-builtin]')
     ).toHaveCount(4)
     await page.reload()
     await page.getByTestId('sidebar-apps').click()
     await expect(
-      page.getByRole('region', { name: 'Your apps' }).locator('[data-builtin]')
+      page.getByRole('region', { name: 'Your agents' }).locator('[data-builtin]')
     ).toHaveCount(4)
   } finally {
     await app.close()
@@ -77,12 +77,12 @@ test('real stores: membership, temporary tools, own panes and 0/4/12 apps', asyn
     await expect(bar()).toBeVisible()
   }
   const appsPage = async (): Promise<void> => {
-    await bar().getByRole('button', { name: 'Add apps', exact: true }).click()
+    await bar().getByRole('button', { name: 'Add agents and tools', exact: true }).click()
     await expect(page.getByTestId('apps-page')).toBeVisible()
   }
   const stripOrder = () =>
     bar()
-      .locator('button:not([aria-label="Add apps"])')
+      .locator('button:not([aria-label="Add agents and tools"])')
       .evaluateAll((buttons) =>
         buttons.map(
           (b) =>
@@ -95,7 +95,7 @@ test('real stores: membership, temporary tools, own panes and 0/4/12 apps', asyn
     const strip = await stripOrder()
     await appsPage()
     const pageOrder = await page
-      .getByRole('region', { name: 'Your apps' })
+      .getByRole('region', { name: 'Your agents' })
       .locator('[data-app-id], [data-builtin]')
       .evaluateAll((rows) =>
         rows.map((r) => r.getAttribute('data-app-id') || r.getAttribute('data-builtin'))
@@ -138,7 +138,7 @@ test('real stores: membership, temporary tools, own panes and 0/4/12 apps', asyn
     await appsPage()
     await expect(
       page
-        .getByRole('region', { name: 'Your apps' })
+        .getByRole('region', { name: 'Your agents' })
         .getByRole('button', { name: 'Remove Terminal' })
     ).toBeVisible()
     await page.getByRole('button', { name: 'Remove Terminal' }).click()
@@ -204,7 +204,7 @@ test('real stores: membership, temporary tools, own panes and 0/4/12 apps', asyn
           expect(await bar().evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto')
         }
         await appsPage()
-        const yours = page.getByRole('region', { name: 'Your apps' })
+        const yours = page.getByRole('region', { name: 'Your agents' })
         expect(await yours.locator('[data-builtin], [data-app-id]').count()).toBe(count)
         await shoot(app, page, null, join(SHOTS!, `${count}-apps-page-${theme}.png`))
         await project()
@@ -225,7 +225,7 @@ test('real stores: membership, temporary tools, own panes and 0/4/12 apps', asyn
     await bar().evaluate((el) => {
       el.scrollTop = el.scrollHeight
     })
-    await expect(bar().getByRole('button', { name: 'Add apps', exact: true })).toBeInViewport()
+    await expect(bar().getByRole('button', { name: 'Add agents and tools', exact: true })).toBeInViewport()
     await shoot(app, page, null, join(SHOTS!, '20-apps-scroll-dark.png'))
     await setMembership(
       ['files', 'board', 'term', 'browser'],

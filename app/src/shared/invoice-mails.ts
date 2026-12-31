@@ -1,5 +1,6 @@
 import { DATED_NOT, hasAmount, NAMED, unknownTongue, type Doubt, type Facts } from './invoice-facts'
-import { addressDoubt, isGoBetween, monthWords, nameDoubt, sameCompany, type Sited, type RowState } from './invoices'
+import { addressDoubt, isGoBetween, nameDoubt, sameCompany, type Sited, type RowState } from './invoices'
+import { monthWords } from './months'
 
 /**
  * How every mail that was looked at and every paper ends. This is the one place that says so; the mail step

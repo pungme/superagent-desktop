@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { basename, join } from 'node:path'
 import { bill, mail, pdf } from '../src/main/__fixtures__/invoices/make'
-import { likelyMonth, monthAfter, monthWords } from '../src/shared/invoices'
+import { likelyMonth, monthAfter, monthWords } from '../src/shared/months'
 import { inApp, rig, shoot, type Rig } from './_user-apps'
 
 /**
@@ -631,7 +631,7 @@ test('table: nothing is settled by a word, a loose day or another one’s paper 
   }
 })
 
-/** Another month, as the button above the app starts it. */
+/** Another month, as the button above its page starts it. */
 async function startMonth(t: Ready, month: string): Promise<void> {
   const parent = join(t.folder, '..')
   mkdirSync(parent, { recursive: true })
@@ -762,6 +762,42 @@ async function draftOf(t: Ready, label: string): Promise<{ body: string; inside:
   console.log(`draft, ${label}:\n${body}\n`)
   return { body, inside: execFileSync('/usr/bin/zipinfo', ['-1', join(t.folder, `Invoices ${M}.zip`)], { encoding: 'utf8' }) }
 }
+test('the month on the page at the press is the one of the draft and the table, also turned a moment before (dd3)', async () => {
+  const t = await begin(twoMonths(), ROUND)
+  const before = monthAfter(M, -1), at = join(t.r.tmp, 'mail.json.drafts')
+  const drafts = (): string[] => (existsSync(at) ? readFileSync(at, 'utf8').trim().split('\n') : [])
+  const madeAt = (m: string): number => statSync(join(t.folder, '..', m, `Invoices ${m}.csv`)).mtimeMs
+  /** Turned and pressed in one breath: nothing is waited for between the two. */
+  const turnAnd = async (m: string, given: object): Promise<void> => {
+    await inApp(t.run.app, t.id, `superagent.data.set('month', '${m}'); superagent.data.set('picked', ''); redraw()`)
+    expect(await t.page.evaluate(([id, g]) => window.cove.userApps.start(id, g), [t.id, given] as const)).toEqual({ ok: true })
+  }
+  const quiet = async (): Promise<void> => {
+    await t.page.waitForTimeout(1500)
+    await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
+  }
+  try {
+    await startMonth(t, before)
+    await startMonth(t, M)
+    for (const [n, m, other] of [[1, before, M], [2, M, before], [3, before, M]] as const) {
+      await turnAnd(m, { words: 'Send it to books@ledger.example', follow: true })
+      await expect.poll(() => drafts().length, { timeout: 60_000 }).toBe(n)
+      const draft = drafts().at(-1)!
+      expect(draft).toContain(monthWords(m))
+      expect(draft).toContain(`Invoices ${m}.zip`)
+      expect(draft).not.toContain(`Invoices ${other}.zip`)
+      await quiet()
+    }
+    const [was, had] = [madeAt(M), madeAt(before)]
+    await turnAnd(M, { action: 'Update the table' })
+    await expect.poll(() => madeAt(M), { timeout: 60_000 }).toBeGreaterThan(was)
+    expect(madeAt(before)).toBe(had)
+    await quiet()
+  } finally {
+    await t.run.app.close()
+  }
+})
+
 /** Does what a button of the page does, by the page's own function: nothing is pressed. Whether that button is there. */
 const pressed = (t: Ready, what: string): Promise<unknown> => inApp(t.run.app, t.id, `((what) => {
   if (![...document.querySelectorAll('button')].some((b) => (b.getAttribute('aria-label') || b.textContent).startsWith(what) || b.textContent.startsWith(what))) return false
@@ -1971,7 +2007,7 @@ test('files the person saved: only the issuer counts, the zip has our names, and
     expect(await t.text()).toContain('“trip2.pdf” is not from a company that is missing here')
     expect(await t.text()).toMatch(/3 invoices found.*2 to check/)
     // What this press added, beside what was there (m5).
-    await expect(panel(t.page)).toContainText('Done, 2 new invoices')
+    await expect(panel(t.page)).toContainText('Done, 2 invoices')
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Kestrel Mobile').id)`)
     await expect(t.page.getByTestId('app-picked')).toContainText('Kestrel Mobile')
     await t.shot('12-unsure-saved-file')

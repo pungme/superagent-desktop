@@ -4,22 +4,9 @@
  */
 import type { CatalogApp } from './app-catalog'
 import { NAMED } from './invoice-facts'
+import { monthAfter, monthWords } from './months'
 
 export const INVOICES_ID = 'invoices'
-
-// ---------- months ----------
-export const isMonth = (s: unknown): s is string => typeof s === 'string' && /^20\d{2}-(0[1-9]|1[0-2])$/.test(s)
-export function monthAfter(month: string, by: number): string {
-  const n = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 + by
-  return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`
-}
-/** The month an accountant asks for now: the one that is nearly over, else the last one. */
-export function likelyMonth(now: Date): string {
-  const m = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-  return now.getDate() >= 25 ? m : monthAfter(m, -1)
-}
-export const monthWords = (month: string, locale = 'en-GB'): string =>
-  new Date(Number(month.slice(0, 4)), Number(month.slice(5)) - 1, 1).toLocaleDateString(locale, { month: 'long', year: 'numeric' })
 
 // ---------- who it is from ----------
 const TWO_PART = /\.(co|com|org|net|ac|gov|gob|gouv|or|ne|edu)\.[a-z]{2}$/
@@ -350,8 +337,8 @@ const HARMLESS = /^(TodoWrite|TodoRead|ToolSearch|ExitPlanMode|EnterPlanMode|Ask
 export function invoicesToolRefusal(tool: string, input: Record<string, unknown>, inApp: (path: string) => boolean): string | null {
   const name = tool.replace(OURS, '')
   const mine = OURS.test(tool) || /^(invoices|apps|browser|mail|logins|sign)_/.test(tool)
-  const no = 'Not in this conversation: it reads what strangers wrote, so it only has the invoices_ tools and this app’s own folder.'
-  if (name === 'apps_hand_in') return input.put ? 'The rows of this app come from the papers themselves, never from you. Only `doing` can be said here.' : null
+  const no = 'Not in this conversation: it reads what strangers wrote, so it only has the invoices_ tools and this agent’s own folder.'
+  if (name === 'apps_hand_in') return input.put ? 'The rows on its page come from the papers themselves, never from you. Only `doing` can be said here.' : null
   if (mine) return OWN_TOOLS.test(name) ? null : no
   if (HARMLESS.test(tool)) return null
   if (!FILES.test(tool)) return no
@@ -378,7 +365,7 @@ export function tallyWords(t: Tally, month: string, left = ''): string {
   return `${monthWords(month)}: ${t.have === 1 ? '1 invoice' : `${t.have} invoices`} found${money ? `, ${money}` : ''}.${lack}${t.doubts ? ` ${t.doubts} to check.` : ''}${cut || lack || t.doubts ? cut : ' Nothing is open.'}`
 }
 
-// ---------- the app on the Apps page ----------
+// ---------- the agent on the Agents page ----------
 export const INVOICES: CatalogApp = {
   id: INVOICES_ID,
   name: 'Get my invoices',
@@ -400,7 +387,7 @@ export const INVOICES: CatalogApp = {
       say: 'Find my invoices for this month and put them in this folder:',
       month: true,
       before:
-        'Good to know before the first time: the words of each invoice go to Claude, through your own account, to read who, when and how much. The text of the company pages it opens goes to the agent of this app’s chat: Claude, or Google if you chose Antigravity there. It only opens links, but on a badly built site opening a link can itself change something. Stop ends the work at once; it cannot take back a draft Mail was already asked for. Your files, the table and the zip stay on this Mac; company names and totals also show in this app’s chat. To remove it: delete this app and its archived chat, and the month’s folder.',
+        'Good to know before the first time: the words of each invoice go to Claude, through your own account, to read who, when and how much. The text of the company pages it opens goes to the model its chat runs on: Claude, or Google if you chose Antigravity there. It only opens links, but on a badly built site opening a link can itself change something. Stop ends the work at once; it cannot take back a draft Mail was already asked for. Your files, the table and the zip stay on this Mac; company names and totals also show in its chat. To remove it: delete this agent and its archived chat, and the month’s folder.',
       choose: ['folder'],
       found: { list: 'invoices', one: 'invoice', many: 'invoices', having: 'file' },
       over: { list: 'months', field: 'phase', is: 'stopped' },

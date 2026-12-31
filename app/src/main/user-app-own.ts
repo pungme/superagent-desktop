@@ -93,7 +93,7 @@ export function ownWords(name: string, job: string, forDay: number): string {
   return [
     `[Superagent] ${name} works by itself now, as the person set it up. This is the job for ${weekday}, ${day}:`,
     job,
-    'Use only what is in the app and what this job names. The person may not be at the Mac: send, post, pay and delete nothing, and do not change the page. If there is nothing to do, say that in one short line and stop. Otherwise put your work in with apps_hand_in and say in one or two short lines what you did.'
+    'Use only what is on your page and what this job names. The person may not be at the Mac: send, post, pay and delete nothing, and do not change the page. If there is nothing to do, say that in one short line and stop. Otherwise put your work in with apps_hand_in and say in one or two short lines what you did.'
   ].join('\n')
 }
 
@@ -220,10 +220,10 @@ export async function runOwnJob(
 ): Promise<OwnRun> {
   const a = d.app(r.appId)
   const slot = parseSchedule(r.schedule)
-  if (!a || a.origin !== 'ours' || !slot) return { status: 'skipped', summary: 'The app is gone.', gone: true }
+  if (!a || a.origin !== 'ours' || !slot) return { status: 'skipped', summary: 'The agent is gone.', gone: true }
   const c = CATALOG.find((x) => x.id === a.catalogId)
   const job = ownJob(a)
-  if (!c || !job) return { status: 'skipped', summary: 'The app is gone.', gone: true }
+  if (!c || !job) return { status: 'skipped', summary: 'The agent is gone.', gone: true }
   if (!goOn && job !== r.prompt) return { status: 'skipped', summary: OWN_JOB_CHANGED, changed: true }
   const start = d.now()
   // Its answer from before the quit counts only once nothing more comes.

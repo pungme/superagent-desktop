@@ -412,7 +412,7 @@ export function AgentFleetStrip({
     <>
       <nav
         className={`of${narrow ? ' narrow' : ''}`}
-        aria-label="Agents"
+        aria-label="Conductor agents"
         data-testid="agent-fleet"
         style={stripColumn(order)}
       >

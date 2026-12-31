@@ -1,5 +1,5 @@
 /**
- * The apps we ship, for the Apps page. The small ones are a page in main/catalog/, copied into the
+ * The agents we ship, for the Agents page (the agent store). The small ones are a page in main/catalog/, copied into the
  * person's own apps when added (main/user-app-catalog.ts); raise `version` when a page changes and
  * copies nobody edited follow. "Builds" is a feature of a project, shown here to explain and hide it.
  */
@@ -17,9 +17,9 @@ export interface CatalogApp {
   fill?: string
   /** The agent in it: what it does for the person, and the words that put it to work. */
   agent?: AppAgent
-  /** Stands first on the Apps page, large and with its picture. With none, the first of the list does. */
+  /** Stands first on the Agents page, large and with its picture. With none, the first of the list does. */
   featured?: true
-  /** No longer on the Apps page. Who has one keeps it with everything in it, and still gets our fixes. */
+  /** No longer on the Agents page. Who has one keeps it with everything in it, and still gets our fixes. */
   left?: true
   /** No longer offered. Who has one keeps it as it is, and never gets another page for it. */
   retired?: true
@@ -43,10 +43,12 @@ export interface AppAgent {
   opens?: { list: string; text: string; where: string }
   /** What it may use for that, shown as one row on its page; none: only what the person gives it. */
   uses: AppUse[]
+  /** What it never does, or who has the last word, in one short sentence: "I write drafts. You send." Beside Get and on its first screen. */
+  never?: string
   /** What it reads outside the app to do that, said on its page: true of `fill` and `own.job`. */
   reads: string
   /** It can do this by itself, once the person switches it on (main/user-app-own.ts). `when`: shared/app-schedule.ts. */
-  own?: { offer: string; job: string; when: string; days: 'week' | 'day' }
+  own?: { offer: string; job: string; when: string; days: 'week' | 'day' | 'month' }
 }
 
 /**
@@ -54,33 +56,45 @@ export interface AppAgent {
  * is Superagent's own, above the locked page: the page itself has no way to start an agent.
  */
 export interface AppStart {
+  /** Large on its first screen; without it, the app's line. */
+  title?: string
+  /** The project buttons carry the app's own line (AppSteps.lines, such as what waits since the last release), their icon and the button's words, instead of what changed this week. */
+  tiles?: 'release'
+  /** Several projects make one job: they are ticked, and the button starts it. Else one click on a project does. */
+  many?: true
   /** In the empty field. */
   hint: string
   button: string
   /** What the agent is told; the words and paths follow. */
   say: string
-  /** What it can be given beside words: a project of the person's, any folder, files. */
-  choose?: ('project' | 'folder' | 'files')[]
-  /** It is started for one month and into one folder, with nothing to type: a month to turn, a folder to change, the button. */
+  /** What it can be given beside words: a project of the person's, any folder, files, the web pages they keep as projects. */
+  choose?: ('project' | 'folder' | 'files' | 'pages')[]
+  /** Started for one month and into one folder, with nothing to type: a month to turn, a folder to change, the button. What it begins with: AppSteps.offer. */
   month?: true
   /** Said above the button until it was started once: what leaves this Mac, what stays, how to remove it. */
   before?: string
-  /** What it finds, counted while it works. */
-  found: { list: string; one: string; many: string; /** Only entries with this field count. */ having?: string }
+  /** What it finds, counted while it works. `having`: only entries with this field count. */
+  found: { list: string; one: string; many: string; having?: string }
   /**
    * A list whose entries each wait for the agent until `done` is set: each has its button above the app
    * (`button`, else the one above), the one `picked` in the page first. `typed`: what the person types becomes one.
+   * `apart`: the button starts a conversation of its own, in the project it is about (AppSteps.apart), not a job here.
+   * `month`: the field with its month, said beside its name.
    */
-  /** `month`: the field with its month, said beside its name. */
-  open?: { list: string; text: string; month?: string; done: string; button?: string; say?: string; typed?: true }
-  /** The app itself says that its last job did not come to its end, whatever its agent said: the field of its newest entry (`at`). */
+  open?: { list: string; text: string; month?: string; done: string; button?: string; say?: string; typed?: true; apart?: true }
+  /** The agent's own code says that its last job did not come to its end, whatever its agent said: the field of its newest entry (`at`). */
   over?: { list: string; field: string; is: string }
 }
-/** A job started by its button. `choose`: a folder is asked for first, such as where to save. Sending mail always asks by itself (mail_send). */
+/** A job started by its button; the first of them is the main next step, and stands out. `choose`: a folder is asked for first, such as where to save. Sending mail always asks by itself (mail_send). */
 export interface AppAction {
   label: string
-  say: string
+  /** What the agent is told. Without it, `pdf`. */
+  say?: string
   choose?: 'folder'
+  /** Superagent saves the page as it stands as a PDF, where the person says: at once, with no agent. The page's print styles count. */
+  pdf?: true
+  /** Superagent shows the newest file of this list in its folder, at once and with no agent: "Open the folder". Nothing is opened or run. */
+  show?: { list: string; where: string }
 }
 
 /**
@@ -118,10 +132,43 @@ export const CATALOG: CatalogApp[] = [
     agent: {
       does: ['Writes a short recap you can pass on', 'Finds every decision, task and open question, with who and by when if your notes say so', 'Shows where each one stands in your notes, so you can check it'],
       uses: ['files'],
+      never: 'Reads only the notes you give it.',
       reads: 'The notes you paste or attach.',
       start: { hint: 'Paste the notes of a meeting', button: 'Write the recap', say: 'Write the recap of this meeting, with the decisions, to-dos and open questions in these notes:', choose: ['files'], found: { list: 'items', one: 'outcome', many: 'outcomes' }, open: { list: 'meetings', text: 'title', done: 'sorted' } }
     },
     fill: `Lists: "meetings" {id, title, date, notes, recap, sorted}: title, recap and sorted may be set by you. Notes the person gives you in the chat: put them in first as a new meeting with an id of your choice, title, date and notes = their words copied letter by letter, all of them; its items can come in the same call. Notes that are there already are the person's and cannot be changed. "items" {id, meeting (the id of a meeting that is there, required), kind: "decision" | "todo" | "question", text (required, one short line), who, due (2026-01-31), quote, done}. Asked to sort notes: read every meeting with sorted false, write its recap (2 to 4 plain sentences for someone who was not there: what was settled and what happens next, only from the notes), add its items, always with quote = the exact words in the notes it comes from (copied letter by letter, one line at most), because the page highlights them. who and due only when the notes say so. Set sorted to true when it is done.`
+  },
+  {
+    id: 'monday-report',
+    name: 'Monday report',
+    line: 'Reads your projects and writes your week on one page, with the source of every number',
+    icon: 'chart',
+    color: 'blue',
+    version: 1,
+    featured: true,
+    agent: {
+      does: ['Reads what changed in the projects, folders and pages you tick', 'Writes the week in one sentence, up to three numbers, and what is done, stuck and next', 'Keeps the source of every number and line, one click away'],
+      uses: ['projects', 'files', 'web'],
+      never: 'It writes, you send. It changes nothing in your projects.',
+      reads: 'The git history and files of what you tick, and the web pages you name. It changes nothing there.',
+      start: {
+        title: 'What happened this week?',
+        hint: 'Anything to add? A number, a page to read',
+        button: 'Write my report',
+        say: 'Write my Monday report from these:',
+        choose: ['project', 'pages', 'folder'],
+        many: true,
+        found: { list: 'lines', one: 'line', many: 'lines' }
+      },
+      actions: [
+        { label: 'Send it…', say: 'Send this report by mail, as it stands on the page now (read it with apps_check first: I may have changed it). If you do not know who gets it, ask me. Use mail_send, which shows me the mail before it goes.' },
+        { label: 'Save as PDF…', pdf: true }
+      ],
+      follow: 'Say what to change, or ask where a number comes from',
+      opens: { list: 'lines', text: 'text', where: 'where' },
+      own: { offer: 'Have it ready every Monday', when: 'mon 08:00', days: 'week', job: 'Write the report for the week that just ended, from the places named here for the newest report. Only read those places, and change nothing there. If that week has a report already, leave it as it is.' }
+    },
+    fill: `Lists: "reports" {id (the Monday of the week it covers, like 2026-01-26, required), line (required: the week in one sentence of up to 18 words, the thing that mattered most, for someone who was not there)}. "sources" {id (yours to choose, like "shop"), report (the report's id, required), name (required), where (required: its folder or web address), note (what it gave, up to 8 words, like "23 changes, 2 releases"; or why it could not be read), read (true once read, false if it could not be)}. "lines" {id, report (the report's id, required), kind: "number" | "done" | "stuck" | "next" (required), text (required: one line a customer would understand; for a number what it counts, up to 6 words), value (for a number, required there: like "1.4%" or "23"), before (for a number: the same for the week before, only if you looked), source (the source's id, required), where (required: the exact place this comes from: a web address, such as the commit's or release's page, or a file or folder on this Mac), how (for a number: how it was counted, one short line, so that somebody can count again)}. Which week: on a Monday the week that ended yesterday, on other days the one it is now, unless the person says otherwise. Work in this order, handing in after each step: first the report with a first plain line, and all sources, so that the page stands at once; then source by source: its lines and its note with read true; last the numbers, and the week's sentence written anew from all of it. In a git project read git, reading only (git -C <folder> log, show, diff, tag), at the project's folder or the repositories right in it; elsewhere the files changed that week. ${FOLDER} The web pages the person names: open them with the browser tools, where the person may be signed in already. ${WEB} Up to 3 numbers, only ones you counted or read yourself, none when nothing is worth one; up to 6 done, 4 stuck, 4 next. Say what it means for people, never which file or how many commits as a success. Next only from what is written down somewhere, such as an open branch, a list or the person's own words: never invent plans. A source you could not read stays in the list with read false and why, and the report never sounds complete without it. Your last message is the week's sentence, and what you could not read.`
   },
   {
     id: 'follow-ups',
@@ -133,6 +180,7 @@ export const CATALOG: CatalogApp[] = [
     agent: {
       does: ['Writes the next message from what you wrote before, in your tone', 'Puts the people whose day has come on top, with the letter ready to read', 'Never sends anything: you read the draft, change it and send it'],
       uses: ['files'],
+      never: 'It writes, you send.',
       reads: 'What you tell it about the people, and the messages you paste or name a folder of.',
       start: { hint: 'Who owes you an answer? Names, and where it stands', button: 'Draft the messages', say: 'Follow up with these people for me, and draft the next message to each:', choose: ['files', 'folder'], found: { list: 'people', one: 'person', many: 'people' } },
       actions: [{ label: 'Draft today’s messages', say: 'Draft the next message for everyone who is due today' }],
@@ -142,6 +190,7 @@ export const CATALOG: CatalogApp[] = [
   },
   {
     id: 'weekly-report',
+    left: true,
     name: 'Weekly report',
     line: 'Reads what changed in your projects this week and writes the report',
     icon: 'list',
@@ -150,6 +199,7 @@ export const CATALOG: CatalogApp[] = [
     agent: {
       does: ['Reads the git history and changed files of the projects you name', 'Writes a headline, a short story, and what is done, stuck and next, with your numbers', 'You can write over every word before you pass it on'],
       uses: ['projects', 'files'],
+      never: 'Changes nothing in your projects.',
       reads: 'The projects and folders you name, and the notes you give it. It changes nothing there.',
       start: { hint: 'Your project’s folder, or what happened this week', button: 'Write the report', say: 'Write my report for this week from this:', choose: ['project', 'folder'], found: { list: 'reports', one: 'report', many: 'reports' } },
       actions: [{ label: 'Write this week’s report', say: 'Write my report for this week' }],
@@ -168,6 +218,7 @@ export const CATALOG: CatalogApp[] = [
     agent: {
       does: ['Looks for sources and reads them, on the web or in files you give it', 'Files what speaks for it and what against, each with its address', 'Writes an answer that cites them, and says what is not known'],
       uses: ['web', 'files'],
+      never: 'Signs in nowhere, buys and posts nothing.',
       reads: 'Public web pages it finds for your question, and the files you give it.',
       start: { hint: 'What do you need to know?', button: 'Look into it', say: 'Look into this question and answer it with sources:', found: { list: 'sources', one: 'source', many: 'sources' }, open: { list: 'topics', text: 'question', done: 'answer', typed: true } }
     },
@@ -183,10 +234,11 @@ export const CATALOG: CatalogApp[] = [
     agent: {
       does: ['Reads the invoices in a folder: who, how much, and when it is due', 'Says what stands out: a price that went up, the same thing paid twice', 'Never pays anything, and leaves out what it cannot read'],
       uses: ['files'],
+      never: 'Pays nothing.',
       reads: 'The invoices you attach, and the folders you name. It changes nothing there.',
       start: { hint: 'Drop invoices here, or choose their folder', button: 'Read them', say: 'Read these invoices, and tell me what is due and what stands out:', choose: ['files', 'folder'], found: { list: 'bills', one: 'bill', many: 'bills' } },
       actions: [{ label: 'Read new invoices', say: 'Read the invoices that are new, and tell me what stands out' }],
-      own: { offer: 'Have new invoices read every morning', when: 'weekdays 08:00', days: 'day', job: 'Look in the folders named here for invoices that are not in the app yet, read them and put them in, and say what stands out. Only read those folders, and change nothing there. Pay nothing.' }
+      own: { offer: 'Have new invoices read every morning', when: 'weekdays 08:00', days: 'day', job: 'Look in the folders named here for invoices that are not on this page yet, read them and put them in, and say what stands out. Only read those folders, and change nothing there. Pay nothing.' }
     },
     fill: `Lists: "folders" {id, name (required), where (required: the folder on this Mac)}: where the invoices are; add one when the person names it. "bills" {id, name (required), amount (required, a number like 1850.5), cur (required, the three letters of the currency on the invoice, like USD or EUR; never a guess), every: "once" | "week" | "month" | "quarter" | "year", due (2026-01-31, required: when it is due, or next due), note (invoice number, what for, the file's name), paid: [days]}. "finds" {id, title (required, up to 8 words), text (required, one or two sentences: what you compared, with both numbers), bill (the bill's id), year (what it comes to in a year, a number, only when you can work it out), cur}. Asked to read invoices: one entry each, the total to pay with tax, the due date printed on it (or invoice date plus the payment term, and say so in note). The next invoice of a bill that comes again changes that bill, not a second one. If an amount or a date cannot be read, leave that invoice out and tell the person which. ${FOLDER} Then look at all of them for what stands out and add a find only for what the invoices show: a price that went up, the same thing billed twice, two that do the same job, a term that ends soon. Never add one that is there already, and never call anything fraud. paid is the person's: never set it. Nothing here pays anything.`
   },
@@ -201,6 +253,7 @@ export const CATALOG: CatalogApp[] = [
     agent: {
       does: ['Reads the project’s git history since the last release', 'Writes it for the people who use it: new, better, fixed', 'Only reads your project: it commits, tags and publishes nothing'],
       uses: ['projects'],
+      never: 'Commits and publishes nothing.',
       reads: 'The git history of the projects you name. It changes nothing there.',
       start: { hint: 'Your project’s folder', button: 'Write the notes', say: 'Write release notes for the project in this folder:', choose: ['project', 'folder'], found: { list: 'releases', one: 'release', many: 'releases' } },
       actions: [{ label: 'Write the next notes', say: 'Write the notes for what changed since the last release' }],
@@ -218,6 +271,7 @@ export const CATALOG: CatalogApp[] = [
     agent: {
       does: ['Reads every report, pasted, in a file, or in public issues on the web', 'Puts those that mean the same together, in people’s own words', 'Says what to fix first and why, and where in the code it may be'],
       uses: ['web', 'files', 'projects'],
+      never: 'Answers and closes nothing.',
       reads: 'The reports you paste or point it at, and your project if you name it. It changes and answers nothing there.',
       start: { hint: 'Paste bug reports, or give the address or file they are in', button: 'Sort them', say: 'Sort these bug reports and tell me what to fix first:', choose: ['files', 'folder'], found: { list: 'reports', one: 'report', many: 'reports' } },
       actions: [{ label: 'Sort new reports', say: 'Sort the reports that are new, and tell me if the order changes' }],
@@ -238,6 +292,7 @@ export const CATALOG: CatalogApp[] = [
     agent: {
       does: ['Reads the names in a folder', 'Puts each one here', 'Says how many there are'],
       uses: ['projects', 'files', 'web'],
+      never: 'It only looks.',
       reads: 'The folder you choose.',
       start: {
         hint: 'What should it look at?',
@@ -247,9 +302,57 @@ export const CATALOG: CatalogApp[] = [
         found: { list: 'things', one: 'thing', many: 'things' },
         open: { list: 'things', text: 'name', done: 'fixed', button: 'Fix this', say: 'Fix this:' }
       },
-      actions: [{ label: 'Count again', say: 'Count it again' }, { label: 'Save as PDF…', say: 'Save the result as a PDF in this folder:', choose: 'folder' }],
+      actions: [{ label: 'Count again', say: 'Count it again' }, { label: 'Save as PDF…', say: 'Save the result as a PDF in this folder:', choose: 'folder' }, { label: 'Open the folder', show: { list: 'things', where: 'where' } }],
       follow: 'Ask about these, or say what to change',
       opens: { list: 'things', text: 'name', where: 'where' }
+    },
+    fill: `List: "things" {id, name (required), where (its file or web address), fixed (true once it is fixed)}. ${FOLDER}`
+  },
+
+  // The same page, for the parts only some apps use: started for a month, and project lines with a job of their own.
+  {
+    id: 'example-month',
+    name: 'Example month',
+    line: 'Counts what is in a month',
+    icon: 'calendar',
+    color: 'graphite',
+    version: 1,
+    example: true,
+    agent: {
+      does: ['Takes a month', 'Puts each thing here', 'Says how many there are'],
+      uses: ['files'],
+      never: 'It only looks.',
+      reads: 'The folder you choose.',
+      start: { title: 'Which month?', hint: 'Anything to add?', button: 'Count the month', say: 'Count this month:', month: true, found: { list: 'things', one: 'counted thing', many: 'counted things', having: 'where' } },
+      follow: 'Ask about these, or say what to change',
+      own: { offer: 'Have the month counted', when: 'day-1 08:00', days: 'month', job: 'Count the month that just ended, in the folder named here. Change nothing there.' }
+    },
+    fill: `List: "things" {id, name (required), where (its file or web address), fixed (true once it is fixed)}. ${FOLDER}`
+  },
+  {
+    id: 'example-lines',
+    name: 'Example lines',
+    line: 'Looks at a project',
+    icon: 'star',
+    color: 'graphite',
+    version: 1,
+    example: true,
+    agent: {
+      does: ['Takes a project', 'Puts each thing here', 'Says how many there are'],
+      uses: ['projects'],
+      never: 'It only looks.',
+      reads: 'The project you choose.',
+      start: {
+        title: 'Which project?',
+        hint: 'Or an address',
+        button: 'Look at it',
+        say: 'Look at this:',
+        choose: ['project'],
+        tiles: 'release',
+        found: { list: 'things', one: 'thing', many: 'things' },
+        open: { list: 'things', text: 'name', done: 'fixed', button: 'Fix this', apart: true }
+      },
+      actions: [{ label: 'Look again', say: 'Look again' }, { label: 'Write it up', say: 'Write it up' }]
     },
     fill: `List: "things" {id, name (required), where (its file or web address), fixed (true once it is fixed)}. ${FOLDER}`
   },
@@ -261,7 +364,7 @@ export const CATALOG: CatalogApp[] = [
   { id: 'birthdays', name: 'Birthdays', line: 'Whose birthday is next, and how old they turn', icon: 'gift', color: 'pink', version: 1, retired: true },
   { id: 'habits', name: 'Habits', line: 'One tick a day for the things you want to keep up', icon: 'check', color: 'green', version: 1, retired: true }
 ]
-/** What the Apps page and the agents' tool offer. */
+/** What the Agents page and the agents' tool offer. */
 export const OFFERED = CATALOG.filter((c) => !c.retired && !c.left && !c.example).sort((a, b) => Number(!!b.featured) - Number(!!a.featured))
 
 /** Its chat is for asking, not only for changing the page. */
@@ -273,7 +376,7 @@ export const agentOf = (a: { origin: string; catalogId: string | null }): AppAge
 
 /** What every small app may touch, said before it is added (main/user-app-view.ts holds it to this). */
 export const APP_TOUCHES =
-  'Only what you type into it and what its agent puts there. The app itself can’t go online, and it can’t see your files, mail or projects.'
+  'Only what you type into it and what is put there in its chat. Its page can’t go online, and it can’t see your files, mail or projects.'
 
 export const BUILDS = {
   name: 'Builds',

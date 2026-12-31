@@ -1,6 +1,6 @@
 import { REMARK } from '../shared/invoice-facts'
 import { dayWords } from '../shared/invoice-mails'
-import { monthWords } from '../shared/invoices'
+import { monthWords } from '../shared/months'
 import { askedIn, cutForThem, cutOf, known, leftOf, mailsToSay, resting, tallyOf, type Known } from './invoices-job'
 
 /** What the accountant gets to read: the table and the letter. Both say every sum and every open point that the page says. */

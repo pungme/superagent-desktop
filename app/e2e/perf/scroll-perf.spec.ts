@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from 'fs'
 import { tmpdir } from 'os'
 import { execFileSync } from 'child_process'
 import { ev } from './_replay'
-import { FAKE_STREAM, startScrollSampling, stopScrollSampling, judgeScroll, wheelScroll } from '../_scroll'
+import { FAKE_STREAM, measuredArgs, windowsOnScreen, startScrollSampling, stopScrollSampling, judgeScroll, wheelScroll } from '../_scroll'
 
 /**
  * Scrolling a real chat while agents stream (2026-12-30, "why does the scrolling so bad"): an agent
@@ -14,8 +14,8 @@ import { FAKE_STREAM, startScrollSampling, stopScrollSampling, judgeScroll, whee
  *
  * SCROLL_PROJECT / SCROLL_AGENT (a part of its title) pick the agent; SCROLL_VIEWS=agent,main,chat;
  * SCROLL_STREAM=<n> agents write made-up replies meanwhile; SCROLL_OUT=<dir> keeps frames, traces and
- * stills; PERF_APP_MAIN measures another build. The window is fully transparent and click-through
- * (quiet.ts), so it paints and nobody sees it. It reports; e2e/chat-scroll-steady.spec.ts asserts.
+ * stills; PERF_APP_MAIN measures another build. It is drawn offscreen (offscreen.cjs): there is
+ * no window on the Mac's screen. It reports; e2e/chat-scroll-steady.spec.ts asserts.
  */
 const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.SCROLL_OUT
@@ -107,18 +107,13 @@ test('scrolling a real chat while agents stream', async () => {
   mkdirSync(home)
   if (OUT) mkdirSync(OUT, { recursive: true })
   const app = await electron.launch({
-    args: [
-      process.env.PERF_APP_MAIN || join(__dirname, '..', '..', 'out', 'main', 'index.js'),
-      '--use-mock-keychain',
-      '--password-store=basic'
-    ],
+    args: measuredArgs(process.env.PERF_APP_MAIN || join(__dirname, '..', '..', 'out', 'main', 'index.js')),
     env: {
       ...process.env,
       HOME: home,
       COVE_USER_DATA: data,
       COVE_E2E_CLAUDE_BIN: fake,
       COVE_NO_GIT_FETCH: '1',
-      COVE_E2E_TRUE_SIGHT: '1',
       NODE_ENV: 'production'
     }
   })
@@ -129,14 +124,9 @@ test('scrolling a real chat while agents stream', async () => {
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
     })
-    await ev(app, ({ BrowserWindow, BaseWindow }) => {
+    await ev(app, ({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find((x) => !x.isAlwaysOnTop())!
       w.setSize(1600, 1050)
-      w.webContents.setBackgroundThrottling(false)
-      w.setOpacity(0)
-      w.setIgnoreMouseEvents(true)
-      w.setAlwaysOnTop(true, 'floating')
-      BaseWindow.prototype.showInactive.call(w)
     })
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
@@ -159,6 +149,7 @@ test('scrolling a real chat while agents stream', async () => {
     for (const id of info.others.slice(0, STREAM))
       await page.evaluate((c) => void window.cove.conductorSend(c, 'Keep going.'), id)
     await page.waitForTimeout(2500)
+    expect(await windowsOnScreen(app)).toBe(0)
     const cdp = await page.context().newCDPSession(page)
 
     const measure = async (name: string, chatId: string): Promise<void> => {

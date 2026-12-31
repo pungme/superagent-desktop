@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { expected, followRefusal, INVOICES, invoicesToolRefusal, keyOf, likelyMonth, mayBill, monthAfter, fitOf, issuerIn, nameDoubt, openRefusal, remember, requestRefusal, saysKeepOut, senderOf, siteOfHost, tally, tallyWords, whose, type Senders } from './invoices'
+import { expected, followRefusal, INVOICES, invoicesToolRefusal, keyOf, mayBill, fitOf, issuerIn, nameDoubt, openRefusal, remember, requestRefusal, saysKeepOut, senderOf, siteOfHost, tally, tallyWords, whose, type Senders } from './invoices'
+import { likelyMonth, monthAfter } from './months'
 
 describe('who bills', () => {
   it('is one company however its mails are signed', () => {

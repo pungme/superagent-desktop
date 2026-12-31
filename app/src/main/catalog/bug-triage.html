@@ -28,7 +28,7 @@ h3 { margin: 32px 0 8px; font-size: 20px; font-weight: 760; letter-spacing: -.02
 <body>
 <main><div id="came"></div><h1 id="title"></h1><p class="sum" id="sum"></p><div id="page"></div></main>
 <script>
-// places: { id, name, where }, bugs: { id, title, why, weight, guess, fixed: a day, the person's }, reports: { id, bug, quote, who, where, date }
+// places: { id, name, where }, bugs: { id, title, why, weight, guess, fixed: a day, the person's, fixedWith: the reports there were then }, reports: { id, bug, quote, who, where, date }
 const LISTS = {
   places: { agent: { name: 'line', where: 'line' }, needs: ['name', 'where'] },
   bugs: { agent: { title: 'line', why: 'text', weight: ['now', 'soon', 'later'], guess: 'text' }, needs: ['title', 'weight'] },
@@ -38,14 +38,19 @@ const LISTS = {
 const WEIGHT = { now: 'Fix now', soon: 'Fix soon', later: 'Can wait' }, ORDER = Object.keys(WEIGHT)
 let shown = null, over = false, whole = false
 const said = (b) => DB.reports.filter((r) => r.bug === b.id)
-const ranked = () => DB.bugs.filter((b) => !b.fixed).sort((a, b) => ORDER.indexOf(a.weight) - ORDER.indexOf(b.weight) || said(b).length - said(a).length)
+// Fixed counts for the reports there were: one that comes in after says it goes wrong again.
+for (const b of DB.bugs) if (b.fixed && !b.fixedWith) b.fixedWith = said(b).map((r) => r.id)
+const since = (b) => (b.fixed ? said(b).filter((r) => !b.fixedWith?.includes(r.id)) : [])
+const isFixed = (b) => !!b.fixed && !since(b).length
+const ranked = () => DB.bugs.filter((b) => !isFixed(b)).sort((a, b) => ORDER.indexOf(a.weight) - ORDER.indexOf(b.weight) || said(b).length - said(a).length)
 const dots = (n) => { const d = el('div', 'dots', ...Array.from({ length: Math.min(n, 40) }, () => el('i'))); d.setAttribute('role', 'img'); d.setAttribute('aria-label', plural(n, 'report')); return d }
 const change = (b) => edit('bugs', 'Bug', b, [['title', 'What is wrong', 'line', true], ['weight', 'When', WEIGHT], ['why', 'Why', 'text'], ['guess', 'Where it may be', 'text']], { reports: 'bug' })
 const hand = handAdd('Name a place by hand', 'places', 'Folder, file or address with the reports', (t) => ({ name: nameOf(t), where: t }))
-function fix(b) { b.fixed = today(); shown = null; save('bugs'); redraw(); toast('Fixed: ' + b.title, () => { delete b.fixed; save('bugs'); redraw() }) }
+function fix(b) { const was = [b.fixed, b.fixedWith]; b.fixed = today(); b.fixedWith = said(b).map((r) => r.id); shown = null; save('bugs'); redraw(); toast('Fixed: ' + b.title, () => { [b.fixed, b.fixedWith] = was; save('bugs'); redraw() }) }
 
 function card(b, first) {
-  const all = said(b), few = whole ? all : all.slice(0, 4), e = el('article', 'top ' + b.weight, dots(all.length), el('span', 'kind', `${WEIGHT[b.weight]} · ${plural(all.length, 'report')}`), el('h2', '', b.title))
+  const back = since(b), all = [...back, ...said(b).filter((r) => !back.includes(r))], few = whole ? all : all.slice(0, 4), e = el('article', 'top ' + b.weight, dots(all.length), el('span', 'kind', `${WEIGHT[b.weight]} · ${plural(all.length, 'report')}`), el('h2', '', b.title))
+  if (back.length) e.append(el('p', 'guess', el('b', '', 'It is back: '), `you marked this fixed ${low(b.fixed)}, and ${plural(back.length, 'report')} came in since.`))
   if (b.why) e.append(el('p', 'why', b.why))
   if (b.guess) e.append(el('p', 'guess', el('b', '', 'Where it may be: '), b.guess))
   if (all.length) e.append(el('ul', 'said', ...few.map((r) => el('li', '', el('q', '', r.quote.replace(/^["“”„]+|["“”]+$/g, '')), el('small', '', [r.who, r.where, r.date && show(r.date)].filter(Boolean).join(' · '))))))
@@ -56,7 +61,7 @@ function card(b, first) {
 const FUNNEL = '<svg class="funnel" viewBox="0 0 460 170" aria-hidden="true"><g fill="var(--cool)"><circle cx="26" cy="30" r="11"/><circle cx="70" cy="62" r="11"/><circle cx="30" cy="98" r="11"/><circle cx="82" cy="132" r="11"/><circle cx="122" cy="26" r="11"/></g><g fill="var(--warm)"><circle cx="118" cy="92" r="11"/><circle cx="160" cy="56" r="11"/><circle cx="160" cy="140" r="11"/></g><g fill="var(--hot)"><circle cx="196" cy="98" r="11"/><circle cx="204" cy="28" r="11"/></g><path d="M234 85h52m-15-14 15 14-15 14" fill="none" stroke="var(--dim)" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round"/><rect x="316" y="16" width="138" height="56" rx="13" fill="var(--hot)"/><rect x="316" y="82" width="98" height="38" rx="11" fill="var(--warm)"/><rect x="316" y="130" width="56" height="26" rx="9" fill="var(--cool)"/></svg>'
 
 function draw() {
-  const box = $('page'), list = ranked(), b = list.find((x) => x.id === shown) || list[0], done = DB.bugs.filter((x) => x.fixed), n = list.reduce((t, x) => t + said(x).length, 0)
+  const box = $('page'), list = ranked(), b = list.find((x) => x.id === shown) || list[0], done = DB.bugs.filter(isFixed), n = list.reduce((t, x) => t + said(x).length, 0)
   $('came').replaceChildren(came(redraw)); box.replaceChildren()
   const from = reads('places', 'Reports come from', 'Where the reports are', [['name', 'Name', 'line', true], ['where', 'Folder, file or address', 'line', true]])
   if (!DB.bugs.length) {
@@ -68,7 +73,7 @@ function draw() {
   $('sum').textContent = list.length ? `${plural(n, 'report')}, ${plural(list.length, 'bug')}.` : plural(done.length, 'bug') + ' fixed.'
   if (b) box.append(card(b, b === list[0]))
   if (list.length > 1) box.append(el('h3', '', b === list[0] ? 'Then' : 'The others'), el('ol', 'rank', ...list.filter((x) => x !== b).map((x) => { const y = button(x.weight, '', '', () => { shown = x.id; whole = false; redraw(); scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }) }); y.append(dots(said(x).length), el('span', '', el('b', '', x.title), el('small', '', `${WEIGHT[x.weight]} · ${plural(said(x).length, 'report')}`))); y.dataset.key = 'b' + x.id; return el('li', '', y) })))
-  if (done.length) box.append(el('p', '', button('link', over ? 'Hide fixed' : done.length + ' fixed', '', () => { over = !over; redraw() })), over ? el('ol', 'rank', ...done.map((x) => { const y = button('later', '', 'Not fixed after all: ' + x.title, () => { delete x.fixed; save('bugs'); redraw() }); y.append(el('small', '', 'Fixed ' + show(x.fixed)), el('b', '', x.title)); return el('li', '', y) })) : '')
+  if (done.length) box.append(el('p', '', button('link', over ? 'Hide fixed' : done.length + ' fixed', '', () => { over = !over; redraw() })), over ? el('ol', 'rank', ...done.map((x) => { const y = button('later', '', 'Not fixed after all: ' + x.title, () => { delete x.fixed; delete x.fixedWith; save('bugs'); redraw() }); y.append(el('small', '', 'Fixed ' + show(x.fixed)), el('b', '', x.title)); return el('li', '', y) })) : '')
   box.append(el('div', 'foot', from), hand)
 }
 const redraw = again(draw)

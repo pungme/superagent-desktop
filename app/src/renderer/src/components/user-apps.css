@@ -368,7 +368,8 @@ button.appsp-tile:hover { background: var(--hover); }
 .appsp h1.appsp-hero { margin: 10px 0 4px; font-size: 30px; line-height: 1.15; letter-spacing: -0.022em; font-weight: 700; }
 .appsp-sub { margin: 0 0 18px; font-size: 14px; color: var(--text-secondary); }
 .appsp-tile small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.appsp-tile small.own { color: var(--text-tertiary); }
+.appsp-name { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.appsp-name .own { flex: none; display: flex; position: relative; color: var(--text-tertiary); }
 .appsp-tile small .uapp-dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
 
 .uapp-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
@@ -407,8 +408,9 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-when select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ---------- the shop: Get, then Open; one app's page ---------- */
-.appsp-get { flex: none; min-width: 66px; padding: 6px 16px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; }
-.appsp-get:hover:not(:disabled) { filter: brightness(1.08); }
+.appsp-get { flex: none; min-width: 66px; padding: 6px 16px; border: 0; border-radius: 999px; background: var(--text-primary); color: var(--bg-content); font-size: 13px; font-weight: 700; }
+.appsp-get:hover:not(:disabled) { opacity: 0.86; }
+.appsp-get:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .appsp-get:disabled { opacity: 0.6; }
 .appsp-get.has { background: var(--hover); color: var(--text-primary); }
 .appsp-lead { margin-top: 20px; border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
@@ -416,10 +418,11 @@ button.appsp-tile:hover { background: var(--hover); }
 .appsp-lead-pic .appsp-pic { border: 0; border-radius: 0; }
 .appsp-lead-foot, .appsp-item-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; }
 .appsp-lead-foot { padding: 12px 18px; border-top: 1px solid var(--border); }
+.appsp-lead .appsp-kept { margin: 0; padding: 9px 18px 10px; border-top: 1px solid var(--border); background: var(--hover); font-size: 12.5px; color: var(--text-primary); }
 .appsp-shop { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 0 34px; margin-top: 14px; }
 .appsp-item-row { padding: 9px 0; border-bottom: 1px solid var(--border); }
 .appsp-lead .appsp-open, .appsp-item-row .appsp-open { flex: 1 1 0; }
-.appsp-item-row .appsp-open b, .appsp-lead .appsp-open b { font-size: 14.5px; }
+.appsp-item-row .appsp-open b { font-size: 14.5px; }
 .appsp-item-row .appsp-open small { line-height: 1.4; }
 .appsp-item-row .appsp-error, .appsp-lead > .appsp-error { flex: 1 0 100%; margin: 4px 0; font-size: 12.5px; }
 .appsp-head.big { gap: 18px; }
@@ -430,6 +433,13 @@ button.appsp-tile:hover { background: var(--hover); }
 .appsp-facts p { margin: 0 0 8px; }
 .appsp-facts ul { margin: 0 0 8px; padding-left: 16px; }
 .appsp-facts li + li { margin-top: 4px; }
+.appsp-three { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1px; margin: 18px 0 0; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.appsp-shot { margin-top: 22px; }
+.appsp-three > div { padding: 11px 15px 12px; box-shadow: 0 0 0 1px var(--border); }
+.appsp-three dt { font-size: 12px; color: var(--text-secondary); }
+.appsp-three dd { margin: 2px 0 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: var(--text-primary); }
+.appsp-lead .appsp-open b { font-size: 17px; }
+.appsp-lead .appsp-open small { font-size: 13.5px; }
 .appsp-uses { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .appsp-uses span { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: 8px; background: var(--hover); color: var(--text-primary); font-weight: 600; font-size: 12.5px; }
 .appsp-uses svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
@@ -440,7 +450,6 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-start { padding: 12px 14px 10px; }
 .uapp-field { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 14px; border: 1.5px solid var(--border); border-radius: 13px; }
 .uapp-field:focus-within { border-color: var(--accent); }
-.uapp-start.first .uapp-field { border-color: var(--text-primary); }
 .uapp-start.over .uapp-field { border: 1.5px dashed var(--accent); background: var(--hover); }
 .uapp-field textarea { flex: 1 1 220px; min-width: 0; min-height: 30px; max-height: 180px; box-sizing: border-box; padding: 5px 0; border: 0; outline: 0; resize: none; field-sizing: content; background: none; color: var(--text-primary); font: inherit; font-size: 14px; line-height: 1.45; }
 .uapp-field textarea::placeholder { color: var(--text-tertiary); }
@@ -450,21 +459,10 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-open > span, .uapp-trouble > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .uapp-open b, .uapp-trouble b { color: var(--text-primary); font-weight: 600; margin-right: 6px; }
 .uapp-trouble { background: color-mix(in srgb, var(--uapp-warn) 13%, transparent); color: var(--text-primary); }
-.uapp-start > .uapp-act { margin: -4px 0 8px; }
-.uapp-before { max-width: 74ch; margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
-.uapp-month { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.uapp-month > div { display: flex; align-items: center; gap: 4px; flex: 1 1 200px; }
-.uapp-month > div b { min-width: 8.2em; text-align: center; font-size: 19px; font-weight: 700; letter-spacing: -0.015em; color: var(--text-primary); }
-.uapp-month > div button { width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--text-secondary); font-size: 20px; line-height: 1; }
-.uapp-month > div button:hover:not(:disabled), .uapp-into:hover:not(:disabled) { background: var(--hover); color: var(--text-primary); }
-.uapp-month > div button:disabled { opacity: 0.3; }
-.uapp-month button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.uapp-into { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 9px; border: 0; border-radius: 8px; background: none; color: var(--text-secondary); font-size: 13px; }
-.uapp-into b { color: var(--text-primary); font-weight: 600; }
-.uapp-into small { margin-left: 6px; color: var(--text-tertiary); font-size: 12px; }
-.uapp-month .uapp-job { padding: 8px 16px; font-size: 13.5px; }
-.uapp-month + .uapp-trouble { margin: 10px 0 0; }
-.uapp-next { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.uapp-done { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 10px; }
+.uapp-done .uapp-doing { flex: 1 1 280px; font-size: 13.5px; }
+.uapp-next { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.uapp-next .uapp-job, .uapp-open .uapp-job { padding: 7px 14px; }
 .uapp-working { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 14px 15px 16px; }
 .uapp-working-words { flex: 1 1 220px; min-width: 0; }
 .uapp-working-words > b { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -482,3 +480,60 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-bar-run::after { content: ''; position: absolute; inset: 0 65% 0 0; border-radius: 3px; background: var(--uapp-live); animation: uapp-run 1.5s ease-in-out infinite alternate; }
 @keyframes uapp-run { to { translate: 186% 0; } }
 @media (prefers-reduced-motion: reduce) { .uapp-bar-run::after { inset: 0; animation: none; opacity: 0.5; } }
+
+/* The first screen of a ready app, and the same screen while nothing has come in yet: one thing, in the middle. */
+.uapp-agentpanel.full { flex: 1 1 auto; min-height: 0; max-height: none; border: 0; container-type: inline-size; }
+.uapp-first, .uapp-working.full { display: flex; min-height: 100%; box-sizing: border-box; padding: clamp(20px, 7cqw, 56px) clamp(16px, 5cqw, 40px); }
+.uapp-first.over { box-shadow: inset 0 0 0 3px var(--accent); }
+.uapp-first-in { width: 100%; max-width: 640px; margin: auto; }
+.uapp-first-in > .uapp-icon, .uapp-first-in > .uapp-tile { margin-bottom: 20px; }
+.uapp-first h1, .uapp-working.full h1 { margin: 0 0 22px; font-size: clamp(24px, 5.4cqw, 38px); font-weight: 750; line-height: 1.12; letter-spacing: -0.028em; text-wrap: balance; color: var(--text-primary); overflow-wrap: anywhere; }
+.uapp-first .uapp-field { padding: 9px 9px 9px 17px; border-radius: 17px; }
+.uapp-first .uapp-field textarea { min-height: 38px; padding: 8px 0; font-size: 16px; }
+.uapp-first .uapp-field .uapp-job { padding: 10px 18px; border-radius: 10px; font-size: 14px; }
+.uapp-first .uapp-field > .uapp-act, .uapp-first .uapp-field > .field-mic { align-self: center; }
+.uapp-never { margin: 14px 0 6px; font-size: 13.5px; color: var(--text-secondary); }
+.uapp-first-in > .uapp-act { margin: 4px 0 0 -9px; }
+.uapp-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 8px; margin: 0 0 14px; }
+.uapp-projects button { display: grid; gap: 2px; min-width: 0; padding: 12px 14px; border: 1.5px solid var(--border); border-radius: 13px; background: none; color: var(--text-primary); text-align: left; font-size: 14px; }
+.uapp-projects button:hover:not(:disabled) { background: var(--hover); }
+.uapp-projects button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.uapp-projects button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.uapp-projects b, .uapp-projects small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uapp-projects b { font-weight: 650; }
+.uapp-projects .on b::before { content: '✓ '; color: var(--accent); }
+.uapp-projects small { min-height: 1.3em; font-size: 12.5px; color: var(--text-secondary); }
+.uapp-projects .does { grid-template-columns: 38px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 13px 12px 13px 14px; }
+.uapp-projects .does :is(b, small) { grid-column: 2; }
+.uapp-projects .does i { grid-area: 1 / 3 / span 2; padding: 6px 12px; border-radius: 9px; background: var(--hover); font-style: normal; font-weight: 650; font-size: 13px; }
+.uapp-projects .does:is(:hover, :focus-visible):not(:disabled) i { background: var(--text-primary); color: var(--bg-content); }
+.uapp-projects:has(.does) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.uapp-place { grid-area: 1 / 1 / span 2; width: 38px; height: 38px; border-radius: 10px; }
+.uapp-projects .more { place-content: center start; color: var(--text-secondary); }
+.uapp-answered { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; }
+.uapp-answered .uapp-doing { flex: 1 1 300px; flex-wrap: wrap; font-size: 15px; }
+.uapp-answered .uapp-doing span { white-space: normal; }
+.uapp-working.full { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; max-width: 720px; margin: 0 auto; position: static; }
+.uapp-working.full .uapp-icon, .uapp-working.full .uapp-tile { margin-bottom: 20px; }
+.uapp-working.full .uapp-working-words { flex: none; width: 100%; margin-bottom: 22px; }
+.uapp-working.full ul { display: grid; gap: 9px; margin: 0 0 9px; font-size: 15.5px; }
+.uapp-working.full p { font-size: 15.5px; color: var(--text-primary); }
+.uapp-working.full p span { white-space: normal; }
+.uapp-working.full .uapp-dot { margin: 0 3px 0 2px; }
+.uapp-working.full .uapp-stop { padding: 9px 20px; font-size: 14px; }
+.uapp-agentpanel.full { position: relative; }
+
+/* An app that starts for a month: the month to turn, the folder, the button. */
+.uapp-month { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.uapp-month > div { display: flex; align-items: center; gap: 4px; flex: 1 1 200px; }
+.uapp-month > div b { min-width: 8.2em; text-align: center; font-size: 19px; font-weight: 700; letter-spacing: -0.015em; color: var(--text-primary); }
+.uapp-month > div button { width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--text-secondary); font-size: 20px; line-height: 1; }
+.uapp-month > div button:hover:not(:disabled), .uapp-into:hover:not(:disabled) { background: var(--hover); color: var(--text-primary); }
+.uapp-month > div button:disabled { opacity: 0.3; }
+.uapp-month button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.uapp-into { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 9px; border: 0; border-radius: 8px; background: none; color: var(--text-secondary); font-size: 13px; }
+.uapp-into b { color: var(--text-primary); font-weight: 600; }
+.uapp-into small { margin-left: 6px; color: var(--text-tertiary); font-size: 12px; }
+.uapp-month .uapp-job { padding: 8px 16px; font-size: 13.5px; }
+/* Said once, before the first start (AppStart.before). */
+.uapp-before { max-width: 74ch; margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }

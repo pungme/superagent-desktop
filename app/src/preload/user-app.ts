@@ -21,6 +21,11 @@ function bridge(): void {
     const changes = store.changes()
     if (changes.length) ipcRenderer.send('sa-app:save', changes)
   }
+  // A start reads what the page holds: main asks for what is not sent yet (user-app-view.ts savedNow).
+  ipcRenderer.on('sa-app:send', () => {
+    flush()
+    ipcRenderer.send('sa-app:sent')
+  })
   const soon = (changed: boolean): void => {
     if (!changed) return
     if (leaving) flush()
