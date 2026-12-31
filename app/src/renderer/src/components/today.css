@@ -410,3 +410,11 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 62px;
 }
+
+.today-answered {
+  margin-left: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-secondary);
+}

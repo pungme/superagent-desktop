@@ -34,7 +34,7 @@ const NeedsYou = (): React.JSX.Element => (
 )
 
 /** What it asks. A tool to allow is worded by that tool; a hand-off and a browser move say it themselves. */
-function wordsOf(a: GuardrailAsk): { line: string; risk?: string; whole?: boolean; full: string; command: boolean } {
+function wordsOf(a: Pick<GuardrailAsk, 'kind' | 'toolName' | 'preview'>): { line: string; risk?: string; whole?: boolean; full: string; command: boolean } {
   const text = a.preview.trim()
   if (a.kind === 'handoff' || a.kind === 'browser' || a.kind === 'login') {
     const line = text.split('\n')[0].slice(0, 200)
@@ -49,6 +49,9 @@ function wordsOf(a: GuardrailAsk): { line: string; risk?: string; whole?: boolea
     command: true
   }
 }
+
+/** The one line a row says about it. */
+export const askLine = (a: Pick<GuardrailAsk, 'kind' | 'toolName' | 'preview'>): string => wordsOf(a).line
 
 export function Decide(): React.JSX.Element {
   return (
@@ -106,7 +109,15 @@ export function TodayAsks({
   const [place, setPlace] = useState('')
   const measure = useRef(() => {
     const el = box.current
-    if (el) setPlace([el, ...el.children].map((x) => `${(x as HTMLElement).offsetTop}+${(x as HTMLElement).offsetHeight}`).join(' '))
+    if (!el) return
+    // On the window, less what the person scrolled: what stands above the scrolling part counts too.
+    const scrolled = el.closest('.today-scroll')?.scrollTop ?? 0
+    setPlace(
+      [el, ...el.children]
+        .map((x) => x.getBoundingClientRect())
+        .map((r) => `${Math.round(r.top + scrolled)}+${Math.round(r.height)}`)
+        .join(' ')
+    )
   })
   useLayoutEffect(() => measure.current())
   useLayoutEffect(() => {
@@ -114,6 +125,9 @@ export function TodayAsks({
     // At once, before what moved is painted: no frame in which it stands there and takes a press.
     const ro = new ResizeObserver(() => flushSync(() => measure.current()))
     ro.observe(box.current)
+    // The page's head taking more room leaves less for the scrolling part.
+    const scroll = box.current.closest('.today-scroll')
+    if (scroll) ro.observe(scroll)
     return () => ro.disconnect()
   }, [])
   const pause = usePressPause(

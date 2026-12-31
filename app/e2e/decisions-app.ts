@@ -61,7 +61,9 @@ export interface DecisionApp {
   close: () => Promise<void>
 }
 
-export async function startDecisions(o: { data: string; shots?: string; project?: string; agents?: number }): Promise<DecisionApp> {
+/** `quiet`: nothing the real day left behind goes on in the clone: no message or watch still to come, no open question,
+ *  no simulator pane (the simulators are the Mac's real ones). */
+export async function startDecisions(o: { data: string; shots?: string; project?: string; agents?: number; quiet?: boolean }): Promise<DecisionApp> {
   const tmp = realpathSync(mkdtempSync('/tmp/decisions-'))
   const [home, data, fake] = ['home', 'data', 'fake'].map((n) => join(tmp, n))
   for (const d of [home, data, fake, join(home, '.claude'), join(home, '.local/bin')]) mkdirSync(d, { recursive: true })
@@ -81,6 +83,14 @@ export async function startDecisions(o: { data: string; shots?: string; project?
   sql(`UPDATE chats SET conductorClosedAt = COALESCE(conductorClosedAt, 1) WHERE conductorParentId = '${main}'`)
   sql(`UPDATE chats SET conductorClosedAt = NULL, conductorState = 'waiting' WHERE id IN (${agents.map((a) => `'${a}'`).join(',')})`)
   sql(`UPDATE kv SET value = (SELECT COALESCE(spaceId, 'default') FROM workspaces WHERE id = '${ws}') WHERE key = 'space.active'`)
+  if (o.quiet) {
+    const has = (t: string): boolean => sql(`SELECT count(*) FROM sqlite_master WHERE name = '${t}'`) === '1'
+    for (const t of ['queued_sends', 'conductor_watches']) if (has(t)) sql(`DELETE FROM ${t}`)
+    sql(`DELETE FROM kv WHERE key = 'restartResume.running' OR key LIKE 'conductor.held:%' OR key LIKE 'sim.%' OR key LIKE 'simOpen:%' OR key LIKE 'cove.simDevice%'`)
+    sql(`UPDATE chats SET conductorKeepOff = 1, keepUntilDone = 0`)
+    sql(`DELETE FROM chat_events WHERE (data LIKE '%\`\`\`ask%' OR data LIKE '%agent_status%') AND chatId IN (SELECT id FROM chats WHERE conductorParentId IS NOT NULL
+         UNION SELECT conductorChatId FROM workspaces WHERE conductorChatId IS NOT NULL)`)
+  }
   // Each project keeps the icon it was last seen with: its scratch folder would show none.
   sql(`INSERT OR IGNORE INTO kv (key, value) SELECT 'icon:' || w.id, json_extract(k.value, '$.icon.dataUri') FROM workspaces w
        JOIN kv k ON k.key = 'iconDetected:' || w.path WHERE json_extract(k.value, '$.icon.dataUri') IS NOT NULL`)

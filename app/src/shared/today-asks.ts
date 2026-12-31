@@ -1,4 +1,5 @@
 import { isKeyTool } from './decisions'
+import type { TodayAgent } from './today-agents'
 
 /**
  * Where Today answers a request, pure (2026-12-30, "its always feel double that we ask 2 places"): a
@@ -73,4 +74,23 @@ export function splitAsks<A extends TodayAsk>(
     } else rows.push(a)
   }
   return { rows, pointers: [...pointers.values()], countOf }
+}
+
+/**
+ * The agents under Needs you, without what is over: their list is read a moment after a request ends, and its
+ * row must not name it till then. It names the newest one that still waits, else its question, else it goes.
+ */
+export function liveAgents<A extends TodayAsk>(
+  agents: readonly TodayAgent[],
+  asks: readonly A[],
+  chats: Readonly<Record<string, AskChat | null | undefined>>,
+  over: (requestId: string) => boolean,
+  lineOf: (a: A) => string
+): TodayAgent[] {
+  return agents.flatMap((a) => {
+    if (!a.s.approval || !over(a.s.approval.requestId)) return [a]
+    const next = asks.filter((x) => (chats[x.sessionId]?.id ?? x.sessionId) === a.s.chatId && !over(x.requestId)).at(-1)
+    const approval = next && { requestId: next.requestId, preview: next.preview, toolName: next.toolName, line: lineOf(next) }
+    return approval || a.s.ask ? [{ ...a, s: { ...a.s, approval } }] : []
+  })
 }

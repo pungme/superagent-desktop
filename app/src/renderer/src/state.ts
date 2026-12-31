@@ -19,6 +19,7 @@ import type { TreeGroup, Routine, Chat, GuardrailAsk, SpacesState, Workspace } f
 import { clashWords, keepErrorText } from '../../shared/keep-words'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
 import { announceAnswered, announceUnanswered, onAnswered, onUnanswered } from './lib/permission-answered'
+import { endedAsks } from './lib/ended-asks'
 import { withWaiting } from './lib/guard-asks'
 import { inWorktree, worktreeProject } from '../../shared/worktree-path'
 
@@ -959,9 +960,6 @@ export function screenTile(
 function sameData(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b)
 }
-
-/** Requests this window saw end: main's list of what waits may be older than that. */
-const endedAsks = new Set<string>()
 
 export const useStore = create<CoveState>((set, get) => ({
   tree: [],

@@ -19,6 +19,7 @@ import {
   type Walk
 } from '../../../shared/decisions'
 import { onAnswered, onUnanswered } from './permission-answered'
+import { endedAsks } from './ended-asks'
 import { openConductor } from './open-conductor'
 import { useStore } from '../state'
 
@@ -119,22 +120,37 @@ export const decisions = {
  * From a pointer: this agent's decision in front, in the Conductor's chat, lit up once. `from`: the agent's
  * chat was open by itself, so the way back stands above the card. `question`: from a question in a message,
  * so that one, should the chat have a request open as well. `requestId`: the row named this request, so
- * exactly that one, whatever else the chat has open.
+ * exactly that one, whatever else the chat has open; once it is over, what this chat has open next.
+ *
+ * Never another chat's: a card of one that was up folds to the bar when there is none to show here yet.
+ * False: the named request is over and the chat has nothing else. Nothing was touched then.
  */
-export function decide(ws: string, chatId: string, from?: string, question = false, requestId?: string): void {
+export function decide(ws: string, chatId: string, from?: string, question = false, requestId?: string): boolean {
   const w = get(ws).walk
-  const mine = w.round.filter((id) => w.items[id].chatId === chatId && !w.done[id])
+  const over = (r?: string): boolean => !!r && endedAsks.has(r)
+  const mine = w.round.filter(
+    (id) => w.items[id].chatId === chatId && !w.done[id] && !over(w.items[id].approval?.requestId)
+  )
   const asked = question ? mine.filter((x) => w.items[x].ask) : []
   const of = asked.length ? asked : mine
-  const id = requestId
+  const named = requestId && !over(requestId)
+  const id = named
     ? mine.find((x) => w.items[x].approval?.requestId === requestId)
     : of.includes(w.cur ?? '')
       ? w.cur!
       : of[0]
-  if (id) move(ws, (x) => (x.cur === id && x.mode === 'card' ? x : show(x, id)))
-  put(ws, { flash: get(ws).flash + 1, back: from ? { chatId, label: from } : undefined, want: id ? undefined : { chatId, requestId, at: Date.now() } })
+  if (requestId && !named && !id) return false
+  const back = from ? { chatId, label: from } : undefined
+  if (id) {
+    move(ws, (x) => (x.cur === id && x.mode === 'card' ? x : show(x, id)))
+    put(ws, { flash: get(ws).flash + 1, back, want: undefined })
+  } else {
+    move(ws, (x) => (x.mode === 'card' ? fold(x) : x))
+    put(ws, { back, want: { chatId, requestId, at: Date.now() } })
+  }
   // An agent opened beside the Conductor stays where it is.
   if (from) void openConductor(ws)
+  return true
 }
 
 export function backTo(ws: string): void {
@@ -175,11 +191,16 @@ export function watchDecisions(ws: string): () => void {
           })
       }
       const before = get(ws)
-      const walk = sync(before.walk, now, Date.now())
+      let walk = sync(before.walk, now, Date.now())
+      // One card alone opens by itself, but not in answer to a Decide that named another chat.
+      const asked = before.want && Date.now() - before.want.at < WANT_MS ? before.want : undefined
+      if (asked && walk.mode === 'card' && before.walk.mode !== 'card' && walk.items[walk.cur!].chatId !== asked.chatId)
+        walk = fold(walk)
       if (walk !== before.walk || JSON.stringify(feed) !== JSON.stringify(before.feed)) put(ws, { feed, walk })
       const want = before.want
       const wanted = (id: string): boolean => {
         const it = walk.items[id]
+        if (it.approval && endedAsks.has(it.approval.requestId)) return false
         return !walk.done[id] && it.chatId === want?.chatId && (!want.requestId || it.approval?.requestId === want.requestId)
       }
       if (want && walk.round.some(wanted)) {

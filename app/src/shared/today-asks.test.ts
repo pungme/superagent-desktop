@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { answerPlace, splitAsks, type AskChat, type TodayAsk } from './today-asks'
+import type { TodayAgent } from './today-agents'
+import { answerPlace, liveAgents, splitAsks, type AskChat, type TodayAsk } from './today-asks'
 
 const ask = (requestId: string, sessionId: string, more: Partial<TodayAsk> = {}): TodayAsk => ({
   requestId,
@@ -56,5 +57,26 @@ describe('the rows', () => {
     expect(r.rows.map((a) => a.requestId)).toEqual(['3'])
     // Listed, and main has not said yet whose chat it is.
     expect(splitAsks([ask('1', 'agent')], {}, new Set(['agent'])).rows).toEqual([])
+  })
+})
+
+describe('an agent whose request is over, before its list was read again', () => {
+  const agent = (over: object = {}): TodayAgent =>
+    ({
+      workspaceId: 'w', project: 'p', state: 'needs-you', at: 1,
+      s: { chatId: 'agent', title: 'Header', approval: { requestId: '2', preview: 'git push', line: 'Wants to push' }, ...over }
+    }) as unknown as TodayAgent
+  const live = (a: TodayAgent, asks: TodayAsk[], ended: string[]): TodayAgent[] =>
+    liveAgents([a], asks, chats, (id) => ended.includes(id), (x) => `Line of ${x.requestId}`)
+  it('keeps the very row while its request waits', () => {
+    const a = agent()
+    expect(live(a, [ask('2', 'agent')], [])[0]).toBe(a)
+  })
+  it('names the newest of its own that still waits, else its question, else goes at once', () => {
+    const left = [ask('0', 's-agent'), ask('1', 'agent'), ask('9', 'chat')]
+    expect(live(agent(), left, ['2'])[0].s.approval).toMatchObject({ requestId: '1', line: 'Line of 1' })
+    const q = live(agent({ ask: { question: 'Ship it?', options: [] } }), [], ['2'])
+    expect([q[0].s.approval, q[0].s.ask?.question]).toEqual([undefined, 'Ship it?'])
+    expect(live(agent(), [ask('9', 'chat')], ['2'])).toEqual([])
   })
 })

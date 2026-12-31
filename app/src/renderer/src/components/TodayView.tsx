@@ -2,7 +2,7 @@ import { visiblePoll } from '../lib/sight'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { BoardCard, CalendarEvent, Chat, ChatRef, Contact, Workspace } from '../../../preload'
 import { useStore } from '../state'
-import { splitAsks } from '../../../shared/today-asks'
+import { liveAgents, splitAsks } from '../../../shared/today-asks'
 import { groupFollowUps, pickTodos, projectSpaces } from '../../../shared/today'
 import { agentTopic, stateLabel, stateTone, titleWithoutKey } from '../../../shared/conductor'
 import {
@@ -19,10 +19,11 @@ import { AgentRef } from './AgentRef'
 import { ProgressPill } from './AgentProgress'
 import { ReviewChip } from './ReviewChip'
 import { ProjectTile } from './ProjectIcon'
-import { AskPointer, ChatMark, Decide, TodayAsks, moreWaits } from './TodayAsks'
+import { AskPointer, ChatMark, Decide, TodayAsks, askLine, moreWaits } from './TodayAsks'
 import { useProjectIcon, type ProjectIconState } from '../hooks/useProjectIcon'
 import { savedFavicon } from '../lib/favicon'
 import { revealWorkspace } from '../lib/reveal-workspace'
+import { endedAsks } from '../lib/ended-asks'
 import { openConductor } from '../lib/open-conductor'
 import { decide, useDecisionStore, watchDecisions } from '../lib/decisions-store'
 import './agent-state.css'
@@ -82,6 +83,13 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   const [chats, setChats] = useState<Chat[]>([])
   /** Every project's Conductor with its agents, as the agents list reads them. */
   const [conductors, setConductors] = useState<TodayConductor[]>([])
+  /** A row was pressed whose request was over: said for a moment. */
+  const [answered, setAnswered] = useState(false)
+  useEffect(() => {
+    if (!answered) return
+    const t = setTimeout(() => setAnswered(false), 4000)
+    return () => clearTimeout(t)
+  }, [answered])
   const [allMoving, setAllMoving] = useState(false)
   const [allLanded, setAllLanded] = useState(false)
   const [draft, setDraft] = useState('')
@@ -213,8 +221,19 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
     await useStore.getState().refresh()
     return true
   }
-  const open = async (workspaceId: string, chatId: string, spaceId?: string): Promise<void> => {
-    const switchedChats = await reveal(workspaceId, spaceId)
+  const open = async (
+    workspaceId: string,
+    chatId: string,
+    spaceId?: string,
+    archived = false
+  ): Promise<void> => {
+    // An archived chat opens as it is; an archived project has no chats to show, so it comes back first.
+    // Main knows which it is (`parked` holds archived projects too) and leaves one that is not archived alone.
+    if (archived && workspaceId !== LOOSE && (await window.cove.projectArchive(workspaceId, false)).ok)
+      await useStore.getState().refresh()
+    const switchedChats = (await reveal(workspaceId, spaceId)) || (archived && workspaceId === LOOSE)
+    // Its list may not have been read yet, and an archived one is on none that was.
+    if (archived) await useStore.getState().loadChats(workspaceId)
     setOverlay(null)
     setActive(workspaceId)
     selectChat(workspaceId, chatId)
@@ -230,7 +249,15 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   const nowIndex = timed.findIndex((e) => minutes(e.start) > nowMin)
 
   // --- agents ----------------------------------------------------------------
-  const agents = useMemo(() => buildToday(conductors, now.getTime()), [conductors, now])
+  const read = useMemo(() => buildToday(conductors, now.getTime()), [conductors, now])
+  /** What is over goes at once: the agents are read again a moment later. */
+  const agents = useMemo(
+    () => ({
+      ...read,
+      needsYou: liveAgents(read.needsYou, asks, askRefs, (id) => endedAsks.has(id), askLine)
+    }),
+    [read, asks, askRefs]
+  )
   /** Chats outside every Conductor (a Main and its agents are shown as agents, not as chats). */
   const plain = useMemo(() => {
     const own = new Set<string>()
@@ -259,10 +286,13 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   }, [cardsOf])
   const toCard = (workspaceId: string, chatId: string, requestId?: string): void => {
     const feed = useDecisionStore.getState().of[workspaceId]?.feed
-    // Not in that Conductor's list: its own chat shows it, so it can always be answered.
-    if (feed && !feed.open.some((s) => s.chatId === chatId)) return void open(workspaceId, chatId)
+    const over = !!requestId && endedAsks.has(requestId)
+    const elsewhere = !over && !!feed && !feed.open.some((s) => s.chatId === chatId)
+    // Not in that Conductor's list (`elsewhere`): its own chat shows it, so it can always be answered.
+    // Answered while the pointer was on its way, and nothing else of that chat waits: stay here and say so.
+    if (!decide(workspaceId, chatId, undefined, false, requestId)) return setAnswered(true)
+    if (elsewhere) return void open(workspaceId, chatId)
     setOverlay(null)
-    decide(workspaceId, chatId, undefined, false, requestId)
     void openConductor(workspaceId)
   }
   const openAgent = (a: TodayAgent): void => {
@@ -274,7 +304,8 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
     void openConductor(workspaceId)
   }
   const strip = useMemo(() => {
-    const need = perProject(agents.needsYou)
+    // With the Conductor's own request, as the rows below have it.
+    const need = perProject([...agents.needsYou, ...pointers])
     const ready = perProject(agents.ready)
     const moving = perProject(agents.moving)
     // Only the Conductors with something to say; a quiet project is in the sidebar.
@@ -286,7 +317,7 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
         moving: moving.get(c.workspaceId) ?? 0
       }))
       .filter((x) => x.need + x.ready + x.moving > 0)
-  }, [conductors, agents])
+  }, [conductors, agents, pointers])
 
   const send = async (): Promise<void> => {
     const text = draft.trim()
@@ -366,6 +397,11 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
             <section className="today-sec" aria-label="Needs you" data-testid="today-needs-you">
               <h2 className={needCount ? 'need' : ''}>
                 Needs you {needCount > 0 && <b>{needCount}</b>}
+                {answered && (
+                  <span className="today-answered" role="status">
+                    That one is already answered.
+                  </span>
+                )}
               </h2>
               <TodayAsks
                 asks={plainAsks}
@@ -373,7 +409,7 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                 project={(id) => <ProjectName id={id} ws={byId.get(id)} space={spaceOf.get(id)} />}
                 onOpen={(a) => {
                   const ref = askRefs[a.sessionId]
-                  void open(a.workspaceId, ref?.id ?? a.sessionId, ref?.spaceId)
+                  void open(a.workspaceId, ref?.id ?? a.sessionId, ref?.spaceId, ref?.archived)
                 }}
               />
               {pointers.map((p) => (

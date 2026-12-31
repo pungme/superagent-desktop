@@ -30,3 +30,11 @@ The person, 2026-12-30: "these things, its always feel double that we ask 2 plac
 - A yes to a login (`guardrail:resolve`) and every `conductor:answer` count only from the app's own window
   (`trusted`); a No to a login counts from anywhere.
 - Tests: `shared/today-asks.test.ts`, `main/answer-window.test.ts`, real data `e2e/today-one-place-real.spec.ts`.
+- **Decide never lights another chat's card** (review, 2026-12-31). `lib/ended-asks.ts` holds what this window saw end
+  (answered anywhere, run out). `decide` on a named request that is over shows that chat's own next, or returns false
+  (Today stays and says so); one not in the list yet folds a card that was up and comes when the list has it. Today's
+  rows drop an ended request at once (`liveAgents`), before the agents are read again. Tests `lib/decisions-store.test.ts`.
+- A Today row names the permission before the question (`attentionLine`), as Decide opens it. Open on an archived chat
+  loads its list first; an archived project comes back
+  (ask main, never the tree: `parked` holds archived projects too, so the chat opened empty about every third time). A project's chip counts the Conductor's own request too.
+- While a Decide waits for the list, a lone card of another chat does not open by itself (`want`, 10 s).

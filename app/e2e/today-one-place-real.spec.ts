@@ -13,22 +13,23 @@ import { startDecisions, type DecisionApp } from './decisions-app'
 const DATA = process.env.COVE_PERF_DATA
 test.skip(!DATA, 'set COVE_PERF_DATA')
 
-type Win = { __store: { getState(): { guardrailAsks: { preview: string }[]; setOverlay(o: string): void } } }
+type Win = { __store: { getState(): { guardrailAsks: { preview: string }[]; setOverlay(o: string): void; tree: { workspaces: { id: string }[] }[] } } }
 
 test('real data: Today leads to the one card, and answers other chats with the reason, the command and the pause', async () => {
-  test.setTimeout(240_000)
-  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
+  test.setTimeout(300_000)
+  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT, quiet: true })
   const { page, agents, tool, hook, shoot, sql } = d
-  const [one] = agents
-  // Chats of three other projects, none of them a Conductor's.
-  const [a, b, c] = sql(
+  const [one, two] = agents
+  // Chats of five other projects, none of them a Conductor's.
+  const [a, b, c, old, put] = sql(
     `SELECT c.id FROM chats c JOIN workspaces w ON w.id = c.workspaceId
      WHERE w.kind = 'app' AND w.id != '__desktop_chat__' AND w.id != '${d.ws}' AND w.archivedAt IS NULL AND c.archivedAt IS NULL AND c.conductorParentId IS NULL
        AND c.claudeSessionId IS NOT NULL AND c.id NOT IN (SELECT conductorChatId FROM workspaces WHERE conductorChatId IS NOT NULL)
-     GROUP BY w.id ORDER BY max(c.updatedAt) DESC LIMIT 3`
+     GROUP BY w.id ORDER BY max(c.updatedAt) DESC LIMIT 5`
   ).split('\n')
-  expect(c).toBeTruthy()
-  const otherMain = sql(`SELECT conductorChatId FROM workspaces WHERE conductorChatId IS NOT NULL AND id != '${d.ws}' AND archivedAt IS NULL LIMIT 1`)
+  expect(put).toBeTruthy()
+  const otherMain = sql(`SELECT w.conductorChatId FROM workspaces w WHERE w.conductorChatId IS NOT NULL AND w.id != '${d.ws}' AND w.archivedAt IS NULL
+     ORDER BY (SELECT count(*) FROM chats c WHERE c.conductorParentId = w.conductorChatId AND c.conductorClosedAt IS NULL) LIMIT 1`)
   expect(otherMain).toBeTruthy()
   const site = createServer((_req, res) => {
     res.setHeader('Content-Type', 'text/html')
@@ -45,9 +46,27 @@ test('real data: Today leads to the one card, and answers other chats with the r
   }
   try {
     // One turn of a stand-in, so there is a hook to speak through.
-    await page.evaluate((x) => window.cove.conductorSend(x, 'go'), one)
+    await page.evaluate(() => window.cove.todayAsk('go'))
+    // An agent with a question of its own; a permission comes on top of it below.
+    await d.ask(two, { question: 'Which header should the pricing page get?', options: [{ label: 'The short one' }, { label: 'The tall one' }] })
+    // Until every stand-in turn that follows from it is over: the end of a turn drops what its chat asked.
+    let calm = 0
+    await expect
+      .poll(
+        async () => {
+          const busy = await page.evaluate(() =>
+            Object.values((window as unknown as { __store: { getState(): { busy: Record<string, { generating?: boolean }> } } }).__store.getState().busy).some((x) => x.generating)
+          )
+          return (calm = busy ? 0 : calm + 1)
+        },
+        { timeout: 60_000, intervals: [500] }
+      )
+      .toBeGreaterThan(8)
     await page.evaluate((u) => window.cove.loginsSave({ name: 'Shop admin', origins: [u], username: 'qa@example.com', password: 'made-up-pw-5566', scope: 'global' }), siteUrl)
-    expect(await tool(c, 'browser_navigate', { url: siteUrl })).toContain('Now at')
+    for (const x of [c, old]) expect(await tool(x, 'browser_navigate', { url: siteUrl })).toContain('Now at')
+    await page.evaluate((x) => window.cove.chatArchive([x], true), old)
+    const putIn = sql(`SELECT workspaceId FROM chats WHERE id = '${put}'`)
+    expect(await page.evaluate((w) => window.cove.projectArchive(w, true), putIn)).toMatchObject({ ok: true })
 
     const first = run(a, 'npm run build')
     await until(1)
@@ -67,6 +86,12 @@ test('real data: Today leads to the one card, and answers other chats with the r
     await until(7)
     const theirs = run(otherMain, 'git tag v1.2.0')
     await until(8)
+    const lint = run(two, 'npm run lint')
+    await until(9)
+    const oldSignIn = tool(old, 'sign_in', { login: 'Shop admin' })
+    await until(10)
+    const putAway = run(put, 'npm run release:notes')
+    await until(11)
 
     await today()
     const rows = page.getByTestId('today-ask')
@@ -74,7 +99,7 @@ test('real data: Today leads to the one card, and answers other chats with the r
     const agentRow = page.locator('[data-testid="today-agent"][data-state="needs-you"]', { hasText: '2 requests' })
     const row = (words: string): Locator => rows.filter({ hasText: words })
     await expect(agentRow).toHaveCount(1, { timeout: 30_000 })
-    await expect(rows).toHaveCount(4)
+    await expect(rows).toHaveCount(6)
     await expect(pointers).toHaveCount(2)
 
     // A Conductor's own and its agent's: a way to the card, nothing to answer.
@@ -95,16 +120,40 @@ test('real data: Today leads to the one card, and answers other chats with the r
     await expect(page.getByTestId('guard-why')).toHaveCount(1)
     // An ordinary one keeps it a click away; the login has only the way to its card.
     await expect(row('npm run build').getByTestId('approval-command')).toHaveCount(0)
-    const login = row('Shop admin')
-    await expect(login.getByRole('button')).toHaveText(['Open'])
+    const title = (id: string): string => sql(`SELECT title FROM chats WHERE id = '${id}'`)
+    const login = row('Shop admin').filter({ hasText: title(c) })
+    const oldLogin = row('Shop admin').filter({ hasText: title(old) })
+    for (const l of [login, oldLogin]) await expect(l.getByRole('button')).toHaveText(['Open'])
+    // The permission is what Decide opens, so the row names it and not the agent's question.
+    const twoRow = page.locator('[data-testid="today-agent"]', { hasText: 'npm run lint' })
+    await expect(twoRow).not.toContainText('Which header')
+    // Each project's chip counts its rows below, the Conductor's own request with its agents'.
+    const counts = (): Promise<{ chips: Record<string, number>; rows: Record<string, number> }> =>
+      page.evaluate(() => {
+        const chips: Record<string, number> = {}
+        const rows: Record<string, number> = {}
+        for (const c of document.querySelectorAll('[data-testid="today-conductors"] button')) {
+          const n = /(\d+) needs? you/.exec(c.textContent ?? '')
+          if (n) chips[c.textContent!.slice(0, n.index)] = Number(n[1])
+        }
+        for (const r of document.querySelectorAll('[data-testid="today-pointer"], [data-testid="today-agent"][data-state="needs-you"]')) {
+          const name = r.querySelector('.today-proj-name')!.textContent!
+          rows[name] = (rows[name] ?? 0) + 1
+        }
+        return { chips, rows }
+      })
+    const { chips, rows: below } = await counts()
+    expect(chips).toEqual(below)
+    expect(Object.keys(chips).length).toBeGreaterThan(1)
+    expect(Math.max(...Object.values(chips))).toBeGreaterThanOrEqual(3)
     expect(await page.locator('.today').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     const box = page.locator('.today-asks')
     await d.size(1440, 1240)
     await expect(box).not.toHaveClass(/wait/)
-    await shoot('19-today')
+    await shoot('22-today')
     await d.size(900, 1240)
     await expect(box).not.toHaveClass(/wait/)
-    await shoot('20-today-narrow')
+    await shoot('23-today-narrow')
     await d.size(1440, 900)
     await expect(box).not.toHaveClass(/wait/)
 
@@ -124,6 +173,24 @@ test('real data: Today leads to the one card, and answers other chats with the r
             o.observe(el, { childList: true, subtree: true })
           })
       )
+    // So does the page's head when it takes another line, outside the part that scrolls.
+    const head = await page.evaluate(async () => {
+      const h = document.querySelector<HTMLElement>('.today-head')!
+      h.style.paddingBottom = '60px'
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r)))
+      const wait = document.querySelector('.today-asks')!.classList.contains('wait')
+      h.style.paddingBottom = ''
+      return wait
+    })
+    expect(head).toBe(true)
+    // Scrolling moves nothing in the list.
+    await expect(box).not.toHaveClass(/wait/)
+    const scrolled = await page.evaluate(async () => {
+      document.querySelector('.today-scroll')!.scrollTop = 40
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)))
+      return document.querySelector('.today-asks')!.classList.contains('wait')
+    })
+    expect(scrolled).toBe(false)
     let seen = waited()
     await row('npm run build').getByTestId('today-show-command').click()
     expect(await seen).toEqual({ wait: true })
@@ -151,21 +218,36 @@ test('real data: Today leads to the one card, and answers other chats with the r
     await expect(card).toContainText('git push origin main', { timeout: 30_000 })
     await expect(card).toContainText('The Conductor')
     await expect(card).not.toHaveClass(/wait/)
-    await shoot('21-from-today')
     await deny()
     expect(await mains).toContain('deny')
     await today()
-    await agentRow.click()
-    await expect(card).toHaveAttribute('data-decision', 'permission', { timeout: 30_000 })
-    // The one its row named, then the older one.
-    await expect(card).toContainText('shorter-checkout')
-    await deny()
+    // Another agent's card is up in that Conductor; then the first one's newest is answered elsewhere.
+    await twoRow.click()
+    await expect(card).toContainText('npm run lint', { timeout: 30_000 })
+    await today()
+    await expect(agentRow).toContainText('shorter-checkout', { timeout: 15_000 })
+    const oneRow = page.locator('[data-testid="today-agent"]', { hasText: title(one).replace(/^#?[\w-]*\d+:? /, '') })
+    const id = await page.evaluate(() =>
+      (window as unknown as { __store: { getState(): { guardrailAsks: { requestId: string; preview: string }[] } } }).__store.getState().guardrailAsks.find((x) => x.preview.includes('shorter-checkout'))!.requestId
+    )
+    // Past the window's own store: it hears of it as of an answer given anywhere else.
+    await page.evaluate((r) => window.cove.guardrailResolve(r, false, false), id)
     expect(await newer).toContain('deny')
-    await expect(card).toContainText('npm test', { timeout: 15_000 })
+    // Its row names what is left at once, well before the agents are read again.
+    await expect(oneRow).toContainText('npm test', { timeout: 400 })
+    await expect(oneRow).not.toContainText('shorter-checkout')
+    await shoot('24-answered-elsewhere')
+    await oneRow.click()
+    await expect(card).toContainText('npm test', { timeout: 30_000 })
+    await expect(card).not.toContainText('npm run lint')
+    await expect(card).not.toHaveClass(/wait/)
+    await shoot('25-its-own-next')
     await deny()
     expect(await older).toContain('deny')
+    await expect(card).toContainText('npm run lint', { timeout: 15_000 })
+    await deny()
+    expect(await lint).toContain('deny')
     await today()
-    // Also when that Conductor has a question of its own open (this one's real store does).
     await pointers.filter({ hasText: 'git tag' }).click()
     await expect(card).toContainText('git tag', { timeout: 30_000 })
     await deny()
@@ -178,6 +260,25 @@ test('real data: Today leads to the one card, and answers other chats with the r
     await expect(own).toContainText('Shop admin', { timeout: 30_000 })
     await own.getByTestId('login-deny').click()
     expect(await signIn).toContain('said no')
+    // And one of an archived chat, which no list shows.
+    await today()
+    await oldLogin.getByRole('button', { name: 'Open' }).click()
+    await expect(own).toContainText('Shop admin', { timeout: 30_000 })
+    // The simulators are the Mac's real ones: this test shows none.
+    await expect(page.getByText('Waiting for the first frame')).toHaveCount(0)
+    await shoot('26-archived-login')
+    await own.getByTestId('login-deny').click()
+    expect(await oldSignIn).toContain('said no')
+    // And one whose whole project is archived.
+    await today()
+    await row('release:notes').getByRole('button', { name: 'Open' }).click()
+    const guardCard = page.locator('.easy-guard:visible')
+    await expect(guardCard).toContainText('release:notes', { timeout: 30_000 })
+    // It is back among the projects: before, it only looked right when its chats happened to be loaded.
+    expect(sql(`SELECT archivedAt IS NULL FROM workspaces WHERE id = '${putIn}'`)).toBe('1')
+    expect(await page.evaluate((w) => (window as unknown as Win).__store.getState().tree.some((g) => g.workspaces.some((x) => x.id === w)), putIn)).toBe(true)
+    await guardCard.getByTestId('guard-deny').click()
+    expect(await putAway).toContain('deny')
   } catch (e) {
     console.log('FAILED', e) // the open calls end with the app and would be reported in its place
     throw e
