@@ -107,7 +107,7 @@ const ago = (ms: number): string => {
 }
 
 export const repeatNote = (r: Repeat, now: number): string =>
-  `THE PERSON IS ASKING THIS AGAIN (${r.times} times in ${ago(now - r.firstAt)}; first time: "${r.first}"). Your earlier answers did not give them what they want, and the order is still open. This turn: find what became of it (the agent that owns it, the commits on main, the release run) with ONE lookup, then either DO the missing step now or answer with what you found in two lines: where it stands, what is checked, the next step and when. Never repeat your last answer, never "I'm on it" without a start or send in this same turn, never ask them to confirm something they already said.`
+  `THE PERSON IS ASKING THIS AGAIN (${r.times} times in ${ago(now - r.firstAt)}; first time: "${r.first}"). Your earlier answers did not give them what they want, and the order is still open. This turn: find what became of it (the agent that owns it, the commits on main, the release run) with ONE lookup, then either get the missing step started now (its agent, or a new one) or answer with what you found in two lines: where it stands, what is checked, the next step and when. Never repeat your last answer, never "I'm on it" without a start or send in this same turn, never ask them to confirm something they already said.`
 
 /**
  * A question about where things stand ("how far is the windows version?", "did you fix this?",

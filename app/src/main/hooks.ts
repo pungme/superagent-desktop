@@ -47,6 +47,7 @@ import { simulatorsBootedBy } from '../shared/agent-leftovers'
 import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
 import { dataCopyText, liveDataBeforeShell } from './live-data'
 import { userAppBeforeTool } from './user-app-guard'
+import { mainEditNote } from './main-edits'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL } from '../shared/agent-provider'
 import { backgroundCapVerdict } from '../shared/bg-tasks'
 import { paneLog, allowUserFocus } from './browser'
@@ -1086,7 +1087,8 @@ export function startHookServer(): Promise<string> {
           .end(heldByHook.has(toolUseId) ? DENY_JSON(GATE_DENY_REASON) : '')
         return
       }
-      const verdict = await decidePreTool(workspaceId, body, () => gone, life)
+      // Allowed: a Conductor that keeps editing files is reminded, in words only, that agents build.
+      const verdict = (await decidePreTool(workspaceId, body, () => gone, life)) || mainEditNote(body)
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
       return
     }
