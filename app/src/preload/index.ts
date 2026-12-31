@@ -145,6 +145,18 @@ export interface BrowserState {
   canGoForward: boolean
   loading: boolean
   favicon?: string // data: URI of the current page's favicon, if loaded
+  /** Agents are shut out: a site opened with a browser sign-in, or a page that came from one. `url` is that site. */
+  closed?: 'site' | 'page'
+  /** It shuts agents out: signed in to, or asking for it. Loaded again, it would ask again (BrowserTabs). */
+  asks?: boolean
+  /** The site it asks for, while there is no page of it yet. */
+  asksAt?: string
+  /** Where a closed page really is, or the site that asks for a sign-in, for the address bar only: never saved. */
+  bar?: string
+  /** The same for the tab, when `url` is another site: shown, never saved or told to agents. */
+  tabName?: string
+  /** A sign-in question is on the page: which one, so that another is told apart. */
+  asking?: number
   /** The page is a PDF, which has a zoom of its own: our buttons reach it ('zoom') or not ('plain'). */
   pdf?: 'zoom' | 'plain'
 }
@@ -575,6 +587,8 @@ export interface CoveApi {
   onAppFocus: (cb: (focused: boolean) => void) => () => void
   /** Close one tab's page, and only that one. */
   browserDestroy: (id: string) => void
+  /** The pane was closed with its ✕: pages that keep agents out go too, in every tab of the chat (`base`). */
+  browserPaneClosed: (base: string) => void
   /** Free ALL panes of a workspace, or of one chat ("<workspace>::<chat>") with all its tabs. */
   browserDestroyWorkspace: (workspaceId: string) => void
   browserZoom: (id: string, action: 'in' | 'out' | 'reset') => Promise<number>
@@ -2699,6 +2713,7 @@ const cove: CoveApi = {
   killPort: (port) => ipcRenderer.invoke('net:killPort', port),
   onBrowserZoom: (id, cb) => subscribe(`browser:zoom:${id}`, (f) => cb(f as number)),
   browserDestroy: (id) => ipcRenderer.send('browser:destroy', id),
+  browserPaneClosed: (base) => ipcRenderer.send('browser:pane-closed', base),
   browserDestroyWorkspace: (workspaceId) =>
     ipcRenderer.send('browser:destroy-workspace', workspaceId),
   onBrowserState: (id, cb) => subscribe(`browser:state:${id}`, (s) => cb(s as BrowserState)),

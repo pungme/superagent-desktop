@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PermissionAnswer, PermissionCard } from '../../../main/site-permissions'
 import type { DownloadAct } from '../../../main/page-downloads'
 import { downloadLine, type DownloadRow } from '../../../shared/page-downloads'
+import { loginIn } from '../../../shared/bare-address'
+import { interpretOmnibox, SEARCH } from '../lib/omnibox'
 import { keepWords, lastWords } from '../lib/find-words'
 import './browser-bars.css'
 
@@ -12,17 +14,78 @@ import './browser-bars.css'
  */
 export function BrowserBars({
   paneId,
-  visible
+  visible,
+  closed
 }: {
   paneId: string
   visible: boolean
+  /** Agents are shut out: a site opened with a browser sign-in, or a page that came from one. */
+  closed?: 'site' | 'page'
 }): React.JSX.Element {
   return (
     <>
+      {closed && <ClosedBar site={closed === 'site'} />}
       <PermissionBar paneId={paneId} />
       <DownloadRows paneId={paneId} />
       <FindBar paneId={paneId} visible={visible} />
     </>
+  )
+}
+
+/** What such a sign-in costs, for as long as it does: a page left open in one project pauses the others. */
+function ClosedBar({ site }: { site: boolean }): React.JSX.Element {
+  return (
+    <div className="browser-bar" role="status">
+      <div className="browser-bar-words">
+        <strong>
+          {site ? 'Agents can’t see this site until Superagent restarts' : 'Agents can’t see this page'}
+        </strong>
+        <span>
+          {site
+            ? 'You opened it with a browser sign-in. Opened in another chat, its pages may still show agents what the site saved.'
+            : 'You came here from a site you opened with a browser sign-in, or this page loads something from one.'}{' '}
+          Until you close or leave this page, this chat’s agent can’t use its browser and computer use is paused in every chat.
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * What was typed may be a name and password: it went nowhere, and the person says what it is. Never told to type
+ * it another way: `http://joe:12345/pw@host` is an address with the password in its path, saved and shown to agents.
+ */
+export function HeldSearch({
+  typed,
+  onGo,
+  onClose
+}: {
+  typed: string
+  onGo: (address: string) => void
+  onClose: () => void
+}): React.JSX.Element | null {
+  const to = interpretOmnibox(typed)
+  if (!to) return null
+  const login = loginIn(typed)
+  const search = to.target.startsWith(SEARCH)
+  const site = login && new URL(login)
+  return (
+    <div className="browser-bar ask" role="alert" data-agent-off>
+      <div className="browser-bar-words">
+        <strong>Not {search ? 'searched' : 'opened'}: this looks like a name and password</strong>
+        <span>
+          {site
+            ? `Sign In uses them on ${site.protocol === 'http:' ? `http://${site.host} (not encrypted)` : site.host} and doesn’t save them.`
+            : 'It wasn’t sent anywhere.'}{' '}
+          {search ? 'Searching' : 'Opening'} anyway keeps the words in your history.
+        </span>
+      </div>
+      <div className="browser-bar-acts">
+        {login && <button onClick={() => onGo(login)}>Sign In</button>}
+        <button onClick={() => onGo(to.target)}>{search ? 'Search Google Anyway' : 'Open Anyway'}</button>
+        <Close label="Close" onClick={onClose} />
+      </div>
+    </div>
   )
 }
 

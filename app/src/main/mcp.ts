@@ -1,3 +1,12 @@
+import {
+  anyAuthHeld,
+  authAsking,
+  authHeld,
+  authMessage,
+  computerMessage,
+  heldPages,
+  scrubHttpSecrets
+} from './http-auth-guard'
 import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
@@ -85,7 +94,8 @@ import {
   updateCard,
   moveCard,
   removeCard,
-  getChat
+  getChat,
+  getWorkspaceName
 } from './store'
 import { activeDesktopTab, describeDesktop, desktopState } from './desktop'
 import {
@@ -180,14 +190,28 @@ const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
   browser_open_tab: (a) => a.url,
   browser_upload_file: (a) => a.paths
 }
-function scrubOutputs(server: McpServer, chatId: string | null): void {
+function scrubOutputs(server: McpServer, chatId: string | null, paneId: string): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
   ) => {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
+    const name = String(args[0])
+    const scrub = (t: string): string => scrubHttpSecrets(scrubForAgent(t), paneId)
+    /** Why this tool may not run, or its answer not be given, now (http-auth-guard.ts). */
+    const authNo = (before: boolean): string | null => {
+      if (name.startsWith('computer_')) return anyAuthHeld() ? computerMessage(heldPages().map(whereIs)) : null
+      if (!name.startsWith('browser_') && name !== 'sign_in') return null
+      if (name === 'browser_ask_user' || !authHeld(paneId)) return null
+      // The ways out of a closed page. They say nothing about it, and what they lead to is asked again after.
+      const out = name === 'browser_close_tab' || (before && name === 'browser_navigate')
+      return out && !authAsking(paneId) ? null : authMessage(paneId)
+    }
+    const refused = (text: string): unknown => ({ isError: true, content: [{ type: 'text', text }] })
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      const closed = authNo(true)
+      if (closed) return refused(closed)
       const no =
         given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
@@ -197,16 +221,26 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
           noteActing(chatId, String(args[0]), h, () => handler(...h))
         )) as typeof out
       } catch (e) {
-        if (e instanceof Error) e.message = scrubForAgent(e.message)
+        if (e instanceof Error) e.message = scrub(e.message)
         throw e
       }
+      const shut = authNo(false)
+      if (shut) return refused(shut)
       if (out && Array.isArray(out.content))
         for (const c of out.content)
-          if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
+          if (c.type === 'text' && typeof c.text === 'string') c.text = scrub(c.text)
       return out
     }
     return register(...args.slice(0, -1), wrapped)
   }
+}
+
+/** A held page as the person would look for it: its site, chat and project. */
+function whereIs({ base, site }: { base: string; site: string }): string {
+  const [ws, chat] = base.split('::')
+  const title = chat && getChat(chat)?.title
+  const project = getWorkspaceName(ws)
+  return `${site || 'a page'}${title ? ` in the chat “${title}”` : ''}${project ? ` (project ${project})` : ''}`
 }
 
 /** The page an upload would go to, for the approval card: the one browser_upload_file acts on. */
@@ -226,7 +260,7 @@ function buildServer(
   const PANE_ID = paneId
   const CHAT_ID = chatId
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
-  scrubOutputs(server, CHAT_ID)
+  scrubOutputs(server, CHAT_ID, PANE_ID)
   registerCloudTools(server)
   macOnlyTools(server)
   registerMailTools(server, {
@@ -2314,7 +2348,11 @@ function buildServer(
           if (!tab) return said(`There is no tab ${index} — there are ${list.length}.`)
           if (tab.taken)
             return said(`Tab ${index} is another chat's: its agent is working in it. Pick another.`)
-          await switchExternalTab(browserPane(), external, tab.targetId)
+          const page = await switchExternalTab(browserPane(), external, tab.targetId)
+          if (page.targetId !== tab.targetId)
+            return said(
+              `Tab ${index} has had an address with a name and password in it, which you may not see. The page has a tab of its own for you, which is yours now: ${await page.getURL().catch(() => tab.url)}. The user's own tab is as they left it.`
+            )
           return said(`Switched to tab ${index}: ${tab.title || tab.url}. It is yours now.`)
         }
         const tab = tabByNumber(PANE_ID, index)

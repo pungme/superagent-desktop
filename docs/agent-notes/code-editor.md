@@ -20,6 +20,8 @@ the page editor (Milkdown), pictures and PDFs are as before. Both places that sh
 - Words not on disk are kept per path (`unsaved` in FileViewer.tsx) across closing and switching; in memory only,
   so quitting the app still loses them. Each path gets its own `FileDocument` (keyed), so a draft cannot be written
   to another file, and nothing is written to a file that was not read.
+- Words put back into a viewer leave `unsaved` at once (review C1: a stale copy was written over the file on a later
+  open); leaving with them still unsaved stores them again.
 - A failed write says "Could not save" (Try Again / Discard Changes) and is not retried until the text changes.
   A file gone or unreadable meanwhile counts as failed; it is not recreated.
 - `readTextFile` refuses anything that is not UTF-8. Pasted line ends become the file's own (code-setup.ts).
