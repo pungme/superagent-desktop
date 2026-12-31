@@ -1,4 +1,4 @@
-import { axSelfArgs, keysRefusal, noteOwnKeys, ownKeyEnd, pointRefusal, readScene, unseenAreas, type SelfScene } from './self-guard'
+import { agentActs, axSelfArgs, keysRefusal, listsMayShow, noteOwnKeys, ownKeyEnd, pointRefusal, readScene, watchLists, type OwnLists, type SelfScene } from './self-guard'
 import { dotAvailableFor } from '../shared/dot-gate'
 import { SELF_PERSON_TYPING, personIsTyping } from '../shared/self-guard'
 import { execFile, type ChildProcess } from 'child_process'
@@ -811,6 +811,8 @@ export interface Screenshot {
   jpeg: Buffer
   /** Apps with something on this display that was covered over, when only allowed apps are shown. */
   hidden: string[]
+  /** What the agent is told about grey in Superagent's own window, or ''. */
+  covered?: string
   /** Every display, so the agent can ask for another by number. */
   displays: { index: number; width: number; height: number; current: boolean }[]
 }
@@ -930,39 +932,101 @@ async function onlyAllowed(
   return { image: nativeImage.createFromBitmap(pixels, { width, height }), hidden }
 }
 
-/** The person's history and bookmarks showing in our window now, and what lies over that window. */
-type OwnLists = { areas: ScreenArea[]; inFront: ScreenArea[] } | null
-async function ownLists(alone = false): Promise<OwnLists> {
-  const seen = await unseenAreas()
-  if (!seen) return null
-  const area = (r: { x: number; y: number; w: number; h: number }): ScreenArea => ({
-    x: r.x,
-    y: r.y,
-    width: r.w,
-    height: r.h
-  })
-  const areas = seen.areas.map(area)
-  if (alone) return { areas, inFront: [] }
-  // The windows cannot be listed: covered as if nothing were in front.
-  const inFront = await layout().then((w) => windowsInFront(w, area(seen.frame)), () => [])
-  return inFront && { areas, inFront }
+/** The smallest box round all of these. */
+function around(rs: { x: number; y: number; w: number; h: number }[]): ScreenArea {
+  const x = Math.min(...rs.map((r) => r.x))
+  const y = Math.min(...rs.map((r) => r.y))
+  return { x, y, width: Math.max(...rs.map((r) => r.x + r.w)) - x, height: Math.max(...rs.map((r) => r.y + r.h)) - y }
 }
 
-/** A picture without those lists: as they were before it was taken, and as they are after it. */
-async function withoutOwnLists(
-  image: Electron.NativeImage,
-  area: ScreenArea,
-  before: OwnLists,
-  alone = false
-): Promise<Electron.NativeImage> {
-  const lists = [before, await ownLists(alone)].filter((l) => l !== null)
-  if (!lists.length) return image
-  const { width, height } = image.getSize()
-  const pixels = image.toBitmap({ scaleFactor: 1 })
-  if (pixels.length !== width * height * 4)
-    throw new Error('The picture could not be prepared. computer_read_ui still works.')
-  for (const l of lists) coverAreas(pixels, { width, height, area }, l.areas, l.inFront)
-  return nativeImage.createFromBitmap(pixels, { width, height })
+/** `covered`: what the agent is told about the grey, or ''. */
+type Cover = (image: Electron.NativeImage, area: ScreenArea) => Promise<{ image: Electron.NativeImage; covered: string }>
+const COVERED_LISTS =
+  " The grey part in Superagent's window is the person's browsing history or bookmarks: covered, not empty."
+const COVERED_WHOLE =
+  " Superagent's own window is grey because it was too busy to say what may be shown: covered, not empty. Look again in a moment."
+/**
+ * Keeps what the person visited or kept, showing in our own window, out of a picture. Call it before the
+ * picture is taken and what it returns on the picture. `alone`: the picture is of our window by itself.
+ */
+async function watchOwnLists(alone = false): Promise<Cover> {
+  const windows = (): Promise<LaidWindow[] | null> => layout().catch(() => null)
+  const [end, before] = await Promise.all([watchLists(), !alone && listsMayShow() ? windows() : null])
+  return async (image, area) => {
+    const seen = await end()
+    if (!seen) return { image, covered: '' }
+    const { places } = seen
+    const [first, last] = [places[0], places[places.length - 1]]
+    let areas: ScreenArea[]
+    let inFront: ScreenArea[] = []
+    if (alone) {
+      const resized = places.some((p) => p.frame.w !== first.frame.w || p.frame.h !== first.frame.h)
+      const corner = { x: first.content.x - first.frame.x, y: first.content.y - first.frame.y }
+      area = { x: 0, y: 0, width: area.width, height: area.height }
+      areas =
+        seen.whole || resized
+          ? [area]
+          : seen.rects.map((r) => ({ x: corner.x + r.x, y: corner.y + r.y, width: r.w, height: r.h }))
+    } else {
+      const after = await windows()
+      const was = before && windowsInFront(before, around([first.frame]))
+      const is = after && windowsInFront(after, around([last.frame]))
+      // On another Space, or behind a full-screen app: not in the picture at all.
+      if (before && after && !was && !is) return { image, covered: '' }
+      const moved = places.some((p) => p.frame.x !== first.frame.x || p.frame.y !== first.frame.y)
+      // Only what lay over it before and after was over it in the picture.
+      if (!moved && was && is)
+        inFront = was.filter((a) =>
+          is.some((b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
+        )
+      // Moved meanwhile: everywhere on the way.
+      areas = seen.whole
+        ? [around(places.map((p) => p.frame))]
+        : seen.rects.map((r) => around(places.map((p) => ({ ...r, x: p.content.x + r.x, y: p.content.y + r.y }))))
+      // A menu or a tooltip of it is a small window of its own, over ours.
+      const mine = around(places.map((p) => p.frame))
+      for (const w of [...(before ?? []), ...(after ?? [])])
+        if (w.app && isSelfApp(w.app.id) && w.layer !== 0 && overlaps(w.frame, mine))
+          if (w.frame.width < mine.width && w.frame.height < mine.height) areas.push(w.frame)
+    }
+    const { width, height } = image.getSize()
+    const pixels = image.toBitmap({ scaleFactor: 1 })
+    if (pixels.length !== width * height * 4)
+      throw new Error('The picture could not be prepared. computer_read_ui still works.')
+    coverAreas(pixels, { width, height, area }, areas, inFront)
+    return {
+      image: nativeImage.createFromBitmap(pixels, { width, height }),
+      covered: seen.whole ? COVERED_WHOLE : COVERED_LISTS
+    }
+  }
+}
+
+/** Reads our own window by name: again when a list of the person's came up where nothing was refused yet. */
+async function readOwn(args: string[]): ReturnType<typeof cuse> {
+  for (let i = 0; i < 3; i++) {
+    const end = await watchLists()
+    const scene = await readScene()
+    const res = await cuse([...axSelfArgs(scene), ...args])
+    const seen = await end()
+    if (!seen || refusedThroughout(seen, scene)) return res
+  }
+  throw new Error("Superagent's window was changing while it was read. Try again in a moment.")
+}
+function refusedThroughout(seen: OwnLists, scene: SelfScene): boolean {
+  const c = scene.content
+  return (
+    !seen.whole &&
+    seen.places.every((p) => p.content.x === c.x && p.content.y === c.y) &&
+    seen.rects.every((r) =>
+      scene.regions.some(
+        (g) =>
+          c.x + r.x >= g.x - 1 &&
+          c.y + r.y >= g.y - 1 &&
+          c.x + r.x + r.w <= g.x + g.w + 1 &&
+          c.y + r.y + r.h <= g.y + g.h + 1
+      )
+    )
+  )
 }
 
 /**
@@ -1033,7 +1097,7 @@ export async function readUi(
     throw new Error(
       `${front.name} has not been allowed for this conversation, and the user shows you only the apps they allowed. To work in it, open it with computer_open_mac_app, and the user is asked.`
     )
-  const { ok, out, error } = await cuse([...(selfRead ? axSelfArgs(await readScene()) : []), 'ax', '160'])
+  const { ok, out, error } = await (selfRead ? readOwn(['ax', '160']) : cuse(['ax', '160']))
   if (!ok && error) throw new Error(error)
   const controls = (Array.isArray(out.elements) ? out.elements : []) as UiControl[]
   touchConsent(owner)
@@ -1091,6 +1155,16 @@ async function mayActByName(owner: string): Promise<AppRef> {
   return front
 }
 
+/** Does it, and lets our window know it is not the person when it is done there (agentActing). */
+async function asAgent<T>(self: SelfScene | null, does: () => Promise<T>): Promise<T> {
+  const end = self ? agentActs() : null
+  try {
+    return await does()
+  } finally {
+    end?.()
+  }
+}
+
 function didAct(owner: string, behind = false): void {
   // In front, the person's keys and mouse during this are a takeover. From behind
   // the person is meant to be using the Mac: their input is not (the flag, set
@@ -1110,7 +1184,7 @@ export async function pressControl(owner: string, index: number, name: string): 
   const front = await mayActByName(owner)
   const self = isSelfApp(front.id) ? await readScene() : null
   didAct(owner)
-  const res = await cuse([...(self ? axSelfArgs(self) : []), 'axpress', String(index), name])
+  const res = await asAgent(self, () => cuse([...(self ? axSelfArgs(self) : []), 'axpress', String(index), name]))
   if (!res.ok) throw new Error(byNameError(res.error))
 }
 
@@ -1126,7 +1200,7 @@ export async function fillControl(
   // Not into a field while the person types in it (the same rule as keys).
   if (self && personIsTyping(self.report, Date.now(), ownKeyEnd())) throw new Error(SELF_PERSON_TYPING)
   didAct(owner)
-  const res = await cuse([...(self ? axSelfArgs(self) : []), 'axset', String(index), name, text])
+  const res = await asAgent(self, () => cuse([...(self ? axSelfArgs(self) : []), 'axset', String(index), name, text]))
   if (!res.ok) throw new Error(byNameError(res.error))
 }
 
@@ -1411,7 +1485,9 @@ export async function readUiBehind(
   target: BehindApp
 ): Promise<{ app: string; window: string; lines: string[]; texts: string[] }> {
   await mayWorkBehind(owner, target, false)
-  const { ok, out, error } = await cuse([...(await behindArgs(target)), 'ax', '160'])
+  const { ok, out, error } = await (isSelfApp(target.app.id)
+    ? readOwn(['ax', '160'])
+    : cuse(['--pid', String(target.pid), 'ax', '160']))
   if (!ok && error) throw new Error(error)
   const controls = (Array.isArray(out.elements) ? out.elements : []) as UiControl[]
   if (!hasConsent(owner)) throw new Error('Stopped by the user.')
@@ -1440,7 +1516,7 @@ async function actBehind(owner: string, target: BehindApp, args: string[]): Prom
     )
   if (self && args[0] === 'axset' && personIsTyping(self.report, Date.now(), ownKeyEnd()))
     throw new Error(SELF_PERSON_TYPING)
-  const res = await cuse([...(self ? axSelfArgs(self) : ['--pid', String(target.pid)]), ...args])
+  const res = await asAgent(self, () => cuse([...(self ? axSelfArgs(self) : ['--pid', String(target.pid)]), ...args]))
   if (!res.ok) throw new Error(byNameError(res.error))
   // Some apps bring themselves forward when a button is pressed. Working from
   // behind means the user keeps what they were in: give it back.
@@ -1523,7 +1599,7 @@ export function menuBehind(owner: string, target: BehindApp, path: string): Prom
 export async function windowPicture(
   owner: string,
   target: BehindApp
-): Promise<{ jpeg: Buffer; title: string; width: number; height: number }> {
+): Promise<{ jpeg: Buffer; title: string; width: number; height: number; covered: string }> {
   await mayWorkBehind(owner, target, false)
   const wins = await windowsOf(target.pid)
   // On screen, and really on a display: macOS can call a window parked far off
@@ -1551,7 +1627,7 @@ export async function windowPicture(
   const scale = Math.min(1, SHOT_MAX_WIDTH / Math.max(win.w, 1))
   const size = { width: Math.round(win.w * scale), height: Math.round(win.h * scale) }
   const self = isSelfApp(target.app.id)
-  const lists = self ? await ownLists(true) : null
+  const cover = self ? await watchOwnLists(true) : null
   let image: Electron.NativeImage | null = null
   try {
     const sources = await within(
@@ -1592,12 +1668,13 @@ export async function windowPicture(
     throw new Error(
       `${target.app.name}'s window could not be pictured. Its controls can still be read with computer_read_ui.`
     )
-  if (self) image = await withoutOwnLists(image, { x: win.x, y: win.y, width: win.w, height: win.h }, lists, true)
+  let covered = ''
+  if (cover) ({ image, covered } = await cover(image, { x: win.x, y: win.y, width: win.w, height: win.h }))
   // A capture takes seconds: stopped meanwhile, the picture is not handed over.
   if (!hasConsent(owner)) throw new Error('Stopped by the user.')
   touchConsent(owner)
   const got = image.getSize()
-  return { jpeg: image.toJPEG(80), title: win.title, width: got.width, height: got.height }
+  return { jpeg: image.toJPEG(80), title: win.title, width: got.width, height: got.height, covered }
 }
 
 /** computer_wait_for in an app from behind. */
@@ -1674,7 +1751,7 @@ export async function controlAt(
 export async function takeZoom(
   owner: string,
   region: { x: number; y: number; width: number; height: number }
-): Promise<{ jpeg: Buffer; width: number; height: number }> {
+): Promise<{ jpeg: Buffer; width: number; height: number; covered: string }> {
   const shot = lastShot.get(owner)
   if (!shot) throw new Error('Take a screenshot first: the region is measured on it.')
   const rect = zoomRect(shot, region)
@@ -1690,12 +1767,13 @@ export async function takeZoom(
     height: Math.round(display.bounds.height * scale)
   }
   const before = await layoutBefore(owner)
-  const lists = await ownLists()
+  const cover = await watchOwnLists()
   const picture = await aroundShot(() => capture(all.indexOf(display), String(display.id), full))
   const got = picture.image.getSize()
   const k = got.width / shot.width
   const shown = (await onlyAllowed(owner, picture.image, display.bounds, before)).image
-  const cut = (await withoutOwnLists(shown, display.bounds, lists)).crop({
+  const seen = await cover(shown, display.bounds)
+  const cut = seen.image.crop({
     x: Math.round(rect.x * k),
     y: Math.round(rect.y * k),
     width: Math.max(1, Math.round(rect.width * k)),
@@ -1704,7 +1782,7 @@ export async function takeZoom(
   const size = cut.getSize()
   const out = size.width > SHOT_MAX_WIDTH ? cut.resize({ width: SHOT_MAX_WIDTH }) : cut
   touchConsent(owner)
-  return { jpeg: out.toJPEG(85), ...out.getSize() }
+  return { jpeg: out.toJPEG(85), ...out.getSize(), covered: seen.covered }
 }
 
 /**
@@ -1746,14 +1824,14 @@ export async function glanceForDot(owner: string): Promise<AgentImage | null> {
     })
     if (!allowed) return null
     const before = await layoutBefore(owner)
-    const lists = await ownLists()
+    const cover = await watchOwnLists()
     const picture = await within(
       aroundShot(() => capture(all.indexOf(chosen), String(chosen.id), shotSize(chosen.bounds))),
       8_000,
       'The glance timed out.'
     )
     const seen = await onlyAllowed(owner, picture.image, chosen.bounds, before)
-    const image = await withoutOwnLists(seen.image, chosen.bounds, lists)
+    const { image } = await cover(seen.image, chosen.bounds)
     return { mediaType: 'image/jpeg', data: image.toJPEG(72).toString('base64') }
   } catch {
     return null
@@ -1791,7 +1869,7 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   // moment after the windows were first listed, as a capture taken now would.
   const live = owner === '__check__' ? null : streamFor(chosen.id, size)
   const before = await phase('guard', () => layoutBefore(owner))
-  const lists = await phase('guard', () => ownLists())
+  const cover = await phase('guard', () => watchOwnLists())
   // Taken once the listing is done: a frame from during it could still show a
   // secret window that closed while the windows were listed, which neither list has.
   const listedAt = Date.now()
@@ -1811,7 +1889,7 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   const seen = await phase('guard', () =>
     onlyAllowed(owner, picture.image, chosen.bounds, picture.via === 'stream' ? (before ?? []) : before)
   )
-  const image = await phase('guard', () => withoutOwnLists(seen.image, chosen.bounds, lists))
+  const { image, covered } = await phase('guard', () => cover(seen.image, chosen.bounds))
   lastShot.set(owner, shot)
   userTookOver = false
   lastVia = picture.via
@@ -1822,6 +1900,7 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
     shot,
     jpeg,
     hidden: seen.hidden,
+    covered,
     displays: all.map((d, index) => ({
       index,
       width: d.bounds.width,
@@ -2525,6 +2604,14 @@ async function selfScene(
 
 /** Do one thing with the mouse or keyboard, for a conversation that has been allowed to. */
 export async function act(owner: string, action: ComputerAction): Promise<void> {
+  const turn = { end: (): void => {} }
+  try {
+    await actOnce(owner, action, turn)
+  } finally {
+    turn.end()
+  }
+}
+async function actOnce(owner: string, action: ComputerAction, turn: { end: () => void }): Promise<void> {
   const args = cuseArgs(action, lastShot.get(owner))
   const front = await frontApp()
   // The lock screen and a password manager in front stop everything; then each
@@ -2537,6 +2624,7 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
   // Superagent's own window is worked in like any app's, except where an agent could approve or
   // widen its own powers (self-guard.ts, asked of the window itself on every action).
   const self = await selfScene(action, args, front)
+  if (self) turn.end = agentActs()
   // The dot floats over other apps' windows, so the window under the point is
   // not the whole story: its panel is where an Allow button can be.
   const pts = args.slice(1, action.type === 'drag' ? 5 : 3).map(Number)

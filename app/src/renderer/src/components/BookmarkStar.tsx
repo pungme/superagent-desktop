@@ -4,6 +4,7 @@ import { savedAddress, type Bookmark, type BookmarkFolder, type Bookmarks } from
 import { BOOKMARK_PANE } from '../lib/browser-library'
 import { keyLabel } from '../lib/platform'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { Unseen } from './Unseen'
 import './browser-library.css'
 
 export const Star = (): React.JSX.Element => (
@@ -228,6 +229,7 @@ function StarCard({
   if (!at || (!mark && !incognito)) return null
   return createPortal(
     <div ref={card} className="star-card" style={at} role="dialog" aria-label="Bookmark" data-agent-off="">
+      <Unseen />
       {incognito || !mark ? (
         <>
           <p>

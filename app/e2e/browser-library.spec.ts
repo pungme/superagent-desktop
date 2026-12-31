@@ -235,6 +235,7 @@ test('the bookmark command keeps the page and shows its card; the star says so',
   await expect(card()).toContainText('Bookmarked')
   await expect(card().getByLabel('Name')).toHaveValue('Greenhouse plans')
   await expect(star()).toHaveClass(/ on/)
+  expect(await card().getAttribute('data-agent-unseen')).toBe('')
   await shot('star-card')
   expect((await marks()).bookmarks).toMatchObject([{ title: 'Greenhouse plans', url: base + '/Greenhouse%20plans' }])
   // Another page: the card of the last one goes.
@@ -444,6 +445,32 @@ test('a page that does not load is no visit, and does not rename the page', asyn
   expect((await visits('')).filter((v) => /Couldn.t load/.test(v.title))).toEqual([])
 })
 
+test('the address bar completes from history for the person, and is off limits to an agent while it does', async () => {
+  await showChat(chatId)
+  await go('/Tomato%20beds')
+  const bar = window.locator('.browser-address:visible')
+  // Refused (not read, typed in or clicked) and covered in a picture.
+  const held = (): Promise<boolean[]> =>
+    bar.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const g = (window as unknown as { __agentGuard: () => { regions: { x: number; y: number; w: number }[]; focusIn: boolean } }).__agentGuard()
+      return [g.regions.some((x) => x.x === r.x && x.y === r.y && x.w === r.width), g.focusIn, el.hasAttribute('data-agent-unseen')]
+    })
+  expect(await held()).toEqual([false, false, false])
+  await bar.fill('docs')
+  await expect(bar).toHaveValue('docs.tidepool.test')
+  expect(await held()).toEqual([true, true, true])
+  await shot('address-completed')
+  // Nothing kept is offered: an ordinary field again.
+  await bar.fill('zzqqxx')
+  await expect.poll(held).toEqual([false, false, false])
+  await bar.fill('docs')
+  await expect(bar).toHaveValue('docs.tidepool.test')
+  await bar.blur()
+  await expect(bar).toHaveValue(base + '/Tomato%20beds')
+  await expect.poll(held).toEqual([false, false, false])
+})
+
 test('the new tab is drawn at normal size in every frame setting and pane width', async () => {
   const page = window.locator('[data-testid="new-tab"]:visible')
   type Look = { box: number[]; host: number[]; fonts: number[]; rows: number[]; cut: number; spill: boolean; scrolls: boolean }
@@ -564,8 +591,10 @@ test('a new tab shows the person their pages, an agent none, and a cleared one l
 test('an agent’s pictures hold no list: not its tab’s own, and the window says what to cover on the screen', async () => {
   const unseen = (): Promise<number[][]> =>
     window.evaluate(() => {
-      type Box = { x: number; y: number; w: number; h: number }
-      return (window as unknown as { __agentGuard: () => { unseen: Box[] } }).__agentGuard().unseen.map((r) => [r.x, r.y, r.w, r.h].map(Math.round))
+      type Watch = { start: (id: number) => true; stop: (id: number) => { x: number; y: number; w: number; h: number }[] }
+      const w = (window as unknown as { __agentLists: Watch }).__agentLists
+      w.start(-1)
+      return w.stop(-1).map((r) => [r.x, r.y, r.w, r.h].map(Math.round))
     })
   const box = async (sel: string): Promise<number[]> => {
     const b = (await window.locator(sel).boundingBox())!
@@ -581,15 +610,56 @@ test('an agent’s pictures hold no list: not its tab’s own, and the window sa
   await send('cove:menu-browser-history')
   await expect(window.locator('.blib-row').first()).toBeVisible()
   await window.waitForTimeout(400)
+  // The address is said in the panel, never in a tooltip outside it.
+  const row = window.locator('.blib-open').first()
+  expect(await row.getAttribute('title')).toBeNull()
+  await row.focus()
+  await expect(window.locator('.blib-foot')).toContainText((await row.getAttribute('data-url'))!)
   expect(await unseen()).toEqual([await box('[data-testid="browser-library"]')])
   expect(await picture()).toBe(plain)
+  const panelAt = await box('[data-testid="browser-library"]')
   await send('cove:menu-browser-history')
   await expect(window.locator('[data-testid="browser-library"]')).toHaveCount(0)
+  // Opened and closed while a picture is taken: known afterwards, and forgotten by the next.
+  await window.waitForTimeout(600)
+  expect(await unseen()).toEqual([])
+  await window.evaluate(() => (window as unknown as { __agentLists: { start: (id: number) => true } }).__agentLists.start(-2))
+  await send('cove:menu-browser-history')
+  await expect(window.locator('.blib-row').first()).toBeVisible()
+  await send('cove:menu-browser-history')
+  await expect(window.locator('[data-testid="browser-library"]')).toHaveCount(0)
+  const meanwhile = await window.evaluate(() =>
+    (window as unknown as { __agentLists: { stop: (id: number) => { x: number; y: number; w: number; h: number }[] } }).__agentLists
+      .stop(-2)
+      .map((r) => [r.x, r.y, r.w, r.h].map(Math.round))
+  )
+  expect(meanwhile).toContainEqual(panelAt)
+  await window.waitForTimeout(600)
   // The new tab: the list, not the page round it.
   await tool('browser_open_tab', {})
   const list = '[data-testid="new-tab"]:visible [data-agent-unseen]'
   await expect(window.locator(`${list} button`).first()).toBeVisible()
   await expect.poll(async () => JSON.stringify(await unseen()) === JSON.stringify([await box(list)])).toBe(true)
+  // ⌘K over it is not covered; what still shows beside it is.
+  await expect(window.locator('[data-testid="new-tab"]:visible h2')).toHaveText('Most visited')
+  const whole = (await unseen())[0]
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu:command-palette'))
+  await expect(window.locator('.cmdk-item').first()).toBeVisible()
+  await window.waitForTimeout(400)
+  const over = await box('.cmdk-panel')
+  const left = await unseen()
+  const area = (r: number[]): number => r[2] * r[3]
+  const shared = (r: number[]): number =>
+    Math.max(0, Math.min(r[0] + r[2], over[0] + over[2]) - Math.max(r[0], over[0])) *
+    Math.max(0, Math.min(r[1] + r[3], over[1] + over[3]) - Math.max(r[1], over[1]))
+  const sum = (ns: number[]): number => ns.reduce((a, b) => a + b, 0)
+  expect(shared(whole)).toBeGreaterThan(2000)
+  // Not its middle; the rest of the list to the last corner.
+  expect(sum(left.map(shared))).toBeLessThan(shared(whole) * 0.35)
+  expect(sum(left.map(area))).toBeGreaterThanOrEqual(area(whole) - shared(whole))
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu:command-palette'))
+  await expect(window.locator('.cmdk-item')).toHaveCount(0)
+  await expect.poll(unseen).toEqual([whole])
   const withList = await picture()
   await window.evaluate(() => window.cove.libraryClear('all'))
   await expect(window.locator('[data-testid="new-tab"]:visible')).toHaveCount(0)

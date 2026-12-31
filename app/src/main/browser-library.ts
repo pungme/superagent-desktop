@@ -15,6 +15,7 @@ import {
   type VisitRow
 } from '../shared/browser-library'
 import { desktopState } from './desktop'
+import { agentActing } from './self-guard'
 import { namesIncognito } from './incognito-ids'
 import { isId, isOneOf, speaksFor, type Caller } from './pane-caller'
 import { broadcastToWindows } from './util'
@@ -327,7 +328,12 @@ export function registerBrowserLibraryIpc(getDb: () => Db): void {
   ipcMain.on('history:record', (e, url: unknown, title: unknown, at: unknown, paneId: unknown, visited: unknown) => {
     if (ours(e) && isTime(at)) recordPage(getDb(), { url, title, at, paneId, visited: visited === true })
   })
-  ipcMain.handle('history:search', (e, query: unknown) => (ours(e) ? topPages(getDb(), text(query)) : []))
+  // What an agent types in the address bar is matched with nothing the person visited or kept: it could read the
+  // answer there. (All of them, for '', is the new tab's list: that one is covered, see Unseen.)
+  const agents = (query: unknown): boolean => text(query) !== '' && agentActing()
+  ipcMain.handle('history:search', (e, query: unknown) =>
+    ours(e) && !agents(query) ? topPages(getDb(), text(query)) : []
+  )
   ipcMain.on('browser-library:private-tab', (e, id: unknown) => {
     if (ours(e) && isId(id)) keepTabPrivate(getDb(), id)
   })
@@ -358,7 +364,7 @@ export function registerBrowserLibraryIpc(getDb: () => Db): void {
     ours(e) ? allBookmarks(getDb()) : { bookmarks: [], folders: [] }
   )
   ipcMain.handle('browser-library:search-bookmarks', (e, query: unknown) =>
-    ours(e) ? searchBookmarks(getDb(), text(query)) : []
+    ours(e) && !agents(query) ? searchBookmarks(getDb(), text(query)) : []
   )
   ipcMain.handle('browser-library:may-keep', (e, paneId: unknown) => ours(e) && mayKeep(getDb(), paneId))
   ipcMain.handle('browser-library:save-bookmark', (e, b: unknown, paneId: unknown) => {

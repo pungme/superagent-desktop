@@ -1444,6 +1444,8 @@ export interface CoveApi {
 
   /** `paneId`: whose page it is; an incognito chat's is not recorded. `visited`: it just got there, else only its title changed. */
   historyRecord: (url: string, title: string, paneId: string, visited: boolean) => void
+  /** A list of what the person visited or kept is on this page, or no more (main/self-guard.ts). */
+  agentLists: (open: boolean) => void
   /** The pages opened most that match; all of them for ''. */
   historySearch: (query: string) => Promise<{ url: string; title: string }[]>
   /** The person's history and bookmarks (main/browser-library.ts). */
@@ -3042,6 +3044,7 @@ const cove: CoveApi = {
       cb(p as { what: 'history' | 'bookmarks' | 'add'; paneId: string })
     ),
   getPathForFile: (file) => webUtils.getPathForFile(file),
+  agentLists: (open) => ipcRenderer.send('agent:lists', open),
   historySearch: (query) => ipcRenderer.invoke('history:search', query),
 
   setTheme: (source) => ipcRenderer.send('theme:set', source),

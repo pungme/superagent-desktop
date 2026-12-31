@@ -88,13 +88,17 @@
 .newtab button:hover {
   background: var(--nt-hover);
 }
-.newtab-fav {
+.newtab-letter {
   flex: none;
-  width: 16px;
-  height: 16px;
-  background: var(--nt-card);
-  border: 1px solid var(--nt-line);
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  background: var(--nt-line);
+  color: var(--nt-muted);
   border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
 }
 .newtab-title {
   min-width: 0;
@@ -102,8 +106,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Where there is no room for both, the title keeps more of it. */
 .newtab-host {
-  flex: none;
+  flex: 0 6 auto;
+  min-width: 72px;
   max-width: 50%;
   margin-left: auto;
   overflow: hidden;

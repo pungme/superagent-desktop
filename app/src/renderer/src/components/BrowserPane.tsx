@@ -10,6 +10,8 @@ import { openBrowserLibrary } from '../lib/browser-library'
 import { keyLabel } from '../lib/platform'
 import { NewTabPage, useTopPages } from './NewTabPage'
 import { BookmarkStar, Star } from './BookmarkStar'
+import { Unseen } from './Unseen'
+import { markUnseen } from '../lib/agent-guard'
 import { connectionOf } from '../../../shared/site-address'
 
 interface BrowserPaneProps {
@@ -69,6 +71,13 @@ interface Suggestion {
   target: string // full URL to load
   label: string // primary line
   sub?: string // secondary line (e.g. the URL under a title)
+  /** From the person's history or bookmarks. */
+  kept?: boolean
+}
+
+function holdFromAgents(input: HTMLInputElement, on: boolean): void {
+  input.toggleAttribute('data-agent-off', on)
+  markUnseen(input, on)
 }
 
 // Monochrome line icons for the viewport switcher (kept black/white/gray).
@@ -1263,7 +1272,7 @@ export function BrowserPane({
     if (seq !== suggestSeqRef.current) return
     const hit = complete ? topHit(text, hist) : null
     if (hit)
-      out.push({ kind: 'url', target: hit.target, label: hit.title || hit.host, sub: hit.host })
+      out.push({ kind: 'url', target: hit.target, label: hit.title || hit.host, sub: hit.host, kept: true })
     if (primary) {
       out.push(
         primary.kind === 'search'
@@ -1274,10 +1283,10 @@ export function BrowserPane({
     // What the person kept, before what they only passed by.
     for (const b of marks)
       if (!out.some((s) => s.target === b.url))
-        out.push({ kind: 'bookmark', target: b.url, label: b.title, sub: b.url })
+        out.push({ kind: 'bookmark', target: b.url, label: b.title, sub: b.url, kept: true })
     for (const h of hist) {
       if (out.some((s) => s.target === h.url)) continue
-      out.push({ kind: 'url', target: h.url, label: h.title || h.url, sub: h.url })
+      out.push({ kind: 'url', target: h.url, label: h.title || h.url, sub: h.url, kept: true })
       if (out.length >= 7) break
     }
     suggestForRef.current = text
@@ -1296,12 +1305,23 @@ export function BrowserPane({
       const full = text + hit.host.slice(text.length)
       // At once, not a frame later: the next key must find the rest selected, or
       // fast typing lands after it ("appstoreconnect.apple.comps").
+      holdFromAgents(input, true)
       input.value = full
       input.setSelectionRange(text.length, full.length)
       suggestForRef.current = full
       setAddressInput(full)
     }
   }
+
+  // While the bar offers or holds what the person visited, an agent neither reads, pictures nor uses it.
+  // (An agent's own typing is offered nothing: main/browser-library.ts.)
+  const offersKept = showSuggest && suggestions.some((s) => s.kept)
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    if (!input || !offersKept) return
+    holdFromAgents(input, true)
+    return () => holdFromAgents(input, false)
+  }, [offersKept])
 
   const onAddressKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (showSuggest && suggestions.length) {
@@ -1479,7 +1499,8 @@ export function BrowserPane({
           )}
           <BookmarkStar paneId={paneId} url={state.url} title={state.failed ? '' : state.title} onOpenChange={setStarOpen} />
           {showSuggest && suggestions.length > 0 && (
-            <div className="omnibox-suggest" ref={suggestRef} data-agent-off="" data-agent-unseen="">
+            <div className="omnibox-suggest" ref={suggestRef} data-agent-off="">
+              {suggestions.some((s) => s.kept) && <Unseen />}
               {suggestions.map((s, idx) => (
                 <button
                   key={s.target}

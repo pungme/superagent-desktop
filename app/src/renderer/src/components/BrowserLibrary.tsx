@@ -16,6 +16,7 @@ import { OPEN_BROWSER_LIBRARY, bookmarkPage, goTo, openBrowserLibrary, type Libr
 import { cmdKey, keyLabel } from '../lib/platform'
 import { holdPaletteFocus } from '../lib/palette-focus'
 import { FolderSelect, Star } from './BookmarkStar'
+import { Unseen } from './Unseen'
 import './browser-library.css'
 
 /** The history and bookmarks panel, once in App: ⌘Y, ⌥⌘B, a page's menus, the toolbar's button, ⌘K. */
@@ -179,10 +180,10 @@ function Panel({
         // The person's own: an agent working the screen does not press, fill or open anything here.
         // Nor is it in an agent's picture of the screen.
         data-agent-off=""
-        data-agent-unseen=""
         data-testid="browser-library"
         onKeyDown={onKeyDown}
       >
+        <Unseen />
         <div className="blib-head">
           <div className="blib-views" role="tablist" aria-label="History or bookmarks">
             {(['history', 'bookmarks'] as const).map((v) => (
@@ -226,9 +227,11 @@ function Panel({
             </>
           ) : (
             <span className="blib-note">
-              {incognito
-                ? `Incognito: pages you open in this ${paneId?.includes('::') ? 'chat' : 'tab'} are not saved here.`
-                : keyLabel('↩ opens a page, ⌘-click opens it in a new tab.')}
+              <Pointed panel={panel}>
+                {incognito
+                  ? `Incognito: pages you open in this ${paneId?.includes('::') ? 'chat' : 'tab'} are not saved here.`
+                  : keyLabel('↩ opens a page, ⌘-click opens it in a new tab.')}
+              </Pointed>
             </span>
           )}
           {view === 'history' && !clearing && <button onClick={() => setClearing(true)}>Clear…</button>}
@@ -240,12 +243,36 @@ function Panel({
 
 type Go = (url: string, beside: boolean) => void
 
+/**
+ * The address of the page the pointer or the keyboard is on, as a browser says it at the bottom. Not a tooltip:
+ * the system draws those outside the panel, where an agent's picture of the screen is not covered.
+ */
+function Pointed({ panel, children }: { panel: React.RefObject<HTMLElement | null>; children: string }): string {
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    const el = panel.current
+    if (!el) return
+    const on = (e: Event): void =>
+      setUrl((e.target as Element).closest<HTMLElement>('.blib-open')?.dataset.url ?? '')
+    const off = (): void => setUrl('')
+    el.addEventListener('mouseover', on)
+    el.addEventListener('focusin', on)
+    el.addEventListener('mouseleave', off)
+    return () => {
+      el.removeEventListener('mouseover', on)
+      el.removeEventListener('focusin', on)
+      el.removeEventListener('mouseleave', off)
+    }
+  }, [panel])
+  return url || children
+}
+
 function Page({ url, title, sub, onGo }: { url: string; title: string; sub?: string; onGo: Go }): React.JSX.Element {
   const host = hostOf(url)
   return (
     <button
       className="blib-open"
-      title={`${title || host}\n${url}`}
+      data-url={url}
       onClick={(e) => onGo(url, cmdKey(e))}
       onAuxClick={(e) => e.button === 1 && onGo(url, true)}
     >

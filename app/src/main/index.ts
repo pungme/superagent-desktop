@@ -6,7 +6,8 @@ import { setHandOverAsk } from './external-browser'
 import { requestApprovalOutcome } from './hooks'
 import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
-import { setSelfWindow } from './self-guard'
+import { noteLists, setSelfWindow } from './self-guard'
+import { speaksFor } from './pane-caller'
 import { registerContactsIpc } from './contacts'
 import { registerBuildsIpc } from './builds'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
@@ -949,6 +950,9 @@ app.whenReady().then(async () => {
   setComputerUseProbe(computerUseEnabled)
   setOwnSurfaceProbe(dotCovers)
   setSelfWindow(() => (appWindow && !appWindow.isDestroyed() ? appWindow : null))
+  ipcMain.on('agent:lists', (e, open: unknown) => {
+    if (speaksFor(e, appWindow)) noteLists(e.sender, open === true)
+  })
   setShotCurtain(outOfShot)
   setStreamExclusions(dotWindowNumbers)
   installStreamTestHook()
