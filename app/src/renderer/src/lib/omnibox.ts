@@ -1,4 +1,4 @@
-import { maybeLogin, typedLogin } from '../../../shared/bare-address'
+import { hasLogin, maybeLogin, typedLogin } from '../../../shared/bare-address'
 
 /** How the omnibar interprets a typed string: navigate to a URL, or web-search it. */
 export interface Omnibox {
@@ -7,9 +7,6 @@ export interface Omnibox {
   /** The full URL to load (a real page, or a Google search results URL). */
   target: string
 }
-
-/** `joe.smith:12345/pw@host` looks like an address with a port: not when an @ comes later that no / stands before. */
-const PORT_OR_LOGIN = /^[^\s/:@]+:\d{1,5}\/.*[^\s/](?:@|%40)/
 
 /** Where words go that are no address. */
 export const SEARCH = 'https://www.google.com/search?q='
@@ -26,9 +23,17 @@ export function interpretOmnibox(raw: string): Omnibox | null {
   if (LOCAL.test(s)) return { kind: 'url', target: `http://${s}` }
   const login = typedLogin(s)
   if (login) return { kind: 'url', target: login }
-  if (DOMAIN.test(s)) return { kind: PORT_OR_LOGIN.test(s) ? 'held' : 'url', target: `https://${s}` }
+  // An @ in the page's part (`a.test/x:1@2`) is no login: nothing before the site's end is one.
+  const held = maybeLogin(s)
+  if (DOMAIN.test(s)) {
+    const target = `https://${s}`
+    if (!held || /^[^:]*[/?#]/.test(s)) return { kind: 'url', target }
+    // `joe.smith:12345/pw@host` may be an address with a port. One that signs in somewhere is not offered: which site
+    // it is meant for could not be told (typedLogin).
+    if (URL.canParse(target) && !hasLogin(target)) return { kind: 'held', target }
+  }
   return {
-    kind: maybeLogin(s) ? 'held' : 'search',
+    kind: held ? 'held' : 'search',
     target: SEARCH + encodeURIComponent(s)
   }
 }

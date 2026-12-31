@@ -20,6 +20,10 @@ let dataDir: string
 let projectDir: string
 let server: Server
 let port = 0
+/** Another site, which signs nobody in: what it was sent. */
+let other: Server
+let otherPort = 0
+let otherAsked: string[] = []
 let mcpUrl = ''
 let ids: string[] = []
 /** What the server was asked: host, path and the login that came with it. */
@@ -107,6 +111,12 @@ test.beforeAll(async () => {
   })
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', () => done()))
   port = (server.address() as AddressInfo).port
+  other = createServer((q, r) => {
+    otherAsked.push(q.headers.authorization ?? '')
+    r.writeHead(401, { 'www-authenticate': 'Basic realm="other"' }).end('no')
+  })
+  await new Promise<void>((done) => other.listen(0, '127.0.0.1', () => done()))
+  otherPort = (other.address() as AddressInfo).port
   dataDir = mkdtempSync(join(tmpdir(), 'cove-address-data-'))
   projectDir = mkdtempSync(join(tmpdir(), 'cove-address-proj-'))
   writeFileSync(join(projectDir, 'README.md'), '# e2e\n')
@@ -127,7 +137,8 @@ test.beforeAll(async () => {
   }
   const urlFile = join(dataDir, 'mcp-url.txt')
   app = await electron.launch({
-    args: ['--use-mock-keychain', '--password-store=basic', OFFLINE, join(__dirname, '..', 'out', 'main', 'index.js')],
+    // The last: after a crash while quitting, macOS holds the next start behind its "reopen windows?" question.
+    args: ['--use-mock-keychain', '--password-store=basic', OFFLINE, join(__dirname, '..', 'out', 'main', 'index.js'), '-ApplePersistenceIgnoreState', 'YES'],
     env: {
       ...process.env,
       COVE_E2E_QUIET: '1',
@@ -172,6 +183,8 @@ test.afterAll(async () => {
   await app?.close()
   server?.closeAllConnections()
   server?.close()
+  other?.closeAllConnections()
+  other?.close()
   // The browsers the app closed can still be writing for a moment (rmSync's own retries do not cover that).
   await expect(() => {
     for (const d of [dataDir, projectDir]) if (d) rmSync(d, { recursive: true, force: true })
@@ -310,7 +323,7 @@ test('X4: "Search Google for" in the page menu leaves out a login that is select
       return labels
     }, selectionText)
   expect(await label('two words')).toContain('Search Google for “two words”')
-  for (const [make] of HELD_FORMS) expect(leaks((await label(make(PASS, 'site.test'))).join()), make('PW', 'site.test')).toBe(false)
+  for (const [make] of HELD_FORMS) expect(leaks((await label(make(PASS, 'site.test', 'other.test'))).join()), make('PW', 'site.test', 'other.test')).toBe(false)
   expect(await label(`${USER}:${PASS}@`)).toEqual(['Copy'])
 })
 
@@ -319,15 +332,21 @@ test('what the notice offers is safe for every form that is held back', async ()
   const bar = window.locator('.browser-bar[role="alert"]:visible')
   const signIn = bar.getByRole('button', { name: 'Sign In' })
   let n = 0
+  const pictured = new Set<string>()
   for (const [make, login] of HELD_FORMS) {
     const pass = `${PASS}-${++n}`
-    const typed = make(pass, `localhost:${port}/any${n}`)
+    const typed = make(pass, `localhost:${port}/any${n}`, `127.0.0.1:${otherPort}/any${n}`)
     asked = []
     await go(typed)
     await expect(bar, typed).toContainText('this looks like a name and password')
     // Nothing on it tells the person to type an address with it themselves.
-    expect(await bar.innerText()).not.toMatch(/https?:|type/i)
-    if (n === 1 || !login) await shot(login ? 'sign-in-offered' : 'no-site-to-sign-in-to')
+    expect(await bar.innerText()).not.toMatch(/type/i)
+    expect(await bar.innerText()).toContain('anyway keeps the words in your history')
+    if (login) await expect(bar).toContainText(`http://localhost:${port} (not encrypted)`)
+    else await expect(bar).not.toContainText('http')
+    const picture = login ? 'sign-in-offered' : 'no-site-to-sign-in-to'
+    if (!pictured.has(picture)) await shot(picture)
+    pictured.add(picture)
     expect(await signIn.count(), typed).toBe(login ? 1 : 0)
     if (login) {
       await signIn.click()
@@ -344,6 +363,27 @@ test('what the notice offers is safe for every form that is held back', async ()
   expect(leaks(await window.evaluate(() => JSON.stringify({ ...localStorage })))).toBe(false)
   const went = await app.evaluate(() => (globalThis as unknown as { went: string[] }).went)
   expect(went.filter((u) => u.includes('google') && leaks(u))).toEqual([])
+})
+
+test('a login never goes to the site named after it in the words', async () => {
+  test.setTimeout(120_000)
+  const bar = window.locator('.browser-bar[role="alert"]:visible')
+  const forms = HELD_FORMS.map(([make]) => make).filter((make) => make('p', 'a', 'OTHER').includes('OTHER'))
+  expect(forms.length).toBeGreaterThan(8)
+  const got: string[] = []
+  for (const [i, make] of forms.entries()) {
+    otherAsked = []
+    asked = []
+    await go(make(PASS, `localhost:${port}/ask${i}`, `127.0.0.1:${otherPort}/ask${i}`))
+    await window.waitForTimeout(400)
+    // What a person in a hurry does.
+    const signIn = bar.getByRole('button', { name: 'Sign In' })
+    if (await signIn.count()) await signIn.click()
+    await window.waitForTimeout(600)
+    if (otherAsked.length || asked.length) got.push(make('PW', 'SITE', 'OTHER'))
+    if (await bar.count()) await bar.getByRole('button', { name: 'Close' }).click()
+  }
+  expect(got).toEqual([])
 })
 
 /** Asked of the page itself, as numbers: nothing we remove from an answer can make these pass. */

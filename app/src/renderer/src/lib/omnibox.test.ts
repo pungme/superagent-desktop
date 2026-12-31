@@ -39,14 +39,17 @@ describe('interpretOmnibox', () => {
     // A name that is one of Google's words, at a site without a dot.
     'to:pw@intranet',
     'site:pw@intranet',
-    'from:pw%40intranet'
+    'from:pw%40intranet',
+    'to:pw/@intranet',
+    'to:@pw@intranet',
+    'site:@pw secret@intranet'
   ])('does not search by itself for what may be a login: %s', (typed) => {
     const to = interpretOmnibox(typed)!
     expect(to.kind).toBe('held')
     expect(new URL(to.target).searchParams.get('q')).toBe(typed)
     expect(enterTarget(typed, { forValue: '', targets: [], index: -1 })).toBeNull()
   })
-  it.each(HELD_FORMS.map(([typed, login]) => [typed('pw-1', 'intranet:81/x'), login?.('pw-1') ?? null]))(
+  it.each(HELD_FORMS.map(([typed, login]) => [typed('pw-1', 'intranet:81/x', 'evil.test'), login?.('pw-1') ?? null]))(
     'holds %s, and signs in with it only where the site is certain',
     (typed, login) => {
       expect(interpretOmnibox(typed)!.kind).toBe('held')
@@ -61,10 +64,18 @@ describe('interpretOmnibox', () => {
   it('signs in over https where there is a dot, as for any address, or as was begun', () => {
     expect(loginIn('joe:my pw@a.test')).toBe('https://joe:my%20pw@a.test')
     expect(loginIn('http//joe:pw@a.test')).toBe('http://joe:pw@a.test')
-    for (const s of ['npm:react@18', 'TypeError: x@y is not', 'TypeScript: @ts-ignore', 'foo bar', 'a@b.test'])
+    for (const s of ['https:joe:my pw@intranet', 'https:/joe:pw@intranet', 'https: joe:pw@intranet'])
+      expect(loginIn(s), s).toMatch(/^https:\/\/joe:(my%20)?pw@intranet$/)
+    for (const s of ['10:30am @ cafe', 'price: 5€ @ lidl', 'a.test:8080/img@2x.png', 'npm:react@18', 'TypeError: x@y is not', 'TypeScript: @ts-ignore', 'foo bar', 'a@b.test'])
       expect(loginIn(s), s).toBeNull()
   })
-  it.each(['a.test:5000/@vite/client', 'a.test:5000/x', 'a.test/x@y', 'localhost:80/a@b', 'error:foo@bar.test'])('opens %s', (typed) => {
+  it('opens nothing with a login in it when the site is not certain, not on a click either', () => {
+    for (const s of ['joe:pw@a.test/x@b.test', 'joe:q#4@a.test', 'https:joe:pw@a.test', 'to:pw@a.test/x@b.test', 'joe:pw@a.test/@me']) {
+      const to = interpretOmnibox(s)!
+      expect([to.kind, new URL(to.target).host], s).toEqual(['held', 'www.google.com'])
+    }
+  })
+  it.each(['a.test:5000/@vite/client', 'a.test/x:1@2', 'a.test:5000/x', 'a.test/x@y', 'localhost:80/a@b', 'error:foo@bar.test'])('opens %s', (typed) => {
     expect(interpretOmnibox(typed)!.kind).toBe('url')
   })
   it('holds an address with a port that may be a login, and opens it on a click', () => {
@@ -77,6 +88,11 @@ describe('interpretOmnibox', () => {
     'mail a@b.test',
     '@joe on github',
     'site:x.com @bob',
+    'site:medium.com/@me react',
+    'site:youtube.com/@mkbhd review',
+    'from:@nasa moon',
+    'inurl:@types',
+    'intitle:@home',
     '10:30 @ cafe',
     'error: file not found',
     'vite localhost:5173/@fs/x',

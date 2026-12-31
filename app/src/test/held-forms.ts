@@ -1,13 +1,13 @@
 /**
  * Every way of typing a login that the address bar holds back, with the login it offers to sign in with (the
- * second and third review, W1, X1, X4). `at` is the site. Null: the site or the name cannot be told, so nothing is
- * offered. Used by omnibox.test.ts and, in the running app, by e2e/address-passwords.spec.ts.
+ * reviews' W1, X1, X4, Z1). `at` is the site, `other` one that must never get it. Null: the site or the name cannot
+ * be told, so nothing is offered. Used by omnibox.test.ts and, in the running app, by e2e/address-passwords.spec.ts.
  */
-export const HELD_FORMS: [typed: (password: string, at: string) => string, login: ((password: string) => string) | null][] = [
-  [(p, at) => `joe:12345/${p}@${at}`, (p) => `joe:12345/${p}`],
-  [(p, at) => `joe:80/${p}@${at}`, (p) => `joe:80/${p}`],
-  [(p, at) => `10:30/${p}@${at}`, (p) => `10:30/${p}`],
-  [(p, at) => `CORP/joe:${p}@${at}`, (p) => `CORP/joe:${p}`],
+export const HELD_FORMS: [typed: (password: string, at: string, other: string) => string, login: ((password: string) => string) | null][] = [
+  [(p, at) => `joe:12345/${p}@${at}`, null],
+  [(p, at) => `joe:80/${p}@${at}`, null],
+  [(p, at) => `10:30/${p}@${at}`, null],
+  [(p, at) => `CORP/joe:${p}@${at}`, null],
   [(p, at) => `joe:my ${p}@${at}`, (p) => `joe:my ${p}`],
   [(p, at) => `joe: ${p}@${at}`, (p) => `joe:${p}`],
   [(p, at) => `joe :${p}@${at}`, (p) => `joe:${p}`],
@@ -17,9 +17,12 @@ export const HELD_FORMS: [typed: (password: string, at: string) => string, login
   [(p, at) => `http//joe:${p}@${at}`, (p) => `joe:${p}`],
   [(p, at) => `http ://joe:${p}@${at}`, (p) => `joe:${p}`],
   [(p, at) => `://joe:${p}@${at}`, (p) => `joe:${p}`],
-  [(p, at) => `//joe:a#b?${p}@${at}`, (p) => `joe:a#b?${p}`],
-  [(p, at) => `joe.smith:12345/${p}@${at}`, (p) => `joe.smith:12345/${p}`],
-  [(p, at) => `joe.smith:12/x ${p}@${at}`, (p) => `joe.smith:12/x ${p}`],
+  [(p, at) => `//joe:a#b?${p}@${at}`, null],
+  [(p, at) => `joe.smith:12345/${p}@${at}`, null],
+  [(p, at) => `joe.smith:12/x ${p}@${at}`, null],
+  [(p, at) => `http:joe:${p}@${at}`, (p) => `joe:${p}`],
+  [(p, at) => `http:joe:my ${p}@${at}`, (p) => `joe:my ${p}`],
+  [(p, at) => `http:/joe:${p}@${at}`, (p) => `joe:${p}`],
   [(p, at) => `joe.smith:my ${p}@${at}`, (p) => `joe.smith:my ${p}`],
   [(p) => `joe:${p}@`, null],
   [(p) => `CORP/joe:${p}@`, null],
@@ -28,5 +31,22 @@ export const HELD_FORMS: [typed: (password: string, at: string) => string, login
   [(p, at) => `joe doe:${p}@${at}`, null],
   [(p, at) => `<http://joe:${p}@${at}>`, null],
   [(p, at) => `url: http://joe:${p}@${at}`, null],
-  [(p, at) => `joe:${p}@a.test joe2:${p}@${at}`, null]
+  [(p, at) => `joe:${p}@a.test joe2:${p}@${at}`, null],
+  // Two sites it could be meant for.
+  [(p, at, other) => `http//joe:${p}@${at}?u=x@${other}`, null],
+  [(p, at, other) => `//joe:${p}@${at}?mail=x@${other}`, null],
+  [(p, at, other) => `CORP/joe:${p}@${at}/x@${other}`, null],
+  [(p, at) => `CORP\\joe:${p}@${at}`, null],
+  [(p, at, other) => `joe:12345/${p}@${at}?mail=x@${other}`, null],
+  [(p, at, other) => `joe:${p}@${at}/x@${other}`, null],
+  [(p, at, other) => `joe:${p}@${at}\\x@${other}`, null],
+  [(p, at, other) => `joe:q#${p}@${at}/x@${other}`, null],
+  [(p, at, other) => `joe:q?${p}@${at}/x@${other}`, null],
+  [(p, at, other) => `joe:q/${p}@${at}/x@${other}`, null],
+  [(p, at, other) => `joe:my ${p}@${at}/x@${other}`, null],
+  [(p, at, other) => `joe:my ${p}%40${at}/x@${other}`, null],
+  [(p, at, other) => `to:${p}@${at}/x@${other}`, null],
+  [(p, at) => `joe:${p}@${at}/@me`, null],
+  [(p, at) => `//joe:${p}@${at}/@me`, null],
+  [(p, at) => `joe:12345/${p}@${at}/@me`, null]
 ]

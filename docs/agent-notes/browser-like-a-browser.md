@@ -69,7 +69,10 @@ After the second review (same day):
   event, so the empty page before could end it, and the agent read that.
 - **`name:password@host` without http://** is an address (`typedLogin`). Other words with a : and an @ or %40 anywhere
   after it (`maybeLogin`) go nowhere by themselves: the bar says so and offers Search Google Anyway, and **Sign In**
-  where the site is certain (`loginIn`: name and password encoded, so no part of them can end up in the path). **It never
+  where the site is certain (`loginIn`: name and password encoded, so no part of them can end up in the path). **A / ? # or
+  \ before the last @ makes the site uncertain** (`MAY_END_SITE`, Z1): `joe:q#pw@a.test/x@b.test` sent the password to
+  b.test. Then nothing is opened, no Sign In is offered, and the other button searches; such a password is typed encoded
+  (`%2F`), or in the site's own sign-in. The notice shows `http://` when the login would go unencrypted. **It never
   tells the person to type http:// before it**: `http://joe:12345/pw@host` is an address of the site `joe`, saved and
   shown to agents. Every form is a row in `src/test/held-forms.ts`, and the spec presses what the notice offers for each.
   An address with a port and a later @ (`joe.smith:12345/pw@host`, `a.test:5000/img@sha`) is held too, with Open Anyway.

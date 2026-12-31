@@ -44,11 +44,17 @@ export function HeldSearch({
   if (!to) return null
   const login = loginIn(typed)
   const search = to.target.startsWith(SEARCH)
+  const site = login && new URL(login)
   return (
     <div className="browser-bar ask" role="alert" data-agent-off>
       <div className="browser-bar-words">
         <strong>Not {search ? 'searched' : 'opened'}: this looks like a name and password</strong>
-        <span>{login ? `Sign In uses them on ${new URL(login).host} and doesn’t save them.` : 'It wasn’t sent anywhere.'}</span>
+        <span>
+          {site
+            ? `Sign In uses them on ${site.protocol === 'http:' ? `http://${site.host} (not encrypted)` : site.host} and doesn’t save them.`
+            : 'It wasn’t sent anywhere.'}{' '}
+          {search ? 'Searching' : 'Opening'} anyway keeps the words in your history.
+        </span>
       </div>
       <div className="browser-bar-acts">
         {login && <button onClick={() => onGo(login)}>Sign In</button>}
