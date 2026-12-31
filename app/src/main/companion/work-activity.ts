@@ -90,6 +90,11 @@ export const WORK = {
   keepFinishedMs: 10 * 60_000,
   /** And after that on the Lock Screen. */
   keepEndedMs: 30 * 60_000,
+  /**
+   * A change of state other than a new "needs you": this long after the last push, then the newest
+   * state. Work that goes back and forth would otherwise use up what Apple delivers at once.
+   */
+  moveGapMs: 60_000,
   /** Only a number changed: not more often than this. */
   countGapMs: 30_000,
   /** iOS itself ends an activity after eight hours. */
@@ -238,13 +243,20 @@ export class WorkActivity {
       }
       const quiet = now - (r.sentAt ?? 0)
       const moved = phase !== was
+      // More agents need the person than the card says: never held back.
+      const asks = facts.needsYou > (r.sent && was === 'needs' ? r.sent.needsYou : 0)
+      if (moved && was && was !== 'away' && !asks && quiet < WORK.moveGapMs) {
+        again = true
+        continue
+      }
       const counted =
         !!r.sent &&
         (['needsYou', 'working', 'ready', 'done', 'total', 'chat', 'request'] as const).some(
           (k) => r.sent![k] !== facts![k]
         )
-      if (!moved && !(counted && quiet >= WORK.countGapMs) && quiet < WORK.heartbeatMs) continue
-      if (this.d.push(workPush(r, facts, 'update', moved ? 10 : 5))) {
+      if (!moved && !asks && !(counted && quiet >= WORK.countGapMs) && quiet < WORK.heartbeatMs)
+        continue
+      if (this.d.push(workPush(r, facts, 'update', moved || asks ? 10 : 5))) {
         r.sent = facts
         r.sentAt = now
       } else again = true

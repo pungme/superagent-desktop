@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { RpcResult } from './rpc'
 import { hasPendingGate, hookBus } from '../hooks'
 import { conductorOfWorker } from '../conductor-store'
-import { getDb, isIncognitoChat, kvGet, kvSet } from '../store'
+import { getDb, isIncognitoChat, kvDel, kvGet, kvSet } from '../store'
 import { conductorChangedStamp } from '../util'
 import { connLog } from './conn-log'
 import { listDevices } from './devices'
@@ -14,7 +14,10 @@ import { WorkActivity, type WorkCount, type WorkPush, type WorkRegistration } fr
 
 /** work-activity.ts on this Mac: what is counted, and when it is looked at. */
 
-const KEY = 'cove.companion.workActivity'
+/** Under `companion.`, which main alone writes (shared/kv-owned.ts) and test copies leave out. */
+const KEY = 'companion.workActivity'
+/** Its first name. The window copied that one and wrote dropped card keys back. */
+const OLD_KEY = 'cove.companion.workActivity'
 /** A look is cheap when nothing changed, and only happens while a phone shows a card. */
 const LOOK_MS = 5_000
 const SURE_MS = 60_000
@@ -79,6 +82,7 @@ function saved(): WorkRegistration[] {
 
 export function startWorkActivity(push: (p: WorkPush) => boolean): void {
   if (work) return
+  kvDel(OLD_KEY)
   conductor = import('../conductor-tools')
   conductor.then(
     (t) => (tools = t),
@@ -114,7 +118,8 @@ export function startWorkActivity(push: (p: WorkPush) => boolean): void {
     }
   }
   logBus.on('busy', () => {
-    w.note(generatingChats().length > 0)
+    // An incognito chat is not counted, so it moves no time either.
+    w.note(generatingChats().some(([chat]) => !isIncognitoChat(chat)))
     dirty = true
   })
   hookBus.on('approval', () => (dirty = true))

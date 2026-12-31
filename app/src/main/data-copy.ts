@@ -190,7 +190,7 @@ export async function stripCopiedCompanion(file: string): Promise<void> {
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
       ).get(name)
       if (table('devices')) db.exec('DELETE FROM devices')
-      if (table('kv')) db.exec("DELETE FROM kv WHERE key LIKE 'companion.%'")
+      if (table('kv')) db.exec("DELETE FROM kv WHERE key LIKE 'companion.%' OR key = 'cove.companion.workActivity'")
     })()
     db.pragma('wal_checkpoint(TRUNCATE)')
   } finally {
