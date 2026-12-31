@@ -2,6 +2,7 @@ import { test, expect, type Locator } from '@playwright/test'
 import { createServer } from 'http'
 import type { AddressInfo } from 'net'
 import { startDecisions, type DecisionApp } from './decisions-app'
+import { pressAsk } from './stand-in'
 
 /**
  * Today does not answer what a Conductor's one card answers (2026-12-30, "its always feel double that we ask 2
@@ -266,7 +267,7 @@ test('real data: Today leads to the one card, and answers other chats with the r
     await login.getByRole('button', { name: 'Open' }).click()
     const own = page.locator('[data-testid="login-ask"]:visible')
     await expect(own).toContainText('Shop admin', { timeout: 30_000 })
-    await own.getByTestId('login-deny').click()
+    await pressAsk(own.getByTestId('login-deny'))
     expect(await signIn).toContain('said no')
     // And one of an archived chat, which no list shows.
     await today()
@@ -275,7 +276,7 @@ test('real data: Today leads to the one card, and answers other chats with the r
     // The simulators are the Mac's real ones: this test shows none.
     await expect(page.getByText('Waiting for the first frame')).toHaveCount(0)
     await shoot('26-archived-login')
-    await own.getByTestId('login-deny').click()
+    await pressAsk(own.getByTestId('login-deny'))
     expect(await oldSignIn).toContain('said no')
     // And one whose whole project is archived.
     await today()
@@ -285,7 +286,7 @@ test('real data: Today leads to the one card, and answers other chats with the r
     // It is back among the projects: before, it only looked right when its chats happened to be loaded.
     expect(sql(`SELECT archivedAt IS NULL FROM workspaces WHERE id = '${putIn}'`)).toBe('1')
     expect(await page.evaluate((w) => (window as unknown as Win).__store.getState().tree.some((g) => g.workspaces.some((x) => x.id === w)), putIn)).toBe(true)
-    await guardCard.getByTestId('guard-deny').click()
+    await pressAsk(guardCard.getByTestId('guard-deny'))
     expect(await putAway).toContain('deny')
   } catch (e) {
     console.log('FAILED', e) // the open calls end with the app and would be reported in its place

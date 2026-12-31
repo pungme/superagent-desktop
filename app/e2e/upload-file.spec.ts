@@ -1,4 +1,5 @@
 import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test'
+import { pressAsk } from './stand-in'
 import { join } from 'path'
 import {
   existsSync,
@@ -389,10 +390,7 @@ for (const where of ['built-in', 'yours'] as const) {
           await window.waitForTimeout(350)
           await card.screenshot({ path: join(SHOTS, `card-${where}-${name}-${theme}.png`) })
         }
-      await card
-        .getByRole('button', { name: /^Allow/ })
-        .first()
-        .click()
+      await pressAsk(card.getByRole('button', { name: /^Allow/ }).first())
       expect(await verdict).toContain('"allow"')
       return text
     }

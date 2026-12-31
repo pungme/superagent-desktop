@@ -1,4 +1,5 @@
 import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { pressAsk } from './stand-in'
 import { join } from 'path'
 import {
   mkdirSync,
@@ -257,7 +258,7 @@ test('real data: Settings → Logins and the ask card, light and dark', async ()
     await expect(page.getByTestId('login-ask')).toBeVisible({ timeout: 20_000 })
     await shoot('real-ask-card')
     await shoot('real-ask-card-close', '[data-testid="login-ask"]')
-    await page.getByTestId('login-deny').click()
+    await pressAsk(page.getByTestId('login-deny'))
     expect(await signing).toMatch(/said no/)
     expect(output.join('')).not.toContain(PW)
   } finally {

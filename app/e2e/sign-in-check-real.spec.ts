@@ -1,4 +1,5 @@
 import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { pressAsk } from './stand-in'
 import { join } from 'path'
 import { execFileSync } from 'child_process'
 import {
@@ -175,7 +176,7 @@ test('real data: a check that fails for the agent goes to the person, without th
     expect(brave()).toBe('agent')
     await shoot(page, '1-asked')
 
-    await card.getByRole('button', { name: 'Open Brave' }).click()
+    await pressAsk(card.getByRole('button', { name: 'Open Brave' }))
     const line = page.locator('.external-pane-signin:visible')
     await expect(line).toContainText('open without the agent', { timeout: 20_000 })
     await expect.poll(brave, { timeout: 20_000 }).toBe('person')
