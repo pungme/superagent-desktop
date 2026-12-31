@@ -139,6 +139,20 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
   const first = panel.getByTestId('cleanup-first')
   await expect(first).toBeVisible({ timeout: 20_000 })
   await expect(first).toContainText('4 agents have been closed')
+  // It lines up with the list's header text, on the cards' left edge, not with the spine.
+  const edges = await panel.evaluate((el) => {
+    const list = el.querySelector<HTMLElement>('.cd-list.cards')!
+    const card = list.querySelector('[data-testid=cleanup-first]')!.getBoundingClientRect()
+    const head = list.querySelector('.cd-listhead')!
+    const hs = getComputedStyle(head)
+    const hr = head.getBoundingClientRect()
+    return {
+      card: [card.left, card.right],
+      head: [hr.left + parseFloat(hs.paddingLeft), hr.right - parseFloat(hs.paddingRight)]
+    }
+  })
+  expect(Math.abs(edges.card[0] - edges.head[0]), 'left edge').toBeLessThanOrEqual(1)
+  expect(Math.abs(edges.card[1] - edges.head[1]), 'right edge').toBeLessThanOrEqual(1)
   await expect(first).toContainText('Clean up now')
   await expect(first).toContainText('Keep everything')
   await expect(first).toContainText('Change days')
@@ -155,6 +169,8 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
   for (const theme of ['light', 'dark']) {
     await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
     await expectCleanupStyled(page, `Conductor view with the cleanup question, ${theme}`)
+    if (process.env.SHOT)
+      await page.screenshot({ path: join(process.env.SHOT, `cleanup-first-${theme}.png`) })
   }
   if (process.env.SHOT)
     await page.screenshot({ path: join(process.env.SHOT, 'cleanup-first-run.png') })

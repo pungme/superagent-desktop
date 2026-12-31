@@ -9,8 +9,6 @@ import type { MacState } from './user-app-mac'
 
 /** `sa-app://<app id>/index.html`: an app's own address, answered only inside that app's view. */
 export const APP_SCHEME = 'sa-app'
-/** An id of digits alone would be read as an IP number, and one that does not exist: such a page never opened. */
-export const appHost = (id: string): string => (/^\d+$/.test(id) ? `n${id}` : id)
 
 /** An id is a host name in the address above: lower case, nothing that could mean a path. */
 export const isAppId = (s: unknown): s is string => typeof s === 'string' && /^[a-z0-9]{12}$/.test(s)
@@ -99,6 +97,8 @@ export interface AppAgentState {
   job?: AppJobState
   /** The page's say on which of its buttons stands out now (AppAction.label). */
   next?: string
+  /** What a start for a month begins with: the month asked for most likely now, and the folder used last. */
+  offer?: { month: string; folder: string }
   /** Nothing is in it yet: its first screen shows instead of an empty page. */
   blank?: true
   /** What waits in the app and was never looked into. */
@@ -129,6 +129,8 @@ export interface AppTrouble {
 export interface AppOpenItem {
   id: string
   text: string
+  /** Never worked on, begun and not finished, or only known to have no result. */
+  how?: 'new' | 'begun' | 'open'
 }
 /** What the person gave an app to start on: words, files or folders, or an entry that waits there. */
 export interface AppGiven {
@@ -141,10 +143,13 @@ export interface AppGiven {
   action?: string
   /** `words` are a follow-up on the result, said as they are. */
   follow?: true
+  /** For an app that starts for a month (AppStart.month): 2026-12, with the folder in `paths`. */
+  month?: string
   /** The last one once more. */
   again?: true
 }
-export type AppStarted = { ok: true; chat?: { id: string; workspace: string } } | { ok: false; why: string; offline?: true }
+/** `chat`: it went to a conversation of its own. `mail`: Apple Mail has to be connected first, the panel has the button. */
+export type AppStarted = { ok: true; chat?: { id: string; workspace: string } } | { ok: false; why: string; offline?: true; mail?: true }
 export interface AppOwnTime {
   /** shared/app-schedule.ts */
   when: string
@@ -188,7 +193,7 @@ export function reservedName(name: string): boolean {
   const all = words.join('')
   return ANYWHERE.some((n) => all.includes(n)) || WHOLE.some((n) => words.includes(n) || all === n.replace(/ /g, '') || words.includes(`${n}s`))
 }
-export const RESERVED_NAME = 'An app cannot be called like Superagent, Apple, Claude or their systems. Choose another name.'
+export const RESERVED_NAME = 'An agent cannot be called like Superagent, Apple, Claude or their systems. Choose another name.'
 
 export const toAppIcon = (v: unknown): AppIcon =>
   APP_ICONS.includes(v as AppIcon) ? (v as AppIcon) : 'app'
@@ -202,13 +207,13 @@ export function nameFromWords(text: string): string {
       .replace(/^\s*(please\s+)?((can|could) you\s+)?(make|build|create|give)\s+(me\s+)?/i, '')
       .replace(/^\s*(an?|the|my)\s+/i, '')
       .replace(/^(little|small|simple|tiny)\s+/i, '')
-      .replace(/^(app|tool)\s+(that|which|to|for)\s+/i, '')
+      .replace(/^(app|tool|agent)\s+(that|which|to|for)\s+/i, '')
       .split(/[.,:;!?\n]/)[0]
   )
     .split(' ')
     .slice(0, 3)
     .join(' ')
-  return words ? words[0].toUpperCase() + words.slice(1) : 'New app'
+  return words ? words[0].toUpperCase() + words.slice(1) : 'New agent'
 }
 
 /** What the window hears when anything about the apps changed. */

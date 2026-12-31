@@ -240,12 +240,16 @@ it('a step that nobody came to stays named when it is started over, until it was
 })
 it('numbers count steps beside a button that goes on, and nothing else does', async () => {
   const two = (f: (n: number) => string): string[] => [1, 2, 3].map(f)
-  const steppy = [(n: number) => `${n} of 3`, (n: number) => `Screen ${n} of 3`, (n: number) => `Slide ${n} of 3`, (n: number) => `${n} of 3 steps`, (n: number) => `${n}/3 Your name`, (n: number) => `(${n}/3)`, (n: number) => `Your name (${n}/3)`]
+  const steppy = [(n: number) => `${n} of 3`, (n: number) => `Screen ${n} of 3`, (n: number) => `Slide ${n} of 3`, (n: number) => `${n} of 3 steps`, (n: number) => `${n}/3 Your name`, (n: number) => `(${n}/3)`, (n: number) => `Your name (${n}/3)`, (n: number) => `Step ${n}`, (n: number) => `Step ${n}: your name`, (n: number) => `Step ${n} of 3 done`]
   for (const f of steppy)
     for (const b of ['Next', 'Continue', 'Weiter', 'Save and continue', 'Next step']) expect(await after(steps(two(f), b), '#r', '#s'), `${f(1)} ${b}`).toEqual({ later: [b] })
   expect(await after(steps(two(steppy[0])), '#r', '#s', '#s', '#s')).toEqual({})
   for (const [f, b] of [
     [(n: number) => `${n} of 3 done`, 'Tick one'],
+    [(n: number) => `${n} of 3 done`, 'Next'],
+    [(n: number) => `${n}/3 completed`, 'Continue'],
+    [(n: number) => `Step ${n}`, 'Like'],
+    [(n: number) => `Page ${n}`, 'Next'],
     [(n: number) => `${n} of 3`, 'Like'],
     [(n: number) => `Rated ${n}/5`, 'Like'],
     [(n: number) => `Rated ${n}/5`, 'Next'],

@@ -131,10 +131,12 @@ const STEP = 'steps?|pages?|part|question|screen|slide|schritt|seite|teil|frage|
  * else but the way back. "1 of 3 done", "Rated 4/5" and "Open until 31/12" count something else.
  */
 const STEPS = new RegExp(`(?<!\\p{L})(${STEP}) ?# ?(of|/|von|de|sur|di|van) ?#(?! ?/)|^((back|previous|zurück|retour|atrás|indietro|terug|[‹«←<]) ?)?# ?/ ?#$`, 'iu')
-/** Beside a button that goes on, two numbers alone count steps too, "1 of 3" or "(1/3) Your name": but not a date or a rating. */
+/** Beside a button that goes on, two numbers alone count steps too, "1 of 3" or "(1/3) Your name": but not a date, a rating or what is done. */
 const ON = /(?<!\p{L})(next|continue|proceed|weiter|nächste[rs]?|suivante?|continuer|siguiente|continuar|avanti|continua|próxim[ao]|seguinte|volgende|verder)(?!\p{L})/iu
-const PAIR = /(?<!(rated|rating|until|till|bis) ?|\/ ?)# ?(of|\/|von|de|sur|di|van) ?#(?! ?(\/|stars?|★|sterne))/iu
-const counted = (t: Target, by: string): boolean => STEPS.test(by) || (ON.test(t.words) && PAIR.test(by))
+const PAIR = /(?<!(rated|rating|until|till|bis) ?|\/ ?)# ?(of|\/|von|de|sur|di|van) ?#(?! ?(\/|stars?|★|sterne|done|completed?|finished|erledigt|fertig|terminée?s?|hech[oa]s?|completad[oa]s?|fatt[oie]|klaar))/iu
+/** "Step 1" with no total. A page number alone counts none: a list goes on for ever. */
+const ONE = /(?<!\p{L})(steps?|schritt|étape|paso|passo|passaggio|stap) ?#/iu
+const counted = (t: Target, by: string): boolean => STEPS.test(by) || (ON.test(t.words) && (PAIR.test(by) || ONE.test(by)))
 const placeOf = (t: Pick<Target, 'page' | 'sig' | 'kind' | 'words' | 'n'>): string => [t.page, t.sig, t.kind, counts(t.words), t.n].join('\n')
 /** It was pressed, sent or filled in, there and in that state. */
 export function wasTried(l: Ledger, t: Target, after?: Shown): void {

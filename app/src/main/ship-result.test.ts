@@ -41,12 +41,12 @@ it('follows the newest check alone, with its own time and its own button', () =>
   expect(good).toEqual({ text: 'No problems found', over: true, id: ID, at: 1000, next: 'Write the release notes' })
   expect(shipResult(lists({ checks: [old], screens: [fine], notes: [of('n', {})] }))!.next).toBe('Check it again')
   // The newest one was removed: what is left has its own time, and is not what was stopped just now.
-  const asked = 'Check this app.\n\n(The check is in the app with the id c-22222222.)'
+  const asked = 'Check this app.\n\n(The check is on your page, with the id c-22222222.)'
   expect(shipWords({ last: { text: LIE, at: 9000 }, next: 'x' }, good, '', asked)).toMatchObject({ next: 'Write the release notes', last: { at: 1000 } })
   expect(shipWords({ stopped: 9000, job: { what: 'x', at: 1, trouble: { why: 'stopped', text: 'You stopped it.' } } }, good, '', asked).job).toEqual({ what: 'x', at: 1, trouble: { why: 'stopped', text: 'You stopped it.' } })
 })
 it('nothing the agent wrote is left in the state above the app, at any stage', () => {
-  const began = `Check this app.\n\n(The check is in the app with the id ${ID}.)`
+  const began = `Check this app.\n\n(The check is on your page, with the id ${ID}.)`
   const job = { what: 'corner-shop', at: 1, found: '2 screens', steps: [{ text: LIE, done: true }] }
   const r = { text: 'No problems found', over: true, id: ID, next: 'Write the release notes' }
   const states: [string, AppAgentState][] = [

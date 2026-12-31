@@ -803,7 +803,7 @@ export async function beginShipCheck(appId: string, given: AppGiven): Promise<Be
     Object.assign(about, { live, origin: new URL(what).origin, start: plain, full: what !== plain ? what : lastFull.get(`${appId} ${plain}`) })
     if (what !== plain) lastFull.set(`${appId} ${plain}`, what)
     entry = { id, project: host, where: plain, kind: live ? 'live' : 'web', date, began: day.getTime(), since: '', count: 0, changed: [] }
-    text = `Check this app. It runs already${live ? ' and is online, so only look at it' : ''}.\n\n${plain}\n\n(The check is in the app with the id ${id}.)`
+    text = `Check this app. It runs already${live ? ' and is online, so only look at it' : ''}.\n\n${plain}\n\n(The check is on your page, with the id ${id}.)`
   } else {
     if (!existsSync(what)) return { why: `${basename(what)} is not there any more.` }
     let f: AppFacts | undefined
@@ -818,7 +818,7 @@ export async function beginShipCheck(appId: string, given: AppGiven): Promise<Be
     entry = { id, project: name, where: what, kind: f.kind, date, began: day.getTime(), since: f.since, count: f.count, git: f.git, changed: [] }
     const run = f.kind === 'web' ? startOf(f.at) : undefined
     Object.assign(about, { live: false, folder: what, at: f.at, ...(run?.asks ? { asksRun: run.run, runs: run.runs } : run && { run: run.run, runs: run.runs }), ...(run?.dev ? { dev: run.dev } : {}), secrets: (await Promise.all([...new Set([what, f.at])].map(keysInGit))).some(Boolean) })
-    text = `Check this project before I release it.\n\n${what}\n\n(The check is in the app with the id ${id}. ${f.at === what ? '' : `The app is in ${f.at}. `}It looks like ${{ web: 'a web app', iphone: 'an iPhone app', mac: 'a Mac app', live: 'a live app', other: 'something I do not know: find out which kind of app it is, and correct kind' }[f.kind]}.)${run ? `\n\nStart it with exactly this, in the background: cd ${JSON.stringify(f.at)} && ${run.run}${run.asks ? '\nIt runs more than the app itself, so the person is asked first. No other command starts it.' : ''}` : ''}`
+    text = `Check this project before I release it.\n\n${what}\n\n(The check is on your page, with the id ${id}. ${f.at === what ? '' : `The app is in ${f.at}. `}It looks like ${{ web: 'a web app', iphone: 'an iPhone app', mac: 'a Mac app', live: 'a live app', other: 'something I do not know: find out which kind of app it is, and correct kind' }[f.kind]}.)${run ? `\n\nStart it with exactly this, in the background: cd ${JSON.stringify(f.at)} && ${run.run}${run.asks ? '\nIt runs more than the app itself, so the person is asked first. No other command starts it.' : ''}` : ''}`
   }
   begun.add(id)
   const chat = userApp(appId)?.chatId

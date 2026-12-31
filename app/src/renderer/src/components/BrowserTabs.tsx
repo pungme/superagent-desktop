@@ -10,7 +10,9 @@ import { CSS } from '@dnd-kit/utilities'
 import { useStore } from '../state'
 import { showLocalMenu } from '../lib/local-menu'
 import { SLIDE, still, useDragSensors } from '../lib/reorder'
-import { BrowserPane } from './BrowserPane'
+import { BrowserPane, openWaits } from './BrowserPane'
+import { savedTabs, saveTabs } from '../lib/chat-tabs'
+import { chatTab } from '../../../shared/chat-tabs'
 
 interface Tab {
   /**
@@ -30,21 +32,18 @@ interface Tab {
  *  tab back to a bare hostname until its page next navigates. */
 const pageLook = new Map<string, { title?: string; favicon?: string }>()
 
+/** Tabs closed in this run, per chat, newest last (⇧⌘T, or a tab's menu). */
+const closedTabs = new Map<string, { url: string; after?: string }[]>()
+const MAX_CLOSED = 20
+/** The tab a link was opened from. */
+const openedFrom = new Map<string, string>()
+
 const newTabId = (basePaneId: string): string =>
   `${basePaneId}::t${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
 
 function load(basePaneId: string, initialUrl?: string): Tab[] {
-  try {
-    const raw = localStorage.getItem(`browserTabs:${basePaneId}`)
-    const saved = raw ? (JSON.parse(raw) as Tab[]) : []
-    // The base pane id must be among them even if storage somehow lost it
-    // (an older save, a manual edit) — restoring anything else would silently
-    // move the chat's one durable browser identity onto a throwaway id.
-    if (saved.some((t) => t.id === basePaneId)) return saved
-  } catch {
-    // fall through to a fresh single tab
-  }
-  return [{ id: basePaneId, initialUrl }]
+  const saved = savedTabs(basePaneId)
+  return saved.length ? saved : [{ id: basePaneId, initialUrl }]
 }
 
 /**
@@ -79,8 +78,20 @@ export function BrowserTabs({
   forceFill?: boolean
 }): React.JSX.Element {
   const [tabs, setTabs] = useState<Tab[]>(() => load(basePaneId, initialUrl))
-  const [chosenId, setChosenId] = useState<string | null>(null)
+  // Something was opened for this chat while its browser was not up: in front, in the tab that takes it.
+  const [chosenId, setChosenId] = useState<string | null>(() => (openWaits(basePaneId) ? chatTab(tabs, basePaneId) : null))
   const activeId = chosenId && tabs.some((t) => t.id === chosenId) ? chosenId : tabs[0].id
+  /** What is meant for the chat, not for one tab, happens here. */
+  const standId = chatTab(tabs.map((t) => ({ id: t.id, active: t.id === activeId })), basePaneId)
+  const setStandIn = useStore((s) => s.setStandIn)
+  useEffect(() => setStandIn(basePaneId, standId), [basePaneId, standId, setStandIn])
+  // An opened file or address: its tab comes to the front.
+  const openSeq = useStore((s) => s.previewSeq[basePaneId] ?? 0)
+  const [seenSeq, setSeenSeq] = useState(openSeq)
+  if (seenSeq !== openSeq) {
+    setSeenSeq(openSeq)
+    if (activeId !== standId) setChosenId(standId)
+  }
   const pageUrls = useStore((s) => s.pageUrl)
   // pageUrl is keyed by whatever BrowserPane's own workspaceId resolved to —
   // the real workspaceId for the base tab (so the sidebar's "has a page"
@@ -95,6 +106,15 @@ export function BrowserTabs({
     (t: Tab): string => pageUrls[pageUrlKey(t)] ?? '',
     [pageUrls, pageUrlKey]
   )
+
+  // The project's page (the file's chip, the sidebar's badge) is the first tab's; without one, its stand-in's.
+  const standUrl = standId === basePaneId ? null : (pageUrls[standId] ?? '')
+  const setPageUrl = useStore((s) => s.setPageUrl)
+  useEffect(() => {
+    if (standUrl === null || !workspaceId) return
+    setPageUrl(workspaceId, standUrl)
+    return () => setPageUrl(workspaceId, '')
+  }, [standUrl, workspaceId, setPageUrl])
 
   // Each tab's page title and favicon, straight from its pane's own state
   // events (the same ones BrowserPane's toolbar listens to).
@@ -130,14 +150,12 @@ export function BrowserTabs({
   if (seededFor !== basePaneId) {
     setSeededFor(basePaneId)
     setTabs(load(basePaneId, initialUrl))
-    setChosenId(null)
+    setChosenId(openWaits(basePaneId) ? chatTab(load(basePaneId), basePaneId) : null)
+    setSeenSeq(openSeq)
   }
 
   useEffect(() => {
-    localStorage.setItem(
-      `browserTabs:${basePaneId}`,
-      JSON.stringify(tabs.map((t) => ({ id: t.id, initialUrl: urlOf(t) || t.initialUrl })))
-    )
+    saveTabs(basePaneId, tabs.map((t) => ({ id: t.id, initialUrl: urlOf(t) || t.initialUrl })))
   }, [basePaneId, tabs, urlOf])
 
   // Mirror the tab set to main so browser_tabs and friends (which run in the
@@ -189,10 +207,32 @@ export function BrowserTabs({
   // The release after a drag (or after Esc) must not count as a click on the tab.
   const dragged = useRef(false)
 
-  const openTab = (url?: string): void => {
-    const t: Tab = { id: newTabId(basePaneId), initialUrl: url }
-    setTabs((cur) => [...cur, t])
-    setChosenId(t.id)
+  const openTab = (
+    url?: string,
+    { id, after, background }: { id?: string; after?: string; background?: boolean } = {}
+  ): void => {
+    const t: Tab = { id: id ?? newTabId(basePaneId), initialUrl: url }
+    // `chosenId` null means "the first one": pin it, or a tab put before it would come to the front.
+    setChosenId(background ? activeId : t.id)
+    setTabs((cur) => {
+      const at = cur.findIndex((x) => x.id === after)
+      if (at < 0) return [...cur, t]
+      // After the ones the same page already opened, so three ⌘-clicks read left to right.
+      let to = at + 1
+      while (to < cur.length && openedFrom.get(cur[to].id) === after) to++
+      openedFrom.set(t.id, after!)
+      return [...cur.slice(0, to), t, ...cur.slice(to)]
+    })
+  }
+
+  const reopenTab = (): void => {
+    const last = closedTabs.get(basePaneId)?.pop()
+    if (last) openTab(last.url, { after: last.after })
+  }
+
+  const stepActive = (by: 1 | -1): void => {
+    const i = tabs.findIndex((t) => t.id === activeId)
+    setChosenId(tabs[(i + by + tabs.length) % tabs.length].id)
   }
 
   const closeTab = (id: string): void => {
@@ -201,21 +241,34 @@ export function BrowserTabs({
     // toolbar already does; the tab strip's own ✕ only ever removes an EXTRA
     // tab, never the last one.
     if (tabs.length <= 1) return
+    const gone = tabs.findIndex((t) => t.id === id)
+    const url = gone >= 0 ? urlOf(tabs[gone]) : ''
+    if (url)
+      closedTabs.set(basePaneId, [
+        ...(closedTabs.get(basePaneId) ?? []).slice(1 - MAX_CLOSED),
+        { url, after: tabs[gone - 1]?.id }
+      ])
     setTabs((cur) => {
       const i = cur.findIndex((t) => t.id === id)
       const next = cur.filter((t) => t.id !== id)
-      if (id === activeId) setChosenId((next[Math.min(i, next.length - 1)] ?? next[0]).id)
+      // Back to the page a link was opened from, as every browser does; else its neighbour.
+      const from = next.find((t) => t.id === openedFrom.get(id))
+      if (id === activeId) setChosenId((from ?? next[Math.min(i, next.length - 1)] ?? next[0]).id)
       return next
     })
+    // The page itself too: left alive out of sight, it could go on starting downloads nobody can answer.
+    window.cove.browserDestroy(id)
   }
 
   // browser_open_tab / browser_switch_tab / browser_close_tab, from this
   // chat's own agent — filtered to OUR basePaneId, since every open chat with
   // a browser has one of these mounted at once.
   useEffect(() => {
-    return window.cove.onBrowserTabsCommand(({ basePaneId: forId, op, url, tabId }) => {
+    return window.cove.onBrowserTabsCommand(({ basePaneId: forId, op, url, tabId, background, after }) => {
       if (forId !== basePaneId) return
-      if (op === 'open') openTab(url)
+      if (op === 'open') openTab(url, { id: tabId, background, after })
+      else if (op === 'reopen') reopenTab()
+      else if (op === 'next' || op === 'prev') stepActive(op === 'next' ? 1 : -1)
       else if (tabs.some((t) => t.id === tabId)) {
         if (op === 'switch') setChosenId(tabId!)
         else closeTab(tabId!)
@@ -272,6 +325,12 @@ export function BrowserTabs({
                   }}
                   onClose={() => closeTab(t.id)}
                   onMove={(to) => stepTab(t.id, to)}
+                  onDuplicate={url ? () => openTab(url, { after: t.id }) : undefined}
+                  onCloseOthers={() => {
+                    for (const o of tabs) if (o.id !== t.id) closeTab(o.id)
+                    setChosenId(t.id)
+                  }}
+                  onReopen={closedTabs.get(basePaneId)?.length ? reopenTab : undefined}
                 />
               )
             })}
@@ -317,6 +376,7 @@ export function BrowserTabs({
                 // offer that. An extra tab's own ✕ lives in the tab strip above
                 // and just drops that one tab via closeTab.
                 closable={t.id === basePaneId && closable}
+                standsFor={t.id === standId ? { basePaneId, closable: !!closable } : undefined}
               />
             </div>
           ))}
@@ -348,7 +408,10 @@ function TabButton({
   count,
   onSelect,
   onClose,
-  onMove
+  onMove,
+  onDuplicate,
+  onCloseOthers,
+  onReopen
 }: {
   id: string
   url: string
@@ -361,6 +424,11 @@ function TabButton({
   onSelect: (byKey?: boolean) => void
   onClose: () => void
   onMove: (to: number) => void
+  /** Not for an empty tab. */
+  onDuplicate?: () => void
+  onCloseOthers: () => void
+  /** Only when a closed tab can come back. */
+  onReopen?: () => void
 }): React.JSX.Element {
   const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
     id,
@@ -385,10 +453,13 @@ function TabButton({
       }}
       onContextMenu={(e) => {
         e.preventDefault()
-        if (count < 2) return
         showLocalMenu(e.clientX, e.clientY, [
           { label: 'Move Tab Left', enabled: place > 0, run: () => onMove(place - 1) },
-          { label: 'Move Tab Right', enabled: place < count - 1, run: () => onMove(place + 1) }
+          { label: 'Move Tab Right', enabled: place < count - 1, run: () => onMove(place + 1) },
+          { label: 'Duplicate Tab', enabled: !!onDuplicate, run: () => onDuplicate?.() },
+          { label: 'Reopen Closed Tab', enabled: !!onReopen, run: () => onReopen?.() },
+          { label: 'Close Tab', enabled: count > 1, run: onClose },
+          { label: 'Close Other Tabs', enabled: count > 1, run: onCloseOthers }
         ])
       }}
       onKeyDown={(e) => {

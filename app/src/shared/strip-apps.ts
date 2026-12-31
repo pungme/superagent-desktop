@@ -112,7 +112,7 @@ export function fullOrder(saved: readonly string[], appIds: readonly string[]): 
   return order
 }
 
-/** The strip and the Apps page both read this, so they always agree. */
+/** The strip and the Agents page both read this, so they always agree. */
 export function orderedApps<T extends { id: string }>(
   membership: StripApps,
   apps: readonly T[]

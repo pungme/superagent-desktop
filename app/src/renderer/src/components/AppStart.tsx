@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { CATALOG, type AppAction, type AppAgent } from '../../../shared/app-catalog'
+import { isMonth, monthAfter, monthOf, monthWords } from '../../../shared/months'
 import type { AppGiven, AppTrouble, UserApp } from '../../../shared/user-apps'
 import { showLocalMenu } from '../lib/local-menu'
-import { changeApp, refreshApps, showStart, startApp } from '../lib/user-apps'
+import { changeApp, showStart, startApp } from '../lib/user-apps'
 import { useStore } from '../state'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import { AppTile } from './AppTile'
@@ -42,11 +43,13 @@ const nameOf = (path: string): string => path.replace(/\/+$/, '').split('/').pop
 
 interface Starting {
   busy: boolean
-  error: { text: string; given: AppGiven } | null
+  error: { text: string; given: AppGiven; mail?: true } | null
   /** The conversation a button started in a project. */
   chat: { id: string; workspace: string } | null
   go: (given: AppGiven) => Promise<boolean>
   say: (text: string) => void
+  /** Connects Apple Mail where it was missing, and then goes on with what was asked. */
+  connect: (given: AppGiven) => Promise<void>
 }
 /** One start at a time; why it did not, and what it was given, to try again. */
 function useStarting(app: UserApp): Starting {
@@ -62,22 +65,20 @@ function useStarting(app: UserApp): Starting {
     setBusy(false)
     if (r.ok && r.chat) setChat(r.chat)
     else if (r.ok) showStart(app.id)
-    else setError({ text: r.why, given })
+    else setError({ text: r.why, given, ...(r.mail ? { mail: true } : {}) })
     return r.ok
   }
-  return { busy, error, chat, go, say: (text) => setError({ text, given: {} }) }
+  const connect = async (given: AppGiven): Promise<void> => {
+    setBusy(true)
+    const r = await window.cove.mailConnect().catch(() => null)
+    setBusy(false)
+    if (r?.connected) return void go(given)
+    setError({ text: r?.error || 'Mail did not say yes. macOS asks once; you can change it in System Settings → Privacy & Security → Automation.', given, mail: true })
+  }
+  return { busy, error, chat, go, connect, say: (text) => setError({ text, given: {} }) }
 }
-/** What the person picks in the page is kept by the page: nothing tells the window, so it looks. */
-function useLooking(on: boolean): void {
-  useEffect(() => {
-    if (!on) return
-    const t = setInterval(() => document.hasFocus() && void refreshApps(), 1500)
-    return () => clearInterval(t)
-  }, [on])
-}
-
 /** The words, with a mic; Return or the button sends them. */
-function Field({ label, button, busy, off, ready, first, extra, onSend }: {
+function Field({ label, button, busy, off, ready, first, extra, onEmpty, onSend }: {
   label: string
   button?: string
   busy: boolean
@@ -87,6 +88,8 @@ function Field({ label, button, busy, off, ready, first, extra, onSend }: {
   ready?: boolean
   first?: boolean
   extra?: React.ReactNode
+  /** The button with nothing written: what else it can start with. Without it, the box gets the keyboard. */
+  onEmpty?: (at: HTMLElement) => void
   onSend: (words: string) => Promise<boolean>
 }): React.JSX.Element {
   const [text, setText] = useState('')
@@ -118,7 +121,7 @@ function Field({ label, button, busy, off, ready, first, extra, onSend }: {
       <FieldMic field={() => box.current} setValue={setText} />
       {extra}
       {button && (
-        <button className="uapp-job" disabled={busy || off || (!words && !ready)} onClick={send}>
+        <button className="uapp-job" disabled={busy || off} onClick={(e) => (onEmpty && !words && !ready ? onEmpty(e.currentTarget) : send())}>
           {busy ? 'Starting…' : button}
         </button>
       )}
@@ -141,19 +144,75 @@ function Problem({ s }: { s: Starting }): React.JSX.Element | null {
       </p>
     )
   if (!s.error) return null
-  const { text, given } = s.error
+  const { text, given, mail } = s.error
   return (
     <p className="uapp-trouble" role="alert">
       <span>{text}</span>
-      {Object.keys(given).length > 0 && (
-        <button className="uapp-job" onClick={() => void s.go(given)}>
-          Try again
+      {mail ? (
+        <button className="uapp-job" disabled={s.busy} onClick={() => void s.connect(given)}>
+          Connect Apple Mail
         </button>
+      ) : (
+        Object.keys(given).length > 0 && (
+          <button className="uapp-job" disabled={s.busy} onClick={() => void s.go(given)}>
+            Try again
+          </button>
+        )
       )}
     </p>
   )
 }
 
+/** Started for a month, into a folder: both are there already, so one press is enough. */
+function MonthStart({ app, job, s, first }: { app: UserApp; job: AppAgent; s: Starting; first?: boolean }): React.JSX.Element {
+  const [turned, setTurned] = useState('')
+  const [folder, setFolder] = useState('')
+  const begin = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (first) begin.current?.focus()
+  }, [first])
+  const latest = monthOf(new Date())
+  const offer = app.agent?.offer
+  const now = turned || (isMonth(offer?.month) ? offer.month : latest)
+  const into = folder || offer?.folder || ''
+  const choose = (): Promise<string> =>
+    window.cove.userApps.choose('folder').then(([p]) => {
+      if (p) setFolder(p)
+      return p ?? ''
+    })
+  return (
+    <div className="uapp-month" data-testid="app-month">
+      <div role="group" aria-label="Month">
+        <button aria-label="Month before" disabled={s.busy} onClick={() => setTurned(monthAfter(now, -1))}>
+          ‹
+        </button>
+        <b aria-live="polite">{monthWords(now)}</b>
+        <button aria-label="Month after" disabled={s.busy || now >= latest} onClick={() => setTurned(monthAfter(now, 1))}>
+          ›
+        </button>
+      </div>
+      <button className="uapp-into" title={into} disabled={s.busy} onClick={() => void choose()}>
+        {into ? (
+          <>
+            Into <b>{nameOf(into)}</b> <small>Change</small>
+          </>
+        ) : (
+          'Choose a folder…'
+        )}
+      </button>
+      <button
+        ref={begin}
+        className="uapp-job"
+        disabled={s.busy}
+        onClick={() => void (into ? Promise.resolve(into) : choose()).then((p) => (p ? s.go({ month: now, paths: [p] }) : false))}
+      >
+        {s.busy ? 'Starting…' : job.start.button}
+      </button>
+    </div>
+  )
+}
+
+const HOW_FAR = { new: 'Not started yet', begun: 'Not finished', open: 'No result yet' }
 /** Entries that wait for the agent, each with its button; the one picked in the page stands first. */
 function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starting; most: number }): React.JSX.Element {
   const [all, setAll] = useState(false)
@@ -165,7 +224,7 @@ function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starti
       {shown.map((x) => (
         <p key={x.id} className="uapp-open" data-testid="app-open-item">
           <span>
-            {open?.before} <b>{x.text}</b> {!open?.button && <small>Not started yet</small>}
+            {open?.before} <b>{x.text}</b> {!open?.button && <small>{HOW_FAR[x.how ?? 'open']}</small>}
           </span>
           <button className="uapp-stop" disabled={s.busy} onClick={() => void s.go({ item: x.id })}>
             {open?.button ?? button}
@@ -290,11 +349,11 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
   useEffect(() => {
     let on = true
     for (const path of asked.split('\n').filter(Boolean))
-      void window.cove.userApps.tiles([path]).then((r) => on && setWaits((w) => ({ ...w, ...r }))).catch(() => undefined)
+      void window.cove.userApps.tiles(app.id, [path]).then((r) => on && setWaits((w) => ({ ...w, ...r }))).catch(() => undefined)
     return () => {
       on = false
     }
-  }, [asked])
+  }, [asked, app.id])
   const give = (paths: string[]): void => {
     if (!paths.length) return
     if (start.many) setPicked([...new Set([...ticked, ...paths])])
@@ -349,7 +408,7 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
             )}
           </div>
         )}
-        <Field
+        {start.month && !goesOn ? <MonthStart app={app} job={job} s={s} first /> : <Field
           label={goesOn ? 'Answer, or say what to change' : start.hint}
           button={goesOn ? 'Send' : start.button}
           busy={starting.busy}
@@ -357,8 +416,9 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
           ready={ticked.length > 0}
           first
           extra={!goesOn && more}
+          onEmpty={ways.length && !goesOn ? other : undefined}
           onSend={(words) => s.go({ words, ...given(ticked), ...(goesOn && !ticked.length ? { follow: true } : {}) })}
-        />
+        />}
         <Problem s={s} />
         {(job.never || job.know) && <p className="uapp-never">{[job.never, ...(job.know ?? [])].filter(Boolean).join(' ')}</p>}
         {(!g?.blank || !start.tiles) && (
@@ -384,10 +444,13 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
   const g = app.agent
   const actions = [...(job.actions ?? [])].sort((a, b) => Number(b.label === g?.next) - Number(a.label === g?.next))
   const ways = start.choose ?? []
-  useLooking(!!(start.open || job.opens))
   const act = async (x: AppAction): Promise<void> => {
     if (x.pdf) {
       if ((await window.cove.userApps.pdf(app.id)) === 'failed') s.say('The PDF could not be saved. Choose another folder, or free some space.')
+      return
+    }
+    if (x.show) {
+      if (!(await window.cove.userApps.showFolder(app.id, x.label))) s.say('There is no saved file to show yet, or it was moved.')
       return
     }
     const paths = x.choose ? await window.cove.userApps.choose(x.choose) : undefined
@@ -446,7 +509,7 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
         </p>
       )}
       <Waiting app={app} job={job} s={s} most={done ? 1 : 3} />
-      <Field
+      {start.month && !done ? <MonthStart app={app} job={job} s={s} /> : <Field
         label={done ? (job.follow ?? 'Ask about this, or say what to change') : start.hint}
         button={done ? 'Send' : start.button}
         busy={starting.busy}
@@ -459,8 +522,9 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
             </button>
           )
         }
+        onEmpty={ways.length && !done ? choose : undefined}
         onSend={(words) => s.go({ words, ...(done ? { follow: true } : {}) })}
-      />
+      />}
       <Problem s={s} />
     </div>
   )
@@ -487,7 +551,7 @@ function Trouble({ trouble, what, found, result, again, busy }: { trouble: AppTr
   return (
     <p className="uapp-trouble" role="alert" data-why={why}>
       <span>
-        <b>{what}</b> {nobody ? 'No agent is signed in.' : trouble.text}
+        <b>{what}</b> {nobody ? 'It runs on Claude, Codex or Gemini, and none of them is signed in.' : trouble.text}
         {result && <small> {result}.</small>}
         {found && <small> What it found so far is kept: {found}.</small>}
       </span>

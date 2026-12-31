@@ -163,7 +163,7 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
           ['⌥', '↑'],
           ['⌥', '↓']
         ],
-        label: 'Move an app up / down in the strip',
+        label: 'Move an agent or tool up / down in the strip',
         when: 'with its icon focused, or drag it'
       },
       {
@@ -180,6 +180,28 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
       { keys: [['⌘', 'J']], label: 'Ask Superagent' },
       { keys: [['⌘', 'W']], label: 'Close the browser tab or split window' },
       { keys: [['⌘', 'R']], label: 'Reload the page' },
+      { keys: [['⌘', 'F']], label: 'Find in the page', when: 'while the page has the keyboard' },
+      {
+        keys: [
+          ['⌘', 'G'],
+          ['⌘', '⇧', 'G']
+        ],
+        label: 'Next / previous match',
+        when: 'while the page has the keyboard'
+      },
+      {
+        keys: [
+          ['⌃', '⇥'],
+          ['⌃', '⇧', '⇥']
+        ],
+        label: 'Next / previous browser tab',
+        when: 'while the page has the keyboard'
+      },
+      {
+        keys: [['⌘', '⇧', 'T']],
+        label: 'Reopen the closed browser tab',
+        when: 'while the page has the keyboard'
+      },
       {
         keys: [
           ['⌘', ','],

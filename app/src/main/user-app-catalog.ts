@@ -15,7 +15,7 @@ const PAGES = import.meta.glob<string>('./catalog/*.html', { eager: true, import
 
 /** One file that stands alone, like any app: what these pages have in common is written into each. */
 const pageOf = (c: CatalogApp): string =>
-  PAGES[`./catalog/${c.id}.html`].replace('/* shared.css */', () => sharedCss).replace('/* shared.js */', () => sharedJs)
+  PAGES[`./catalog/${c.example ? 'example' : c.id}.html`].replace('/* shared.css */', () => sharedCss).replace('/* shared.js */', () => sharedJs)
 
 /** Only the page: what the agent handed in through FROM_AGENT is not a change to the app. */
 const pageHash = (files: string): string =>

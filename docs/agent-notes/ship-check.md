@@ -59,7 +59,7 @@ tells the agent its id → `ship_look` opens the screens without a model → the
   (`later`, seventh review) as long as anything a press brought up (`up`) was not pressed beside as well (`done`): starting over ends nothing, a switch and
   pictures that go round do (ninth review). Also after one press when the words beside it count steps (`STEPS`): "Step 1 of 3", "Page 2/5", or "1 / 3" with
   nothing else but the way back. Beside a button that goes on by its name (`ON`: Next, Continue, Weiter …) any two numbers count (`PAIR`): "1 of 3",
-  "(1/3) Your name", also "1 of 3 done". "Rated 4/5" and "Open until 31/12" never do, and "1 of 3 done" beside "Tick one" does not. Not told either: "Step 1" without a total, "Steg 1 av 3". Of steps that differ by a number alone only the last press counts: walked to the end and then begun again, they are named. So a calendar gets no clean pass either. Not told: steps that keep the very same button element and have no heading.
+  "(1/3) Your name", and "Step 1" without a total (`ONE`; not "Page 1"). "Rated 4/5" and "Open until 31/12" never do, nor does "1 of 3 done". Not told either: "Steg 1 av 3". Of steps that differ by a number alone only the last press counts: walked to the end and then begun again, they are named. So a calendar gets no clean pass either. Not told: steps that keep the very same button element and have no heading.
 - **What only the plain line covers**: a next table page where only a number differs, links that one router breaks, rows with `data-id` and
   one handler on the document.
 - **"not tried: Log out"** (amber, in the headline): entries of `skipped` with `aside`, which main alone may set, from
@@ -71,9 +71,7 @@ tells the agent its id → `ship_look` opens the screens without a model → the
 
 - **A start that showed nothing** (fourth review, 3 of 94 hidden runs). Found by a run that told what it saw: the app's id was digits
   alone (12 hex characters, one in 270), and a host of digits is read as an IP number that does not exist, so its page stayed `about:blank`
-  for ever. It hit every kind of app, not this one alone. (Three in 94 is more than chance alone gives, so a second cause is possible.) New ids have a letter (`createUserApp`), and an older one gets an address that is one
-  (`appHost`). For any other reason: `seeTaken` in `main/user-app-view.ts` opens a page that has not taken in its start after 10 s anew once, after
-  10 s more the pane says "This app stopped", with the button. Tests: `e2e/app-start-stuck.spec.ts`.
+  for ever. It hit every kind of app, not this one alone. New ids have a letter (`newAppId`).
 - **Another thing, of the hidden runs alone**: now and then Electron never gets its "ready" (`app.isReady()` false, before any code of ours, in
   two runs at the same second). Why is not known. `_user-apps.ts` starts it once more and says so.
 
@@ -192,19 +190,24 @@ It conflicts with this in `pressKeyInner` (`automation.ts`). For a guarded pane 
 guard, then the character. "keyDown with text" there sends the form before the guard looks. So `type: char && !guard ? 'keyDown' : 'rawKeyDown'`, and
 `text` only without a guard. Run `ship-check-return.spec.ts` again on the joined code.
 
-## Run again after the join with the Apps page (bfa1ccef)
+## Joined with the agent store (3ec001fc)
 
-`setOwnPane`, `made` and the check's partition must be set before the page exists, main's own download listener runs before
-ours (a row and a holding file are made already), and a crashed page is brought back by itself, which a check's must not be.
-Run all of `ship-check-store`, `ship-check-older`, `ship-check-return`, `ship-check-again`, `ship-check-verdict`, `ship-check-hostile`, `ship-check`, and the unit tests `ship-*` (with `ship-owner`,
+Its steps are registered in `main/ship-steps.ts` (`registerAppSteps`: `begin`, `apart`, `lines`). In `makePane` (`browser.ts`) a pane with `setOwnPane`
+gets its partition before the page exists and `made` last, and nothing of the shared wiring that answers for a page: not the session's downloads,
+permissions and PDF saves (`wireSession`; its download listener would run first: a row and a holding file), no pop-ups or tabs, no icon fetched outside the
+session, no hands off for a Google sign-in, no error page put in, no crashed page brought back. A new thing in `makePane` goes below that `return`.
+`e2e/ship-check-joined.spec.ts` tests each. Words: Ship check is an agent; "app" on its page is the app it checks.
+
+## Run again after a change to `makePane` or the start
+
+Run all of `ship-check-joined`, `ship-check-store`, `ship-check-older`, `ship-check-return`, `ship-check-again`, `ship-check-verdict`, `ship-check-hostile`, `ship-check`, and the unit tests `ship-*` (with `ship-owner`,
 `ship-session`, `ship-start`, `ship-ledger`), `received-app-phone`, hooks, codex/session, claude/ship-args, approval-words, app-catalog.
 From the reviews (`.superagent/ship-check/`): `security-9/zz-ship-fifteenth.spec.ts`, `zz-later.test.ts`, `zz-record.test.ts`; `security-8/zz-ship-thirteenth.spec.ts`, `zz-ship-fourteenth.spec.ts`, `security-7/zz-ship-tenth.spec.ts`, `zz-ship-eleventh.spec.ts`, `zz-ship-twelfth.spec.ts` (they record, read what they say); `security-6/zz-ship-eighth.spec.ts`, `zz-ship-ninth.spec.ts`; `security-5/zz-ship-sixth.spec.ts`, `zz-ship-seventh.spec.ts` (both with its `_zz-bad.ts`) and `zz-ship-sixth.test.ts`; `security-4/zz-ship-fourth.spec.ts`, `zz-ship-fifth.spec.ts` and `zz-ship-fourth.test.ts` (it replaces
 `security-3/zz-ship-third.test.ts`); `security-3/zz-ship-third.spec.ts` without "a server that says it is Vite"; of `security-2/zz-ship-again.spec.ts`
 only "a wrong Ready", "an ordinary app" and "a key in an address". Look once at "Claude only" in the joined `AppStart.tsx`,
-`AppsPage.tsx`, `EasyChat.tsx`, `user-apps.ts`, `app-catalog.ts`. New to write then: a download in a check (no row, no holding
-file), and the check's pane after a restart of Superagent.
+`AppsPage.tsx`, `EasyChat.tsx`, `user-apps.ts`, `app-catalog.ts`. Not written yet: the check's pane after a restart of Superagent.
 
-Files: shared/ship-check.ts, main/ship-check.ts, main/ship-owner.ts, main/ship-start.ts, main/ship-look.ts, main/ship-ledger.ts, main/ship-result.ts, main/ship-record.ts, main/ship-facts-app.ts, main/ship-guard.ts, main/ship-shell.ts,
+Files: shared/ship-check.ts, main/ship-check.ts, main/ship-steps.ts, main/ship-owner.ts, main/ship-start.ts, main/ship-look.ts, main/ship-ledger.ts, main/ship-result.ts, main/ship-record.ts, main/ship-facts-app.ts, main/ship-guard.ts, main/ship-shell.ts,
 main/ship-session.ts, main/ship-state.ts, shared/ship-limits.ts, main/catalog/ship-check.html, main/codex/session.ts, renderer/…/AppStart.tsx.
 
 ## Tried with a real agent (30 December 2026, once)

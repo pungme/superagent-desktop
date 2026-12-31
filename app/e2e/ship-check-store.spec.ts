@@ -94,7 +94,7 @@ for (const theme of THEMES)
       // Not as if that were the newest one still.
       await expect(panel(t.page)).toContainText('The newest check was removed. The last one kept: 1 thing to fix first')
       expect(await line(t)).not.toContain('No problems found')
-      expect(await t.text()).toContain('stay in its own settings also after “Remove this check”. They go when you delete this app.')
+      expect(await t.text()).toContain('stay in its own settings also after “Remove this check”. They go when you remove this agent.')
       await t.snap('newest-removed')
       await inApp(t.run.app, t.id, "[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Remove this check').click()")
       await expect(panel(t.page)).toContainText('The newest check was removed')

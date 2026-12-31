@@ -36,7 +36,6 @@ export const SHIP_CHECK: CatalogApp = {
   icon: 'check',
   color: 'green',
   version: 1,
-  featured: true,
   agent: {
     does: ['Opens your app’s screens like a new user, with a picture of each one it opened', 'Counts a problem when it goes wrong twice, and asks you once before a web app may save or send anything from the check’s browser', 'Says what it opened and pressed, names what it found and did not try, and starts a fix when you press the button'],
     uses: ['projects', 'web'],

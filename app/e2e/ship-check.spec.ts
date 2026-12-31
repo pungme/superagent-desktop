@@ -102,7 +102,7 @@ for (const theme of THEMES)
         await expect.poll(() => kept(t, 'checks').length).toBe(1)
         const [c] = kept(t, 'checks')
         const check = String(c.id)
-        await expect.poll(() => told(t.r).at(-1), { timeout: 15_000 }).toContain(`${t.dir}\n\n(The check is in the app with the id ${check}. It looks like a web app.)`)
+        await expect.poll(() => told(t.r).at(-1), { timeout: 15_000 }).toContain(`${t.dir}\n\n(The check is on your page, with the id ${check}. It looks like a web app.)`)
         await expect(page.getByTestId('app-working')).toBeVisible()
 
         await use('apps_hand_in', { say: 'What changed', doing: 'Opening the screens', put: { checks: [{ id: check, changed: ['Chai is on the menu', 'The cart shows a total', 'Opening hours have a page of their own'] }] } })

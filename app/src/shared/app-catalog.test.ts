@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { CATALOG, WITH_AGENT } from './app-catalog'
 
 /** Every app that still gets our pages, on the Apps page or not. */
-const OURS = CATALOG.filter((c) => !c.retired)
+const OURS = CATALOG.filter((c) => !c.retired && (!c.example || c.id === 'example'))
 import { parseSchedule } from './app-schedule'
 import { privateFindings } from './user-app-package'
 

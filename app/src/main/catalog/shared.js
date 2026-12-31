@@ -113,7 +113,7 @@ function edit(list, title, x, fields, also = {}) {
     const now = Object.fromEntries(Object.keys(was).map((l) => [l, DB[l]]))
     save(...Object.keys(was)); redraw()
     // What came in since stays.
-    toast('Removed: ' + (x.name || x.title), () => { for (const l in was) DB[l] = [...was[l], ...DB[l].filter((y) => !now[l].includes(y) && !was[l].includes(y))]; save(...Object.keys(was)); redraw() })
+    toast('Removed: ' + (x.name || x.title || x.text), () => { for (const l in was) DB[l] = [...was[l], ...DB[l].filter((y) => !now[l].includes(y) && !was[l].includes(y))]; save(...Object.keys(was)); redraw() })
   })
 }
 /** What the agent reads for this app, as buttons. */
@@ -379,13 +379,13 @@ async function trial(b) {
   return { took: rec.added.length + rec.before.length, out: [...out, ...odd] }
 }
 addEventListener('sa-files', (e) => { e.preventDefault(); keys = e.detail === true; arrive() })
-addEventListener('error', (e) => { if (/app is full/.test(e.message)) toast('This app is full (5 MB), so that was not kept. Remove something first.') })
+addEventListener('error', (e) => { if (/app is full/.test(e.message)) toast('This page is full (5 MB), so that was not kept. Remove something first.') })
 arrive()
 
 /** Marks what came in last, until the person has said OK. */
 const isNew = (e) => cameIn().some((c) => c.added.some(([, id]) => id === e.id))
 function came(redraw) {
-  if (full) { const e = el('div', 'came', el('span', '', 'Your agent’s work does not fit: this app is full (5 MB). Remove something, then press Try again.'), button('', 'Try again', '', () => arrive())); e.setAttribute('role', 'status'); return e }
+  if (full) { const e = el('div', 'came', el('span', '', 'Your agent’s work does not fit: this page is full (5 MB). Remove something, then press Try again.'), button('', 'Try again', '', () => arrive())); e.setAttribute('role', 'status'); return e }
   const all = cameIn(), last = all.at(-1)
   if (!last) return ''
   const e = el('div', 'came', el('span', '', 'From your agent: ' + last.say + (all.length > 1 ? ` (and ${all.length - 1} before)` : '') + (asides().length ? '. One waits while you type there' : '')), button('', 'Undo', 'Take out: ' + last.say, undoCame), button('', 'OK', '', () => { superagent.data.remove('came'); redraw() }))

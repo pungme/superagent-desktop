@@ -112,6 +112,7 @@ export function DesktopBrowser({
       }
       return list
     })
+    window.cove.browserDestroy(id)
   }
 
   // The agent asks for a page by name; the browser decides which tab gets it.

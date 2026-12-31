@@ -2,7 +2,7 @@
  * The job a person gave an app with one action (Return, a folder, a file), read back from the app's
  * chat and its entries: what it is on, what it has found, why it stopped. Pure, for main and the tests.
  */
-import { agentOf } from './app-catalog'
+import { agentOf, type AppStart } from './app-catalog'
 import { authFailureIn } from './auth-expired'
 import { stepWords } from './app-agent-words'
 import { friendlyFailure, isNetworkFailure, isOfflineBubble } from './network-failure'
@@ -19,6 +19,8 @@ export interface GivenJob {
   had: number
   /** The entry of the app it is about. */
   item?: string
+  /** The entries that waited already when it began. */
+  open?: string[]
 }
 export type JobEvent = { ts: number; kind: string; data: string }
 type Lists = (list: string) => Record<string, unknown>[]
@@ -51,7 +53,7 @@ export function troubleOf(
   const words = last ? String(read(last).text ?? '') : ''
   const limit = [said, words.length < 300 ? words : ''].find((t) => LIMIT.test(t))
   if (limit) {
-    const until = /resets?\s+([^\n.⚠]{3,40})/i.exec(limit)?.[1]?.trim()
+    const until = /resets?\s+([^\n.·⚠]{3,80})/i.exec(limit.replace(/\s*Your message is still[\s\S]*/, ''))?.[1]?.trim()
     return { why: 'limit', text: `Your agent has used up its allowance${until ? `. It resets ${until}` : ''}.` }
   }
   if (ended) return undefined
@@ -90,6 +92,10 @@ function stepsOf(after: JobEvent[]): { text: string; done: boolean }[] {
   return steps.slice(-4)
 }
 
+/** How many of what it finds are there. */
+export const countFound = ({ found: { list, having } }: AppStart, lists: Lists): number =>
+  having ? lists(list).filter((x) => x[having]).length : lists(list).length
+
 /** The job as the person sees it. Nothing once the chat has gone on to something else. */
 export function jobState(
   a: { origin: string; catalogId: string | null },
@@ -102,7 +108,7 @@ export function jobState(
   const after = events.filter((e) => e.ts >= job.at)
   const asked = after.filter((e) => e.kind === 'user' && !String(read(e).text ?? '').startsWith('[Superagent]'))
   if (!start || asked.length > 1) return undefined
-  const n = Math.max(0, lists(start.found.list).length - job.had)
+  const n = Math.max(0, countFound(start, lists) - job.had)
   const trouble = o.working ? undefined : troubleOf(after, o)
   const steps = o.working ? stepsOf(after) : []
   const waits = o.working ? waitsFor(after, o.online) : undefined
@@ -128,10 +134,22 @@ export function openItems(a: { origin: string; catalogId: string | null }, lists
     .sort((a, b) => Number(b.id === picked) - Number(a.id === picked))
 }
 
+/**
+ * How far an entry with no result is. `begun`: the last job was about it, or it came in since that job began, so an
+ * agent had it. `new`: nothing was ever done in this app. Otherwise only that there is no result is known.
+ */
+export function howFar(id: string, given: GivenJob | undefined, answered: boolean): AppOpenItem['how'] {
+  if (!given) return answered ? 'open' : 'new'
+  return given.item === id || (given.open && !given.open.includes(id)) ? 'begun' : 'open'
+}
+
+/** `//server/…` or `\\server\…`: only looking whether it is there would call that server, on Windows with the person's sign-in. */
+export const onServer = (path: string): boolean => /^[\\/]{2}/.test(path)
+
 /** Where the entry picked in the page is: a web address or a file on this Mac, nothing else. */
 export function pickedPlace(a: { origin: string; catalogId: string | null }, lists: Lists, picked: unknown): { text: string; where: string } | undefined {
   const o = agentOf(a)?.opens
   const x = o && picked ? lists(o.list).find((x) => x.id === picked) : undefined
   const where = String((o && x?.[o.where]) ?? '').trim()
-  return o && x && /^(https?:\/\/[^\s/]|~?\/)/i.test(where) && where.length < 2000 ? { text: String(x[o.text] ?? '').slice(0, 200), where } : undefined
+  return o && x && /^(https?:\/\/[^\s/]|~?\/)/i.test(where) && !onServer(where) && where.length < 2000 ? { text: String(x[o.text] ?? '').slice(0, 200), where } : undefined
 }

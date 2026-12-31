@@ -185,7 +185,7 @@ export function folderProblem(real: string, ours: string[], home = homedir()): s
   if (/[\p{Cc}]/u.test(real)) return 'That folder’s name has characters Superagent cannot fence.'
   if (own.some((o) => within(p, o))) return 'That is Superagent’s own folder.'
   if (['/', '/users', '/volumes', '/home', '/opt', '/network'].includes(p) || dirname(p) === '/users' || p === h)
-    return 'That is too much for one app. Choose one folder inside it.'
+    return 'That is too much for one agent. Choose one folder inside it.'
   if (['/system', '/library', '/private', '/usr', '/bin', '/sbin', '/etc', '/var', '/dev', '/cores'].some((d) => within(p, d)) && !tests(p))
     return 'That folder belongs to macOS.'
   if (within(p, `${h}/library`) && !(within(p, `${h}/library/mobile documents`) && p !== `${h}/library/mobile documents`))
@@ -194,7 +194,7 @@ export function folderProblem(real: string, ours: string[], home = homedir()): s
   if (/^\.[^/]/.test(within(p, h) ? p.slice(h.length + 1) : '') || /\/users\/[^/]+\/\./.test(p)) return 'That is a hidden folder of a home folder. Those usually hold keys and settings.'
   if (/\/users\/[^/]+\/library(\/|$)/.test(p) && !within(p, h) || /^\/volumes\/.*\/library(\/|$)/.test(p))
     return 'That folder holds what other apps keep, passwords among it.'
-  if (/^\/users\/[^/]+$/.test(p) || /^\/volumes\/.*\/users\/[^/]+$/.test(p)) return 'That is too much for one app. Choose one folder inside it.'
+  if (/^\/users\/[^/]+$/.test(p) || /^\/volumes\/.*\/users\/[^/]+$/.test(p)) return 'That is too much for one agent. Choose one folder inside it.'
   const rel = within(p, h) ? p.slice(h.length + 1) : p
   if (rel.split(sep).some((x) => /^\.(ssh|aws|kube|gnupg|azure|config|docker|claude|codex|gemini|password-store)$/.test(x)))
     return 'That folder usually holds keys and settings.'
