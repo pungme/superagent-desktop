@@ -13,6 +13,7 @@ import { DEFAULT_PROVIDER, toProvider, type AgentProvider } from '../shared/agen
 import type { RoutineStep } from './agent-backend'
 import { accountEnv, listAccounts, markLimited } from './accounts'
 import { nextSlot, parseSchedule } from '../shared/app-schedule'
+import { HEADLESS_RULE } from '../shared/headless'
 import { appJobRunner, settleOwnJobs, startedJobs, type CutRun, type OwnRun } from './user-app-own'
 import { nextRunAt, runOnBestAccount, type AccountRunResult } from './routine-accounts'
 
@@ -37,12 +38,13 @@ const MAX_TURNS = 50
 // Routine runs are headless with no user watching. Steer the agent to act
 // directly and stop re-verifying — obsessive re-checks used to burn the whole
 // turn budget before the task finished (so it ended with no summary → "error").
-const ROUTINE_SYSTEM_PROMPT =
+export const ROUTINE_SYSTEM_PROMPT =
   'You are running as an automated background routine in Superagent — headless, with no user ' +
   'watching. Work efficiently and finish within your turn budget: take the needed actions directly, ' +
   'and verify results at most once. Do NOT repeatedly re-read the page or re-check state after each ' +
   'step. When the task is done (or as done as it can be), stop and end with a one-line summary of ' +
-  'what you accomplished (e.g. "Followed 5 accounts").'
+  'what you accomplished (e.g. "Followed 5 accounts"). ' +
+  HEADLESS_RULE
 
 /** Clamp a requested interval to the 60-minute floor. Pure — unit tested. */
 export function flooredInterval(ms: number): number {
