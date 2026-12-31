@@ -10,8 +10,11 @@
   Landing an agent's finished commit the person ordered is managing, not building; a conflict or a missing fix goes to the agent.
 - `handOverIn` reads "dont do it yourself" / "let an agent do it" and puts `HAND_OVER_NOTE` in front of that message. Clause by clause: an order
   to use an agent counts only at the start of its clause, so "don't let an agent do it" and "a button that says let an agent do it" are not one, and
-  quoted words never count. English only. A message that says nothing else (`onlyHandsOver`) stays out of every brief (`BARE` in
-  `shared/person-words.ts`): on top of a new agent's brief it told that agent not to do its work.
+  quoted words never count. English only. A message that says nothing else (`onlyHandsOver`)
+  stays out of every brief (`BARE` in `shared/person-words.ts`): on top of a new agent's brief it told that agent not to do its work. One that
+  names a thing ("dont do the release yourself") is a limit: it goes along under "also wrote", never as the agent's order.
+- **These patterns run in the main process on whatever was pasted**: white space is collapsed first, and no two alternatives of a repeated group
+  may match the same text. `\s|[^\p{L}\p{N}]` in one group took 15 s on 28 spaces. The test "no message can hold the app up" guards it.
 - **Reminder** (`main/main-edits.ts`): at the third file edit in one turn, the PreToolUse hook answers with `additionalContext` and no permission
   decision, so nothing is blocked. Once per turn; its own notes (`.superagent`, `.claude`, /tmp), agents and helpers inside the turn do not count.
   The count ends with the turn, with the process (a Stop sends no `turn_end`) and with new words of the person. Claude only; edits made through

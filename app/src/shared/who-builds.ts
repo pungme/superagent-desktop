@@ -13,25 +13,34 @@ export const WHO_BUILDS_RULE =
   'statistics, a build, a test run, a long search) goes in the same turn to its agent or a new one; say in one line who has it. ' +
   'If it turns out bigger halfway, stop and hand over what you have, with where the changes are. A spawn held or refused: say so, never build it yourself.'
 
+/*
+ * These patterns read one clause with every run of white space made one space (`clauses`). In each, no two
+ * alternatives of a repeated group may match the same text: 28 spaces once took 15 seconds in the main process.
+ */
 /** What may stand in front of an order to hand over; anything else ("dont …", "add a button that says …") is no such order. */
 const LEAD =
-  "^(?:(?:ok|okay|no|so|then|just|now|please|pls|hey|better|instead|i said|(?:can|could) (?:you|u)|(?:you|u) (?:should|must)|why (?:don['’]?t|not|do not)(?: (?:you|u|we))?)\\s+)*"
+  "^(?:(?:ok|okay|no|so|then|just|now|please|pls|hey|better|instead|let['’]?s|i said|(?:can|could) (?:you|u)|(?:you|u) (?:should|must)|why (?:don['’]?t|not|do not)(?: (?:you|u|we))?) )*"
 const DO = '(?:do|build|fix|make|handle)\\b'
-const ID = '(?:#\\d+|[a-z]{2,6}-\\d+)'
+const ONE = '(?:(?:an|another|a new) agent|#\\d+|[a-z]{2,6}-\\d+)'
 const TO_AGENT = new RegExp(
   `${LEAD}(?:` +
-    // "let an agent do it", "have another agent fix the header", "let agents do it", "let #840 do it"
-    `(?:let|have|get)\\s+(?:(?:an|another|a new)\\s+agent|agents|${ID})\\s+(?:to\\s+)?${DO}|` +
-    `let\\s+(?:the|your|one of (?:the|your))\\s+agents?\\s+${DO}|` +
-    '(?:give|hand|send|pass)\\s+(?:it|this|that)\\s+(?:over\\s+)?to\\s+(?:an|another|a new)\\s+agent\\b|' +
-    'use\\s+(?:an\\s+agent|another agent|a new agent|agents)\\b)',
+    // "let an agent do it", "lets have another agent fix the header", "let agents do it", "let #840 do it"
+    `(?:let|have|get) (?:${ONE}|agents) (?:to )?${DO}|` +
+    `let (?:the|your|one of (?:the|your)) agents? ${DO}|` +
+    // "i want an agent to do it", "an agent should do it"; what agents should do in the product is not this.
+    `(?:(?:i|we) (?:want|need) ${ONE} to|${ONE} should) ${DO} (?:it|this|that)\\b|` +
+    '(?:give|hand|send|pass) (?:it|this|that) (?:over )?to (?:an|another|a new) agent\\b|' +
+    // "use an agent for this", not "use agents as the title"
+    'use (?:(?:an|another|a new) agent|agents)(?=$| (?:for|to|on)\\b))',
   'i'
 )
 /** "dont do it yourself", "stop building the page yourself", "you should not do it yourself", "why are you doing it yourself". */
 const NOT_YOU =
-  /(?:(?<!\b(?:why|says?|saying|reads|called|labell?ed) )\b(?:don['’]?t|do not|stop|never|should(?:n['’]?t| not)|must(?:n['’]?t| not))|\bwhy (?:are|do|did) (?:you|u))\s+(?:(?:you|u|ever|just|go|keep|start|try to|need to|have to)\s+){0,2}(?:do|doing|build|building|fix|fixing|make|making|code|coding|write|writing|edit|editing)\b(?:(?!\b(?:do|build|fix|make|but|just)\b).){0,30}\b(?:yourself|urself|your self)\b/i
+  /(?:(?<!\b(?:why|says?|saying|reads|called|labell?ed) )\b(?:don['’]?t|do not|stop|never|should(?:n['’]?t| not)|must(?:n['’]?t| not))|\bwhy (?:are|do|did) (?:you|u)) (?:(?:you|u|ever|just|go|keep|start|try to|need to|have to) ){0,2}(?:do|doing|build|building|fix|fixing|make|making|code|coding|write|writing|edit|editing)\b((?:(?!\b(?:do|build|fix|make|but|just)\b).){0,30})\b(?:yourself|urself|your self)\b/i
+/** Between the verb and "yourself": nothing the person named. */
+const NO_THING = /^ (?:(?:it|this|that|everything) )?$/i
 /** What is left of a message that orders nothing else. */
-const NOTHING_ELSE = /^(?:\s|[^\p{L}\p{N}]|\b(?:ok|okay|no|so|then|just|now|please|pls|hey|man|again|it|this|that|for|instead|i said)\b)*$/iu
+const NOTHING_ELSE = /^(?:[^\p{L}\p{N}]|\b(?:ok|okay|no|so|then|just|now|please|pls|hey|man|again|it|this|that|for|instead|i said)\b)*$/iu
 
 /** The person's own words, clause by clause: quoted lines and quoted phrases are somebody else's, or a text to write. */
 const clauses = (message: string): string[] =>
@@ -40,11 +49,12 @@ const clauses = (message: string): string[] =>
     .filter((l) => !/^\s*>/.test(l))
     .join('\n')
     .replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, ' "" ')
-    .split(/[.,;?!\n]+|\s(?:and|but)\s/i)
+    .split(/[.,;?!\n]/)
+    .flatMap((c) => c.replace(/\s+/g, ' ').split(/ (?:and|but) /i))
     .map((c) => c.trim())
     .filter(Boolean)
 
-const own = (t: string): boolean => !!t.trim() && t.length <= 400 && !/^\s*\[(?:Superagent|Conductor)\]/.test(t)
+const own = (t: string): boolean => t.length <= 400 && !!t.trim() && !/^\s*\[(?:Superagent|Conductor)\]/.test(t)
 
 /** Does the person tell the Conductor to hand the work over? */
 export function handOverIn(message: string): boolean {
@@ -52,11 +62,15 @@ export function handOverIn(message: string): boolean {
 }
 
 /**
- * Does it say that and nothing else? Then it is for the Conductor alone: "dont do it yourself" above an
- * agent's brief would tell the agent not to do its work (shared/person-words.ts).
+ * A message that says this and nothing else. 'bare' ("dont do it yourself") is for the Conductor alone: above
+ * an agent's brief it would tell the agent not to do its work. 'limit' names a thing ("dont do the release
+ * yourself"): the agent hears it too, but not as its order (shared/person-words.ts).
  */
-export function onlyHandsOver(message: string): boolean {
-  return handOverIn(message) && clauses(message).every((c) => NOTHING_ELSE.test(c.replace(TO_AGENT, ' ').replace(NOT_YOU, ' ')))
+export function onlyHandsOver(message: string): 'bare' | 'limit' | null {
+  if (!handOverIn(message)) return null
+  const cs = clauses(message)
+  if (!cs.every((c) => NOTHING_ELSE.test(c.replace(TO_AGENT, ' ').replace(NOT_YOU, ' ')))) return null
+  return cs.every((c) => NO_THING.test(NOT_YOU.exec(c)?.[1] ?? ' ')) ? 'bare' : 'limit'
 }
 
 export const HAND_OVER_NOTE =

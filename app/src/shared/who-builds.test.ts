@@ -6,7 +6,7 @@ import { toolingNote } from './tooling-stuck'
 import { relayOnlyNote } from './boss-gate'
 import { mainContinueMessage } from './keep-until-done'
 import { HELD_SPAWN_RULE, startHeldHint } from './held-spawn'
-import { withPersonWords } from './person-words'
+import { ALSO_WROTE, leftOutNote, withPersonWords } from './person-words'
 import { weakRefusal } from './route-match'
 import { GLOBAL_SCOPE, rulesSection } from './conductor-rules'
 import { HAND_OVER_NOTE, WHO_BUILDS_RULE, editReminder, editedFile, handOverIn, onlyHandsOver } from './who-builds'
@@ -61,7 +61,9 @@ describe('"dont do it yourself"', () => {
     'why are you building it yourself?', 'let an agent do it', 'give it to an agent', 'never fix things yourself',
     "why don't you let an agent do it?", 'why dont u give it to an agent', 'ok let agents do it', 'let #840 do it', 'let WD-431 fix it',
     'use an agent for this', 'you should not do it yourself', "you shouldn't build that yourself", 'the header is broken dont do it yourself',
-    'stop. let an agent do it', 'have another agent fix it', 'i said let an agent do it'
+    'stop. let an agent do it', 'have another agent fix it', 'i said let an agent do it',
+    'lets have an agent do it', "let's use an agent for this", 'i want an agent to do it', 'an agent should do it', 'use an agent', 'use an agent to fix this',
+    'dont   do\tit  yourself', 'dont do the release yourself'
   ])('hands over: %s', (t) => expect(handOverIn(t)).toBe(true))
   it.each([
     'do it yourself', "why don't you do it yourself?", "don't ask me, do it yourself", 'dont ask me do it yourself',
@@ -70,7 +72,9 @@ describe('"dont do it yourself"', () => {
     "don't let an agent do it", 'dont let an agent do it, do it yourself', 'do it yourself, dont give it to an agent', 'do not give it to an agent',
     'never let agents do it', 'stop, no need to let an agent do it', 'please dont use an agent for this', "why don't you do it, not an agent",
     'dont do that do it yourself', 'add a button that says let an agent do it', 'add a button that says dont do it yourself',
-    'the text "dont do it yourself" is too long', 'change “let an agent do it” to “start”', 'let #840 finish first', 'send this to the agent'
+    'the text "dont do it yourself" is too long', 'change “let an agent do it” to “start”', 'let #840 finish first', 'send this to the agent',
+    'use agents instead of apps', 'use agents as the title', 'use an agent icon for this row', 'use agents instead', 'i dont want an agent to do it',
+    'an agent should make the card red', 'should an agent do it?'
   ])('does not: %s', (t) => expect(handOverIn(t)).toBe(false))
   it('is no push on an earlier order to merge', () => {
     const earlier = [{ text: 'just merge directly to main!!!!', at: 0 }]
@@ -80,10 +84,23 @@ describe('"dont do it yourself"', () => {
     expect(mainOrderOpen('merge directly to main, dont give it to an agent', [], 1000)).toBe(true)
   })
   it.each([
-    ['dont do it yourself', true], ['ok, dont do it yourself!! let an agent do it please', true], ["don't build the login page yourself", true],
-    ['use an agent for this', true], ['dont do it yourself, and make the header blue', false], ['let an agent fix the header', false],
-    ['let an agent build it and test it on the phone', false], ['do it yourself', false], ["don't let an agent do it", false]
+    ['dont do it yourself', 'bare'], ['ok, dont do it yourself!! let an agent do it please', 'bare'], ['stop doing everything yourself', 'bare'],
+    ['use an agent for this', 'bare'], ['an agent should do it', 'bare'], ["don't build the login page yourself", 'limit'],
+    ['dont do anything on prod yourself', 'limit'], ['dont do the release yourself', 'limit'], ['dont edit the ticket yourself', 'limit'],
+    ['dont do it yourself, dont do the release yourself', 'limit'], ['dont do it yourself, and make the header blue', null],
+    ['let an agent fix the header', null], ['let an agent build it and test it on the phone', null], ['do it yourself', null], ["don't let an agent do it", null]
   ])('says only that: %s = %s', (t, only) => expect(onlyHandsOver(t)).toBe(only))
+  it("a limit on a named thing reaches the agent, never as its order, nor in an order's place", () => {
+    const brief = 'Build the invoice export and its totals.'
+    for (const to of [{}, { agent: '#254' }])
+      for (const m of ['dont do anything on prod yourself', 'dont do the release yourself', 'dont edit the ticket yourself', 'dont build the invoice export yourself']) {
+        expect(withPersonWords(brief, [m], to), m).toBe(`${ALSO_WROTE}\n> ${m}\n\n${brief}`)
+        const both = withPersonWords(brief, ['make the header blue', m], to)
+        expect(both).toContain('> make the header blue')
+        expect(both.slice(both.indexOf(ALSO_WROTE))).toContain(`> ${m}`)
+        expect(leftOutNote([m], brief, to)).toBe('')
+      }
+  })
   it('is never an order to the agent that gets the work, and the words around it are', () => {
     const brief = 'Build the invoice export and its totals.'
     for (const to of [{}, { agent: '#254' }]) {
@@ -97,6 +114,30 @@ describe('"dont do it yourself"', () => {
     expect(HAND_OVER_NOTE).toMatch(/in THIS turn/)
     expect(HAND_OVER_NOTE).toMatch(/where your changes are/)
     expect(HAND_OVER_NOTE).toMatch(/do not send it twice/)
+  })
+})
+
+describe('no message can hold the app up', () => {
+  const say = 'dont do it yourself\n'
+  const long = (unit: string, end = ' foo'): string => unit.repeat(400).slice(0, 400 - end.length) + end
+  const units = [' ', '\t', '\n', '\u00a0', '-', '.', ' .', '- ', '"', '" ', '`', '| ', 'you ', 'please ', 'no ', 'it ', 'i said ', 'i ', 'why not you ', 'can you ', 'stop ', 'stop you ', 'dont do ', 'dont do it ', 'do not ', 'let ', 'let an agent ', 'use an agent ', 'and ', ' and', "don't ", 'a', '#1', 'ab-1 ', '🙂', 'é ']
+  const fast = (text: string): number => {
+    let best = Infinity
+    for (let i = 0; i < 5; i++) {
+      const t = performance.now()
+      onlyHandsOver(text)
+      best = Math.min(best, performance.now() - t)
+    }
+    return best
+  }
+  it('60 spaces in a pasted table', () => {
+    expect(fast(`${say}|${' '.repeat(60)}| foo`)).toBeLessThan(20)
+  })
+  it.each(units)('up to 400 characters of %j', (u) => {
+    for (const t of [long(u), say + long(u).slice(say.length), `dont do it yourself ${long(u).slice(20)}`, `dont do ${long(u, ' yourself').slice(8)}`]) {
+      expect(t.length).toBeLessThanOrEqual(400)
+      expect(fast(t), JSON.stringify(t.slice(0, 60))).toBeLessThan(20)
+    }
   })
 })
 

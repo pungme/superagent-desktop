@@ -18,7 +18,7 @@ const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 import { onlyHandsOver } from './who-builds'
 
 /** Words with nothing for an agent: a bare yes/ok/go, and "dont do it yourself", which is said to the Conductor. */
-const BARE = { test: (m: string): boolean => BARE_WORD.test(m) || onlyHandsOver(m) }
+const BARE = { test: (m: string): boolean => BARE_WORD.test(m) || onlyHandsOver(m) === 'bare' }
 const BARE_WORD = /^(?:yes+|yep|yeah|ok(?:ay)?|go|go ahead|do it|sure|alright|thanks?|please|continue|no|nope)[\s.!?]*$/i
 
 /**
@@ -134,7 +134,7 @@ const GOES_ON = /^(?:actually|no+|nope|nah|nein|wait|sorry|instead)\b/i
  * What was written after a message about this send may take it back ("actually no, cancel that") and is
  * never left out. Bare acknowledgements count for nothing. Oldest first.
  */
-export function sortPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): SortedWords {
+function sortOrders(messages: (string | PersonWord)[], brief: string, to: SendTo): SortedWords {
   const about = `${brief}\n${to.agent ?? ''}`
   const all = messages
     .map((m) => (typeof m === 'string' ? { text: m } : m))
@@ -171,6 +171,20 @@ export function sortPersonWords(messages: (string | PersonWord)[], brief: string
     else (latest.has(i) ? res.own : res.out).push(m)
   })
   return res
+}
+
+/**
+ * `sortOrders`, with a limit set to the Conductor on a named thing ("dont do the release yourself") passed along
+ * as just that, never as this agent's order and never in the place of one.
+ */
+export function sortPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): SortedWords {
+  const all = messages.map((m) => (typeof m === 'string' ? { text: m } : m))
+  const limits = all.filter((m) => onlyHandsOver(m.text) === 'limit')
+  const res = sortOrders(all.filter((m) => !limits.includes(m)), brief, to)
+  if (!limits.length) return res
+  const at = (m: PersonWord): number => all.findIndex((x) => x.text.trim() === m.text)
+  const also = [...res.also, ...limits.map((m) => ({ text: m.text.trim(), ...(m.replyTo ? { replyTo: m.replyTo } : {}) }))]
+  return { ...res, also: also.sort((a, b) => at(a) - at(b)) }
 }
 
 /** The messages that are about this send (`sortPersonWords`). */
