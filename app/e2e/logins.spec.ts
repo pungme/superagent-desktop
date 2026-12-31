@@ -15,7 +15,7 @@ import { execFileSync } from 'child_process'
 import { createServer, Server, IncomingMessage } from 'http'
 import type { AddressInfo } from 'net'
 import { totpCode } from '../src/main/totp'
-import { NO_KEYCHAIN, standIn } from './stand-in'
+import { NO_KEYCHAIN, pressAsk, standIn } from './stand-in'
 
 /**
  * Saved logins (Settings → Logins, main/logins.ts): an agent signs in to a local
@@ -459,7 +459,7 @@ test('never on another origin: the lookalike page gets nothing and nobody is ask
   const framed = tool('sign_in', { login: 'Acme' })
   // The real site's page: asks first, then refuses the frame.
   await expect(window.getByTestId('login-ask')).toBeVisible()
-  await window.getByTestId('login-once').click()
+  await pressAsk(window.getByTestId('login-once'))
   expect(await framed).toMatch(/not on the page itself|frame/)
   expect(stolen).toEqual([])
 })
@@ -468,7 +468,7 @@ test('a GET form is not sent (the password would be in the address)', async () =
   await tool('browser_navigate', { url: `${siteUrl}getlogin` })
   const p = tool('sign_in', { login: 'Acme' })
   await expect(window.getByTestId('login-ask')).toBeVisible()
-  await window.getByTestId('login-once').click()
+  await pressAsk(window.getByTestId('login-once'))
   expect(await p).toMatch(/GET/)
   const read = await tool('browser_read_page')
   expect(leaks(read)).toEqual([])
@@ -511,7 +511,7 @@ test('signs in with password and 2FA; everything the agent tries meanwhile sees 
         )
     }
   })()
-  await window.getByTestId('login-always').click()
+  await pressAsk(window.getByTestId('login-always'))
   const out = await signing
   stop = true
   await tries
@@ -562,7 +562,7 @@ test('"Always" was for the sign-in page: another page of the site asks again, an
   const p = tool('sign_in', { login: 'Acme' })
   await expect(window.getByTestId('login-ask')).toBeVisible()
   await expect(window.getByTestId('login-ask')).toContainText('/account/delete')
-  await window.getByTestId('login-deny').click()
+  await pressAsk(window.getByTestId('login-deny'))
   expect(await p).toMatch(/said no/)
   expect(seenBodies.length).toBe(sent)
 })
@@ -571,7 +571,7 @@ test('a form with another field filled in is not filled, even when the person al
   await tool('browser_navigate', { url: `${siteUrl}settings` })
   const p = tool('sign_in', { login: 'Acme' })
   await expect(window.getByTestId('login-ask')).toBeVisible()
-  await window.getByTestId('login-once').click()
+  await pressAsk(window.getByTestId('login-once'))
   expect(await p).toMatch(/other fields filled in/)
   expect(leaks(await tool('browser_read_page'))).toEqual([])
 })
@@ -580,7 +580,7 @@ test("a submit button's formaction to another origin is refused", async () => {
   await tool('browser_navigate', { url: `${siteUrl}formaction` })
   const p = tool('sign_in', { login: 'Acme' })
   await expect(window.getByTestId('login-ask')).toBeVisible()
-  await window.getByTestId('login-once').click()
+  await pressAsk(window.getByTestId('login-once'))
   expect(await p).toMatch(/Not signed in/)
   expect(stolen).toEqual([])
 })
@@ -654,7 +654,7 @@ test('a single-page app: the password left in its variables, storage and hidden 
   // Another page than the one "Always" was given for: asked again.
   const p = tool('sign_in', { login: 'Acme' })
   await expect(window.getByTestId('login-ask')).toBeVisible()
-  await window.getByTestId('login-always').click()
+  await pressAsk(window.getByTestId('login-always'))
   const out = await p
   expect(out).toMatch(/Signed in/)
   const left = await tool('browser_evaluate', {
@@ -670,7 +670,7 @@ test('a wrong saved password: refused by the site, and the field is emptied befo
   await tool('browser_navigate', { url: `${siteUrl}login` })
   const p = tool('sign_in', { login: 'Acme (old password)' })
   await expect(window.getByTestId('login-ask')).toBeVisible()
-  await window.getByTestId('login-once').click()
+  await pressAsk(window.getByTestId('login-once'))
   const out = await p
   expect(out).toMatch(/Not signed in/)
   const read = await tool('browser_read_page')
@@ -683,7 +683,7 @@ test('a wrong saved password: refused by the site, and the field is emptied befo
   await tool('browser_navigate', { url: `${siteUrl}login` })
   const denied = tool('sign_in', { login: 'Acme (old password)' })
   await expect(window.getByTestId('login-ask')).toBeVisible()
-  await window.getByTestId('login-deny').click()
+  await pressAsk(window.getByTestId('login-deny'))
   expect(await denied).toMatch(/said no/)
 })
 
@@ -776,7 +776,7 @@ test('a site that keeps the password in its own storage: removed while filling, 
   await tool('browser_navigate', { url: `${siteUrl}leaky` })
   let p = tool('sign_in', { login: 'Leaky' })
   await expect(window.getByTestId('login-ask')).toBeVisible()
-  await window.getByTestId('login-always').click()
+  await pressAsk(window.getByTestId('login-always'))
   expect(await p).toMatch(/Signed in/)
   const left = await tool('browser_evaluate', {
     expression: "String(localStorage.getItem('kept'))"
@@ -869,6 +869,6 @@ test('an older copy of the logins file put back brings back no "Always" the pers
   const p = tool('sign_in', { login: 'Acme' })
   // Asked again, not filled silently.
   await expect(window.getByTestId('login-ask')).toBeVisible()
-  await window.getByTestId('login-deny').click()
+  await pressAsk(window.getByTestId('login-deny'))
   expect(await p).toMatch(/said no/)
 })

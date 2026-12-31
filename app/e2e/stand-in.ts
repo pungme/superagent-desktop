@@ -1,3 +1,4 @@
+import { expect, type Locator } from '@playwright/test'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -46,4 +47,19 @@ require('readline').createInterface({ input: process.stdin }).on('line', (l) => 
     env: { HOME: home, COVE_E2E_CLAUDE_BIN: claude },
     remove: () => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
+}
+
+/**
+ * Press a button on a card in the chat that asks the person something. A new card takes no press for a
+ * moment (press-pause.ts), and an early one starts that moment again: so wait, as a person would, until the
+ * card says it is over. It is read off the card itself (its box has "wait" until then), never a fixed time.
+ */
+export async function pressAsk(button: Locator, timeout = 30_000): Promise<void> {
+  await button.waitFor({ timeout })
+  const box = (cls: string): string => `contains(concat(" ", normalize-space(@class), " "), " ${cls} ")`
+  const paused = button.locator(`xpath=ancestor::*[${box('easy-pause')} or ${box('easy-guard-actions')}]`)
+  // The box is there at all: were it renamed, "nothing waits" would be true of any page.
+  await expect(paused).not.toHaveCount(0)
+  await expect(button.locator(`xpath=ancestor::*[${box('wait')}]`)).toHaveCount(0)
+  await button.click({ timeout })
 }

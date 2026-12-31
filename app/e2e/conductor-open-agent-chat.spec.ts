@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
+import { pressAsk } from './stand-in'
 
 /**
  * An agent opened inside the Conductor is the agent's OWN chat (its mounted EasyChat, docked under
@@ -430,7 +431,7 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
       // The opened agent's own card says what it is about before Approve.
       await expect(card.getByTestId('guard-line')).toContainText('wants to run: npm run build')
       await shot(page, 'approval')
-      await card.getByTestId('guard-approve').click()
+      await pressAsk(card.getByTestId('guard-approve'))
       expect(await asked).toContain('allow')
       await expect(card).toHaveCount(0)
     })

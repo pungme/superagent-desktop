@@ -20,6 +20,7 @@ import { tmpdir } from 'os'
 import { execFileSync } from 'child_process'
 import { createServer, type Server } from 'https'
 import type { AddressInfo } from 'net'
+import { pressAsk } from './stand-in'
 
 /**
  * A saved login offered to the PERSON at a sign-in field (main/login-hand.ts): the
@@ -196,7 +197,7 @@ async function allowOnce(asked: Promise<string>): Promise<void> {
   const once = win.getByTestId('login-once')
   const early = await Promise.race([once.waitFor({ timeout: 60_000 }).then(() => null), asked])
   if (early !== null) throw new Error(`No card: sign_in was answered with "${early}"`)
-  await once.click()
+  await pressAsk(once)
 }
 const save = (name: string, origin: string, username: string, password: string): Promise<unknown> =>
   win.evaluate((l) => window.cove.loginsSave({ ...l, scope: 'global' as const }), {
@@ -992,7 +993,7 @@ test('the person going on frees a page that would not reload, and a mouse passin
   await win.waitForTimeout(HOLD_MS + 300)
   // Asked for a real one, it is the emptied page the person is asked about.
   const asked = rpc('sign_in', { login: 'Acme' })
-  await win.getByTestId('login-deny').click({ timeout: 15_000 })
+  await pressAsk(win.getByTestId('login-deny'), 15_000)
   expect(await asked).toContain('the person said no')
   expect(await readBack()).not.toContain(reversed(PW))
 })
@@ -1103,7 +1104,7 @@ test('a computer tool that takes long keeps the offer away until it is through',
   const long = rpc('computer_screenshot')
   await see(null)
   await never(AGENT_MS + 1500)
-  await win.getByTestId('guard-deny').click({ timeout: 10_000 })
+  await pressAsk(win.getByTestId('guard-deny'), 10_000)
   await long
   await never(1000)
   await see('list')
