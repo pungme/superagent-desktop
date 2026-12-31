@@ -21,6 +21,8 @@ export interface AskChat {
   title: string
   /** The Main chat of the Conductor this chat is, or works for. */
   conductor?: string
+  /** Open brings its project back from the Archive. */
+  projectArchived?: boolean
 }
 
 /** One row that leads to the card: a chat of a Conductor, with how much of it waits. */

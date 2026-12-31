@@ -262,6 +262,7 @@ test('real data: Today leads to the one card, and answers other chats with the r
     expect(await signIn).toContain('said no')
     // And one of an archived chat, which no list shows.
     await today()
+    await expect(oldLogin.getByRole('button', { name: 'Open' })).not.toHaveAttribute('title')
     await oldLogin.getByRole('button', { name: 'Open' }).click()
     await expect(own).toContainText('Shop admin', { timeout: 30_000 })
     // The simulators are the Mac's real ones: this test shows none.
@@ -271,6 +272,10 @@ test('real data: Today leads to the one card, and answers other chats with the r
     expect(await oldSignIn).toContain('said no')
     // And one whose whole project is archived.
     await today()
+    // Its Open says so beforehand; an archived chat's does not, its project stays where it is.
+    const back = 'Brings the project back from the archive'
+    await expect(row('release:notes').getByRole('button', { name: 'Open' })).toHaveAttribute('title', back)
+    await expect(page.locator(`.today [title="${back}"]`)).toHaveCount(1)
     await row('release:notes').getByRole('button', { name: 'Open' }).click()
     const guardCard = page.locator('.easy-guard:visible')
     await expect(guardCard).toContainText('release:notes', { timeout: 30_000 })

@@ -108,6 +108,8 @@ export interface ChatRef {
   spaceId: string
   /** The chat, or its project, is in the Archive. */
   archived: boolean
+  /** Its project is: opening the chat from Today brings that back. */
+  projectArchived: boolean
   /** The Main chat of the Conductor it is, or works for (today.ts): its requests are answered there. */
   conductor?: string
 }
@@ -120,9 +122,14 @@ export function chatRefs(
 ): ChatRef[] {
   const select = `SELECT c.id, c.workspaceId, COALESCE(c.title, '') AS title, c.claudeSessionId AS session,
             COALESCE(CASE WHEN c.workspaceId = @desk THEN c.spaceId ELSE w.spaceId END, @first) AS spaceId,
-            (c.archivedAt IS NOT NULL OR (w.archivedAt IS NOT NULL AND c.workspaceId != @desk)) AS archived
+            (c.archivedAt IS NOT NULL OR (w.archivedAt IS NOT NULL AND c.workspaceId != @desk)) AS archived,
+            (w.archivedAt IS NOT NULL AND c.workspaceId != @desk) AS projectArchived
      FROM chats c LEFT JOIN workspaces w ON w.id = c.workspaceId`
-  type Row = Omit<ChatRef, 'key' | 'archived' | 'conductor'> & { session: string | null; archived: number }
+  type Row = Omit<ChatRef, 'key' | 'archived' | 'projectArchived' | 'conductor'> & {
+    session: string | null
+    archived: number
+    projectArchived: number
+  }
   const names = { desk: desktopWorkspaceId, first: firstSpaceId }
   const found = new Map<string, Row>()
   const byId = db.prepare(`${select} WHERE c.id = @key`)
@@ -143,7 +150,7 @@ export function chatRefs(
   return asked.flatMap((key) => {
     const r = found.get(key)
     if (!r) return []
-    const { session: _session, archived, ...ref } = r
-    return [{ ...ref, key, archived: !!archived }]
+    const { session: _session, archived, projectArchived, ...ref } = r
+    return [{ ...ref, key, archived: !!archived, projectArchived: !!projectArchived }]
   })
 }

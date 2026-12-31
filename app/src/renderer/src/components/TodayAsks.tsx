@@ -198,7 +198,11 @@ function Ask({
           </span>
         )}
         {/* About a key or a login: only its own card in the chat takes the answer. */}
-        <button className={`today-pill${here ? '' : ' strong'}`} onClick={onOpen}>
+        <button
+          className={`today-pill${here ? '' : ' strong'}`}
+          title={chat?.projectArchived ? 'Brings the project back from the archive' : undefined}
+          onClick={onOpen}
+        >
           Open
         </button>
         {here && words.full && (

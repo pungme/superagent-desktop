@@ -85,12 +85,12 @@ describe('chatRefs (Today: a to-do or a permission ask of any workspace)', () =>
         ('g', 'p-gone', 'In an archived project', NULL, NULL, NULL),
         ('loose', '${DESK}', 'Loose', NULL, 'work', NULL)`)
     const got = chatRefs(db, ['w', 's-1', 'a', 'g', 'loose', 'nobody'], DESK, 'default')
-    expect(got.map((r) => [r.key, r.id, r.title, r.spaceId, r.archived])).toEqual([
-      ['w', 'w', 'Nightly import', 'work', false],
-      ['s-1', 'w', 'Nightly import', 'work', false],
-      ['a', 'a', 'Old plan', 'default', true],
-      ['g', 'g', 'In an archived project', 'default', true],
-      ['loose', 'loose', 'Loose', 'work', false]
+    expect(got.map((r) => [r.key, r.id, r.title, r.spaceId, r.archived, r.projectArchived])).toEqual([
+      ['w', 'w', 'Nightly import', 'work', false, false],
+      ['s-1', 'w', 'Nightly import', 'work', false, false],
+      ['a', 'a', 'Old plan', 'default', true, false],
+      ['g', 'g', 'In an archived project', 'default', true, true],
+      ['loose', 'loose', 'Loose', 'work', false, false]
     ])
   })
 })
