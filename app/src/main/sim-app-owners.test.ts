@@ -154,3 +154,25 @@ it('a chat that seems to begin after one made later was cleared: its start is no
   const starts = knownStarts([{ id: 'a', first: 1 }, { id: 'cleared', first: 9 }, { id: 'none', first: null }, { id: 'b', first: 5 }, { id: 'c', first: 7 }])
   expect([...starts].sort()).toEqual([['a', 1], ['b', 5], ['c', 7]])
 })
+it('an agent on record as having had the device always counts, whatever its times say', async () => {
+  const f = make(undefined, undefined, { installedAt: async () => installed, spans: () => new Map([['A', { began: installed + DAY, last: null }]]) })
+  f.cleaner.used(U, 'A')
+  f.cleaner.released(U, 'A')
+  f.now += 60_000
+  await f.look()
+  f.now += APP_GRACE_MS + 1
+  await f.look()
+  expect(f.removed).toEqual([])
+})
+it.each<[string, AppCleanupDeps['changedAt'], boolean]>([
+  ['changed after the agent began', async () => installed + 3 * DAY, true],
+  ['last changed before it began', async () => installed + DAY, false],
+  ['not known', async () => null, true],
+  ['a failed look', () => Promise.reject(new Error('x')), true]
+])('a newer build may be in the old folder: %s', async (_name, changedAt, owner) => {
+  const f = make(undefined, undefined, { installedAt: async () => installed, changedAt, spans: () => new Map([['A', { began: installed + 2 * DAY, last: installed + 4 * DAY }]]) })
+  await f.look()
+  f.now += APP_GRACE_MS + 1
+  await f.look()
+  expect(f.removed.sort()).toEqual(owner ? [] : ['a.app', 'a.xctrunner'])
+})

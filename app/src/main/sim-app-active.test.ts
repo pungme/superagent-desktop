@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
@@ -6,7 +6,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 
 interface Row { c: number | null; s: string | null; at: number }
 /** Whose apps on a shared simulator stay (sim-cleanup.ts `appOwnerActive`). */
-const h = vi.hoisted(() => ({ row: undefined as Row | undefined, all: [] as (Row & { id: string })[], broken: false, wanted: false, first: {} as Record<string, number>, cleared: '' }))
+const h = vi.hoisted(() => ({ row: undefined as Row | undefined, all: [] as (Row & { id: string; event?: number | null })[], broken: false, wanted: false, first: {} as Record<string, number>, cleared: '' }))
 vi.mock('electron', () => ({
   ipcMain: { handle: () => undefined },
   dialog: {},
@@ -26,7 +26,7 @@ vi.mock('./transcripts', () => ({ firstMessageAt: (id: string) => h.first[id] ??
 vi.mock('./simulator', () => ({}))
 vi.mock('./health', () => ({ healthLog: () => undefined }))
 vi.mock('./sim-handoff', () => ({ simWanted: () => h.wanted, simWaiters: () => [], simHasWaiters: () => false }))
-const { activeAppOwners, appInstalledAt, appOwnerActive, appOwnerSpans, setSimAgentProbe } = await import('./sim-cleanup')
+const { activeAppOwners, appChangedAt, appInstalledAt, appOwnerActive, appOwnerSpans, setSimAgentProbe } = await import('./sim-cleanup')
 
 const later = Date.now() + 60 * 60_000
 const DAY = 24 * 60 * 60_000
@@ -81,12 +81,16 @@ it('the possible owners of an unknown app are all of these agents, or cannot be 
   expect(activeAppOwners(later)).toBeNull()
 })
 it('when agents began and had their last turn', () => {
-  h.all = ['a', 'b', 'c'].map((id, i) => ({ id, c: null, s: 'waiting', at: 100 + i }))
+  h.all = ['a', 'b', 'c'].map((id, i) => ({ id, c: null, s: 'waiting', at: 100 + i, event: i + 1 }))
   h.first = { a: 1, b: 2, c: 3 }
   h.cleared = 'b'
   expect([...appOwnerSpans(['a', 'b'])]).toEqual([['a', { began: 1, last: 100 }], ['b', { began: null, last: 101 }]])
-  busy = true // its turn goes on
-  expect(appOwnerSpans(['a']).get('a')).toEqual({ began: 1, last: null })
+  busy = true // its turn goes on: it always counts
+  expect(appOwnerSpans(['a']).size).toBe(0)
+  busy = false
+  h.wanted = true
+  expect(appOwnerSpans(['a']).size).toBe(0)
+  h.wanted = false
   h.broken = true
   expect(appOwnerSpans(['a']).size).toBe(0)
 })
@@ -101,7 +105,24 @@ it('an app is as old as its folder, unless that was copied here', async () => {
     expect(Math.abs(Date.now() - (at ?? 0))).toBeLessThan(60_000)
     expect(await appInstalledAt(pathToFileURL(root).href)).toBeNull()
     expect(await appInstalledAt('nonsense')).toBeNull()
+    expect(await appChangedAt('nonsense')).toBeNull()
+    // A new build put into the same, two days old folder.
+    const before = new Date(Date.now() - 48 * 60 * 60_000)
+    utimesSync(folder, before, before)
+    rmSync(join(folder, 'A b.app'), { recursive: true })
+    mkdirSync(join(folder, 'A b.app'))
+    writeFileSync(join(folder, 'A b.app', 'A'), 'new build')
+    expect(Math.abs(Date.now() - ((await appChangedAt(bundle)) ?? 0))).toBeLessThan(60_000)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+it.each<[string, number, number | null, number | null]>([
+  ['its first message was edited and sent again later', 900, 1, 1],
+  ['the first message is the earlier one', 1, 5, 1],
+  ['its events are gone', 1, null, null]
+])('when a chat began: %s', (_name, message, event, began) => {
+  h.all = [{ id: 'a', c: null, s: 'waiting', at: 1000, event }]
+  h.first = { a: message }
+  expect(appOwnerSpans(['a']).get('a')).toEqual({ began, last: 1000 })
 })

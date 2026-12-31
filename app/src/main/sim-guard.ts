@@ -26,7 +26,7 @@ import {
 
 const UDID = /\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b/gi
 /** What uses a simulator, and so keeps hold of the agent's own. */
-const MAY_DRIVE = /\b(?:simctl|xcodebuild|xcrun|maestro|fastlane|idb|baguette|sim\w*|make|run:ios|flutter\s+(?:run|drive|install)|detox\s+test|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?ios)\b|\.(?:sh|py|rb|mjs|cjs|js|swift)\b/i
+const MAY_DRIVE = /\b(?:simctl|xcodebuild|xcrun|maestro|fastlane|idb|baguette|sim\w*|make|run[:-]ios|flutter\s+(?:run|drive|install)|detox\s+test|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?ios)\b|\.(?:sh|py|rb|mjs|cjs|js|swift)\b/i
 /** Also looked at while the device must restart first: tools that may install, and do not say so. */
 const MAY_INSTALL = /\b(?:expo|flutter|detox|react-native)\b/i
 /** simctl verbs that only look. */

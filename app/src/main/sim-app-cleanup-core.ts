@@ -20,11 +20,14 @@ export interface AppCleanupDevice { udid: string; shared: boolean; booted: boole
 export interface AgentSpan { began: number | null; last: number | null }
 /** A step an agent left running may install a little after its turn, and clocks differ (a phone's message). */
 export const SPAN_SLACK_MS = 60 * 60_000
-/** Could this agent have installed what appeared then? Anything not known: yes. */
-export function couldInstall(span: AgentSpan | undefined, installed: number | null): boolean {
+/**
+ * Could this agent have installed what appeared then? Anything not known: yes. `changed`: the last change to the app's
+ * folder, where a newer build may have been put into the old one.
+ */
+export function couldInstall(span: AgentSpan | undefined, installed: number | null, changed: number | null = installed): boolean {
   if (installed === null || !span) return true
   if (span.last !== null && span.last + SPAN_SLACK_MS < installed) return false
-  return span.began === null || span.began - SPAN_SLACK_MS <= installed
+  return span.began === null || changed === null || span.began - SPAN_SLACK_MS <= Math.max(installed, changed)
 }
 /**
  * When chats began, by their first message, in the order the chats were made. One that seems to begin after a chat
@@ -54,6 +57,8 @@ export interface AppCleanupDeps {
   about?(): string[] | null
   /** When this app's folder was made. Null: not known. */
   installedAt?(bundle: string): Promise<number | null>
+  /** When it was last changed. Null: not known. */
+  changedAt?(bundle: string): Promise<number | null>
   /** When these agents began and had their last turn. Whoever is missing, or null: not known. */
   spans?(chatIds: string[]): ReadonlyMap<string, AgentSpan>
   /** A pane still shows it. At a handover only test runners go then, never an app someone may be looking at. */
@@ -243,14 +248,17 @@ export class SimAppCleanup {
         return typeof bundle === 'string' && bundle && !NEVER_REMOVED.test(id) && this.seen.get(udid)?.get(id)?.bundle !== bundle ? [bundle] : []
       })
       const installed = new Map(await Promise.all(
-        fresh.map(async (b) => [b, (await this.deps.installedAt?.(b).catch(() => null)) ?? null] as const)
+        fresh.map(async (b) => {
+          const made = (await this.deps.installedAt?.(b).catch(() => null)) ?? null
+          return [b, { made, changed: this.deps.changedAt ? await this.deps.changedAt(b).catch(() => null) : made }] as const
+        })
       ))
       const had = new Set(this.tenants.get(udid))
       // Installation identity is the container path from simctl, not just the bundle ID. A reinstall
       // changes it and restarts the grace. A real app without one is never removed.
       // Whose it is: known for certain only when it was not there at the look before and somebody had the device
       // since. Otherwise it may be anybody's who had it, waits for it, or is active at all now, and who was there
-      // when it was installed: began before, and had a turn since.
+      // when it was installed: began before, and had a turn since. Who is on record as having had the device always counts.
       const previous = this.seen.get(udid)
       const inLine = this.deps.waiting?.(udid) ?? []
       let anybody: string[] | null = null
@@ -272,7 +280,7 @@ export class SimAppCleanup {
           anybody = [...new Set([...had, ...inLine, ...about])]
           spans = this.deps.spans?.(anybody) ?? spans
         }
-        const may = sure ? had : (anybody ?? []).filter((c) => couldInstall(spans.get(c), installed.get(bundle) ?? null))
+        const may = sure ? had : (anybody ?? []).filter((c) => had.has(c) || couldInstall(spans.get(c), installed.get(bundle)?.made ?? null, installed.get(bundle)?.changed ?? null))
         observed.set(id, { bundle, since: this.deps.now(), by: new Set([...(old?.by ?? []), ...may]), sure })
       }
       this.tenants.set(udid, new Set(this.during.get(udid)))

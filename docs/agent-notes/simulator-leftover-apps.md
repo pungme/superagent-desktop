@@ -40,8 +40,11 @@ shared; the question is open. Never add a device on its name, its owner or its w
   not there at that look is theirs (`sure`). On the very first look, when nobody claimed the device, or when its saved entry
   is broken, it may be of anyone who had it, is in line, or is active at all at that moment (`activeAppOwners`),
   **and could have installed it** (`couldInstall`): it began before the app's folder was made and had a turn since, with an
-  hour to spare on both sides. A chat's start is its first message (`appOwnerSpans`); not known, so it counts, for a
-  cleared chat and one that seems to begin after a chat made later. When who is active
+  hour to spare on both sides. A chat's start is the earlier of its first message and its first row in
+  `chat_events` (`appOwnerSpans`: an edited first message gets a new time); not known, so it counts, without both, for a
+  cleared chat and one that seems to begin after a chat made later. Whoever is in a turn, wants a simulator or is on record as having had the device since the
+  last look always counts. "Began before" is held against the folder's last change, not its making: a newer build may have
+  been put into the same folder. When who is active
   cannot be told, the look decides and saves nothing. Kept in kv `sim.appOwners`, so a restart of Superagent forgets nothing;
   who had the device stays in the record until a look has its answer.
 - The very first look at a handover takes no runner while somebody else waits.

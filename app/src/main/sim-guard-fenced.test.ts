@@ -52,7 +52,7 @@ it('only what uses the simulator keeps hold of it', async () => {
     expect(await run(c)).toBe('passes')
     expect(touched, c).not.toHaveBeenCalled()
   }
-  for (const c of ['npx expo run:ios', 'flutter run', 'yarn detox test', 'npm run ios']) {
+  for (const c of ['npx expo run:ios', 'npx react-native run-ios', 'flutter run', 'yarn detox test', 'npm run ios']) {
     touched.mockClear()
     await run(c)
     expect(touched, c).toHaveBeenCalled()

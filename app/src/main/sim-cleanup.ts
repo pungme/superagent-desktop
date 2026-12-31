@@ -1,6 +1,7 @@
 import { setSimAppActivity } from './sim-app-activity'
 import { simHasWaiters, simWaiters, simWanted } from './sim-handoff'
 import { APP_GRACE_MS, SimAppCleanup, knownStarts, sharedAppDevices, type AgentSpan } from './sim-app-cleanup-core'
+import type { Stats } from 'fs'
 import { stat } from 'fs/promises'
 import { fileURLToPath } from 'url'
 import { firstMessageAt } from './transcripts'
@@ -1024,28 +1025,53 @@ export function activeAppOwners(now = Date.now()): string[] | null {
     return null
   }
 }
-/** When they began and had their last turn, for whom that is known. Read only when an app of unknown owner turns up. */
+/**
+ * When they began and had their last turn, for whom that is known; whoever is in a turn or wants a simulator is left
+ * out, and so counts. A chat began with the earlier of its first message and its first event: a message edited and sent
+ * again carries a new time, and its events stay. Without both it is not known. Read only when an app of unknown owner
+ * turns up.
+ */
 export function appOwnerSpans(chatIds: string[]): Map<string, AgentSpan> {
   const out = new Map<string, AgentSpan>()
   try {
     // rowid: the order they were made in.
-    const rows = getDb().prepare('SELECT id, updatedAt AS at FROM chats ORDER BY rowid').all() as { id: string; at: number }[]
-    const starts = knownStarts(rows.map(({ id }) => ({ id, first: kvGet(clearedKey(id)) ? null : firstMessageAt(id) })))
+    const rows = getDb()
+      .prepare(
+        `SELECT id, updatedAt AS at, (SELECT ts FROM chat_events WHERE chatId = chats.id ORDER BY seq LIMIT 1) AS event
+         FROM chats ORDER BY rowid`
+      )
+      .all() as { id: string; at: number; event: number | null }[]
+    const starts = knownStarts(rows.map(({ id, event }) => {
+      const message = event && !kvGet(clearedKey(id)) ? firstMessageAt(id) : null
+      return { id, first: message && event ? Math.min(message, event) : null }
+    }))
     const wanted = new Set(chatIds)
     for (const { id, at } of rows)
-      if (wanted.has(id)) out.set(id, { began: starts.get(id) ?? null, last: at > 0 && !isAgentBusy(id) && !simWanted(id) ? at : null })
+      if (wanted.has(id) && !isAgentBusy(id) && !simWanted(id)) out.set(id, { began: starts.get(id) ?? null, last: at > 0 ? at : null })
   } catch (e) {
     healthLog(`sim app cleanup: when agents worked is not known: ${String(e)}`)
     out.clear()
   }
   return out
 }
+const appFolder = async (bundle: string): Promise<Stats | null> => {
+  const folder = /^.*\/Containers\/Bundle\/Application\/[0-9A-F-]{36}(?=\/)/i.exec(fileURLToPath(bundle))?.[0]
+  return folder ? stat(folder) : null
+}
+/** When it was last changed: whether every install makes a new folder is not certain. */
+export async function appChangedAt(bundle: string): Promise<number | null> {
+  try {
+    const s = await appFolder(bundle)
+    return s && Math.max(s.mtimeMs, s.ctimeMs)
+  } catch {
+    return null
+  }
+}
 /** When the folder of an installed app was made. A folder changed before it was made was copied here: not known. */
 export async function appInstalledAt(bundle: string): Promise<number | null> {
   try {
-    const folder = /^.*\/Containers\/Bundle\/Application\/[0-9A-F-]{36}(?=\/)/i.exec(fileURLToPath(bundle))?.[0]
-    if (!folder) return null
-    const s = await stat(folder)
+    const s = await appFolder(bundle)
+    if (!s) return null
     return s.birthtimeMs > 0 && s.birthtimeMs <= Date.now() + 1000 && s.mtimeMs >= s.birthtimeMs - 1000 ? s.birthtimeMs : null
   } catch {
     return null
@@ -1061,6 +1087,7 @@ function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   about: () => activeAppOwners(),
   spans: appOwnerSpans,
   installedAt: appInstalledAt,
+  changedAt: appChangedAt,
   saveApps: (json) => kvSet(APP_OWNERS_KEY, json),
   unused: async (u, handoff) => {
     if (chatsOnSimulator(u).length || (!handoff && (isMirroring(u) || simHasWaiters(u)))) return false
