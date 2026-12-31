@@ -35,6 +35,9 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   two clocks (wall and monotonic), Remove, a quit, the key replaced or deleted, the chat closed, archived or deleted. A command is cut at
   its end, and looked at again before each one of a batch. Its answer is a channel of its own (`keys:allow-hour` -> `resolveKeyHour`, the
   app's own window, with the text the card drew), never the `trustRest` flag. Agents are not told of it by `keys_list`.
+- **Three gaps closed after the review of the wide Always** (2026-12-31): inline code is also refused behind `--import` / `--require` / `-r`,
+  as `--eval=…` and as a `data:` address (`beforeScript`); an Always taken back while a batch runs stops the commands that have not started
+  (`stands`; a yes for this once runs to its end); one Always for two keys, removed at either, goes from both (`disallow` = `drop`).
 - **TypeScript** (`loaderOf`): node with ONE `--import` / `--require` of the loader file of an installed tsx or ts-node, given as a path. Its
   real path has to be `…/node_modules/<package>/<known file>` and the whole package counts (`whole`). `--import` is read as an address:
   `%`, `?`, `#`, `//` are not taken. All other forms are wide. A tsconfig above the script's folder is a setting, not checked.

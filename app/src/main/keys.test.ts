@@ -1028,6 +1028,61 @@ describe('Always allow', () => {
     expect(out).not.toContain('good')
   })
 
+  for (const kind of ['pinned', 'wide'] as const)
+    for (const first of [true, false])
+      it(`note 3: Remove of a ${kind} Always, ${first ? 'just given' : 'given before'}, during a batch: the next command does not start`, async () => {
+        const a = await agent()
+        await keep(a, TOKEN)
+        const [on, go] = [join(root, 'on'), join(root, 'go')]
+        put('s/x.js', "console.log('good')")
+        put('s/wait.js', `const fs=require('fs');fs.writeFileSync(${JSON.stringify(on)},'');const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(go)})){clearInterval(t);console.log('first')}},20)`)
+        put('x.sh', '#!/bin/sh\necho good\n'); chmodSync(at('x.sh'), 0o755)
+        const two = { ...cmd(), commands: [[process.execPath, at('s/wait.js')], kind === 'wide' ? ['./x.sh'] : [process.execPath, at('s/x.js')]] }
+        if (!first) {
+          writeFileSync(go, '')
+          expect((await always(a, two)).out).toContain('good')
+          rmSync(go); rmSync(on)
+        }
+        const r = a.call('run_with_key', two)
+        if (first) await answer(true, true)
+        await vi.waitFor(() => expect(existsSync(on)).toBe(true), 5000)
+        const [k] = await ipc<Kept>('keys:list')
+        expect(k.allowed![0].wide === true).toBe(kind === 'wide')
+        expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
+        writeFileSync(go, '')
+        const out = await r
+        expect(out).toContain('first')
+        expect(out).toContain('took back “Always allow”')
+        expect(out).not.toContain('good')
+        // A yes for this once has nothing to take back: it runs to its end.
+        const once = a.call('run_with_key', two)
+        await answer(true)
+        expect(await once).toContain('good')
+      }, 20_000)
+
+  it('note 4: one Always for two keys, taken back at one of them, is gone from both, over a restart', async () => {
+    let a = await agent()
+    await keep(a, TOKEN)
+    const second = a.call('ask_for_key', { reason: 'x', keys: [{ name: 'other' }] })
+    await paste(await box(), 'made-up-second-key-12345'); await second
+    put('s/x.js', "console.log('good')")
+    const one = cmd(process.execPath, at('s/x.js')) as { keys: object[] }
+    const both = { ...one, keys: [...one.keys, { key: 'other', give_as: 'env', env_name: 'TWO' }] }
+    await always(a, one)
+    await always(a, both)
+    const kept = async (): Promise<number[]> => (await ipc<Kept>('keys:list')).map((k) => k.allowed?.length ?? 0).sort()
+    expect(await kept()).toEqual([1, 2])
+    const other = (await ipc<Kept>('keys:list')).find((k) => k.allowed?.length === 1)!
+    expect(await ipc('keys:disallow', other.id, other.allowed![0].id)).toBe(true)
+    expect(await kept()).toEqual([0, 1])
+    await start()
+    a = await agent()
+    expect(await kept()).toEqual([0, 1])
+    expect(await asks(a.call('run_with_key', both))).toBe(true)
+    // The yes for the one key alone is another one.
+    expect(await asks(a.call('run_with_key', one))).toBe(false)
+  }, 20_000)
+
   it('an hour is given in the app’s own window only, for the card as drawn, and by no other yes', async () => {
     const a = await agent()
     await keep(a, TOKEN)

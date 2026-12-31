@@ -264,11 +264,19 @@ export const runsCode = (program: string): boolean => {
   return INTERPRETER.test(n) || RUNNER.test(n)
 }
 const INLINE =
-  /^(-c|-e|-p|-r|-E|-pe|-ne|-i|--eval|--print|--interactive|eval|repl)$|^-[a-zA-Z]*[ce]$/
+  /^(-c|-e|-p|-r|-E|-pe|-ne|-i|--eval|--print|--interactive|eval|repl)$|^-[a-zA-Z]*[ce]$|^--(eval|print)=/
+/** Switches whose next word is code loaded first, not the script: `--import ./x.mjs -e "…"`. */
+const LOADS = /^(-r|--(import|require|preload|(experimental-)?loader))$/
+/** Code written as an address (`--import data:text/javascript,…`). Blanks in it are dropped, as node does. */
+const isDataUrl = (a: string): boolean =>
+  // eslint-disable-next-line no-control-regex
+  /^(--[a-z-]+=)?data:/i.test(a.replace(/[\0-\x20]/g, ''))
 
 /** An interpreter's own arguments: what comes before the script it runs. */
 function beforeScript(argv: string[]): string[] {
-  const at = argv.findIndex((a, i) => i > 0 && !a.startsWith('-') && /[/.]/.test(a))
+  const at = argv.findIndex(
+    (a, i) => i > 0 && !a.startsWith('-') && /[/.]/.test(a) && !LOADS.test(argv[i - 1])
+  )
   return argv.slice(1, at < 0 ? undefined : at)
 }
 
@@ -281,7 +289,7 @@ export function refusedCommand(argv: string[]): string | null {
     return `${base} only prints, copies or passes on what it is given, so it never gets a key. Give the key to the program that needs it, directly (no shell, no pipes)`
   if (
     INTERPRETER.test(base) &&
-    (argv.length === 1 || beforeScript(argv).some((a) => INLINE.test(a)))
+    (argv.length === 1 || beforeScript(argv).some((a) => INLINE.test(a) || isDataUrl(a)))
   )
     return `${base} with code in the command itself never gets a key. Put the code in a file in the project and run that file`
   return null

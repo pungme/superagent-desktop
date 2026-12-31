@@ -733,7 +733,9 @@ export function registerKeyTools(
       }
       // A wide yes still counts once the command can be pinned. A pinned one never stands in for a wide one.
       const widely = vault().isAllowed(ids, hourOf.mark, true)
-      const before = widely || (!wide && vault().isAllowed(ids, mark))
+      const stands = (): boolean =>
+        vault().isAllowed(ids, hourOf.mark, true) || (!wide && vault().isAllowed(ids, mark))
+      const before = stands()
       const inHour = !before && hourLeft(hourOf) > 0
       const answer = before
         ? ('always' as const)
@@ -782,7 +784,8 @@ export function registerKeyTools(
           'Not run: the program changed while the question was open, or a file the command names or the key did. Call again.'
         )
       if (extra.signal.aborted) return text('Not run: the call was cancelled.')
-      if (answer === 'always' && !before) always()
+      // One that could not be kept is a yes for this once, and those run to their end.
+      const byAlways = before || (answer === 'always' && always())
       if (answer === 'hour' && !inHour) hour()
       const values = ids.map((id, i) => {
         const r = vault().find(ctx.workspaceId, uses[i].key)
@@ -803,6 +806,10 @@ export function registerKeyTools(
         // Over, or taken back in Settings, while the one before it ran.
         if (hourly && !hourLeft(hourOf)) {
           out.push('(not run: the hour the person allowed is over)')
+          break
+        }
+        if (byAlways && !stands()) {
+          out.push('(not run: the person took back “Always allow” for this, or the key was changed)')
           break
         }
         // A step before this one had time to run: what the person saw named is still what is there.

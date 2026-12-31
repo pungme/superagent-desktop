@@ -79,13 +79,25 @@ describe('commands that get a key', () => {
       ['python3', '-W', 'ignore', '-c', 'x'],
       ['node', '-e', 'x'],
       ['node'],
-      ['cp', '{key}', '/tmp/x']
+      ['cp', '{key}', '/tmp/x'],
+      // Code in the command behind a file that is loaded first, or as the thing loaded.
+      ['node', '--import', './x.mjs', '-e', 'code'],
+      ['node', '--import=./x.mjs', '-e', 'code'],
+      ['node', '--require', './x.cjs', '--import', './y.mjs', '-pe', 'code'],
+      ['node', '-r', './x.cjs', '-e', 'code'],
+      ['ruby', '-r', './x.rb', '-e', 'code'],
+      ['node', '--import', './x.mjs', '--eval=code'],
+      ['node', '--import', 'data:text/javascript,code', 'run.js'],
+      ['node', '--import= DA\tTA:text/javascript,code', 'run.js']
     ])
       expect(refusedCommand(c), c.join(' ')).toBeTruthy()
     for (const c of [
       ['kubectl', '--kubeconfig={key}', 'get', 'pods'],
       ['curl', 'https://x'],
       ['python3', 'deploy.py', '-c', 'prod'],
+      ['node', '--import', '/x/tsx/dist/loader.mjs', 'run.mts'],
+      ['node', '--import', './x.mjs', '--require', './y.cjs', 'run.mts', '-e', 'prod', 'data:x'],
+      ['node', '--import=./x.mjs', './run.mts', '-e', 'prod'],
       ['gh', 'auth', 'login'],
       ['git', 'push']
     ])
