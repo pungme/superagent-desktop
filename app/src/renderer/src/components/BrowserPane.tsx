@@ -1,3 +1,4 @@
+import { bareAddress } from '../../../shared/bare-address'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserBars } from './BrowserBars'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
@@ -1166,8 +1167,9 @@ export function BrowserPane({
     // (the state.url effect clears pendingNav), so the bar doesn't blink backwards.
     // A list still on its way must not open over the page we are going to.
     suggestSeqRef.current++
-    pendingNavRef.current = target
-    setAddressInput(target)
+    // A name and password typed in it are used once, not left on screen.
+    pendingNavRef.current = bareAddress(target)
+    setAddressInput(pendingNavRef.current)
     window.cove.browserNavigate(paneId, target)
     setShowSuggest(false)
     setSuggestIndex(-1)

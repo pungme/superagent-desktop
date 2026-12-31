@@ -39,4 +39,19 @@ answers, `paneLog`, history, `browserUrl`, saved tabs. Older rows are cleaned at
 workspaces, the `kv` mirror; `lib/saved-addresses.ts` for the window's localStorage, before it is copied to `kv`). No row
 is ever removed: where the bare address is in history already, the cleaned row gets an empty `#`. Known: a site already
 signed in to keeps that sign-in, so typing another name for it has no effect until a restart. Tests:
-`typed-login.test.ts`, `bare-store.test.ts`, `e2e/address-passwords.spec.ts`.
+`typed-login.test.ts`, `bare-address.test.ts`, `bare-store.test.ts`, `e2e/address-passwords.spec.ts`.
+
+After the review (same day):
+- **Brave, Chrome, Edge** report the whole address over CDP although `location.href` leaves the login out. Cleaned where it
+  leaves `external-browser.ts`: the tab list (every chat sees it), the address over the live picture, a failed load, the
+  command line "Sign in yourself" starts the browser with (the person signs in by hand there). There the page is still
+  loaded as typed, so `document.URL` holds it: `browser_evaluate` and console lines lose the page's own login
+  (`withoutOwnLogin`), but a script that re-encodes it first can still read it.
+- The typed login answers only the page's own address (followed inside its site, not to another), never a frame, and goes
+  when that load ends: opened, failed, stopped or a download.
+- An address that does not parse (`http://user:a#b@site/`) is not logged. Left as it is: with nothing or only digits before
+  the `#`, `/` or `?` it is a valid address of another host and cannot be told apart.
+- `pane-debug.log` and `.old` are cleaned at the first line of a run. Titles lose only http and https logins.
+- **Traces left**: copies of old rows can stay in unused parts of `cove.db` (seen from about 100 cleaned rows, and any
+  older free space), and in the window's localStorage files until Chromium compacts them. No tool shows them; reading the
+  files does. No compaction at launch, on purpose.

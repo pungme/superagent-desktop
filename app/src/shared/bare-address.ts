@@ -15,13 +15,37 @@ export function bareAddress(url: string): string {
     u.password = ''
     return u.href
   } catch {
-    return bareText(url)
+    // No address (`http://user:a#b@site/`): where the password ends cannot be told, so all before the last @ goes.
+    return url.replace(/^(\s*[a-z][a-z\d+.-]*:\/\/).*@/is, '$1')
   }
 }
 
-/** The same for every address inside a line of text (a log line, an error, a title). */
+/** The same for every web address inside a text (a title, an error, a log line); `ssh://git@host` stays. */
 export function bareText(text: string): string {
-  return text.includes('@') ? text.replace(/([a-z][a-z\d+.-]*:\/\/)[^\s/?#\\"'<>]*@/gi, '$1') : text
+  return text.includes('@') ? text.replace(/(https?:\/\/)[^\s/?#\\"'<>]*@/gi, '$1') : text
+}
+
+/** An address for a log line, cut short. What does not parse is not written: it may hold a password anywhere. */
+export function loggedAddress(url: string, max: number): string {
+  return URL.canParse(url) ? bareAddress(url).slice(0, max) : '(not an address)'
+}
+
+/** Lines logged by an older version: also addresses that did not parse, and ones cut off inside the password. */
+export function bareLog(text: string): string {
+  return bareText(
+    text
+      .replace(/(https?:\/\/)[^\s/?#@:[]+:(?!\d{1,5}(?:[/?#\s]|$))\S*@/gi, '$1')
+      .replace(/(https?:\/\/)[^\s/?#@:[]+:(?!\d{1,5}(?:[/?#\s]|$))[^\s@]*$/gim, '$1…')
+  )
+}
+
+/** What a script read on a page (document.URL), without that page's own name and password. */
+export function withoutOwnLogin(text: string, pageUrl: string): string {
+  if (!pageUrl.includes('@') || !URL.canParse(pageUrl)) return text
+  const u = new URL(pageUrl)
+  if (!u.username && !u.password) return text
+  const login = u.password ? `${u.username}:${u.password}@` : `${u.username}@`
+  return text.split(`//${login}`).join('//')
 }
 
 const TABS = /^(browserTabs:|cove\.desktopTabs$)/

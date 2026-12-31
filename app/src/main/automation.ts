@@ -1,5 +1,5 @@
 import { loadAddress } from './typed-login'
-import { bareAddress, bareText } from '../shared/bare-address'
+import { bareAddress, bareText, loggedAddress, withoutOwnLogin } from '../shared/bare-address'
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
 import { basePaneOf, HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
@@ -372,7 +372,7 @@ function recordCdpEvent(paneId: string, method: string, params: Record<string, u
       .join(' ')
     pushBounded(consoleBuffers, paneId, {
       level: String(params.type),
-      message: message.slice(0, 500),
+      message: withoutOwnLogin(message, fullAddress(paneId)).slice(0, 500),
       ts: Date.now()
     })
   } else if (method === 'Network.responseReceived') {
@@ -805,7 +805,7 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
   const target = normalizeUrl(url)
   // The agent drives the user's own browser on their own machine — real sites
   // included (that's the whole point of browser automation / routines).
-  paneLog('load-start', paneId, bareAddress(target).slice(0, 60))
+  paneLog('load-start', paneId, loggedAddress(target, 60))
   markAgentLoad(paneId)
   try {
     await loadAddress(contents, target)
@@ -814,7 +814,7 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
     if (/ERR_ABORTED/.test(String(err))) {
       // Superseded by a competing navigation (pane init, a redirect) — ours
       // still matters, so try once more after the dust settles.
-      paneLog('agent-navigate-aborted-retry', paneId, bareAddress(target).slice(0, 120))
+      paneLog('agent-navigate-aborted-retry', paneId, loggedAddress(target, 120))
       await new Promise((r) => setTimeout(r, 600))
       await loadAddress(wc(paneId, opts), target)
     } else {
@@ -823,13 +823,14 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
       paneLog(
         'agent-navigate-failed',
         paneId,
-        `${bareAddress(target).slice(0, 120)} ${bareText(String(err)).slice(0, 160)}`
+        // The error repeats the address: only its code.
+        `${loggedAddress(target, 120)} ${/ERR_\w+( \(-?\d+\))?/.exec(String(err))?.[0] ?? 'failed'}`
       )
       throw err
     }
   }
   markAgentLoad(paneId)
-  paneLog('agent-navigate', paneId, bareAddress(contents.getURL()).slice(0, 120))
+  paneLog('agent-navigate', paneId, loggedAddress(contents.getURL(), 120))
   return bareAddress(contents.getURL())
 }
 
@@ -1974,7 +1975,15 @@ export async function evaluate(paneId: string, expression: string): Promise<stri
     10000,
     'evaluate'
   )
-  return withDialogs(paneId, typeof result === 'string' ? result : JSON.stringify(result), 0)
+  const said = typeof result === 'string' ? result : JSON.stringify(result)
+  return withDialogs(paneId, said && withoutOwnLogin(said, fullAddress(paneId)), 0)
+}
+
+/** The page's address as the browser has it, a typed name and password included. Never goes out. */
+function fullAddress(paneId: string): string {
+  return externalBrowserForPane(paneId)
+    ? (existingExternalPage(paneId)?.fullURL ?? '')
+    : (getPaneWebContents(paneId)?.getURL() ?? '')
 }
 
 export function network(paneId: string): NetEntry[] {
