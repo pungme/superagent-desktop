@@ -11,6 +11,7 @@ import {
   goWord,
   kindsLine,
   later,
+  needsPerson,
   nextOf,
   phoneFeed,
   previous,
@@ -211,6 +212,13 @@ describe('the feed', () => {
       expect(phoneFeed(f).open.map((x) => [x.chatId, x.ask?.question])).toEqual([['c1', 'Which blue?'], ['c2', 'B?']])
       expect([a.state, a.status]).toEqual([state, legacyStatus(state as NonNullable<ConductorSession['state']>)])
     })
+    it('shows a permission it holds, once, in the card and on the phone', () => {
+      const approval = { requestId: 'gate-1', toolName: 'Bash', preview: 'git push' }
+      const a = marked({ approval }, { approval: true })
+      const f = decisionFeed('main', [a], undefined, (c) => (c === 'c1' ? [{ approval, at: 5 }] : []))
+      expect(f.open.map((x) => x.approval?.requestId)).toEqual(['gate-1'])
+      expect(phoneFeed(f).open.map((x) => x.id)).toEqual(['a:gate-1'])
+    })
     it('has nothing there once it is answered, withdrawn or closed', () => {
       const f = decisionFeed('main', [marked({}), { ...marked({ ask: ask('Old?') }, { closed: true }), chatId: 'c3' }])
       expect(f.open).toEqual([])
@@ -264,4 +272,32 @@ it('the line an answer leaves', () => {
   expect([true, false].map((y) => answerWords(y, 'browser', undefined, 'handoff'))).toEqual(['Done', 'Skipped'])
   expect([true, false].map((y) => answerWords(y, 'Brave', undefined, 'browser'))).toEqual(['Use Brave', 'Stay here'])
   expect([true, false].map((y) => answerWords(y, 'mcp__cove-browser__ask_for_key'))).toEqual(['Saved', 'No key given'])
+})
+
+describe('what the Live Activity counts', () => {
+  const s = (n: number, state: NonNullable<ConductorSession['state']>, over: Partial<ConductorSession> = {}): ConductorSession =>
+    ({ chatId: `c${n}`, title: `Agent ${n}`, ticket: n, summary: '', state, status: legacyStatus(state), updatedAt: n, ...over }) as ConductorSession
+  const asks = { ask: ask('Which blue?'), askAt: 5 }
+  const never = (): boolean => false
+
+  it.each(['waiting', 'idle', 'done', 'later'] as const)('a question of an agent marked %s, not by the person', (state) => {
+    const all = [s(1, state, asks)]
+    expect(needsPerson(decisionFeed('main', all), all, never)).toEqual([{ chatId: 'c1' }])
+  })
+  it('not one of an agent the person put on Later, though it stands in the list', () => {
+    const all = [s(1, 'later', asks), s(2, 'waiting', asks)]
+    const f = decisionFeed('main', all)
+    expect(phoneFeed(f).open).toHaveLength(2)
+    expect(needsPerson(f, all, (c) => c === 'c1')).toEqual([{ chatId: 'c2' }])
+  })
+  it('the Conductor’s own question, every request with its id, and what stands still first', () => {
+    const approval = { requestId: 'r1', toolName: 'Bash', preview: 'git push' }
+    const all = [s(1, 'needs-you', asks), s(2, 'needs-you', { approval })]
+    const f = decisionFeed('main', all, { ask: ask('Start the next one?'), at: 9 })
+    expect(needsPerson(f, all, never)).toEqual([{ chatId: 'c2', request: 'r1' }, { chatId: 'c1' }, { chatId: 'main' }])
+  })
+  it('an agent that needs the person for something the list does not hold (a sign-in) counts as before', () => {
+    const all = [s(1, 'needs-you', { signIn: { accountId: 'a', provider: 'claude', who: 'x', since: 1, chatId: 'c1' } }), s(2, 'done')]
+    expect(needsPerson(decisionFeed('main', all), all, never)).toEqual([{ chatId: 'c1' }])
+  })
 })

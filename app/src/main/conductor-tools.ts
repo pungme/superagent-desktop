@@ -9751,7 +9751,7 @@ import { jobFollowUps, staleTitleLines, taskKey, TASK_FOLLOWUPS_KEY, TITLE_ACK_K
 import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
-import { answerLine, answerWords, decisionFeed, isKeyTool, phoneFeed, type DecisionFeed, type PhoneDecisions } from '../shared/decisions'
+import { answerLine, answerWords, decisionFeed, isKeyTool, needsPerson, phoneFeed, type DecisionFeed, type PhoneDecisions } from '../shared/decisions'
 import { asksQuickReview, FULL_REVIEW_HINT, QUICK_SWITCH_TEXT, quickReviewNote } from '../shared/quick-review'
 import { PASSED_ON } from '../shared/quick-reply'
 import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
@@ -9845,17 +9845,20 @@ function cachedStateOf(workspaceId: string): ConductorState | null {
  * Every open prompt of an agent is in it, and the Conductor's own.
  */
 export function decisionsFor(workspaceId: string, st = cachedStateOf(workspaceId)): DecisionFeed | null {
-  if (!st) return null
-  const m = isGenerating(st.chatId) ? undefined : askEntry(st.chatId)
+  return st && feedOf(st.chatId, st.sessions)
+}
+
+function feedOf(mainChat: string, sessions: readonly ConductorSession[]): DecisionFeed {
+  const m = isGenerating(mainChat) ? undefined : askEntry(mainChat)
   let own: Parameters<typeof decisionFeed>[2]
   if (m?.ask) {
-    const req = { chatId: st.chatId, at: m.askAt ?? null, spec: m.ask }
+    const req = { chatId: mainChat, at: m.askAt ?? null, spec: m.ask }
     const view = askLedger.viewOf(req)
     // A copy of an agent's question is that agent's: it is in the list as its own.
     if ((view.state === 'open' || view.state === 'aside') && !askLedger.sourceOf(req))
       own = { ask: m.ask, at: m.askAt, images: m.images }
   }
-  return decisionFeed(st.chatId, st.sessions, own, (chatId, root) =>
+  return decisionFeed(mainChat, sessions, own, (chatId, root) =>
     approvals.allOf(chatId).map((a) => ({
       approval: approvalView(a, root ?? getChat(chatId)?.cwd ?? undefined),
       at: a.at
@@ -9884,6 +9887,35 @@ export function agentsAtWork(
       { chatId: r.chatId, state, request: approvals.latest(r.chatId)?.requestId, done: p?.done, total: p?.total }
     ]
   })
+}
+
+/**
+ * What needs the person in a project, for the Live Activity: what the phone's list holds (shared/decisions.ts
+ * `needsPerson`), read without git or transcripts, as `agentsAtWork` is.
+ */
+export function needsThePerson(workspaceId: string): { chatId: string; request?: string }[] {
+  const info = getConductor(getDb(), workspaceId)
+  if (!info) return []
+  const later = new Set<string>()
+  const sessions = listSessions(getDb(), workspaceId, { includeClosed: false }).map((r): ConductorSession => {
+    const state = stateOfRow(r)
+    if (state === 'later' && r.saved?.by === 'person') later.add(r.chatId)
+    const asks = isGenerating(r.chatId) ? undefined : askEntry(r.chatId)
+    return {
+      chatId: r.chatId,
+      title: r.title,
+      ticket: r.ticket,
+      summary: '',
+      state,
+      status: legacyStatus(state),
+      approval: openApproval(r.chatId),
+      ...signInFields(r.chatId, false),
+      ask: asks?.ask,
+      askAt: asks?.askAt,
+      updatedAt: r.updatedAt
+    }
+  })
+  return needsPerson(feedOf(info.chatId, sessions), sessions, (c) => later.has(c))
 }
 
 /** For clients that are not this window (the phone): the same picture the Sessions tab shows. */

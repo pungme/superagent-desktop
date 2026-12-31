@@ -29,23 +29,28 @@ let tools: ConductorTools | null = null
 let work: WorkActivity | null = null
 
 /**
- * The Conductors' agents as their cards count them, and every other chat with a turn running
- * (a project's own chat, the Conductor itself). An incognito chat is never spoken of.
+ * What the phone's list of decisions holds, the Conductors' agents at work, and every other chat with a
+ * turn running (a project's own chat, the Conductor itself). An incognito chat is never spoken of.
  */
 export function countWork(
-  tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork'>
+  tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork' | 'needsThePerson'>
 ): WorkCount {
   const c: WorkCount = { needsYou: 0, working: 0, ready: 0 }
   let needs: { chat: string; request?: string } | undefined
   let busy: { chat: string } | undefined
   let steps: { done: number; total: number } | undefined
+  // Chats whose requests the list holds already: the Conductor's own is held inside its running turn.
+  const listed = new Set<string>()
   for (const p of tools.conductorOverview()) {
-    c.needsYou += p.needsYou
+    for (const n of tools.needsThePerson(p.workspaceId)) {
+      c.needsYou++
+      listed.add(n.chatId)
+      needs ??= { chat: n.chatId, request: n.request }
+    }
     c.working += p.working
     c.ready += p.ready ?? 0
-    if (!p.needsYou && !p.working) continue
+    if (!p.working) continue
     for (const a of tools.agentsAtWork(p.workspaceId)) {
-      if (a.state === 'needs-you') needs ??= { chat: a.chatId, request: a.request }
       if (a.state !== 'working') continue
       busy ??= { chat: a.chatId }
       const { done, total } = a
@@ -54,6 +59,7 @@ export function countWork(
   }
   for (const [chat] of generatingChats()) {
     if (isIncognitoChat(chat) || conductorOfWorker(getDb(), chat)) continue
+    if (listed.has(chat)) continue
     if (hasPendingGate(chat)) {
       c.needsYou++
       needs ??= { chat }

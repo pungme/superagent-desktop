@@ -31,7 +31,8 @@ vi.mock('./log', () => ({
 }))
 vi.mock('../conductor-tools', () => ({
   conductorOverview: () => [],
-  agentsAtWork: () => []
+  agentsAtWork: () => [],
+  needsThePerson: () => []
 }))
 vi.mock('./devices', () => ({ listDevices: () => [{ id: 'p1' }] }))
 vi.mock('./identity', () => ({ protect: (b: Buffer) => b, unprotect: (b: Buffer) => b }))
@@ -443,10 +444,11 @@ describe('what counts as working', () => {
     h.secret.clear()
     h.workers.clear()
   })
-  const tools = (agents: object[], o = {}): never =>
+  const tools = (agents: object[], o = {}, needs: object[] = []): never =>
     ({
       conductorOverview: () => [{ workspaceId: 'w', needsYou: 0, working: 0, ready: 0, ...o }],
-      agentsAtWork: () => agents
+      agentsAtWork: () => agents,
+      needsThePerson: () => needs
     }) as never
 
   it('agents, the Conductor itself and ordinary chats; agents once; never an incognito chat', () => {
@@ -486,10 +488,29 @@ describe('what counts as working', () => {
           { chatId: 'a', state: 'working' },
           { chatId: 'b', state: 'needs-you', request: 'r' }
         ],
-        { working: 1, needsYou: 1 }
+        { working: 1, needsYou: 1 },
+        [{ chatId: 'b', request: 'r' }]
       )
     )
-    expect(c).toMatchObject({ chat: 'b', request: 'r' })
+    expect(c).toMatchObject({ needsYou: 1, chat: 'b', request: 'r' })
+  })
+  it('a question in the phone’s list is never "finished", whatever the agent’s card says', () => {
+    // Marked Waiting: no card counts as "needs you", nothing works.
+    const c = countWork(tools([], {}, [{ chatId: 'marked' }]))
+    expect(c).toEqual({ needsYou: 1, working: 0, ready: 0, chat: 'marked' })
+    const { s, w, last } = setup()
+    s.count = c
+    w.register(phone)
+    s.now += WORK.settleMs * 2
+    w.look()
+    expect(last().needsYou).toBe(1)
+    expect(last().finishedAt).toBeUndefined()
+  })
+  it('the Conductor’s own request is counted once, though its turn runs', () => {
+    h.busy = [['main', 'w']]
+    h.gates.add('main')
+    const c = countWork(tools([], {}, [{ chatId: 'main', request: 'r' }]))
+    expect(c).toEqual({ needsYou: 1, working: 0, ready: 0, chat: 'main', request: 'r' })
   })
 })
 

@@ -326,6 +326,28 @@ function movedOn(agentText: string): boolean {
   )
 }
 
+/**
+ * The Conductor wrote that a fact settles the agent's question ("A fact that settles your question about …: #819 has
+ * been fixing them", 2026-12-31, #807). Said outright only: a condition, a "not", a part, a question, or a pick that is
+ * still the person's leaves the question open.
+ */
+function settlesByFact(text: string): boolean {
+  if (/\b(?:person|pung)\b[^.\n]{0,40}\b(?:still|picks?|chooses?|decides?|answers?|has to|have to|must|needs? to|will)\b/i.test(text)) return false
+  return text.split(/(?<=[.!?])\s+|\n+/).some(
+    (s) =>
+      /\bsettles your question\b|\byour question is (?:now )?settled\b/i.test(s) &&
+      !/\?|n['’]t\b|\b(?:not|never|no longer|if|once|when|unless|until|whether|after|as soon as|may|might|could|would|will|part(?:ly|s)?|half|almost|nearly|only|except|but)\b/i.test(s)
+  )
+}
+
+/** "Done." opens its reply, and nothing in it says that something is still asked. */
+function saysDone(agentText: string): boolean {
+  return (
+    /^[\s*_]*done[*_]*[.!]/i.test(agentText) &&
+    !/\?|\bNEEDS YOU\b|\bWAITING (?:ON|FOR)\b|\bstill (?:stands?|open|waits?|waiting|needs?)\b|\b(?:your|the person['’]?s) (?:pick|choice|answer|decision|go|call)\b/i.test(agentText)
+  )
+}
+
 /** A chat message as the rule reads it, oldest first. */
 export interface ThreadRow {
   kind: 'user' | 'assistant'
@@ -398,6 +420,8 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
   let open: ThreadAsk | null = null
   // The person (or Main) wrote to it since the open ask.
   let heard = false
+  // The Conductor settled the open ask with a fact: it is over once the agent says it is done.
+  let settled = false
   for (const r of rows) {
     if (r.kind === 'assistant') {
       const spec = r.text.includes('```ask') ? extractAsk(r.text) : null
@@ -408,8 +432,9 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
         }
         open = { spec, at: r.at, text: r.text }
         heard = false
+        settled = false
         out.push(open)
-      } else if (open && (resolvesAsk(r.text) || (heard && movedOn(r.text)))) {
+      } else if (open && (resolvesAsk(r.text) || (heard && movedOn(r.text)) || (settled && saysDone(r.text)))) {
         open.closed = 'resolved'
         open.closedAt = r.at
         open = null
@@ -427,7 +452,7 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
         open.closed = 'answer'
         open.closedAt = r.at
         open = null
-      }
+      } else if (!r.notice && settlesByFact(r.text)) settled = true
     } else if (open && !r.notice) {
       heard = true
       const said = r.conductor ? (personWordsIn(r.text) ?? r.text) : r.text
