@@ -1084,6 +1084,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       if (stoppedOnPurpose.has(id)) return
       notifyResumeLost(sessions.get(id)?.owner ?? owner, meta)
     },
+    startsOver: (first) => wholeStateFor(opts.chatId, first),
     limit(limit) {
       // Held until the turn's result says whether it ended the turn (LimitGate).
       limits.hold(limit)
@@ -1188,6 +1189,20 @@ function notifyResumeLost(
   if (meta.chatId) markContextLost(meta.chatId)
   agentBus.emit('resume-lost', meta)
   if (owner && !owner.isDestroyed()) owner.send(`agent:resume-lost:${meta.id}`)
+}
+
+/**
+ * A Conductor's conversation is gone and a new one starts with the message that was on its way: that one says only
+ * what changed against a block nobody has any more. So everything goes ahead of it.
+ */
+function wholeStateFor(chatId: string | undefined, first: string): string {
+  if (!isMainChat(chatId)) return first
+  try {
+    // No message: nothing in it is noted as said twice.
+    return turnPrefix(chatId!, '') + first
+  } catch {
+    return first // a state that cannot be read never stops a message
+  }
 }
 
 /**
@@ -2192,7 +2207,8 @@ function noteRoom(session: AgentSession, event: Record<string, unknown>): void {
   } else if (event.type === 'result') {
     // One that made room has said so before its turn's result (`compacted`).
     agentBus.emit('compacting-ends', { chatId })
-    if (!session.tidying && !event.is_error && event.subtype === 'success' && !session.unanswered.open().length) agentBus.emit('all-read', { chatId })
+    // A pause, or a Stop between two retries, only looks like a turn that ended well (quietEnd).
+    if (!session.tidying && !event.interrupted && !event.is_error && event.subtype === 'success' && !session.unanswered.open().length) agentBus.emit('all-read', { chatId })
     if (session.tidying) tidyOver(session)
     else session.turnEndAt = Date.now()
     const windows = Object.values((event.modelUsage ?? {}) as Record<string, { contextWindow?: number }>).map((m) => m?.contextWindow ?? 0)
@@ -2764,22 +2780,28 @@ const NEXT_TURN_MS = 5000
  * What the run says about its turn, read here and nowhere else. A turn begins with its request, not with its first word:
  * a request can stay without one for minutes, and "stop" and the silent-request watch did nothing meanwhile (2026-12-31).
  * A result ends it, unless a message that no request has carried waits: Claude makes that a turn of its own at once. If
- * it does not after all, nothing runs. A failed turn, and one we end ourselves, leave no such message behind.
+ * it does not after all, nothing runs. A failed turn, and one we end ourselves, leave no such message behind; our own
+ * /compact does, however it ends (`mid`: written while it ran, Superagent's silent notices too).
  */
 function noteTurn(session: AgentSession, event: Record<string, unknown>): void {
   if (event.type === 'assistant') session.inTurn = true
   else if (event.type === 'system' && event.subtype === 'status' && event.status === 'requesting' && !event.parent_tool_use_id) session.inTurn = true
   else if (event.type !== 'result') return
   else {
-    session.inTurn = event.is_error !== true && !session.handing && !cutRuns.has(session.id) && session.unanswered.open().some((o) => !o.held)
+    const waits = session.unanswered.open().some((o) => !o.held)
+    session.inTurn = !session.handing && !cutRuns.has(session.id) && (session.tidying ? waits || session.mid.length > 0 : event.is_error !== true && waits)
     if (!session.inTurn) return
     clearTimeout(session.begins)
     session.begins = setTimeout(() => {
       session.begins = undefined
       session.inTurn = false
       // Its window let go of it (releaseAgent): nothing is left that would end it later.
-      if (session.releasedWhy && !session.owner && !session.backend.kept && sessions.get(session.id) === session)
+      if (session.releasedWhy && !session.owner && !session.backend.kept && sessions.get(session.id) === session) {
+        // What waited never began a turn here, and this process ends: the next run gets it, once.
+        leaveForNextRun(session, true)
         stopAgent(session.id, `${session.releasedWhy}, after its turn ended`)
+        if (session.chatId) passOn(session.chatId, 0)
+      }
     }, NEXT_TURN_MS)
     session.begins.unref?.()
     return

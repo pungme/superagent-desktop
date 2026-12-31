@@ -2037,6 +2037,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
       const hear = ['compacting-ends', 'all-read', 'unread', 'started'].map((k) => [k, (p: { resume?: string }): void => void heard.push(k === 'started' ? `started ${p.resume ?? '-'}` : k)] as const)
       beforeEach(() => {
         heard.length = 0
+        if (!state.handlers.has('agent:stop')) registerAgentIpc()
         for (const [k, f] of hear) agentBus.on(k, f)
       })
       afterEach(() => {
@@ -2080,6 +2081,98 @@ describe('a quick reply beside a Conductor’s turn', () => {
         sendToAgent(id, 'cloudflare?', [], { from: 'ios' })
         setTurnPrefixProbe(() => '')
         expect(heard.slice(0, 2)).toEqual(['compacting-ends', 'block'])
+      })
+      describe('put to sleep in the middle of it, a message comes, and it fails', () => {
+        const resent: string[] = []
+        beforeEach(() => {
+          resent.length = 0
+          setResendWithoutWindow(async (_c, text) => (resent.push(text), true))
+        })
+        const asleep = async (): Promise<string> => {
+          const id = await long(215_000)
+          await vi.advanceTimersByTimeAsync(200_000)
+          tidyPass()
+          compacting()
+          state.handlers.get('agent:stop')!({}, id, 'chat off screen, asleep: idle 2 min')
+          return id
+        }
+        const fails = (): void => state.procs[0].host.event({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Not compacted' })
+        const times = (): number => state.procs.flatMap((p) => p.got).filter((t) => t.includes('DO THIS')).length - state.took.length
+        const ways: [string, (id: string) => boolean][] = [
+          ['the phone', (id) => sendToAgent(id, 'DO THIS', [], { from: 'ios' })],
+          ['an agent', (id) => sendToAgent(id, '[Superagent] #1 finished: DO THIS', [], { from: 'desktop', source: 'superagent', standalone: true })],
+          ['a silent notice', (id) => sendToAgent(id, 'DO THIS', [], { from: 'desktop', silent: true })],
+          ['the Mac, back on the chat', (id) => {
+            expect(state.handlers.get('agent:start')!({ sender: window_ }, { chatId: 'c1', provider: 'claude' })).toBe(id)
+            return sendToAgent(id, 'DO THIS')
+          }]
+        ]
+        it.each(ways)('from %s: the same run reads it, once', async (_n, send) => {
+          const id = await asleep()
+          expect(send(id)).toBe(true)
+          await vi.advanceTimersByTimeAsync(1500)
+          fails()
+          await vi.advanceTimersByTimeAsync(1000)
+          expect(findSessionByChat('c1')?.id).toBe(id)
+          state.procs[0].host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+          await vi.advanceTimersByTimeAsync(20_000)
+          expect(findSessionByChat('c1')?.id).toBe(id)
+          answerWith(100_000)
+          await vi.advanceTimersByTimeAsync(20_000)
+          expect([times(), resent, state.procs.length]).toEqual([1, [], 1])
+        })
+        it.each(ways.slice(0, 2))('from %s, and no turn begins: a new run gets it, once', async (_n, send) => {
+          const id = await asleep()
+          send(id)
+          await vi.advanceTimersByTimeAsync(1500)
+          fails()
+          await vi.advanceTimersByTimeAsync(60_000)
+          expect(findSessionByChat('c1')).toBeFalsy()
+          expect(resent).toHaveLength(1)
+          expect(resent[0].split('DO THIS')).toHaveLength(2)
+        })
+        it('and a Stop of the person: nobody gets it', async () => {
+          const id = await asleep()
+          sendToAgent(id, 'DO THIS', [], { from: 'ios' })
+          await vi.advanceTimersByTimeAsync(1500)
+          await Promise.all([hardInterruptAgent(id), vi.advanceTimersByTimeAsync(60_000)])
+          expect(resent).toEqual([])
+        })
+      })
+      it('a run that dies at every start, paused or stopped between two tries, has read nothing', async () => {
+        for (const stop of [false, true]) {
+          killAllAgents()
+          state.procs.length = 0
+          const id = startAgent(window_, { chatId: 'c1', provider: 'claude', resumeSessionId: 's1' } as never)
+          sendToAgent(id, 'NEVER READ')
+          await vi.advanceTimersByTimeAsync(1100)
+          heard.length = 0
+          for (let i = 0; i < (stop ? 1 : 14); i++) {
+            state.procs.at(-1)!.host.exit(1, 'boom')
+            await vi.advanceTimersByTimeAsync(stop ? 100 : 31_000)
+          }
+          if (stop) interruptAgent(id)
+          await vi.advanceTimersByTimeAsync(60_000)
+          // Its made-up end of the turn was there.
+          expect(heard).toContain('compacting-ends')
+          expect(heard).not.toContain('all-read')
+        }
+      })
+      it('a conversation that is gone: the first message has the whole state in the new one', async () => {
+        const n = { whole: 0 }
+        state.resumable = true
+        setTurnPrefixProbe((_c, message) => (message ? '[CHANGES]' : (n.whole++, '[WHOLE]')))
+        const id = startAgent(window_, { chatId: 'c1', provider: 'claude', resumeSessionId: 's1' } as never)
+        sendToAgent(id, 'FIRST')
+        await vi.advanceTimersByTimeAsync(1100)
+        state.procs[0].host.exit(1, 'No conversation found with session ID: s1')
+        await vi.advanceTimersByTimeAsync(5000)
+        setTurnPrefixProbe(() => '')
+        state.resumable = false
+        expect(state.procs).toHaveLength(2)
+        const got = state.procs[1].got.filter((t) => t.includes('FIRST'))
+        expect([got.length, n.whole]).toEqual([1, 1])
+        expect(got[0]).toMatch(/^\[WHOLE\][\s\S]*\[CHANGES\][\s\S]*FIRST/)
       })
       it('put to sleep in the middle of it: it ends first, then the agent stops', async () => {
         const id = await long(180_000)

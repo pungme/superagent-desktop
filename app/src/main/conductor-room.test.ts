@@ -6,7 +6,8 @@ import { tidyDue } from '../shared/tidy'
 /**
  * How fast a Conductor's conversation fills (2026-12-31, "the conductor compacts too often"): made-up agents,
  * promises and messages of the shape measured on a real one (50 agents, 35 promises, 64 messages, 8 starts and
- * 14 compactions in 3 h 48 min), through the real `conductorTurnPrefix`. ROOM_OUT writes the numbers.
+ * 14 compactions in 3 h 48 min), through the real `conductorTurnPrefix`. ROOM_OUT writes the numbers
+ * (ROOM_TURNS=640 for ten such mornings).
  */
 const h = vi.hoisted(() => ({ db: null as unknown, session: 'conv-1' }))
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
@@ -149,6 +150,27 @@ describe('a Conductor keeps its room', () => {
     expect(b).toContain('conductor_recall with its words has the rest')
   })
 
+  it('"status?" has every waiting agent in full; any other whole block says where the rest of a cut one is', () => {
+    const END = 'the person must renew the certificate by Friday'
+    const REST = 'conductor_list_sessions has the rest'
+    agent(20, 'waiting', `The part is pushed. ${'It waits for the review of the other part. '.repeat(4)}${END}`)
+    const first = conductorTurnPrefix('main', 'hello')
+    expect(first).toContain(END)
+    expect(first).not.toContain(REST)
+    read()
+    expect(conductorTurnPrefix('main', 'status?')).toContain(END)
+    read()
+    compactingBegan('main')
+    afterCompact('main', 200_000, 18_000)
+    const whole = conductorTurnPrefix('main', 'go on')
+    expect(isWhole(whole)).toBe(true)
+    expect(whole).toContain('- #120 · ')
+    expect(whole).not.toContain(END)
+    expect(whole).toContain(REST)
+    compactingBegan('main')
+    afterCompact('main', 200_000, 18_000)
+    expect(conductorTurnPrefix('main', 'status?')).toContain(END)
+  })
   it('the same made-up morning: how often it is compacted', () => {
     // Per 1,000 characters of a block: 38 KB were about 17k tokens (interrupts.md).
     const tokens = (chars: number): number => chars / 2.24
@@ -179,7 +201,7 @@ describe('a Conductor keeps its room', () => {
       got.compactions++
     }
     // One such morning; ten for the numbers, so that one compaction more or less is not the result.
-    for (let i = 0; i < (process.env.ROOM_OUT ? 640 : 64); i++) {
+    for (let i = 0; i < Number(process.env.ROOM_TURNS ?? 64); i++) {
       const gap = (rnd() < 0.6 ? 0.2 + rnd() : 2 + rnd() * 5) * MIN
       const person = rnd() < 0.4
       const work = Number(process.env.ROOM_WORK ?? 15_000) * (0.4 + rnd() * 1.2)
@@ -222,6 +244,7 @@ describe('a Conductor keeps its room', () => {
     }
     const line = { ...got, hours: +(t / 3_600_000).toFixed(1), minutesBetween: +(t / MIN / got.compactions).toFixed(1) }
     if (process.env.ROOM_OUT) writeFileSync(process.env.ROOM_OUT, JSON.stringify(line))
-    expect(got.whole).toBeLessThanOrEqual(got.compactions + 12)
+    // The first one, and one after each compaction. Before the fix: 26 for 14.
+    expect(got.whole).toBeLessThanOrEqual(got.compactions + 1)
   })
 })

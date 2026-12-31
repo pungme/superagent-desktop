@@ -6639,7 +6639,9 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   const changesOnly = mainIsClaude(chatId)
   const prev = sentState.get(chatId) ?? null
   const seen = seenDone.get(chatId) ?? new Map<string, string>()
-  const doneSig = (x: ConductorSession): string => `${x.state ?? x.status}|${x.summary}`
+  const doneSig = (x: ConductorSession): string =>
+    [x.state ?? x.status, x.summary, ...(x.files ?? []), ...(x.images ?? [])].join('|')
+  const asksStatus = statusQuestionIn(message)
   // Finished; for a Claude Main also put off, waiting or stopped: nothing moves there until its line changes. One
   // with a question or something to check is always whole (buildManifest), and so are Needs you, Ready and Working.
   const quiet = (x: ConductorSession): boolean =>
@@ -6654,7 +6656,8 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   const manifest = buildManifest({
     ...listed,
     // A quiet agent Main already saw whole (summary, pictures) gets one short line from then on.
-    shortDone: (x) => quiet(x) && seen.get(x.chatId) === doneSig(x)
+    // Asked where things stand, only the finished ones do.
+    shortDone: (x) => quiet(x) && (!asksStatus || groupOf(x) === 'done') && seen.get(x.chatId) === doneSig(x)
   })
   const load: string[] = []
   try {
@@ -6719,7 +6722,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const { text, sent } = buildStateBlock({
     manifest,
-    ...(changesOnly ? { changesOnly, manifestWhole: buildManifest(listed), wholeAgents: statusQuestionIn(message) } : {}),
+    ...(changesOnly ? { changesOnly, manifestWhole: buildManifest(listed), wholeAgents: asksStatus } : {}),
     now,
     otherConductors,
     groups: groupLines,

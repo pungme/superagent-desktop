@@ -6,9 +6,9 @@ const at = { now: 100 * MIN, turnEndAt: 99 * MIN, personAt: 90 * MIN, window: 1_
 
 describe('when a Conductor makes room', () => {
   it.each([
-    ['not long yet', { ...at, tokens: 174_000 }, false],
-    ['long, the person quiet', { ...at, tokens: 176_000 }, true],
-    ['long, the person just wrote', { ...at, tokens: 176_000, personAt: 98 * MIN }, false],
+    ['not long yet', { ...at, tokens: 162_000 }, false],
+    ['long, the person quiet', { ...at, tokens: 163_000 }, true],
+    ['long, the person just wrote', { ...at, tokens: 163_000, personAt: 98 * MIN }, false],
     ['nearly full: a minute of quiet is enough', { ...at, tokens: 215_000, personAt: 99 * MIN }, true],
     ['a turn that ended this second', { ...at, tokens: 215_000, turnEndAt: at.now - 1000 }, false],
     ['no turn yet in this run', { ...at, tokens: 215_000, turnEndAt: 0 }, false],
@@ -22,7 +22,7 @@ describe('when a Conductor makes room', () => {
     ['one that made room a minute ago', { ...at, tokens: 180_000, triedAt: 99 * MIN, failed: 0 }, false],
     ['a report half a minute ago', { ...at, tokens: 180_000, newsAt: 99.5 * MIN }, false],
     ['a report half a minute ago, nearly full', { ...at, tokens: 215_000, newsAt: 99.5 * MIN }, true],
-    ['a small window is full sooner', { ...at, tokens: 106_000, window: 150_000 }, true]
+    ['a small window is full sooner', { ...at, tokens: 98_000, window: 150_000 }, true]
   ])('%s', (_, o, due) => expect(tidyDue(o)).toBe(due))
 
   it('gives way while there is room', () => {

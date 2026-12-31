@@ -16,10 +16,13 @@ export const ROOM_MAX = 250_000
 /**
  * From here a quiet moment is used. 0.6 until 2026-12-31 ("the conductor compacts too often"): right after one a
  * Conductor held 97k to 117k, so 150k left a third of the room and most began at 150k to 160k. Over 72 recorded
- * ones the time did not grow with the size between 150k and 212k (40 to 190 s all along), nor did the wait for
- * a first answer, so 175k costs nothing there; the CLI's own, in the middle of a turn, comes from about 212k.
+ * ones the time did not grow with the size between 150k and 212k (40 to 190 s all along). But a later start leaves
+ * less room for the next turn, and the CLI's own in the middle of one is what a person waits behind. The same
+ * made-up 41 hours (main/conductor-room.test.ts), compactions in all / of those in the middle of a turn:
+ *   before 135 / 49 · 60% 120 / 28 · 65% 108 / 31 · 70% 102 / 43
+ *   twice the work a turn: before 221 / 110 · 60% 197 / 96 · 65% 188 / 100 · 70% 181 / 96
  */
-export const TIDY_FROM = 0.7
+export const TIDY_FROM = 0.65
 /** From here the next one is on its way anyway: a shorter quiet is enough, and it is not ended for a message. */
 export const TIDY_SOON = 0.8
 export const QUIET_MS = 3 * 60_000

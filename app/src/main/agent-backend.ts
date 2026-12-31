@@ -135,6 +135,8 @@ export interface SessionHost {
    * none of it, and the next message needs a recap.
    */
   resumeLost(): void
+  /** Right after that: how the first message that waits reads in the conversation it starts. */
+  startsOver?(first: string): string
   /**
    * The CLI said its account is out of allowance, `until` epoch ms if it said
    * when (null otherwise). The host decides whether the chat moves accounts.

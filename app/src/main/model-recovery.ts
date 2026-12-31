@@ -665,6 +665,7 @@ export function startWithModelRecovery(
       freshTried = true
       resume = undefined
       host.resumeLost()
+      if (pending[0] && host.startsOver) pending[0].text = host.startsOver(pending[0].text)
       generation++
       retire()
       if (!pending.length) return false
