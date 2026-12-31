@@ -72,9 +72,12 @@ async function agent(fresh = false): Promise<MinutesAgent | null> {
 
 const engines = new Map<string, Promise<Meetings>>()
 const running = new Map<string, Meetings>()
+/** On its way to the Trash: a look at one meanwhile must not start another, which nobody would close. */
+const leaving = new Set<string>()
 function engine(appId: string): Promise<Meetings> {
   const row = appRow(getDb(), appId)
   if (!row || !isMeetingsApp(row)) throw new Error('Meetings is not there any more.')
+  if (leaving.has(appId)) throw new Error('Meetings is on its way to the Trash.')
   let e = engines.get(appId)
   if (!e) {
     e = (async () => {
@@ -122,21 +125,28 @@ const recording = (): { m: Meetings; id: string } | null => {
   return null
 }
 
-/** The app is about to go to the Trash with everything in it. */
+/** The app is about to go to the Trash with everything in it. Then `meetingsBack`, if it could not, or `meetingsLeft`. */
 export async function meetingsGone(appId: string): Promise<void> {
+  leaving.add(appId)
   const m = await engines.get(appId)?.catch(() => null)
   if (!m) return
   // Tells the window, which closes the microphone.
   m.close()
   signOff()
   signed = false
+}
+/** It is in the Trash. */
+export function meetingsLeft(appId: string): void {
+  leaving.delete(appId)
   running.delete(appId)
   engines.delete(appId)
 }
 /** It could not go to the Trash after all: what was being recorded is gone on with. */
 export function meetingsBack(appId: string): void {
+  leaving.delete(appId)
   const row = appRow(getDb(), appId)
-  if (row && isMeetingsApp(row)) void engine(appId).then((m) => m.resume()).catch((e) => console.error('[meetings]', e))
+  // The same one again: a file chooser that was open all the while still leads to it.
+  if (row && isMeetingsApp(row)) void engine(appId).then((m) => m.reopen()).catch((e) => console.error('[meetings]', e))
 }
 export const recordingIn = (appId: string): boolean => !!running.get(appId)?.recording
 
@@ -286,8 +296,7 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
       detail: `${x.sound ? 'The recording, ' : ''}${x.sound ? 'the' : 'The'} transcript and the minutes are deleted for good.`,
       buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1
     })
-    if (response !== 0) return false
-    m.remove(id)
+    if (response !== 0 || !m.remove(id)) return false
     forgetOld(pathsOf(appId), id)
     // A picture of this process's memory can hold its words.
     void import('../memory-watch').then((w) => w.dropSnapshots())
@@ -341,7 +350,7 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
 
   // What a quit or a crash left half done, once the start-up work is over.
   setTimeout(() => {
-    for (const a of allAppRows(getDb())) if (isMeetingsApp(a)) void engine(a.id).then((m) => m.resume()).catch((e) => console.error('[meetings]', e))
+    for (const a of allAppRows(getDb())) if (isMeetingsApp(a) && !leaving.has(a.id)) void engine(a.id).then((m) => m.resume()).catch((e) => console.error('[meetings]', e))
   }, process.env.COVE_USER_DATA ? 500 : 8000)
   app.on('will-quit', () => {
     for (const m of running.values()) m.close()

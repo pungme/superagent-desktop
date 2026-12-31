@@ -2,7 +2,7 @@ import { workMark } from './work-mark'
 import type { JoinedTests } from './sim-handoff'
 import { JOIN_TOOL_TEXT, JOINED_RUN_STEPS, quietRunText } from '../shared/conductor-simulator'
 import { chatHistoryBus } from './chat-history-bus'
-import { pendingFromEvents } from './pending-person-messages'
+import { pendingFromEvents, rowsWithAnswers, type ClosedElsewhere } from './pending-person-messages'
 import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
 import { MAX_PR_WATCHES, refuseWatch } from '../shared/pr-autofix'
@@ -62,9 +62,8 @@ import {
   type ConductorSession
 } from '../shared/conductor'
 import {
-  guardBrief,
+  guardSend,
   personAsked,
-  personMessages as guardPersonMessages,
   type PersonMessage
 } from '../shared/conductor-guard'
 import { buildStateBlock, type SentState } from '../shared/conductor-state-block'
@@ -825,8 +824,18 @@ function personMessages(mainChatId: string): { text: string; ts: number }[] {
  * (shared/route-match.ts `servedMessage`). Superagent's own notices are not the person.
  */
 export function pendingPersonMessages(mainChatId: string): RoutePersonMessage[] {
-  return pendingFromEvents(tailChatEvents(mainChatId, 400))
+  return pendingFromEvents(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId))
 }
+/** A question answered on its agent's card is not open in Main's chat either (shared/answered-by.ts). */
+const closedElsewhere =
+  (mainChatId: string): ClosedElsewhere =>
+  (spec, at) => {
+    try {
+      return askLedger.closedElsewhere({ chatId: mainChatId, at, spec })
+    } catch {
+      return undefined // no store: it counts as open
+    }
+  }
 
 
 /** The deps of `conductor_answer_ask` (main/ask-answerer.ts has the rules; this is the looking-up). */
@@ -4024,6 +4033,7 @@ export function watchConductor(
       {
         const t = data.text ?? ''
         const person = (data as { source?: string }).source !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(t)
+        if (person) mainTurnOver(chatId) // new words, a new count
         if (person && mainOrderOpen(t, personLines.get(chatId) ?? [], Date.now())) pressedTurn.add(chatId)
         else pressedTurn.delete(chatId)
       }
@@ -4157,6 +4167,7 @@ export function watchConductor(
       }
     }
     if (data.kind === 'turn_end') {
+      mainTurnOver(chatId)
       if (data.ok === false) failedMainTurns.add(chatId)
       else failedMainTurns.delete(chatId)
       try {
@@ -6556,28 +6567,15 @@ setAttachmentSink((chatId, text, paths) => {
 })
 
 /**
- * What the person has written to Main lately (their words only, the last six messages), newest
- * last. Read from a wide tail: a busy turn of Main's tools pushed a "go" out of the old 60 events.
+ * What the person has written to Main lately, for the send guard, each pick or bare go with the agent
+ * whose question it answered. Read from a wide tail: a busy turn of Main's tools pushed a "go" out of
+ * the old 60 events. A tapped option or a quoted reply is a user message too; `guardSend` skips notices.
  */
-function personMessagesOf(mainChatId: string): string[] {
-  const events: PersonMessage[] = []
-  for (const e of tailChatEvents(mainChatId, 400)) {
-    try {
-      const d = JSON.parse(e.data) as {
-        kind?: string
-        text?: string
-        source?: string
-        replyTo?: { role?: string; text?: string }
-      }
-      // A tapped ask option or a quoted reply is stored as a user message too: the guard reads
-      // it as the person's own answer (`personWordsOf`); notices are skipped there.
-      if (d.kind === 'user' && d.text)
-        events.push({ text: d.text, source: d.source, replyTo: d.replyTo })
-    } catch {
-      // skip
-    }
-  }
-  return guardPersonMessages(events, 6)
+function personMessagesOf(mainChatId: string): PersonMessage[] {
+  const said = rowsWithAnswers(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId)).flatMap(({ d, at, answers }) =>
+    d.kind === 'user' && d.text ? [{ text: d.text, source: d.source, replyTo: d.replyTo, at, answers }] : []
+  )
+  return withRelayed(said, relayedWords.get(mainChatId) ?? [])
 }
 
 /**
@@ -6637,15 +6635,15 @@ export function guardDelegation(
   /** How the person may call that agent ("#593 WD-231"): naming it makes their message about it. */
   targetRef = ''
 ): { ok: true; text: string; hidden: string; leftOut?: string } | { ok: false; why: string } {
-  const compared = (() => {
+  const said = (() => {
     try {
       return personMessagesOf(mainChatId)
     } catch {
       return []
     }
   })()
-  const asked = compared.join('\n')
-  const verdict = guardBrief(text, asked, compared)
+  const { verdict, counted } = guardSend(text, said, target ? targetRef : undefined)
+  const asked = counted.join('\n')
   if (!verdict.ok) return verdict
   // What Superagent adds is for the agent, never drawn as the person's words (2026-12-01: every
   // follow-up showed "As in your brief: end with one status line…" in the agent's chat). The
@@ -6676,7 +6674,8 @@ export function guardDelegation(
   let out = text
   let leftOut = ''
   try {
-    const pending = pendingPersonMessages(mainChatId)
+    // A pick or a bare go goes with the question it answered, and to that agent only (shared/answered-by.ts).
+    const pending = withRelayed(pendingPersonMessages(mainChatId), relayedWords.get(mainChatId) ?? [])
     const to = target ? { agent: targetRef } : {}
     out = withPersonWords(text, pending, to)
     leftOut = leftOutNote(pending, text, to)
@@ -6692,6 +6691,12 @@ export function guardDelegation(
     // no store (a unit test, quitting): the brief goes as it is
   }
   return { ok: true, text: out, hidden: hidden.join('\n\n'), ...(leftOut ? { leftOut } : {}) }
+}
+
+/** Per Main chat: the person's words it relayed as an agent's answer. Lost at a restart: the words are read with Main's question then. */
+const relayedWords = new Map<string, RelayedWords[]>()
+export function noteRelayed(mainChatId: string, words: RelayedWords): void {
+  relayedWords.set(mainChatId, [...(relayedWords.get(mainChatId) ?? []), words].slice(-20))
 }
 
 /** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
@@ -7003,6 +7008,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   if (esc) extra.push(ESCALATION_NOTE(esc))
   const quick = quickNoteFor(info.workspaceId, message)
   if (quick) extra.push(quick)
+  if (handOverIn(message)) extra.push(HAND_OVER_NOTE)
   const rel = releaseOrderIn(message)
   if (rel) extra.push(releaseOrderNote(rel))
   if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
@@ -7890,7 +7896,10 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       const mainChat = now().chatId
       let out
       if (mode === 'relay') {
+        const question = pendingAskOf(s.chatId)?.question ?? ''
         out = await answerer.relay({ mainChatId: mainChat, agent, ask, quote: quote ?? '', freeText: free_text })
+        if (out.ok && s.ticket != null)
+          noteRelayed(mainChat, { quote: quote ?? '', agent: `#${s.ticket}`, question, at: Date.now() })
       } else {
         if (!basis) return said('Not answered: self mode needs the saved decision it relies on (`basis`).', true, s.chatId)
         const spec = pendingAskOf(s.chatId)
@@ -9614,6 +9623,7 @@ import {
   setRouting,
   type RemovedConductor
 } from './conductor-store'
+import { withRelayed, type RelayedWords } from '../shared/answered-by'
 import { closeTaps, wordsLeaveOut, type CloseAskRecord, type ClosePick, type CloseRow, type CloseTaps } from '../shared/close-picks'
 import { agentRef, type ConductorRouting, type MainBehind } from '../shared/conductor'
 import {
@@ -9635,6 +9645,8 @@ import {
 } from '../shared/person-words'
 import { refKey, toolNameNote, unverifiedNote } from '../shared/claim-check'
 import { DO_IT_YOURSELF_RULE } from '../shared/do-it-yourself'
+import { HAND_OVER_NOTE, handOverIn } from '../shared/who-builds'
+import { mainTurnOver } from './main-edits'
 import {
   ESCALATION_NOTE,
   actNote,

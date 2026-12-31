@@ -56,6 +56,10 @@ export class Meetings {
   /** What went wrong and could not even be written down (a full disk): shown until it is tried again. */
   private stuck = new Map<string, { problem: Problem; cut?: true }>()
   private closed = false
+  /** Speech that still finishes what it heard before Stop. */
+  private ending = new Set<LiveSpeech>()
+  /** Files being taken in: they have no length yet. */
+  private adding = new Set<string>()
   /** Shown with a transcript that could not be read; Try again looks once more. */
   private unread = new Set<string>()
   constructor(readonly store: MeetingStore, private d: EngineDeps) {}
@@ -112,10 +116,15 @@ export class Meetings {
     return Math.max(this.store.get(id)?.heardTo ?? 0, this.store.lines(id).at(-1)?.to ?? 0)
   }
 
+  /** Whatever makes a folder or gives work asks this first: closed, it may be on its way to the Trash. */
+  private open(): void {
+    if (this.closed) throw new Error('Meetings is closed.')
+  }
+
   // --- recording ------------------------------------------------------------------------------
 
   start(o: { lang: string; call: boolean; file?: string; title?: string; agent?: MinutesAgent }): Meeting {
-    if (this.closed) throw new Error('Meetings is closed.')
+    this.open()
     if (this.live) throw new Error('A meeting is being recorded already.')
     const at = this.now()
     const m = this.store.create({
@@ -270,7 +279,9 @@ export class Meetings {
       return
     }
     this.d.tell({ t: 'list' })
-    const said = live.speech ? live.speech.end() : Promise.resolve(false)
+    const speech = live.speech
+    if (speech) this.ending.add(speech)
+    const said = speech ? speech.end().finally(() => this.ending.delete(speech)) : Promise.resolve(false)
     await this.go(id, said)
   }
 
@@ -287,14 +298,29 @@ export class Meetings {
     this.d.tell({ t: 'over', id: live.id })
   }
 
-  /** Superagent quits, or the app goes to the Trash: what is there is right, and the next start goes on with it. */
+  /**
+   * Superagent quits, or the app goes to the Trash: what is there is right, and the next start (or `reopen`) goes on
+   * with it. Nothing is written into its folder and no words go to an agent after this.
+   */
   close(): void {
     this.closed = true
     for (const j of this.jobs.values()) j.stop.abort('quit')
+    this.jobs.clear()
+    for (const s of this.ending) s.kill()
+    this.ending.clear()
     const live = this.live
     if (!live) return
     live.speech?.kill()
     this.shut(live)
+  }
+
+  /** It could not go to the Trash: everything works again, and what `close` ended goes on. */
+  reopen(): void {
+    // Looked at while the folder was away, it may have seemed empty.
+    if (this.closed) this.store.forget()
+    this.closed = false
+    this.resume()
+    this.d.tell({ t: 'list' })
   }
 
   /** On start: what a quit or a crash left half done. */
@@ -303,8 +329,12 @@ export class Meetings {
   }
   private pickUp(id: string, cut?: true): Promise<void> | null {
     const m = this.store.get(id)
-    if (!m || m.step === 'ready' || this.jobs.has(id) || this.live?.id === id) return null
+    if (!m || m.step === 'ready' || this.jobs.has(id) || this.live?.id === id || this.adding.has(id)) return null
     try {
+      if (m.source === 'file' && m.step === 'words' && !m.seconds) {
+        this.changed(id, { step: 'ready', sound: undefined, problem: { fix: 'none', text: 'This file was not taken in to the end. Use it again.' } })
+        return null
+      }
       if (m.step === 'recording') {
         const wav = this.store.path(id, 'audio.wav')
         // Only what certainly holds nothing goes. A file that cannot be looked at throws, and stays.
@@ -327,6 +357,7 @@ export class Meetings {
   // --- a file, or notes -----------------------------------------------------------------------
 
   async addFile(path: string, lang: string, agent?: MinutesAgent): Promise<Meeting> {
+    this.open()
     if (!this.d.afconvert) throw new Error('Not here')
     const ext = extname(path).slice(1).toLowerCase()
     if (!SOUND_FILES.includes(ext)) throw new Error(`This is not a sound file Meetings can read. It reads ${SOUND_FILES.slice(0, 8).join(', ')} and the sound of mp4 and mov.`)
@@ -335,14 +366,17 @@ export class Meetings {
     const m = this.store.create({ title: name || timeTitle(at), titleBy: 'file', startedAt: at, seconds: 0, lang, source: 'file', step: 'words', sound: 'audio.wav', heardTo: 0, levels: [], ...(agent ? { agent } : {}) })
     this.d.tell({ t: 'list' })
     const wav = this.store.path(m.id, 'audio.wav')
-    const ok = await run(this.d.afconvert, ['-f', 'WAVE', '-d', `LEI16@${RATE}`, '-c', '1', path, wav])
-    if (!this.store.get(m.id)) return m
     let seconds = 0
+    this.adding.add(m.id)
     try {
+      const ok = await run(this.d.afconvert, ['-f', 'WAVE', '-d', `LEI16@${RATE}`, '-c', '1', path, wav])
+      this.open()
+      if (!this.store.get(m.id)) return m
       // afconvert puts more in the header than we do: written again as ours, so every reader agrees.
-      if (ok) seconds = await this.ours(m.id, wav)
-    } catch {
-      seconds = 0
+      if (ok) seconds = await this.ours(m.id, wav).catch(() => 0)
+      this.open()
+    } finally {
+      this.adding.delete(m.id)
     }
     if (!seconds || seconds > MAX_SECONDS) {
       this.store.remove(m.id)
@@ -384,6 +418,7 @@ export class Meetings {
   }
 
   addNotes(text: string, agent?: MinutesAgent): Meeting | null {
+    this.open()
     const lines = text.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 5000)
     if (!lines.length) return null
     const at = this.now()
@@ -399,6 +434,7 @@ export class Meetings {
 
   /** Goes on from wherever it stands. One at a time per meeting. */
   go(id: string, live: Promise<boolean> = Promise.resolve(false)): Promise<void> {
+    if (this.closed) return Promise.resolve()
     const have = this.jobs.get(id)
     if (have) return have.done
     if (this.stuck.delete(id)) this.d.tell({ t: 'meeting', id })
@@ -415,7 +451,8 @@ export class Meetings {
         }
       })
       .finally(() => {
-        this.jobs.delete(id)
+        // After a `reopen` another one may be at it.
+        if (this.jobs.get(id)?.stop === stop) this.jobs.delete(id)
         this.d.tell({ t: 'list' })
       })
     this.jobs.set(id, { stop, done })
@@ -444,7 +481,7 @@ export class Meetings {
             ? { fix: 'minutes', text: 'Superagent closed while this was recording. Everything up to then is here.' }
             : undefined
       })
-      void this.pack(id)
+      void this.pack(id).catch((e) => console.error('[meetings] could not pack the sound of', id, e))
     }
     if (m?.step !== 'minutes') return
     this.d.tell({ t: 'progress', id, step: 'minutes' })
@@ -497,6 +534,7 @@ export class Meetings {
     return { samples: samples.slice(0, cut), from, to: from + cut / RATE }
   }
   said(id: string, to: number, text: string): void {
+    if (this.closed) return
     const m = this.store.get(id)
     if (!m || to <= m.heardTo || (m.step !== 'recording' && m.step !== 'words')) return
     const parts = text.match(/[^.!?。？！]+[.!?。？！]*\s*/gu)?.map((t) => t.trim()).filter(Boolean) ?? []
@@ -517,6 +555,7 @@ export class Meetings {
   }
   /** The window's engine cannot go on. */
   cannotHear(id: string, why: string): void {
+    if (this.closed) return
     const j = this.jobs.get(id)
     if (this.store.get(id)?.step !== 'words') return
     j?.stop.abort('words')
@@ -580,6 +619,7 @@ export class Meetings {
 
   /** `agent`: the person says who may have the words now. */
   again(id: string, step: 'words' | 'minutes', agent?: MinutesAgent): void {
+    if (this.closed) return
     const m = this.store.get(id)
     const s = this.stuck.get(id)
     if (m && s && m.step !== 'ready') {
@@ -609,12 +649,14 @@ export class Meetings {
     void this.go(id)
   }
   rename(id: string, title: string): void {
+    if (this.closed) return
     const t = title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, 90)
     if (t && this.store.get(id)) this.changed(id, { title: t, titleBy: 'person' })
     this.d.tell({ t: 'list' })
   }
   /** Change or remove (null) one point of the minutes. */
   point(id: string, list: MinutesList, item: string, set: Partial<Pick<MinutesItem, 'text' | 'who' | 'due' | 'done' | 'went'>> | null): void {
+    if (this.closed) return
     const m = this.store.get(id)
     const have = m?.minutes?.[list]
     if (!m?.minutes || !have) return
@@ -622,11 +664,13 @@ export class Meetings {
     this.changed(id, { minutes })
     this.d.tell({ t: 'list' })
   }
-  remove(id: string): void {
-    if (this.live?.id === id) return
+  /** False: it stays. */
+  remove(id: string): boolean {
+    if (this.closed || this.live?.id === id) return false
     this.jobs.get(id)?.stop.abort('deleted')
     this.store.remove(id)
     this.stuck.delete(id)
     this.d.tell({ t: 'list' })
+    return true
   }
 }
