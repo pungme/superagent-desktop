@@ -9107,7 +9107,12 @@ export const EasyChat = memo(function EasyChat({
                 still receives what you write.
               </span>
               <button
-                onClick={() => void useStore.getState().removeChat(workspaceId, chatId, true)}
+                onClick={() =>
+                  void useStore
+                    .getState()
+                    .removeChat(workspaceId, chatId, true)
+                    .then((stays) => stays && window.alert(`The chat is deleted. ${stays}`))
+                }
               >
                 Delete now
               </button>
