@@ -597,7 +597,7 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
       expect(out.content[0].text).toMatch(/nobody's word settles it: only a new review can.*could not check: saving on the live server/)
     }
     const s = (await card(author)).review
-    expect([reviewChip(s), reviewNote(s)]).toEqual(['not tested yet', 'No problem found. Not tested yet: saving on the live server'])
+    expect([reviewChip(s), reviewNote(s)]).toEqual(['not tested yet', 'No problem found. Still to test: saving on the live server'])
   })
 
   it('a number no card waits for says which review each red card has (#343 had #376, not #361)', async () => {
