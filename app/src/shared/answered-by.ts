@@ -197,7 +197,21 @@ function read(
   }
 
   // A button's own words.
-  const fits = asks.filter((a) => optionPick(text, a.spec).length && (!quote || quoted(a)))
+  let fits = asks.filter((a) => optionPick(text, a.spec).length && (!quote || quoted(a)))
+  // Typed words that happen to be an older question's button ("merge into main"), while Main has just asked
+  // about another agent: they answer that. When it only spoke of another one, nobody can say.
+  const old = fits[fits.length - 1]
+  if (old && !quote && !old.newest && isBareGo(text)) {
+    const owner = ownerOf(old.spec) ?? ''
+    const said = questionIn(before ?? '')
+    const about = agentsIn(said).length ? agentsIn(said) : agentsIn(before ?? '')
+    const another = !about.includes(owner)
+    if (asks.some((a) => a.newest) || (another && said.endsWith('?') && isStep(said))) fits = []
+    else if (another && about.length && owner) {
+      if (isOpen(old)) return unclear(old.spec.question ?? '')
+      fits = []
+    }
+  }
   if (fits.length) {
     const hit = fits[fits.length - 1]
     const labels = optionPick(text, hit.spec)
@@ -232,7 +246,15 @@ function read(
     // "yes, merge both": the agents the question names, else those whose questions came since the person
     // last wrote, else those that wait since lately ("Yes to all" is no answer to last week's questions).
     const named = agentsIn(asked).filter((x) => x.startsWith('#'))
-    const waiting = asks.filter((a) => isOpen(a) && (m.at ?? 0) - (a.at ?? 0) <= LATELY_MS)
+    // Only questions that ask for the same step ("yes delete them" merges nothing), and when the question
+    // says "them" itself, that is what it speaks of.
+    const itself = /\b(?:them|these|those)\b/i.test(asked)
+    const asksFor = (a: PostedAsk): string => questionIn(a.spec.question ?? '')
+    const open = asks.filter(
+      (a) => isOpen(a) && (m.at ?? 0) - (a.at ?? 0) <= LATELY_MS && (a.newest || (!itself && sameStep(questionIn(asked), asksFor(a))))
+    )
+    const meant = open.filter((a) => sameStep(text, asksFor(a)))
+    const waiting = meant.length ? meant : open
     const fresh = waiting.filter((a) => !a.seen)
     const group = ownersOf(fresh).length > 1 ? fresh : waiting
     const several = named.length > 1 ? named : ownersOf(group)
@@ -241,8 +263,8 @@ function read(
       if (named.length <= 1) for (const a of group) a.used = true
       return forSeveral(several, asked)
     }
-    if (newest.length === 1) {
-      const one = take(newest[0])
+    if (newest.length === 1 || waiting.length === 1) {
+      const one = take(newest.length === 1 ? newest[0] : waiting[0])
       // "Everything", with one agent waiting: more than its question, so it is not held to that agent.
       if (/\b(?:all|both|everything|beide|alle)\b/i.test(text)) delete one.binds
       return one

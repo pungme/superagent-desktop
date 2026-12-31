@@ -330,4 +330,70 @@ describe('whose go it is, case by case', () => {
   it('a PR number the question spoke of is no agent', () => {
     expect(turn(ask('#819 Inbox: merge PR 132 into main?', merge, { agent: 819 }), said('merge 132'))[0].answers).toMatchObject({ agent: '#819', binds: true })
   })
+
+  // The second look at d8abb595.
+  describe('A: "them" reaches only questions about the same step', () => {
+    const camp = '#756 Test campaigns: delete the three test campaigns now?'
+    const del = ['Delete', 'Keep']
+    const wins = (rows: Row[], agent: string): boolean => withPersonWords('Fix the header.', turn(...rows), { agent }).includes('their words win')
+    it.each([
+      ['another step', [ask(q819, merge, { agent: 819 }), ask(camp, del, { agent: 756 })], 'yes delete them'],
+      ['another step, "all"', [ask(q819, merge, { agent: 819 }), ask(camp, del, { agent: 756 })], 'yes remove all'],
+      ['a question that says "them" itself', [ask(q819, merge, { agent: 819 }), ask('#756 Five work apps: merge them into main?', ['Yes', 'No'], { agent: 756 })], 'yes merge them'],
+      ['the other step only in the lead-in', [ask(q819, merge, { agent: 819 }), ask('#756 is merged. Delete the three test campaigns now?', del, { agent: 756 })], 'yes delete them'],
+      ['yes to all, other subjects', [ask('#819 Inbox: which colour?', ['Red', 'Blue'], { agent: 819 }), ask(camp, del, { agent: 756 })], 'Yes to all']
+    ])('%s', (_n, asks, text) => {
+      expect(wins([...asks, said(text)], '#819')).toBe(false)
+      expect(wins([...asks, said(text)], '#756')).toBe(true)
+    })
+    it('two questions in one message: only the one whose step the words name', () => {
+      const both = main([ask(q819, merge, { agent: 819 }).text, ask(camp, del, { agent: 756 }).text].join('\n'))
+      expect(wins([both, said('yes delete them')], '#819')).toBe(false)
+      expect(wins([both, said('yes delete them')], '#756')).toBe(true)
+      for (const agent of ['#819', '#756']) expect(wins([both, said('yes to all')], agent)).toBe(true)
+    })
+  })
+
+  describe('B: a hidden [quiet] row is not Main’s newest message', () => {
+    const beat = { kind: 'user', source: 'superagent', text: '[Superagent] heartbeat' }
+    it.each(['Merge into main', 'merge it', 'yes merge it'])('%s', (t) => {
+      const rows = [...two, beat, main('[quiet]'), said(t)]
+      expect(passes(read(rows), '#819 #819')).toBe(true)
+      expect(passes(read(rows), '#756 #756')).toBe(false)
+    })
+    it('a pick on Main’s own question', () => {
+      const rows = [ask('#756 Agents: release a beta?', ['Release a beta', 'No'], { agent: 756 }), ask('Four changes are on main. Release a beta?', ['Release a beta', 'No']), beat, main('[quiet]'), said('Release a beta')]
+      for (const ref of ['#900 #900', undefined]) expect(passes(read(rows), ref, 'Cut a beta from main.')).toBe(true)
+    })
+  })
+
+  describe('C: typed words that match an old button are not its pick', () => {
+    const old = ask(q756, ['Merge into main', 'Merge it', 'Not yet'], { agent: 756 })
+    const logo = said('the logo is too small')
+    it.each([
+      ['asked in words', [old, logo, main('#124 fixed the logo. Merge #124 into main?')]],
+      ['asked in words that name the old one too', [old, logo, main('#124 fixed the logo, on top of #756. Merge #124 into main?')]],
+      ['asked in a block with other buttons', [old, logo, ask('#124 Logo: merge into main?', ['Yes, merge', 'Not yet'], { agent: 124 })]]
+    ])('%s', (_n, rows) => {
+      for (const t of ['merge into main', 'merge it']) {
+        expect(passes(read([...rows, said(t)]), '#124 #124'), t).toBe(true)
+        expect(passes(read([...rows, said(t)]), '#756 #756'), t).toBe(false)
+        expect(sortPersonWords(turn(...rows, said(t)), own, { agent: '#756' }).own, t).toEqual([])
+      }
+    })
+    it('another agent only spoken of, the old question still open: nobody’s', () => {
+      const rows = [old, logo, main('#124 has fixed the logo on its branch.'), said('merge into main')]
+      for (const ref of ['#124', '#756', '#900', undefined]) expect(passes(read(rows), ref)).toBe(false)
+    })
+    it.each(['#124 fixed the logo. Merge #124 into main?', '#124 has fixed the logo on its branch.'])('the old question answered long ago: about the agent just named, "%s"', (now) => {
+      const rows = [old, said('Merge into main'), main('Done.'), { kind: 'turn_end', ok: true }, logo, main(now), said('merge into main')]
+      expect(read(rows).at(-1)!.answers).toMatchObject({ agent: '#124' })
+      expect(passes(read(rows), '#124')).toBe(true)
+      expect(sortPersonWords(turn(...rows), own, { agent: '#756' }).own).toEqual([])
+    })
+    it('its own agent spoken of, or a quote: still that question’s', () => {
+      for (const rows of [[old, main('#756 is still green.'), said('Merge into main')], [old, logo, main('#124 fixed it. Merge #124 into main?'), said('Merge into main', q756)]])
+        expect([passes(read(rows), '#756'), passes(read(rows), '#124')]).toEqual([true, false])
+    })
+  })
 })

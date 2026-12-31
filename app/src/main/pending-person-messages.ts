@@ -1,5 +1,6 @@
 import { answeredBy, type Answered, type PostedAsk } from '../shared/answered-by'
 import { extractAsks, type ChoiceSpec } from '../shared/ask-block'
+import { quietReply } from '../shared/quiet-turns'
 import type { PersonMessage as RoutePersonMessage } from '../shared/route-match'
 
 interface Row {
@@ -36,7 +37,8 @@ export function rowsWithAnswers(events: { data: string; ts: number }[], closed?:
     }
     let answers: Answered | undefined
     try {
-      if (d.kind === 'assistant' && d.text?.trim()) {
+      if (d.kind === 'assistant' && d.text?.trim() && !quietReply(d.text, false)) {
+        // (A "[quiet]" answer to a heartbeat is never shown: the question above it is still the newest.)
         before = d.text.slice(0, 4000)
         for (const a of asks) a.newest = false
         for (const spec of d.text.includes('```ask') ? extractAsks(d.text) : []) {
