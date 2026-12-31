@@ -254,3 +254,24 @@ describe('5: a sign-in code leaves no room for other words', () => {
     ['S <no-reply@s.example>', 'Your sign-in code', 'Hello,\n482910']
   ])('stays: %s, who names only itself and the person', (from, a, b) => expect(code(a, b, from)).toBe(true))
 })
+
+describe('fourth review: the address a mail comes from', () => {
+  const sending = async (from: string): Promise<{ to?: string[]; careful?: string; did: unknown }> => {
+    const out: { to: string[]; careful?: string }[] = []
+    const m = mail(from, 'Hall', 'which day?')
+    const inbox = new Inbox({
+      mail: { addresses: async () => ['kim@home.example'], list: async () => ({ total: 1, mails: [m] }), mails: async () => [m], heard: async () => [], sent: async () => [], save: async () => {}, send: async (x) => (out.push(x), 'no') },
+      ask: async () => ({ ok: true, text: form() }), passages: async () => [], load: () => structuredClone(EMPTY), keep: () => {}, changed: () => {}, language: 'English', now: () => NOW
+    })
+    await inbox.read()
+    return { did: await inbox.send(`m${m.id}`, 'Hello'), ...out[0] }
+  }
+  it('letters that may only look like plain ones are said', async () => {
+    expect((await sending('A <a@x.exаmple>')).careful).toMatch(/a@x\.exаmple.*look like/)
+    expect((await sending('A <a@x.example>')).careful).toBeUndefined()
+  })
+  it('two addresses in one are none: nothing is sent there', async () => {
+    expect(personOf('A <a@x.example,b@evil.example>')).toEqual({ name: 'A', address: '' })
+    expect(await sending('A <a@x.example,b@evil.example>')).toEqual({ did: { ok: false, why: 'This mail names no address to answer to.' } })
+  })
+})

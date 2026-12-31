@@ -107,7 +107,7 @@ const ago = (ms: number): string => {
 }
 
 export const repeatNote = (r: Repeat, now: number): string =>
-  `THE PERSON IS ASKING THIS AGAIN (${r.times} times in ${ago(now - r.firstAt)}; first time: "${r.first}"). Your earlier answers did not give them what they want, and the order is still open. This turn: find what became of it (the agent that owns it, the commits on main, the release run) with ONE lookup, then either DO the missing step now or answer with what you found in two lines: where it stands, what is checked, the next step and when. Never repeat your last answer, never "I'm on it" without a start or send in this same turn, never ask them to confirm something they already said.`
+  `THE PERSON IS ASKING THIS AGAIN (${r.times} times in ${ago(now - r.firstAt)}; first time: "${r.first}"). Your earlier answers did not give them what they want, and the order is still open. This turn: find what became of it (the agent that owns it, the commits on main, the release run) with ONE lookup, then either get the missing step started now (its agent, or a new one) or answer with what you found in two lines: where it stands, what is checked, the next step and when. Never repeat your last answer, never "I'm on it" without a start or send in this same turn, never ask them to confirm something they already said.`
 
 /**
  * A question about where things stand ("how far is the windows version?", "did you fix this?",
@@ -260,7 +260,7 @@ export function relayOnlyNote(
   }
   if (SETTLED_WORDS.test(said)) return ''
   return (
-    'YOU ONLY RELAYED: that turn answered an agent that stopped or stalled and ended with no step taken (nothing sent, answered, closed, reviewed or started) and no ask for something that is the person\'s. You act on their goal, you do not forward status. Now: read what it waits for, then do the next step yourself (tell it to carry on with the person\'s own words, ' +
+    'YOU ONLY RELAYED: that turn answered an agent that stopped or stalled and ended with no step taken (nothing sent, answered, closed, reviewed or started) and no ask for something that is the person\'s. You act on their goal, you do not forward status. Now: read what it waits for, then take the next step now (tell it to carry on with the person\'s own words, ' +
     (selfAnswer ? 'answer its question from their saved decisions, ' : '') +
     'restart or close it, route the fix) and report ONE line of what you did. Only ' +
     (selfAnswer ? '' : 'a question the agent asks them, ') +

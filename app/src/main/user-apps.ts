@@ -371,7 +371,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   await (await import('./meetings')).meetingsGone(id)
   // Its helpers stop now, and what was allowed ends, whatever happens to the folder.
   disconnect(id)
-  ;(await import('./inbox')).inboxGone(id)
+  const inbox = (await import('./inbox')).closeInbox(id)
   // Its last changes are written before the folder moves.
   flushAllAppData()
   forgetApp(id)
@@ -388,15 +388,18 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
       await shell.trashItem(named)
     } catch (e) {
       if (existsSync(named) && !existsSync(from)) renameSync(named, from)
+      inbox?.(false)
       ;(await import('./meetings')).meetingsBack(id)
       console.error('[user-apps] could not move to the Trash', id, e)
       return { ok: false, why: 'It could not be moved to the Trash, so nothing was deleted.' }
     }
   }
   dropAppRow(getDb(), id)
+  inbox?.(true)
   forgetMac(id)
   dropOwnTime(getDb(), id)
   kvDel(`appJob:${id}`)
+  ;(await import('./meetings')).meetingsLeft(id)
   broadcastToWindows('routines:changed')
   if (getChat(a.chatId)) {
     // The conversation is kept, archived; its folder is gone, so it works from the Chats folder.
