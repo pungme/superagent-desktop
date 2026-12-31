@@ -6439,7 +6439,8 @@ export function guardDelegation(
   let out = text
   let leftOut = ''
   try {
-    const pending = pendingPersonMessages(mainChatId)
+    // A pick or a bare go goes with the question it answered, and to that agent only (shared/answered-by.ts).
+    const pending = withRelayed(pendingPersonMessages(mainChatId), relayedWords.get(mainChatId) ?? [])
     const to = target ? { agent: targetRef } : {}
     out = withPersonWords(text, pending, to)
     leftOut = leftOutNote(pending, text, to)
@@ -6455,6 +6456,12 @@ export function guardDelegation(
     // no store (a unit test, quitting): the brief goes as it is
   }
   return { ok: true, text: out, hidden: hidden.join('\n\n'), ...(leftOut ? { leftOut } : {}) }
+}
+
+/** Per Main chat: the person's words it relayed as an agent's answer. Lost at a restart: the words are read with Main's question then. */
+const relayedWords = new Map<string, RelayedWords[]>()
+export function noteRelayed(mainChatId: string, words: RelayedWords): void {
+  relayedWords.set(mainChatId, [...(relayedWords.get(mainChatId) ?? []), words].slice(-20))
 }
 
 /** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
@@ -7592,7 +7599,10 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       const mainChat = now().chatId
       let out
       if (mode === 'relay') {
+        const question = pendingAskOf(s.chatId)?.question ?? ''
         out = await answerer.relay({ mainChatId: mainChat, agent, ask, quote: quote ?? '', freeText: free_text })
+        if (out.ok && s.ticket != null)
+          noteRelayed(mainChat, { quote: quote ?? '', agent: `#${s.ticket}`, question, at: Date.now() })
       } else {
         if (!basis) return said('Not answered: self mode needs the saved decision it relies on (`basis`).', true, s.chatId)
         const spec = pendingAskOf(s.chatId)
@@ -9265,6 +9275,7 @@ import {
   setRouting,
   type RemovedConductor
 } from './conductor-store'
+import { withRelayed, type RelayedWords } from '../shared/answered-by'
 import { closeTaps, wordsLeaveOut, type CloseAskRecord, type ClosePick, type CloseRow, type CloseTaps } from '../shared/close-picks'
 import { agentRef, type ConductorRouting, type MainBehind } from '../shared/conductor'
 import {
