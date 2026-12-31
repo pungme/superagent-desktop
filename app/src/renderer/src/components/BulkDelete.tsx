@@ -571,6 +571,8 @@ function ChooseSheet({
 interface Toast {
   batchId: string
   text: string
+  /** On a line of its own: a folder that is still there. */
+  note?: string
   undo: boolean
   ms: number
 }
@@ -633,8 +635,9 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
                 ? `Deleted ${e.label}`
                 : `Kept ${e.label}: it could not be deleted safely`
               : `Deleted ${e.removed} agent${e.removed === 1 ? '' : 's'}${e.kept ? ` · kept ${e.kept}` : ''}`,
+          note: e.note,
           undo: false,
-          ms: 4000
+          ms: e.note ? 9000 : 4000
         })
       }
     })
@@ -675,7 +678,10 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
           data-testid="bulk-toast"
           style={place ?? undefined}
         >
-          <span className="bd-text">{toast.text}</span>
+          <span className="bd-text">
+            <span className="bd-toast-line">{toast.text}</span>
+            {toast.note && <span className="bd-toast-more">{toast.note}</span>}
+          </span>
           {toast.undo && (
             <>
               <span

@@ -1,5 +1,6 @@
 import {
   bulkResultLine,
+  stayedNote,
   willGo,
   type BulkFilter,
   type BulkPlan
@@ -36,6 +37,8 @@ export type BulkEvent =
       removed: number
       kept: number
       label?: string
+      /** Folders that are still there, in words, when the person was not told before. */
+      note?: string
     }
 
 /** What the card's own Delete may say about an agent with commits not on main. */
@@ -140,7 +143,9 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     ids: string[],
     force: ReadonlySet<string>,
     keepFolder?: ReadonlySet<string>,
-    label?: string
+    label?: string,
+    /** Who the person was told about before the yes: not said again. */
+    told: ReadonlySet<string> = new Set()
   ): Promise<string> => {
     const ms = d.undoMs ?? UNDO_MS
     d.announce({ type: 'pending', workspaceId, batchId, ids, ms, ...(label ? { label } : {}) })
@@ -170,6 +175,10 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     const r = keepFolder?.size
       ? await d.apply(workspaceId, ids, force, keepFolder)
       : await d.apply(workspaceId, ids, force)
+    const note = stayedNote(
+      (r.stays ?? []).filter((s) => s.refused || !told.has(s.chatId)),
+      ids.length === 1
+    )
     d.announce({
       type: 'done',
       workspaceId,
@@ -177,9 +186,10 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
       undone: false,
       removed: r.removed.length,
       kept: r.kept.length,
-      ...(label ? { label } : {})
+      ...(label ? { label } : {}),
+      ...(note ? { note } : {})
     })
-    return bulkResultLine({ removed: r.removed.length, kept: r.kept })
+    return `${bulkResultLine({ removed: r.removed.length, kept: r.kept })}${note ? ` ${note}` : ''}`
   }
 
   const confirmThenRun = async (
@@ -200,7 +210,7 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     const ids = willGo(plan, force).map((i) => i.chatId)
     if (!ids.length) return 'The person confirmed no agent: nothing was deleted.'
     const one = plan.items.length === 1 ? nameOf(plan.items[0]) : undefined
-    return run(workspaceId, `${requestId}-b`, ids, force, stays, one)
+    return run(workspaceId, `${requestId}-b`, ids, force, stays, one, stays)
   }
 
   const start = async (workspaceId: string, filter: BulkFilter, by?: 'agent'): Promise<string> => {
@@ -278,7 +288,7 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     }
     if (!choice) return choice3(item, seen.branch)
     if (choice === 'keep') {
-      quietly(run(workspaceId, batch(), [chatId], new Set([chatId]), new Set([chatId]), label))
+      quietly(run(workspaceId, batch(), [chatId], new Set([chatId]), new Set([chatId]), label, new Set([chatId])))
       return { kind: 'started' }
     }
     if (choice === 'discard') {

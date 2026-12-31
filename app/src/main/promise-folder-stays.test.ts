@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -21,6 +22,7 @@ const h = vi.hoisted(() => ({
   dir: '',
   ipc: new Map<string, (...a: unknown[]) => unknown>(),
   asked: [] as string[],
+  alerts: [] as string[],
   /** Runs while the person reads the question of app_delete_chat. */
   onAsk: () => {},
 }))
@@ -132,7 +134,7 @@ beforeAll(async () => {
     cove: new Proxy(cove, { get: (t, k) => t[k as string] ?? (async () => undefined) }),
     addEventListener: () => {},
     dispatchEvent: () => true,
-    alert: () => {},
+    alert: (words: string) => void h.alerts.push(words),
     confirm: (words: string) => {
       h.asked.push(words)
       h.onAsk()
@@ -148,6 +150,7 @@ afterAll(() => {
 })
 beforeEach(() => {
   h.asked = []
+  h.alerts = []
   h.onAsk = () => {}
   project = join(h.dir, `proj-${++n}`)
   repo(project)
@@ -231,9 +234,59 @@ describe('minor 6: a copy of several repos, one of them locked in git', () => {
     expect(existsSync(join(set, 'api')) && readFileSync(join(set, 'api', 'unsaved.txt'), 'utf8')).toBe(
       'only here\n'
     )
+    // The one that went is the project's own again, as a link …
+    expect(lstatSync(join(set, 'web')).isSymbolicLink()).toBe(true)
+    expect(realpathSync(join(set, 'web'))).toBe(join(many, 'web'))
     // Unlocked, it goes whole.
     git(join(many, 'api'), 'worktree', 'unlock', join(set, 'api'))
     expect(await removeCopy(many, set)).toBe(true)
     expect(existsSync(set)).toBe(false)
+    // … and the second removal takes the link, never what it points at.
+    for (const r of ['api', 'web']) {
+      expect(readFileSync(join(many, r, 'app', 'a.txt'), 'utf8')).toBe('one\n')
+      expect(git(join(many, r), 'status', '--porcelain')).toBe('')
+      expect(git(join(many, r), 'log', '--format=%s')).toBe('first')
+    }
+  })
+})
+
+describe('git would not remove the folder, and nobody else is in it: the person hears that it stays', () => {
+  const WORDS = 'Its folder stays: git would not remove it.'
+  let id: string
+  beforeEach(() => {
+    git(project, 'worktree', 'lock', copy)
+    id = chat(copy, 'Going')
+  })
+
+  it('app_delete_chat', async () => {
+    expect(await appTool('app_delete_chat', { chatId: id })).toBe(`Deleted "Going". ${WORDS}`)
+    untouched()
+  })
+
+  it("the window's delete", async () => {
+    rmSync(secret())
+    await inWindow().removeChat(ws, id)
+    expect(h.alerts).toEqual([`"Going" is deleted. ${WORDS}`])
+    expect(existsSync(copy)).toBe(true)
+  })
+
+  it('Keep: its changes land, and it is said', async () => {
+    inWindow()
+    await (await import('../renderer/src/state')).keepChatChanges(ws, id)
+    expect(existsSync(join(project, 'unsaved.txt'))).toBe(true)
+    expect(h.alerts).toEqual([`Its changes are kept and the chat is closed. ${WORDS}`])
+    expect(existsSync(copy)).toBe(true)
+  })
+
+  it('a copy of several repos: which of them went', async () => {
+    const many = join(h.dir, `some-${n}`)
+    for (const r of ['api', 'web']) repo(join(many, r))
+    const set = (await createWorktreeSet(many, { newBranch: 'both' }))!.path
+    for (const r of ['api', 'web']) await cutRepo(set, r)
+    git(join(many, 'api'), 'worktree', 'lock', join(set, 'api'))
+    expect(await ipc('worktree:remove', many, set)).toEqual({
+      removed: false,
+      stays: `${WORDS} Its copy of web is gone.`
+    })
   })
 })

@@ -53,6 +53,7 @@ import { inWorktree, worktreeProject } from '../shared/worktree-path'
 import {
   FOLDER_STAYED,
   folderStaysWords,
+  gitRefusedWords,
   partlyGoneWords,
   type FolderUse,
   type RemoveResult
@@ -922,7 +923,7 @@ async function removeAfterMerge(
   return stays ? { stays } : {}
 }
 
-/** removeCopy, and why the folder is still there when another chat keeps it. */
+/** removeCopy, and why the folder is still there: another chat keeps it, or git would not remove it. */
 export async function removeAndSay(
   projectPath: string,
   wtPath: string,
@@ -930,11 +931,13 @@ export async function removeAndSay(
 ): Promise<RemoveResult> {
   const { removed, held, gone } = await takeCopy(projectPath, wtPath, { leaving })
   const stays =
-    !held || !existsSync(wtPath)
+    !existsSync(wtPath)
       ? undefined
-      : gone?.length
-        ? partlyGoneWords(held, gone)
-        : folderStaysWords(held)
+      : !held
+        ? gitRefusedWords(gone)
+        : gone?.length
+          ? partlyGoneWords(held, gone)
+          : folderStaysWords(held)
   return stays ? { removed, stays } : { removed }
 }
 

@@ -15,6 +15,15 @@ export function folderStaysWords(use: FolderUse): string | undefined {
 /** Said to stay before the delete, so it did, though nobody else is in it any more. */
 export const FOLDER_STAYED = 'Its folder stays, with everything in it.'
 
+/** Nobody else is in it, but git refused (a locked worktree, a broken link to its repo). `gone`: repos that went. */
+export function gitRefusedWords(gone: readonly string[] = []): string {
+  const words = 'Its folder stays: git would not remove it.'
+  return gone.length ? `${words} Its copy of ${listed(gone)} is gone.` : words
+}
+
+const listed = (names: readonly string[]): string =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
 /** Said with it after a merge or a Keep: git cannot tell whose edits they were. */
 export const ALL_ADDED = 'Everything changed there was added, whichever chat did it.'
 
@@ -23,8 +32,7 @@ export const ALL_ADDED = 'Everything changed there was added, whichever chat did
  * again there; what the deleted chat had not kept in them is lost.
  */
 export function partlyGoneWords(use: FolderUse, repos: readonly string[]): string {
-  const names =
-    repos.length < 2 ? repos.join('') : `${repos.slice(0, -1).join(', ')} and ${repos.at(-1)}`
+  const names = listed(repos)
   const why =
     use.state === 'used'
       ? `“${use.title}” came to work there`

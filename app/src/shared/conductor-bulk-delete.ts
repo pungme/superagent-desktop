@@ -1,4 +1,5 @@
 import { keptLabel, type RefuseReason } from './conductor-cleanup'
+import { FOLDER_STAYED, gitRefusedWords } from './folder-stays'
 
 /**
  * Deleting several agents at once (the Conductor's `conductor_delete_sessions` tool and the Closed
@@ -119,6 +120,23 @@ export interface BulkItem {
   folderStays?: FolderStays
   /** The files behind its flag, when known (relative to its folder, or to the project folder). */
   files?: string[]
+}
+
+/**
+ * After a delete: folders that are still there though nobody said so before, or that git would not remove.
+ * Undefined when there is nothing to say. `one`: a single agent was deleted.
+ */
+export function stayedNote(
+  stays: readonly { refused: boolean }[],
+  one: boolean
+): string | undefined {
+  if (!stays.length) return undefined
+  const refused = stays.filter((s) => s.refused).length
+  if (one) return refused ? gitRefusedWords() : FOLDER_STAYED
+  const n = stays.length
+  const head = n === 1 ? 'One folder stays, with everything in it' : `${n} folders stay, with everything in them`
+  if (!refused) return `${head}.`
+  return `${head}: git would not remove ${refused < n ? `${refused} of them` : n === 1 ? 'it' : 'them'}.`
 }
 
 /** For the line over a list of agents: which of their folders do not go. */

@@ -2060,8 +2060,8 @@ export const useStore = create<CoveState>((set, get) => ({
         }
       }
     })
-    // "Throw away" was the answer, and another chat came to work in the copy since.
-    if (asked && stays) window.alert(`"${dying0?.title ?? 'New chat'}" is deleted. ${stays}`)
+    // Nobody said so before: another chat came to work in the copy since, or git would not remove it.
+    if (!force && !promised && stays) window.alert(`"${dying0?.title ?? 'New chat'}" is deleted. ${stays}`)
     return stays
   },
   renameChat: async (workspaceId, chatId, title, opts) => {
@@ -2415,7 +2415,11 @@ export async function keepChatChanges(
 ): Promise<void> {
   const s = useStore.getState()
   const res = await s.keepWorktreeChat(workspaceId, chatId, folderStays)
-  if (res.ok) return
+  if (res.ok) {
+    // Not said before the Keep: a chat came to work there since, or git would not remove it.
+    if (res.stays && !folderStays) window.alert(`Its changes are kept and the chat is closed. ${res.stays}`)
+    return
+  }
   if (res.reason !== 'conflict') {
     window.alert(keepErrorText(res.reason, res.detail, res))
     return

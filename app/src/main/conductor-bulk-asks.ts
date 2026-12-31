@@ -167,7 +167,8 @@ export class BulkAsks {
         undone: e.undone,
         removed: e.removed,
         kept: e.kept,
-        ...(e.label ? { label: e.label } : {})
+        ...(e.label ? { label: e.label } : {}),
+        ...(e.note ? { note: e.note } : {})
       })
     }
     this.d.windows('conductor:bulk-event', e)
@@ -217,6 +218,8 @@ export class BulkAsks {
         title: i.title,
         closedAt: i.closedAt,
         outcome: i.outcome,
+        hasFolder: i.hasFolder,
+        ...(i.folderStays ? { folderStays: i.folderStays } : {}),
         ...(i.flag ? { flag: i.flag } : {})
       })),
       missing: plan.missing,

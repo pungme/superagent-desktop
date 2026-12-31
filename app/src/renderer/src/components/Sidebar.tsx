@@ -1504,7 +1504,7 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                         const kept = mayClean.filter((_, i) => done[i].stays)
                         if (kept.length)
                           window.alert(
-                            `Not removed, because another chat works there (or the Mac couldn't tell): ${kept.map((w) => branchLabel(w)).join(', ')}.`
+                            `Not removed, because another chat works there, git would not remove it, or the Mac couldn't tell: ${kept.map((w) => branchLabel(w)).join(', ')}.`
                           )
                       })
                     }}

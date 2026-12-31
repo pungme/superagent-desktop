@@ -1027,23 +1027,26 @@ export async function planBulk(
 export interface BulkResult {
   removed: { chatId: string; workspaceId: string; title: string }[]
   kept: { chatId: string; workspaceId: string; title: string; reason: RefuseReason }[]
+  /** Of the removed: whose folder is still there. `refused`: git would not remove it. */
+  stays?: { chatId: string; refused: boolean }[]
 }
 
-/** Folder, branch and a rescued .superagent go; then the history line. false: nothing was removed. */
+/** Folder, branch and a rescued .superagent go; then the history line. 'refused': git would not remove it. */
 async function removeFolderOf(
   db: Db,
   c: Candidate,
   merged: boolean | null,
   deps: Deps,
   now: number
-): Promise<boolean> {
-  if (!c.cwd || !stillFree(db, c)) return false
-  if (!rescueSuperagent(c.cwd, c.projectPath).ok) return false
+): Promise<'gone' | 'stays' | 'refused'> {
+  if (!c.cwd || !stillFree(db, c)) return 'stays'
+  if (!rescueSuperagent(c.cwd, c.projectPath).ok) return 'stays'
   writeHistory(db, c, merged, now)
   const ok = await deps.removeCopy(c.projectPath, c.cwd, { leaving: [c.chatId] })
-  if (!ok || existsSync(c.cwd)) return false
+  // Kept by removeCopy for a chat that came just now, or by git.
+  if (!ok || existsSync(c.cwd)) return stillFree(db, c) ? 'refused' : 'stays'
   deps.forgetGit?.(c.cwd)
-  return true
+  return 'gone'
 }
 
 /**
@@ -1108,10 +1111,11 @@ export async function applyBulk(
       }
       folder = false
     }
+    let refused = false
     if (folder) {
-      if (
-        !(await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now))
-      ) {
+      const went = await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now)
+      refused = went === 'refused'
+      if (went !== 'gone') {
         // The person said delete: the chat goes, the folder that would not go stays on disk. So does
         // one another chat came to work in meanwhile, ticked or not.
         if (!force.has(c.chatId) && ctx.use(c.cwd!, c.chatId).state !== 'used') {
@@ -1128,6 +1132,9 @@ export async function applyBulk(
       // no kv table (a bare test database)
     }
     out.removed.push({ chatId: c.chatId, workspaceId: c.workspaceId, title: c.title })
+    // A folder of its own that is still there: said to the person, who may have had no question at all.
+    if (hasFolder(c) && !sharesProjectFolder(c, ctx.projects) && allowed(c, deps))
+      (out.stays ??= []).push({ chatId: c.chatId, refused })
   }
   return out
 }

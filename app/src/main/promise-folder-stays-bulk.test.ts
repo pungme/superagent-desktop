@@ -37,10 +37,11 @@ vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 import { removeCopy } from './chat-copy'
 import { applyBulk, planBulk, type Deps } from './conductor-cleanup-core'
 import { triageAgents } from './conductor-triage-core'
-import { createBulkFlow } from './conductor-bulk-flow'
+import { createBulkFlow, type BulkEvent, type BulkFlow } from './conductor-bulk-flow'
 import { BulkAsks } from './conductor-bulk-asks'
 import { foldersThatStay, type BulkPlan } from '../shared/conductor-bulk-delete'
 import type { TriageItem } from '../shared/conductor-triage'
+import type { WireBulkEvent } from '../shared/companion-protocol'
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
@@ -89,7 +90,8 @@ const untouched = (wt: string): void =>
 async function dialog(
   ids: string[],
   on: { check?: () => void; answered?: () => void } = {}
-): Promise<{ plan: BulkPlan; said: TriageItem[] }> {
+): Promise<{ plan: BulkPlan; said: TriageItem[]; end: string; phones: WireBulkEvent[] }> {
+  const phones: WireBulkEvent[] = []
   let plan!: BulkPlan
   let said: TriageItem[] = []
   const asks: BulkAsks = new BulkAsks({
@@ -105,18 +107,18 @@ async function dialog(
         on.answered?.()
       })()
     },
-    phones: () => undefined,
+    phones: (e) => void phones.push(e),
     over: () => undefined
   })
   const flow = createBulkFlow({
     plan: async (ws, filter) => (plan = await planBulk(db, ws, filter, deps())),
     ask: (...a) => asks.ask(...a),
     apply: (ws, i, force, keep) => applyBulk(db, ws, i, force, deps(), keep),
-    announce: () => undefined,
+    announce: (e) => asks.event(e),
     undoMs: 20
   })
-  await flow.start('w1', { kind: 'chats', ids })
-  return { plan, said }
+  const end = await flow.start('w1', { kind: 'chats', ids })
+  return { plan, said, end, phones }
 }
 
 beforeEach(() => {
@@ -231,4 +233,104 @@ it('an agent alone in its folder: its work is saved first and the folder goes, a
   expect(said[0].verdict).toBe('ask')
   expect(left()).toEqual([])
   expect(existsSync(wt)).toBe(false)
+})
+
+it('a promise that comes only from the check holds too', async () => {
+  const wt = dirtyCopy('check-only')
+  const { plan, said, end } = await dialog([agent(wt)], {
+    check: () => plainChat(wt),
+    answered: () => gone('plain')
+  })
+  expect(plan.items[0].hasFolder).toBe(true)
+  expect(plan.items[0].folderStays).toBeUndefined()
+  expect(said[0]).toMatchObject({ folderStays: 'shared' })
+  expect(left()).toEqual([])
+  untouched(wt)
+  // The check said it already.
+  expect(end).toBe('Deleted 1 agent.')
+})
+
+describe('a folder that stays without a word before the delete is said after it', () => {
+  /** Deleted from its card: no dialog. The end of each batch, as the windows and phones hear it. */
+  const cards = (): { flow: BulkFlow; ends: () => Promise<Extract<BulkEvent, { type: 'done' }>[]> } => {
+    const events: BulkEvent[] = []
+    const flow = createBulkFlow({
+      plan: (ws, filter) => planBulk(db, ws, filter, deps()),
+      ask: async () => {
+        throw new Error('no dialog expected')
+      },
+      apply: (ws, i, force, keep) => applyBulk(db, ws, i, force, deps(), keep),
+      announce: (e) => void events.push(e),
+      undoMs: 300
+    })
+    const done = (): Extract<BulkEvent, { type: 'done' }>[] =>
+      events.flatMap((e) => (e.type === 'done' ? [e] : []))
+    const ends = async (): ReturnType<ReturnType<typeof cards>['ends']> => {
+      const all = events.filter((e) => e.type === 'pending').length
+      await vi.waitFor(() => expect(done()).toHaveLength(all), 5000)
+      return done()
+    }
+    return { flow, ends }
+  }
+
+  it('two closed agents in one folder, deleted from their cards within the Undo time', async () => {
+    const wt = dirtyCopy('cards')
+    const ids = [agent(wt, true), agent(wt, true)]
+    const { flow, ends } = cards()
+    for (const id of ids) expect(await flow.deleteOne('w1', id)).toEqual({ kind: 'started' })
+    expect((await ends()).map((e) => e.note)).toEqual([
+      'Its folder stays, with everything in it.',
+      'Its folder stays, with everything in it.'
+    ])
+    expect(left()).toEqual([])
+    untouched(wt)
+  })
+
+  it('an agent whose folder goes, or who was told Keep Branch, hears nothing more', async () => {
+    const wt = join(proj, '.worktrees', 'clean')
+    git(proj, 'worktree', 'add', '-q', '-b', 'clean', wt)
+    const kept = join(proj, '.worktrees', 'kept')
+    git(proj, 'worktree', 'add', '-q', '-b', 'kept', kept)
+    git(kept, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x')
+    writeFileSync(join(kept, 'b.txt'), 'b')
+    git(kept, 'add', '.')
+    git(kept, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'more')
+    const { flow, ends } = cards()
+    await flow.deleteOne('w1', agent(wt, true))
+    expect(await flow.deleteOne('w1', agent(kept), 'keep')).toEqual({ kind: 'started' })
+    expect((await ends()).map((e) => [e.removed, e.note])).toEqual([
+      [1, undefined],
+      [1, undefined]
+    ])
+    expect([existsSync(wt), existsSync(kept)]).toEqual([false, true])
+  })
+
+  it('git would not remove it (locked): said, on the phone too, though the dialog said it goes', async () => {
+    const wt = dirtyCopy('locked')
+    git(proj, 'worktree', 'lock', wt)
+    const { end, phones } = await dialog([agent(wt)])
+    expect(end).toBe('Deleted 1 agent. Its folder stays: git would not remove it.')
+    expect(phones.at(-1)).toMatchObject({
+      type: 'done',
+      note: 'Its folder stays: git would not remove it.'
+    })
+    expect(left()).toEqual([])
+    untouched(wt)
+  })
+})
+
+it('the phone gets whose folder goes and whose stays, with the question and with the check', async () => {
+  const [shared, own] = [dirtyCopy('wire-shared'), dirtyCopy('wire-own')]
+  const [a, b] = [agent(shared), agent(own)]
+  plainChat(shared)
+  const { phones } = await dialog([a, b])
+  const asked = phones.find((e) => e.type === 'ask')
+  const items = asked?.type === 'ask' ? asked.ask.items : []
+  expect(items.find((i) => i.chatId === a)).toMatchObject({ hasFolder: false, folderStays: 'shared' })
+  expect(items.find((i) => i.chatId === b)).toMatchObject({ hasFolder: true })
+  expect(items.find((i) => i.chatId === b)).not.toHaveProperty('folderStays')
+  const sorted = phones.find((e) => e.type === 'sorted')
+  expect(sorted?.type === 'sorted' && sorted.items.find((i) => i.chatId === a)).toMatchObject({
+    folderStays: 'shared'
+  })
 })
