@@ -389,6 +389,9 @@ function uploadPlace(said: string): string {
 export const UPLOAD_TOOL = 'mcp__cove-browser__browser_upload_file'
 /** main/ship-session.ts askOnce: may the checked app save and send? Once per check. */
 export const SHIP_SEND_TOOL = 'mcp__cove-browser__ship_send'
+/** main/ship-guard.ts: may Ship check's agent change the app's page? Each time. The heading, then why it matters. */
+export const SHIP_PAGE_TOOL = 'mcp__cove-browser__ship_page'
+export const SHIP_PAGE_ASK = 'Change the page of Ship check?\nIt shows and keeps the results of your checks, and could change them.'
 
 const SHELL_TOOL =
   /^(Bash|Run|shell|local_shell|exec|exec_command|run_command|run_shell_command|terminal)$/i
@@ -446,6 +449,7 @@ export function describeApproval(
   // main/sim-cleanup.ts (deleteSimulatorsText).
   const sims = own === 'sim_delete' && /^Delete (\d+ unused simulators?) for good\./.exec(p)
   if (sims) return { line: `Wants to delete ${sims[1]}`, command: p, risk: 'deletes' }
+  if (toolName === SHIP_PAGE_TOOL) return { line: 'Wants to change the page of Ship check. It shows and keeps the results of your checks, and could change them.', whole: true }
   // main/ship-session.ts askOnce.
   const inSim = own === 'ship_send' && /^Press and type in (.+) in the simulator while it is checked\n/.exec(p)
   if (inSim) return { line: `Wants to press and type in ${clip(inSim[1], 60)} in the simulator`, command: p, risk: 'may send or pay', whole: true }

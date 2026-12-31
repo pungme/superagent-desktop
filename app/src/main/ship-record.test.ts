@@ -1,0 +1,55 @@
+import { expect, it, vi } from 'vitest'
+vi.mock('./store', () => ({ kvGet: () => undefined, kvSet: () => undefined }))
+import { noted, sure, type ShipRecord } from './ship-record'
+import { shipResult } from './ship-result'
+
+const A = 'c-aaaaaaaa'
+const B = 'c-bbbbbbbb'
+type Row = Record<string, unknown>
+const begin = (id: string): Row => ({ id, project: 'shop', where: '/shop', kind: 'web', began: 1 })
+const bad = { id: `${A}-s2-status`, check: A, title: 'Orders does not open', weight: 'stops', seen: 2, tries: 2, picture: 'data:x' }
+const gap = { id: `${A}-x8000`, check: A, what: 'Buttons: Buy', why: 'Nobody pressed it.' }
+const put = { screens: [{ id: `${A}-s1`, check: A, name: 'Start', state: 'fine' }, { id: `${A}-s2`, check: A, name: 'Orders', state: 'problem' }], problems: [bad], skipped: [gap] }
+const end = { checks: [{ id: A, looked: true, whole: true, opened: 2, over: 9 }, { id: A, ended: true }] }
+const full = (): ShipRecord => [{ checks: [begin(A)] }, put, end].reduce((r: ShipRecord | undefined, p) => noted(r, p as never, () => ['c-00000000']), undefined)!
+const lists = (o: Record<string, Row[]>) => (l: string): Row[] => o[l] ?? []
+const row = { ...begin(A), looked: true, whole: true, ended: true, opened: 2, over: 9 }
+const line = (o: Record<string, Row[]>, r: ShipRecord | undefined = full()): string | undefined => shipResult(lists(o), [], r)?.text
+const TRUE = '1 thing to fix first, 1 thing not checked'
+
+it('what was measured counts, whatever the page makes of its store', () => {
+  expect(line({ checks: [row], ...put })).toBe(TRUE)
+  const good = { id: `${A}-s2`, check: A, name: 'Orders', state: 'fine' }
+  for (const [how, o] of Object.entries({
+    'all taken out': { checks: [row] },
+    'made small': { checks: [row], ...put, problems: [{ ...bad, weight: 'small', seen: 1 }], screens: [good] },
+    'said to be gone': { checks: [row], ...put, problems: [{ ...bad, gone: '2026-12-31' }] },
+    'given to another check': { checks: [row], ...put, problems: [{ ...bad, check: 'c-x' }] },
+    'not over any more': { checks: [{ ...row, ended: false, whole: false }], ...put },
+    'a newer check that nobody began': { checks: [row, { ...row, id: B }], ...put, screens: [...put.screens, { id: `${B}-s1`, check: B, name: 'x', state: 'fine' }] }
+  })) expect(line(o), how).toBe(TRUE)
+  // A gap taken out by a mark of its own, in an entry of its own.
+  const r = noted(noted(noted(undefined, { checks: [begin(A)] }, () => []), { ...put, problems: [] }, () => []), end as never, () => [])
+  expect(line({ checks: [row], skipped: [{ id: 'z', check: A, what: 'Buttons: Buy', aside: true }] }, r)).toBe('No problem in what I opened, 1 thing not checked')
+  expect(JSON.stringify(full())).not.toContain('data:x')
+})
+it('what the agent found itself is read from the store', () => {
+  expect(line({ checks: [row], ...put, problems: [{ id: `${A}-a-x`, check: A, title: 'x', weight: 'stops', seen: 2 }] })).toBe('2 things to fix first, 1 thing not checked')
+})
+it('a check the person removed is gone, and the order is the one they began in', () => {
+  const r = noted(full(), { checks: [begin(B)] }, () => [])
+  const b = begin(B)
+  expect(shipResult(lists({ checks: [b, row] }), [], r)).toMatchObject({ id: B })
+  expect(shipResult(lists({ checks: [row] }), [], r)).toMatchObject({ id: A, text: TRUE })
+  expect(shipResult(lists({ checks: [] }), [], r)).toBeUndefined()
+})
+it('checks from before there was a record read as they did', () => {
+  const old = { ...row, id: 'c-00000000' }
+  const s = [{ id: 's', check: old.id, name: 'x', state: 'fine' }]
+  expect(line({ checks: [old], screens: s }, undefined)).toBe('No problems found')
+  expect(line({ checks: [old], screens: s })).toBe('No problems found')
+  expect(line({ checks: [old, row], screens: s })).toBe(TRUE)
+  const many = Array.from({ length: 25 }, (_, i) => `c-${String(i).padStart(8, '0')}`).reduce((r: ShipRecord | undefined, id) => noted(r, { checks: [begin(id)] }, () => []), undefined)!
+  expect([Object.keys(many.checks).length, many.old.length]).toEqual([20, 5])
+  expect(sure(lists({ checks: [{ id: 'c-00000001' }] }), many)('checks')).toHaveLength(1)
+})

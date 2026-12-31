@@ -4,6 +4,7 @@
  * wrote and no word of the checked app gets into it, at no stage: what the agent says stays in the chat.
  */
 import type { AppAgentState } from '../shared/user-apps'
+import { sure, type ShipRecord } from './ship-record'
 import page from './catalog/ship-check.html?raw'
 
 type Row = Record<string, unknown>
@@ -26,13 +27,14 @@ export interface ShipResult {
  * Of the newest check, whichever one the person looks at on the page: an older result above the app would read as the one
  * that just came (sixth review).
  * `came`: hand-ins the page has not taken in yet, because it is not open.
+ * `record`: what main measured itself, whatever the page has made of its store (ship-record.ts).
  */
-export function shipResult(lists: Lists, came: { put: Record<string, unknown> }[] = []): ShipResult | undefined {
-  const all = (list: string): Row[] => {
+export function shipResult(lists: Lists, came: { put: Record<string, unknown> }[] = [], record?: ShipRecord): ShipResult | undefined {
+  const all = sure((list: string): Row[] => {
     const rows = new Map(lists(list).map((x) => [String(x.id), x]))
     for (const { put } of came) for (const x of (Array.isArray(put[list]) ? put[list] : []) as Row[]) if (x?.id) rows.set(String(x.id), { ...rows.get(String(x.id)), ...x })
     return [...rows.values()]
-  }
+  }, record)
   const c = all('checks').at(-1)
   if (!c) return undefined
   const mine = (list: string): Row[] => all(list).filter((x) => x.check === c.id)

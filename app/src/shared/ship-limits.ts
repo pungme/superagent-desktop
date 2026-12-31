@@ -151,6 +151,8 @@ export interface HandInAt {
   /** What is kept, with what still waits for the page. */
   checks: Row[]
   problems: Row[]
+  screens?: Row[]
+  skipped?: Row[]
 }
 /**
  * The id under which an entry of the agent is kept: the check's own id stands in front, so two checks never meet in
@@ -201,6 +203,7 @@ export function shipHandIn(put: Row, at: HandInAt): { put: Record<string, Row[]>
         // What kind it is decides what a verdict needs: only an unknown one is the agent's to name, and "live" is an address the person gave.
         if ('kind' in x && x.kind !== kind && (kind !== 'other' || x.kind === 'live')) return { no: `This is a check of kind "${kind}", and stays one.` }
         // Over is over: a check that is not would show no gaps.
+        if (at.checks.some((c) => c.id === check && c.over) && 'failed' in x && !String(x.failed ?? '').trim()) return { no: OVER }
         if ('ended' in x && x.ended !== true) return { no: '"ended" is true, or is left out.' }
         out[list].push(said)
         continue
@@ -213,6 +216,7 @@ export function shipHandIn(put: Row, at: HandInAt): { put: Record<string, Row[]>
       }
       if ('check' in x && x.check !== check) return { no: `This check has the id "${check}".` }
       const { id } = shipId(x.id, check) as { id: string }
+      if (smaller(list, id, said, at)) return { no: OVER }
       let screen: string | undefined
       if (x.screen !== undefined && x.screen !== '') {
         // One of this very check that was measured, or one of the agent's own.
@@ -223,6 +227,20 @@ export function shipHandIn(put: Row, at: HandInAt): { put: Record<string, Row[]>
       out[list].push({ ...said, id, check, ...(screen ? { screen } : {}) })
     }
   return { put: out }
+}
+const OVER = 'This check is over, and what it found is not made smaller. What is worse can still be added; a new check says what is fixed.'
+/** After the end, an entry of its own that is there: nothing in it that the result goes by gets better. */
+function smaller(list: string, id: string, x: Row, at: HandInAt): boolean {
+  if (!at.checks.some((c) => c.id === at.check && c.over)) return false
+  const old = (at[list as 'problems' | 'screens' | 'skipped'] ?? []).find((e) => e.id === id)
+  if (!old) return false
+  // What the page would leave out as unreadable changes nothing; here it is refused with the rest.
+  const less = (k: string): boolean => k in x && !(Number(x[k]) >= Number(old[k] ?? 0))
+  if (list === 'problems') return ('weight' in x && x.weight !== 'stops' && x.weight !== old.weight) || less('seen')
+  // Two gaps of one name count as one, and a gap named like something left alone on purpose counts as none.
+  if (list === 'skipped') return 'what' in x && x.what !== old.what
+  if (list === 'screens') return ('name' in x && x.name !== old.name) || ('state' in x && x.state !== old.state && !(x.state === 'unopened' || (x.state === 'problem' && old.state === 'fine')))
+  return false
 }
 /** Seen fixed: only a problem that is there, of an earlier check of the same app, and nothing of it is changed but that. */
 function notGone(x: Row, at: HandInAt): string | null {

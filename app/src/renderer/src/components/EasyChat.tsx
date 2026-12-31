@@ -35,7 +35,7 @@ import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus, refocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
 import { CATALOG } from '../../../shared/app-catalog'
-import { describeApproval, SHIP_SEND_TOOL, UPLOAD_TOOL } from '../../../shared/approval-words'
+import { describeApproval, SHIP_PAGE_TOOL, SHIP_SEND_TOOL, UPLOAD_TOOL } from '../../../shared/approval-words'
 import { isTodosTool, parseTodosCall } from '../../../shared/agent-todos'
 import {
   askBlockOf,
@@ -275,6 +275,8 @@ interface ChatMessage {
  * work silently reads as one that did nothing, and gets pressed again.
  */
 /** Whether thinking opens in full; the last choice made on any block. */
+/** Ship check's own questions: a reason in their own words, asked each time and never for the rest of a turn. */
+const SHIP_ASKS: readonly string[] = [SHIP_SEND_TOOL, SHIP_PAGE_TOOL]
 const THOUGHT_FULL_KEY = 'cove.thoughtFull'
 
 /**
@@ -9253,6 +9255,9 @@ export const EasyChat = memo(function EasyChat({
             {(() => {
               // What it is about, in words, before Approve (shared with the Conductor's cards).
               const words = describeApproval(myGuardrailAsk.preview, myGuardrailAsk.toolName)
+              // A question of its own words.
+              if (myGuardrailAsk.toolName === SHIP_PAGE_TOOL)
+                return <strong data-testid="guard-line">{myGuardrailAsk.preview.split('\n')[0]}</strong>
               return (
                 <strong data-testid="guard-line">
                   {agentName} {words.line.replace(/^Wants/, 'wants')}
@@ -9266,15 +9271,15 @@ export const EasyChat = memo(function EasyChat({
             })()}
           </div>
           <p className="easy-guard-why">
-            {/* Ship check's one question has its reason in its own words. */}
-            {myGuardrailAsk.toolName === SHIP_SEND_TOOL
+            {/* Ship check's questions have their reason in their own words. */}
+            {SHIP_ASKS.includes(myGuardrailAsk.toolName)
               ? myGuardrailAsk.preview.split('\n').slice(1).filter((l) => !l.startsWith('First: ')).join(' ')
               : myGuardrailAsk.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
               : 'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
-          {myGuardrailAsk.toolName !== SHIP_SEND_TOOL && <CommandPreview
+          {!SHIP_ASKS.includes(myGuardrailAsk.toolName) && <CommandPreview
             command={
               (myGuardrailAsk.toolName === UPLOAD_TOOL &&
                 describeApproval(myGuardrailAsk.preview, UPLOAD_TOOL).command) ||
@@ -9290,7 +9295,7 @@ export const EasyChat = memo(function EasyChat({
               testid="guard"
               onAllow={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
               onDeny={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
-              extra={myGuardrailAsk.toolName !== SHIP_SEND_TOOL && (
+              extra={!SHIP_ASKS.includes(myGuardrailAsk.toolName) && (
                 <button
                   type="button"
                   className="perm-extra"

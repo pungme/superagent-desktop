@@ -13161,6 +13161,11 @@ html:not(.platform-win):not(.platform-linux)
 .easy-guard-shield {
   font-size: 16px;
 }
+/* A long path breaks inside the card and does not run out of it. */
+.easy-guard-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .easy-guard-why {
   margin: 8px 0 10px;
   color: #52525b;

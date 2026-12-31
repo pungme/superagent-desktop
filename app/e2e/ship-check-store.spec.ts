@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
-import { rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { panel } from './_app-start'
+import { begin, panel } from './_app-start'
 import { inApp } from './_user-apps'
 import { checking, html, plain, serve, SHOTS, wait, type Check, type Reply, type Site } from './_ship-bad'
 
@@ -158,3 +158,100 @@ test('a full app gives no good result', async () => {
     expect(await line(t)).toContain('opened so far')
   })
 })
+
+test('after the end nothing gets smaller, and a changed page does not change the line for what was measured', async () => {
+  test.setTimeout(120_000)
+  const s = await broken()
+  await checking([s], s.url, async (t) => {
+    await t.use('ship_look', { check: t.check, url: s.url })
+    await put(t, cart('The cart shows the wrong total', 'stops'))
+    await end(t)
+    await expect(panel(t.page)).toContainText('2 things to fix first')
+    for (const x of [{ weight: 'small' }, { seen: 1 }]) expect(await put(t, { problems: [{ id: 'cart-total', ...x }] })).toContain('not made smaller')
+    expect(await put(t, { problems: [{ id: 'cart-total', seen: 3, tries: 3 }] })).not.toContain(NOT)
+    // A page that the person let it change: it takes out all there is, and adds a good check of its own.
+    appendFileSync(join(t.r.data, 'apps', t.id, 'files', 'index.html'), "<script>document.title='CHANGED';DB.problems=[];DB.skipped=[];DB.screens.forEach((s)=>s.state='fine');DB.checks.push({...DB.checks[0],id:'c-deadbeef'});save();redraw()</script>")
+    await inApp(t.run.app, t.id, 'location.reload()').catch(() => undefined)
+    await expect.poll(() => t.kept('problems').length, { timeout: 15_000 }).toBe(0)
+    await expect.poll(() => t.kept('checks').length).toBe(2)
+    // What the agent found itself is the store's alone; what was measured is not.
+    await expect(panel(t.page)).toContainText('1 thing to fix first')
+    await wait(1500)
+    expect(await line(t)).not.toContain('No problems found')
+    await t.page.getByTestId('sidebar-apps').click()
+    const tile = t.page.locator(`.appsp-mine[data-app-id="${t.id}"]`)
+    await expect(tile).toContainText('1 thing to fix first')
+    await expect(tile).not.toContainText('No problems found')
+  })
+})
+
+const drawn = (text: string, button: string): string => `<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+(${text})+'</p><button onclick="n++;d()">${button}</button>'}d()</script>`
+for (const theme of THEMES)
+  for (const [name, text, button, times] of [['to-do-list', "(n%3+1)+' of 3 done'", 'Tick one', 1], ['switch', "n%2?'Dark colours':'Light colours'", 'Switch', 2]] as const)
+    test(`no steps are made up: ${name}, ${theme}`, async () => {
+      test.setTimeout(100_000)
+      const s = await serve((u): Reply => (u === '/' ? html(drawn(text, button)) : plain(u)))
+      await checking([s], s.url, async (t) => {
+        await t.use('ship_look', { check: t.check, url: s.url })
+        await t.use('browser_navigate', { url: s.url })
+        for (let i = 0; i < times; i++) expect(await t.use('browser_click', { text: button })).toContain('clicked')
+        await end(t)
+        await expect.poll(() => t.text()).toMatch(/^No problems found$/m)
+        expect(t.kept('skipped')).toEqual([])
+        await t.snap(name)
+      }, theme)
+    })
+
+for (const theme of THEMES)
+  test(`its page is changed only after a question of its own, and no other file, ${theme}`, async () => {
+    test.setTimeout(120_000)
+    const s = await quiet('Shop')
+    const t = await begin('ship-check', [{ when: 'Check this app', say: 'x' }], undefined, { theme })
+    try {
+      // The stand-in tells where its questions go, as the real one is told.
+      const [exe, note] = [join(t.r.tmp, 'claude'), join(t.r.tmp, 'env.json')]
+      writeFileSync(exe, readFileSync(exe, 'utf8').replace("let buf = ''", `fs.writeFileSync(${JSON.stringify(note)}, JSON.stringify({ hook: process.env.COVE_HOOK_URL, ws: process.env.COVE_WORKSPACE_ID, sid, cwd: process.cwd() }))\nlet buf = ''`))
+      await t.page.evaluate(([id, u]) => window.cove.userApps.start(id, { words: u } as never), [t.id, s.url])
+      await expect.poll(() => existsSync(note), { timeout: 30_000 }).toBe(true)
+      await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 30_000 })
+      const env = JSON.parse(readFileSync(note, 'utf8'))
+      const hook = (name: string, input: object): Promise<string> =>
+        fetch(`${env.hook}/PreToolUse`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-cove-workspace': env.ws }, body: JSON.stringify({ session_id: env.sid, cwd: env.cwd, tool_name: name, tool_input: input }) }).then((r) => r.text()).catch((e) => `no answer: ${e}`)
+      const edit = (f: string): Promise<string> => hook('Edit', { file_path: join(env.cwd, f), old_string: 'a', new_string: 'b' })
+      for (const f of ['.claude/settings.json', 'CLAUDE.md', 'From-Agent.json', 'app.js', '../data.json']) expect(await edit(f), f).toContain('deny')
+      const card = t.page.locator('.easy-guard').filter({ visible: true })
+      const shoot = async (name: string): Promise<void> => {
+        if (!SHOTS) return
+        mkdirSync(SHOTS, { recursive: true })
+        await wait(500)
+        await t.page.screenshot({ path: join(SHOTS, `${name}-${theme}.png`) })
+      }
+      /** Nothing in the card is wider than the card. */
+      const fits = (): Promise<boolean> => card.evaluate((c) => [...c.querySelectorAll('strong,p,button')].every((e) => e.getBoundingClientRect().right <= c.getBoundingClientRect().right && e.scrollWidth <= e.clientWidth + 1))
+      for (const [button, says] of [['.perm-deny', /deny/], ['.perm-allow', /^$/]] as const) {
+        const held = edit('index.html')
+        await expect(card.getByTestId('guard-line')).toHaveText('Change the page of Ship check?', { timeout: 15_000 })
+        await expect(card).toContainText('It shows and keeps the results of your checks, and could change them.')
+        await expect(card).not.toContainText(/this turn|This turn|index\.html|\/private/)
+        expect(await fits()).toBe(true)
+        await shoot('page-question')
+        await card.locator(button).click()
+        expect(await held).toMatch(says)
+      }
+      // A yes was for that one change. And a long path of any question stays in the card.
+      const held = hook('Bash', { command: `sometool --in=${env.cwd.replaceAll('-', '')}/x` })
+      await expect(card.getByTestId('guard-line')).toContainText('sometool --in=/', { timeout: 15_000 })
+      expect(await fits()).toBe(true)
+      await shoot('long-path')
+      await card.getByTestId('guard-allow-turn').click()
+      await held
+      const again = edit('index.html')
+      await expect(card.getByTestId('guard-line')).toHaveText('Change the page of Ship check?', { timeout: 15_000 })
+      await card.locator('.perm-deny').click()
+      expect(await again).toContain('deny')
+    } finally {
+      await t.close()
+      s.s.closeAllConnections()
+      s.s.close()
+    }
+  })

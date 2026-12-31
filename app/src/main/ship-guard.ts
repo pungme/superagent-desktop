@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { join, resolve, sep } from 'node:path'
 import { FROM_AGENT } from '../shared/app-catalog'
+import { SHIP_PAGE_ASK, SHIP_PAGE_TOOL } from '../shared/approval-words'
 import { SHIP_CHECK_ID, shipAgentVerdict, type AgentVerdict } from '../shared/ship-check'
 import { NO, isSecret } from '../shared/ship-limits'
 import { inside, realPath, shipCommand } from './ship-shell'
@@ -48,8 +49,9 @@ export function shipBeforeAgent(chatId: string | null | undefined, tool: string,
       if (!path || !p.startsWith(realPath(files) + sep)) return `${NO}: it changes nothing in your project. “Fix this” starts an agent for that.`
       // The page works out the verdict: it stays as it is while a check goes on, and what comes in comes by apps_hand_in.
       if (p.toLowerCase().endsWith(sep + FROM_AGENT)) return `${NO}: hand entries in with apps_hand_in.`
+      if (p !== join(realPath(files), 'index.html')) return `${NO}: of its own files only the app's page, index.html, can be changed.`
       // Later the person may want it changed, and hears that it is the page the results stand on.
-      return s?.running ? `${NO}: its own page is not changed while a check goes on.` : { ask: 'its own page', note: 'This changes the page that shows the results of your checks.' }
+      return s?.running ? `${NO}: its own page is not changed while a check goes on.` : { ask: SHIP_PAGE_ASK, as: SHIP_PAGE_TOOL }
     },
     command: (cmd) => (s?.live ? { no: `${NO}: of a live app there is nothing to run.` } : shipCommand(cmd, { folder: s?.folder, at: s?.at, run: s?.run, asksRun: s?.asksRun, runs: s?.runs, secrets: s?.secrets, cwd: from }))
   })

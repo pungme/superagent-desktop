@@ -19,6 +19,7 @@ import { execGit } from './git-read'
 import { shipAppId } from './ship-guard'
 import { LOG_OUT, shipLook, type LookBrowser, type Problem } from './ship-look'
 import { bare, collect, listed, pathOf, restOf, wasFilled, wasTried, type Target } from './ship-ledger'
+import { noteShip } from './ship-record'
 import { ownerOf } from './ship-owner'
 import { startOf } from './ship-start'
 import { appFacts, type AppFacts } from './ship-facts-app'
@@ -74,7 +75,7 @@ async function around(chatId: string, tool: string, args: Args, run: () => Promi
     const checks = entries(s.appId, 'checks')
     const notes = Object.keys(args.put as Args).join() === 'notes'
     const check = notes && !checks.some((c) => c.id === s.check) ? String(checks.at(-1)?.id ?? s.check) : s.check
-    const may = shipHandIn(args.put as Args, { check, kind: s.kind, today: dayOf(new Date()), checks, problems: entries(s.appId, 'problems') })
+    const may = shipHandIn(args.put as Args, { check, kind: s.kind, today: dayOf(new Date()), checks, problems: entries(s.appId, 'problems'), screens: entries(s.appId, 'screens'), skipped: entries(s.appId, 'skipped') })
     if ('no' in may) return no(`Nothing was handed in. ${may.no}`)
     // From here on there is only what was judged: the copy it is tried on, the page and the store all get this.
     args.put = may.put
@@ -89,6 +90,7 @@ async function around(chatId: string, tool: string, args: Args, run: () => Promi
       const out = await run()
       // Over is over: what was allowed was allowed for this check.
       if (!out.isError) {
+        note(s.appId, { checks: [{ id: s.check, ended: true }] })
         endYes(s)
         closeShipPane(chatId)
       }
@@ -577,7 +579,9 @@ function flush(appId: string): boolean {
   while (all.length && give(appId, all[0])) all.shift()
   return !all.length
 }
+const note = (appId: string, what: Put): void => noteShip(appId, what, () => entries(appId, 'checks').map((c) => String(c.id)))
 function put(appId: string, what: Put, say?: string): boolean {
+  note(appId, what)
   if (flush(appId) && give(appId, what, say)) return true
   unsaved.set(appId, [...(unsaved.get(appId) ?? []), what])
   return false
@@ -662,6 +666,7 @@ export function registerShipTools(server: McpServer, ctx: { chatId: string | nul
       const r = await shipLook(browserFor(chatId, s), { check: a.check, start, more: a.more, live: s.live, stopped: () => s.round !== round || s.stopped }, (list, x) => {
         if (s.round !== round) return
         for (const k of ['name', 'title', 'why', 'meets'] as const) if (k in x) (x as unknown as Record<string, unknown>)[k] = keyless(s, String((x as unknown as Record<string, unknown>)[k] ?? ''))
+        note(app.id, { [list]: [{ ...x }] })
         if (flush(app.id) && give(app.id, { [list]: [{ ...x }] })) return
         // No room for the picture: the finding still comes in.
         const { picture: _, ...rest } = x

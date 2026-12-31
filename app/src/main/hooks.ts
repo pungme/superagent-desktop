@@ -714,14 +714,15 @@ async function judgePreTool(
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
   const useId = typeof body.tool_use_id === 'string' ? body.tool_use_id : ''
-  const askHeld = async (what: string): Promise<boolean> => {
+  const askHeld = async (what: string, as?: string): Promise<boolean> => {
     if (useId) heldByHook.add(useId)
     const yes = await requestApproval(
       workspaceId,
       sessionId,
-      toolName,
+      as ?? toolName,
       what,
-      'guardrail',
+      // Words of its own, and no "for this turn".
+      as ? 'permission' : 'guardrail',
       undefined,
       false,
       life
@@ -790,6 +791,7 @@ async function judgePreTool(
     )
 
   // Not on Ship check's short list, and nothing that is always refused: the person says, each time.
+  if (checking?.as) return (await askHeld(checking.ask, checking.as)) ? '' : DENY_JSON(SHIP_DENY_REASON)
   if (checking) return (await askHeld(toolPreview(toolName, body.tool_input) + (checking.note ? `\n# ${checking.note}` : ''))) ? '' : DENY_JSON(SHIP_DENY_REASON)
 
   const cls = classifyTool(toolName)
@@ -879,7 +881,7 @@ async function decideAntigravityTool(
   if (kept) return agyDecision('deny', kept)
   const checking = shipBeforeAgent(chatId, call.name, call.input)
   if (checking && 'no' in checking) return agyDecision('deny', checking.no)
-  if (checking) return (await requestApproval(workspaceId, key, call.name, preview)) ? agyDecision('allow') : agyDecision('deny', SHIP_DENY_REASON)
+  if (checking) return (await (checking.as ? requestApproval(workspaceId, key, checking.as, checking.ask, 'permission') : requestApproval(workspaceId, key, call.name, preview))) ? agyDecision('allow') : agyDecision('deny', SHIP_DENY_REASON)
   const sim = await simulatorBeforeShell(call.name, call.input, chatId)
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)

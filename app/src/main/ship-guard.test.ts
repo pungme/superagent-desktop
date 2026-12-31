@@ -8,6 +8,7 @@ vi.mock('electron', () => ({ app: { getPath: () => h.root } }))
 vi.mock('./store', () => ({ getDb: () => ({}) }))
 vi.mock('./user-apps-store', () => ({ appRowByChat: (_: unknown, c: string) => (c === 'ship' ? { id: 'a', origin: 'ours', catalogId: 'ship-check' } : c === 'mine' ? { id: 'b', origin: 'own' } : undefined) }))
 vi.mock('./ship-state', () => ({ shipState: () => h.state }))
+import { SHIP_PAGE_ASK, SHIP_PAGE_TOOL } from '../shared/approval-words'
 import { shipBeforeAgent } from './ship-guard'
 
 h.root = realpathSync(mkdtempSync(join(tmpdir(), 'ship-guard-')))
@@ -35,7 +36,9 @@ it('its page, which works out the verdict, is not changed while a check goes on'
   expect(is('Edit', { file_path: 'index.html' })).toBe('no')
   h.state = { folder: shop, running: false }
   // Later it is the person's to say: the results stand on that page.
-  expect(is('Edit', { file_path: 'index.html' })).toBe('ask')
+  expect(shipBeforeAgent('ship', 'Edit', { file_path: 'index.html' }, files)).toEqual({ ask: SHIP_PAGE_ASK, as: SHIP_PAGE_TOOL })
+  // Nothing else in its folder is the page.
+  for (const f of ['.claude/settings.json', '.claude/settings.local.json', 'CLAUDE.md', 'AGENTS.md', '.mcp.json', 'app.js', 'sub/index.html', 'index.html.bak', '.', '../data.json', 'from-agent.json']) for (const t of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) expect(is(t, { file_path: f }), f).toBe('no')
   for (const f of ['from-agent.json', 'From-Agent.JSON', './FROM-AGENT.json']) expect(is('Write', { file_path: f }), f).toBe('no')
   expect(is('Write', { file_path: join(shop, 'a.ts') })).toBe('no')
 })

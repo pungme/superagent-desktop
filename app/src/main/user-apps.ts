@@ -84,6 +84,7 @@ import { onlyClaude } from './ship-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
 import { givenJob, keptIn, startApp, startState } from './user-app-start'
+import { shipRecord } from './ship-record'
 import { shipResult, shipStep, shipWords } from './ship-result'
 import { SHIP_CHECK_ID } from '../shared/ship-check'
 import { changesThisWeek } from './project-pulse'
@@ -113,7 +114,7 @@ function agentState(a: AppRow, working: boolean): AppAgentState {
   let step = shipStep(undefined)
   try {
     if (working) step = shipStep(tailChatEvents(a.chatId, 6).at(-1))
-    r = shipResult(keptIn(p).lists, waiting(p))
+    r = shipResult(keptIn(p).lists, waiting(p), shipRecord(a.id))
   } catch (e) {
     console.error('[user-apps] could not read the result of a check', a.id, e)
   }

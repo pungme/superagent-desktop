@@ -83,7 +83,7 @@ export function liveHosts(hosts: string[]): string[] {
 }
 
 /** What becomes of a call of the agent’s own tools: null goes ahead, `ask` is the person’s to say, `no` is refused. */
-export type AgentVerdict = { no: string } | { ask: string; note?: string } | null
+export type AgentVerdict = { no: string } | { ask: string; note?: string; /** The tool whose words the card has (approval-words.ts); it is asked anew each time, never for the rest of a turn. */ as?: string } | null
 /** What a check’s conversation has of its agent’s own tools; Claude is started with these alone. */
 export const SHIP_AGENT_TOOLS = ['Bash', 'Read', 'Glob', 'Edit', 'Write', 'ToolSearch', 'TodoWrite', 'TaskOutput', 'TaskStop']
 /** They only keep the agent’s own list, or read or end what it started itself. */

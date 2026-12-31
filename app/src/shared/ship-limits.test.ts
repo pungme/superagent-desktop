@@ -135,6 +135,27 @@ it('gone is said of a problem that is there, of an earlier check of the same app
   expect(gone('old-one', { checks: at.checks.slice(1) })).toMatch(/no problem/)
   expect(gone('old-one', { checks: [...at.checks].reverse() })).toMatch(/no problem/)
 })
+it('after the end, what it found is not made smaller', () => {
+  const my = (l: string, o: object): object => ({ [l]: [{ id: `${C}-a-a`, check: C, ...o }] })
+  const over = (now: string, was: object, x: object, end = true): unknown => {
+    const r = handIn({ [now]: [{ id: 'a', ...x }] }, { checks: [{ id: C, ...(end ? { over: 5 } : {}) }], problems: [], ...my(now, was) })
+    return typeof r === 'string' ? /not made smaller/.test(r) : false
+  }
+  const bug = { title: 'x', weight: 'stops', seen: 2 }
+  for (const [l, was, x, no] of [
+    ['problems', bug, { weight: 'small' }, true], ['problems', bug, { seen: 1 }, true], ['problems', bug, { seen: 'none' }, true], ['problems', bug, { weight: 'small', seen: 9 }, true],
+    ['problems', bug, { ...bug, seen: 3 }, false], ['problems', { ...bug, weight: 'small', seen: 1 }, bug, false],
+    ['skipped', { what: 'Payment' }, { what: 'Log out' }, true], ['skipped', { what: 'Payment' }, { what: 'Payment', why: 'x' }, false],
+    ['screens', { name: 'A', state: 'unopened' }, { state: 'fine' }, true], ['screens', { name: 'A', state: 'trying' }, { state: 'fine' }, true], ['screens', { name: 'A', state: 'unopened' }, { name: 'B' }, true], ['screens', { name: 'A', state: 'fine' }, { state: 'problem' }, false]
+  ] as const) {
+    expect(over(l, was, x), `${l} ${JSON.stringify(x)}`).toBe(no)
+    // While it goes on, trying again may show that it was less.
+    expect(over(l, was, x, false)).toBe(false)
+  }
+  const done = { checks: [{ id: C, over: 5 }] }
+  expect(handIn({ problems: [{ id: 'new', ...bug }] }, { ...done, problems: [] })).toHaveProperty('problems')
+  expect(handIn({ checks: [{ id: C, failed: ' ' }] }, done)).toMatch(/not made smaller/)
+})
 it('words that would turn what stands beside them are straightened', () => {
   expect(handIn({ skipped: [{ id: 'a', what: 'Pay\u202ement\u0007', why: 'x' }] })).toEqual({ skipped: [{ id: `${C}-a-a`, check: C, what: 'Pay ment ', why: 'x' }] })
 })

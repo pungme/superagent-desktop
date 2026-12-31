@@ -108,6 +108,26 @@ it('only the very thing that was pressed, in that state, counts as tried', async
     [WIZARD, ['#s', '#s', '#s', '#s'], {}],
     // Its steps differ by a number alone.
     ['<h1>Sign up</h1><div id=a></div><script>let n=1;function d(){a.innerHTML="<p>Step "+n+" of 3</p><button id=s onclick=n++,d()>Next</button>"}d()</script>', ['#s'], { later: ['Next'] }],
+    // What counts something else than steps: a to-do list, a rating, a date, more of a list.
+    ["<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+((n%3+1)+' of 3 done')+'</p><button id=s onclick=n++,d()>Tick one</button>'}d()</script>", ["#s"], {}],
+    // A rating.
+    ["<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+('Rated 4/5')+'</p><button id=s onclick=n++,d()>Like</button>'}d()</script>", ["#s"], {}],
+    // A date.
+    ["<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+('Open until 31/12, cart: '+n)+'</p><button id=s onclick=n++,d()>Add to list</button>'}d()</script>", ["#s"], {}],
+    // A list that loads.
+    ["<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+((n*10+10)+' of 40')+'</p><button id=s onclick=n++,d()>Load more</button>'}d()</script>", ["#s"], {}],
+    // A switch: the words are back beside which it was pressed.
+    ["<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+(n%2?'Dark colours':'Light colours')+'</p><button id=s onclick=n++,d()>Switch</button>'}d()</script>", ["#s", "#s"], {}],
+    // Once more.
+    ["<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+(n%2?'Dark colours':'Light colours')+'</p><button id=s onclick=n++,d()>Switch</button>'}d()</script>", ["#s", "#s", "#s"], {}],
+    // Steps by two numbers alone, and in words.
+    ["<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+((n+1)+' / 3')+'</p><button id=s onclick=n++,d()>Next</button>'}d()</script>", ["#s"], { later: ['Next'] }],
+    // Pages.
+    ["<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+('Page '+(n+1)+' of 4')+'</p><button id=s onclick=n++,d()>Next</button>'}d()</script>", ["#s"], { later: ['Next'] }],
+    // Steps with a slash.
+    ["<h1>Desk</h1><div id=a></div><script>let n=0;function d(){a.innerHTML='<p>'+('Step '+(n+1)+'/3: your name')+'</p><button id=s onclick=n++,d()>Next</button>'}d()</script>", ["#s"], { later: ['Next'] }],
+    // One step on, back, and on again: nobody pressed "Next" on the second step, nor "Back" on the first.
+    ['<h1>Sign up</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+["Name","Street","Bank"][n]+"</p><button id=s onclick=n++,d()>Next</button><button id=b onclick=n&&n--,d()>Back</button>"}d()</script>', ['#s', '#b', '#s'], { press: ['Back'], later: ['Next'] }],
     // A counter that is drawn anew is no row of steps.
     ['<h1>Cart</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+n+" teas</p><button id=s onclick=n++,d()>Add</button>"}d()</script>', ['#s', '#s', '#s'], {}],
     // A row of tabs counts once: each press brings up something else, and the buttons stay.

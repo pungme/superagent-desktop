@@ -63,7 +63,8 @@ export interface Ledger {
   things: Map<string, Entry>
   /** `tab`: the press brought up what it is called: "Notes" the heading "Notes". "Next" is another button on every step. */
   /** `as`: the element it was when it was first pressed: drawn anew by its own press it is still one thing. */
-  tried: (Target & { tab: boolean; as?: string })[]
+  /** `hit`: a press of its own, and not what the page made of the button after one. */
+  tried: (Target & { tab: boolean; as?: string; hit?: true })[]
   /** Buttons that were grey when they were seen. */
   grey: Map<string, Entry>
   /** Pages that still said they were loading after the wait, by page and state. */
@@ -122,8 +123,11 @@ export function sawPage(l: Ledger, s: Shown): void {
 }
 /** The words beside it only count on, or a list there grew or shrank. */
 const kin = (a: string, b: string): boolean => digits(a) === digits(b) || (!!a && !!b && (a.includes(b) || b.includes(a)))
-/** "Step 1 of 3", without its numbers: other steps follow, however alike they look. */
-const STEPS = /# ?(of|\/|von|de|sur|di|van) ?#/i
+/**
+ * Words beside a button that count steps, without their numbers: "Step 1 of 3", "Page 2/5", or "1 / 3" with nothing
+ * else but the way back. "1 of 3 done", "Rated 4/5" and "Open until 31/12" count something else.
+ */
+const STEPS = /(?<!\p{L})(steps?|pages?|part|question|schritt|seite|teil|frage|étape|partie|paso|página|pagina|parte|pregunta|passo|domanda|passaggio|stap|vraag) ?# ?(of|\/|von|de|sur|di|van) ?#(?! ?\/)|^((back|previous|zurück|retour|atrás|indietro|terug|[‹«←<]) ?)?# ?\/ ?#$/iu
 /** It was pressed, sent or filled in, there and in that state. */
 export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   const say = t.words.toLowerCase()
@@ -131,7 +135,7 @@ export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   const as = l.tried.find((x) => x.el && x.el === t.el)?.as ?? t.el
   // Pressed before, as another element: what its press brings up again and again ("Next" of a calendar) was tried enough.
   const twice = l.tried.some((x) => x.as !== as && x.sig === t.sig && same(x, t))
-  l.tried.push({ ...t, tab, as })
+  l.tried.push({ ...t, tab, as, hit: true })
   // "Likes 1" that says "Likes 2" after its own press is the button that was pressed.
   const now = after?.page === t.page && !after.things.some((x) => same({ ...x, page: t.page, sig: t.sig }, t)) ? after.things.find((x) => x.kind === t.kind && x.n === t.n && digits(x.words) === digits(t.words)) : undefined
   if (now) l.tried.push({ ...t, words: now.words, sig: after!.sig, tab, as })
@@ -141,10 +145,12 @@ export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   // Drawn anew by its own press: the button that was pressed. Beside other words it may be the one of the next step.
   const anew = !now && after?.page === t.page && after.sig === t.sig ? after.things.find((x) => same({ ...x, page: t.page, sig: t.sig }, t) && x.el !== t.el) : undefined
   const akin = kin(t.by ?? '', anew?.by ?? '')
+  // The words are back beside which it was pressed already: a switch, light and dark and light.
+  const back = !!anew && l.tried.some((x) => x.hit && x.sig === t.sig && same(x, t) && (x.by ?? '') === (anew.by ?? ''))
   if (anew && (twice || akin)) l.tried.push({ ...t, el: anew.el, by: anew.by, tab, as })
   // What the next press would bring up nobody has seen: a step that is broken there reads as none.
   const place = [t.page, t.sig, t.kind, counts(t.words), t.n].join('\n')
-  if (anew && (akin ? STEPS.test(anew.by ?? '') : twice)) l.later.set(place, t.words)
+  if (anew && (akin ? STEPS.test(anew.by ?? '') : twice && !back)) l.later.set(place, t.words)
   else if (after) l.later.delete(place)
 }
 /** Fields that hold something else than before the tool: the tool filled them in. */
