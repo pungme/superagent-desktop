@@ -9938,13 +9938,35 @@ export function phoneDecisionsFor(workspaceId: string, state: ConductorState): P
  */
 export function agentsAtWork(
   workspaceId: string
-): { chatId: string; state: AgentState; request?: string; done?: number; total?: number }[] {
+): {
+  chatId: string
+  title: string
+  state: AgentState
+  request?: string
+  kind?: 'question' | 'permission'
+  /** Since when the person is waited for, where that is known (ms). */
+  askedAt?: number
+  done?: number
+  total?: number
+}[] {
   return listSessions(getDb(), workspaceId, { includeClosed: false }).flatMap((r) => {
     const state = stateOfRow(r)
     if (state !== 'needs-you' && state !== 'working') return []
     const p = progress.progressOf(workspaceId, r.chatId, state)
+    const needs = state === 'needs-you'
+    const prompt = needs ? approvals.allOf(r.chatId)[0] : undefined
+    const asks = needs && !prompt && pendingAskOf(r.chatId) !== undefined
     return [
-      { chatId: r.chatId, state, request: approvals.latest(r.chatId)?.requestId, done: p?.done, total: p?.total }
+      {
+        chatId: r.chatId,
+        title: r.title,
+        state,
+        request: approvals.latest(r.chatId)?.requestId,
+        kind: prompt ? 'permission' : asks ? 'question' : undefined,
+        askedAt: prompt?.at ?? (asks ? askEntry(r.chatId).askAt : undefined),
+        done: p?.done,
+        total: p?.total
+      }
     ]
   })
 }

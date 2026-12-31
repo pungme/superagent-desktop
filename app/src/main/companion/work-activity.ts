@@ -10,7 +10,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'crypto'
  *
  *   blob = base64( nonce(12, random) ‖ ciphertext ‖ tag(16) )   AES-256-GCM, AAD "sa-activity"
  *
- * Only counts, times and the ids a tap opens are in it: never a title, a question or a command.
+ * Only counts, times and the ids a tap opens are in it: never a question or a command, and an agent's
+ * title only for a phone whose person turned titles on for the card (`titles` at registration).
  * The Swift side is Shared/WorkActivityAttributes.swift; both suites open the same fixture.
  */
 export interface WorkFacts {
@@ -33,6 +34,120 @@ export interface WorkFacts {
   /** What a tap opens. */
   chat?: string
   request?: string
+  /** For the taller card. An older phone ignores it and shows its small card. */
+  more?: WorkMore
+}
+
+/** The summary under the counts. Without titles it names nobody. */
+export interface WorkMore {
+  /** In how many projects something runs or waits. */
+  projects: number
+  /** What waits for the person, when every one of them is known. */
+  questions?: number
+  permissions?: number
+  /** Since when the first of them waits (ms). */
+  asked?: number
+  /** Since when the one that is longest at work runs (ms). */
+  longest?: number
+  /** When an agent last stopped working without asking anything (ms). */
+  last?: number
+  /** The few that matter most, only for a phone with titles on. */
+  rows?: WorkRow[]
+}
+export interface WorkRow {
+  title: string
+  state: 'ask' | 'work' | 'done'
+  /** Asked, began or finished (ms). */
+  at?: number
+  done?: number
+  total?: number
+}
+
+/** One agent or chat that works or waits, as the Mac sees it now. Stays on the Mac. */
+export interface WorkItem {
+  chat: string
+  project: string
+  title: string
+  state: 'ask' | 'work'
+  kind?: 'question' | 'permission'
+  /** Since when, where it is known (ms). Otherwise from the first look that saw it. */
+  at?: number
+  done?: number
+  total?: number
+}
+
+export const ROWS = 3
+const TITLE = 60
+
+/** Follows who works and who waits from look to look: since when, and who finished last. */
+export class WorkSpans {
+  private seen = new Map<string, { item: WorkItem; at: number; gone?: number }>()
+  private last: { at: number; title: string } | undefined
+
+  see(items: WorkItem[], now: number): void {
+    const here = new Set(items.map((i) => i.chat))
+    for (const item of items) {
+      const old = this.seen.get(item.chat)
+      const same = old?.item.state === item.state
+      this.seen.set(item.chat, { item, at: Math.min(item.at ?? (same ? old!.at : now), now) })
+    }
+    for (const [chat, s] of this.seen) {
+      if (here.has(chat)) continue
+      s.gone ??= now
+      // A pause between two turns is not an end.
+      if (now - s.gone < WORK.settleMs) continue
+      this.seen.delete(chat)
+      if (s.item.state === 'work' && s.gone >= (this.last?.at ?? 0))
+        this.last = { at: s.gone, title: s.item.title }
+    }
+  }
+
+  more(): WorkMore {
+    const here = [...this.seen.values()].filter((s) => s.gone === undefined)
+    const of = (state: WorkItem['state']): typeof here =>
+      here.filter((s) => s.item.state === state).sort((a, b) => a.at - b.at)
+    const asks = of('ask')
+    const work = of('work')
+    const kinds = (k: WorkItem['kind']): number => asks.filter((s) => s.item.kind === k).length
+    const questions = kinds('question')
+    const permissions = kinds('permission')
+    const row = (s: (typeof here)[number]): WorkRow => ({
+      title: short(s.item.title),
+      state: s.item.state,
+      at: s.at,
+      ...(s.item.total && s.item.done !== undefined
+        ? { done: s.item.done, total: s.item.total }
+        : {})
+    })
+    const rows = [...asks, ...work].slice(0, ROWS).map(row)
+    if (this.last && rows.length < ROWS)
+      rows.push({ title: short(this.last.title), state: 'done', at: this.last.at })
+    return {
+      projects: new Set(here.map((s) => s.item.project)).size,
+      ...(asks.length && questions + permissions === asks.length ? { questions, permissions } : {}),
+      ...(asks.length ? { asked: asks[0].at } : {}),
+      ...(work.length ? { longest: work[0].at } : {}),
+      ...(this.last ? { last: this.last.at } : {}),
+      rows
+    }
+  }
+}
+const short = (t: string): string => {
+  const c = [...t.replace(/\s+/g, ' ').trim()]
+  return c.length > TITLE
+    ? c
+        .slice(0, TITLE - 1)
+        .join('')
+        .trimEnd() + '…'
+    : c.join('')
+}
+
+/** What one phone may be told: titles only by its person's choice. */
+export function forPhone(f: WorkFacts, titles: boolean | undefined): WorkFacts {
+  if (!f.more || titles) return f
+  const more = { ...f.more }
+  delete more.rows
+  return { ...f, more }
 }
 
 /** What was counted, before the clock is added. */
@@ -50,16 +165,21 @@ export interface WorkRegistration {
   at: number
   /** When the card began (the phone's clock, never later than now): iOS counts its eight hours from here. */
   startedAt?: number
+  /** The person turned agent titles on for the card (the phone's Settings). */
+  titles?: boolean
 }
 
 const AAD = Buffer.from('sa-activity', 'utf8')
 const PAD = 256
+/** With the summary: one size for one agent and for forty, and far below the 4 KB Apple allows. */
+const MORE_PAD = 1024
 
 export function sealWork(key: Buffer, facts: WorkFacts, nonce: Buffer = randomBytes(12)): string {
   const raw = Buffer.from(JSON.stringify(facts), 'utf8')
+  const pad = facts.more ? MORE_PAD : PAD
   const pt = Buffer.concat([
     raw,
-    Buffer.alloc(Math.ceil(raw.length / PAD) * PAD - raw.length, 0x20)
+    Buffer.alloc(Math.ceil(raw.length / pad) * pad - raw.length, 0x20)
   ])
   const c = createCipheriv('aes-256-gcm', key, nonce)
   c.setAAD(AAD)
@@ -99,6 +219,8 @@ export const WORK = {
   moveGapMs: 60_000,
   /** Only a number changed: not more often than this. */
   countGapMs: 30_000,
+  /** Only the summary under them changed (steps, another agent finished). */
+  moreGapMs: 60_000,
   /** iOS itself ends an activity after eight hours. */
   forgetMs: 8 * 3600_000,
   /** So the Mac ends it before that, with words that stay true on a card nothing can change any more. */
@@ -151,6 +273,8 @@ export function workPush(
 
 export interface WorkActivityDeps {
   count(): WorkCount
+  /** Who works and who waits, as of the last count(). */
+  items?(): WorkItem[]
   /** False when it could not leave (no relay link): it is tried again at the next look. */
   push(p: WorkPush): boolean
   /** Still paired? A removed phone hears nothing more. */
@@ -165,6 +289,7 @@ export class WorkActivity {
     string,
     WorkRegistration & { sent?: WorkFacts; sentAt?: number; unsure?: boolean }
   >()
+  private spans = new WorkSpans()
   private since: number | undefined
   private idleSince: number | undefined
   /** Somebody was waited for at the last look; and when a look first saw that this was over. */
@@ -208,8 +333,11 @@ export class WorkActivity {
     // Work stops when an agent begins to wait, but nothing is finished before the person answered.
     if (!c.needsYou && this.waiting) this.waitEnded = now
     this.waiting = c.needsYou > 0
+    const items = this.d.items?.()
+    if (items) this.spans.see(items, now)
     return {
       ...c,
+      ...(items ? { more: this.spans.more() } : {}),
       at: now,
       until: now + WORK.freshMs,
       ...(c.working > 0 && this.since !== undefined ? { since: this.since } : {}),
@@ -222,7 +350,15 @@ export class WorkActivity {
   register(r: Omit<WorkRegistration, 'at'>): void {
     const old = this.regs.get(r.device)
     // The phone says it again at every sync: the same card keeps its place.
-    if (old && old.token === r.token && old.key === r.key && old.env === r.env) return
+    if (old && old.token === r.token && old.key === r.key && old.env === r.env) {
+      if (!!old.titles === !!r.titles) return
+      // Titles turned on or, above all, off: the card is told now.
+      old.titles = r.titles
+      old.unsure = true
+      this.save()
+      this.look()
+      return
+    }
     const now = this.now()
     this.regs.set(r.device, { ...r, at: now, startedAt: Math.min(r.startedAt ?? now, now) })
     this.save()
@@ -243,14 +379,15 @@ export class WorkActivity {
     const now = this.now()
     if (now < this.awakeFrom) return true
     let again = false
-    let facts: WorkFacts | undefined
+    let all: WorkFacts | undefined
     for (const r of [...this.regs.values()]) {
       const age = now - (r.startedAt ?? r.at)
       if (!this.d.paired(r.device) || age > WORK.forgetMs) {
         this.forget(r.device)
         continue
       }
-      facts ??= this.facts()
+      all ??= this.facts()
+      const facts = forPhone(all, r.titles)
       const phase = phaseOf(facts)
       const was = r.sent && phaseOf(r.sent)
       const idleFor = facts.finishedAt === undefined ? 0 : now - facts.finishedAt
@@ -287,14 +424,16 @@ export class WorkActivity {
       const counted =
         !!r.sent &&
         (['needsYou', 'working', 'ready', 'done', 'total', 'chat', 'request'] as const).some(
-          (k) => r.sent![k] !== facts![k]
+          (k) => r.sent![k] !== facts[k]
         )
+      const told = !!r.sent && JSON.stringify(r.sent.more) !== JSON.stringify(facts.more)
       if (
         !r.unsure &&
         !moved &&
         !asks &&
         !other &&
         !(counted && quiet >= WORK.countGapMs) &&
+        !(told && quiet >= WORK.moreGapMs) &&
         quiet < WORK.heartbeatMs
       )
         continue
@@ -315,7 +454,7 @@ export class WorkActivity {
     for (const r of this.regs.values()) {
       if (!this.d.paired(r.device)) continue
       // What it last knew, not a fresh count: the agents are being stopped as this runs.
-      const last = r.sent ?? this.facts()
+      const last = r.sent ?? forPhone(this.facts(), r.titles)
       const facts: WorkFacts = { ...last, at: now, until: now + WORK.freshMs, away: true }
       if (this.d.push(workPush(r, facts, 'update', 10))) {
         r.sent = facts
@@ -347,13 +486,14 @@ export class WorkActivity {
 
   private save(): void {
     this.d.save(
-      [...this.regs.values()].map(({ device, token, env, key, at, startedAt }) => ({
+      [...this.regs.values()].map(({ device, token, env, key, at, startedAt, titles }) => ({
         device,
         token,
         env,
         key,
         at,
-        startedAt
+        startedAt,
+        ...(titles ? { titles } : {})
       }))
     )
   }

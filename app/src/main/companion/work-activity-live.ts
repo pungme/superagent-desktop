@@ -2,15 +2,23 @@ import { powerMonitor } from 'electron'
 import { z } from 'zod'
 import type { RpcResult } from './rpc'
 import { hasPendingGate, hookBus } from '../hooks'
-import { conductorOfWorker } from '../conductor-store'
-import { getDb, isIncognitoChat, kvDel, kvGet, kvSet } from '../store'
+import { conductorOfMain, conductorOfWorker } from '../conductor-store'
+import { getChat, getDb, isIncognitoChat, kvDel, kvGet, kvSet } from '../store'
 import { conductorChangedStamp } from '../util'
 import { connLog } from './conn-log'
 import { listDevices } from './devices'
 import { protect, unprotect } from './identity'
 import { generatingChats, logBus } from './log'
 import { watchForSuspend } from './suspend-watch'
-import { WorkActivity, type WorkCount, type WorkPush, type WorkRegistration } from './work-activity'
+import {
+  forPhone,
+  WORK,
+  WorkActivity,
+  type WorkCount,
+  type WorkItem,
+  type WorkPush,
+  type WorkRegistration
+} from './work-activity'
 
 /** work-activity.ts on this Mac: what is counted, and when it is looked at. */
 
@@ -28,12 +36,30 @@ let conductor: Promise<ConductorTools> | null = null
 let tools: ConductorTools | null = null
 let work: WorkActivity | null = null
 
+/** Since when each chat works, card or not: a card that starts later still knows. */
+const started = new Map<string, { at: number; gone?: number }>()
+function noteStarted(now: number): void {
+  const busy = new Set(generatingChats().map(([chat]) => chat))
+  for (const [chat, s] of started) {
+    if (busy.has(chat)) continue
+    s.gone ??= now
+    if (now - s.gone >= WORK.settleMs) started.delete(chat)
+  }
+  for (const chat of busy) {
+    const s = started.get(chat)
+    if (s && (s.gone === undefined || now - s.gone < WORK.settleMs)) delete s.gone
+    else started.set(chat, { at: now })
+  }
+}
+
 /**
  * The Conductors' agents as their cards count them, and every other chat with a turn running
  * (a project's own chat, the Conductor itself). An incognito chat is never spoken of.
  */
 export function countWork(
-  tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork'>
+  tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork'>,
+  /** Filled with who they are, for the taller card. */
+  items: WorkItem[] = []
 ): WorkCount {
   const c: WorkCount = { needsYou: 0, working: 0, ready: 0 }
   let needs: { chat: string; request?: string } | undefined
@@ -45,6 +71,16 @@ export function countWork(
     c.ready += p.ready ?? 0
     if (!p.needsYou && !p.working) continue
     for (const a of tools.agentsAtWork(p.workspaceId)) {
+      items.push({
+        chat: a.chatId,
+        project: p.workspaceId,
+        title: a.title,
+        ...(a.state === 'working'
+          ? { state: 'work' as const, at: started.get(a.chatId)?.at }
+          : { state: 'ask' as const, kind: a.kind, at: a.askedAt }),
+        done: a.done,
+        total: a.total
+      })
       if (a.state === 'needs-you') needs ??= { chat: a.chatId, request: a.request }
       if (a.state !== 'working') continue
       busy ??= { chat: a.chatId }
@@ -52,9 +88,18 @@ export function countWork(
       if (total && done !== undefined && done >= 0 && done <= total) steps ??= { done, total }
     }
   }
-  for (const [chat] of generatingChats()) {
+  for (const [chat, workspace] of generatingChats()) {
     if (isIncognitoChat(chat) || conductorOfWorker(getDb(), chat)) continue
-    if (hasPendingGate(chat)) {
+    const waits = hasPendingGate(chat)
+    items.push({
+      chat,
+      project: workspace ?? '',
+      title: conductorOfMain(getDb(), chat) ? 'Conductor' : getChat(chat)?.title || 'Chat',
+      ...(waits
+        ? { state: 'ask' as const, kind: 'permission' as const }
+        : { state: 'work' as const, at: started.get(chat)?.at })
+    })
+    if (waits) {
       c.needsYou++
       needs ??= { chat }
     } else {
@@ -91,9 +136,12 @@ export function startWorkActivity(
     (t) => (tools = t),
     (e: Error) => connLog(`live activity: ${e.message}`)
   )
+  let items: WorkItem[] = []
+  noteStarted(Date.now())
   const w = (work = new WorkActivity(
     {
-      count: () => countWork(tools!),
+      count: () => countWork(tools!, (items = [])),
+      items: () => items,
       push,
       paired: (id) => listDevices().some((d) => d.id === id),
       save: (regs) =>
@@ -121,6 +169,7 @@ export function startWorkActivity(
     }
   }
   logBus.on('busy', () => {
+    noteStarted(Date.now())
     // An incognito chat is not counted, so it moves no time either.
     w.note(generatingChats().some(([chat]) => !isIncognitoChat(chat)))
     dirty = true
@@ -156,7 +205,8 @@ const registerParams = z.object({
   token: z.string().regex(/^[0-9a-fA-F]{32,512}$/),
   env: z.enum(['production', 'sandbox']),
   key: z.string().refine((k) => Buffer.from(k, 'base64').length === 32),
-  startedAt: z.number().positive().optional()
+  startedAt: z.number().positive().optional(),
+  titles: z.boolean().optional()
 })
 
 /** `activity.*` (workActivity: 1 in WireMachine): the phone's Live Activity. */
@@ -171,7 +221,13 @@ export async function workActivityRpc(
     return { ok: false, error: { code: 'unavailable', message: 'not ready yet' } }
   switch (method) {
     case 'activity.facts':
-      return { ok: true, result: work.facts() }
+      return {
+        ok: true,
+        result: forPhone(
+          work.facts(),
+          z.object({ titles: z.boolean() }).safeParse(params).data?.titles
+        )
+      }
     case 'activity.register': {
       const p = registerParams.safeParse(params)
       if (!p.success || !phone)

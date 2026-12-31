@@ -245,3 +245,14 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
 - Tests: `history-rpc.test.ts`, `history-gate.test.ts`, `transcript-marks.test.ts`, `chat-marks.test.ts`;
   `e2e/phone-history-window.spec.ts` (an open window, both sides sending at once; `HISTORY_ROUNDS`), `e2e/phone-frame-sizes-real.spec.ts` with
   `SIZES_ONLY=history`; iOS `HistoryPackageTests`, `HistoryUITests`, `GlideUITests`.
+
+## The Live Activity's summary (`companion/work-activity.ts`)
+
+- `WorkFacts.more` is for the taller card: projects, questions and permissions, since when, who finished last. Only counts and
+  times. `more.rows` (three at most, with agent titles) goes ONLY to a phone that registered with `titles: true`, and
+  `activity.facts` says them only for the same flag. Turned off, the card is told at once. `forPhone` is the one gate.
+- `WorkSpans` keeps "since" from look to look; a pause under `settleMs` is no end. "Finished last" is known only since a card
+  is up or the phone asked, and is gone after a restart.
+- With `more` a blob is padded to 1 KB, so its length does not tell one agent from forty. Apple allows 4 KB in all.
+- An older phone ignores `more`; an older Mac never sends it. Both then show the small card. `workActivity` stays 1.
+- Shared fixture: `work-activity-more.json` (superagent-ios has a copy).

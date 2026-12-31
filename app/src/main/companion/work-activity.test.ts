@@ -16,10 +16,12 @@ vi.mock('../hooks', () => ({
   hookBus: { on: () => undefined }
 }))
 vi.mock('../conductor-store', () => ({
-  conductorOfWorker: (_: unknown, c: string) => (h.workers.has(c) ? 'w' : null)
+  conductorOfWorker: (_: unknown, c: string) => (h.workers.has(c) ? 'w' : null),
+  conductorOfMain: (_: unknown, c: string) => (c === 'main' ? {} : null)
 }))
 vi.mock('../store', () => ({
   getDb: () => ({}),
+  getChat: (c: string) => ({ title: `Title of ${c}` }),
   isIncognitoChat: (c: string) => h.secret.has(c),
   kvGet: (k: string) => h.kv.get(k),
   kvSet: (k: string, v: string) => void h.kv.set(k, v),
@@ -42,7 +44,9 @@ import {
   sealWork,
   WORK,
   WorkActivity,
+  WorkSpans,
   type WorkCount,
+  type WorkItem,
   type WorkPush,
   type WorkRegistration
 } from './work-activity'
@@ -426,14 +430,17 @@ describe('Live Activity from the Mac', () => {
     expect(sealWork(key, f).length).toBe(blob.length)
   })
 
-  it('the fixture the phone opens too', () => {
-    const v = JSON.parse(
-      readFileSync(join(__dirname, '../../shared/fixtures/companion/work-activity.json'), 'utf8')
-    )
-    expect(sealWork(Buffer.from(v.key, 'base64'), v.facts, Buffer.from(v.nonce, 'base64'))).toBe(
-      v.sealed
-    )
-  })
+  it.each(['work-activity', 'work-activity-more'])(
+    'the fixture the phone opens too: %s',
+    (name) => {
+      const v = JSON.parse(
+        readFileSync(join(__dirname, `../../shared/fixtures/companion/${name}.json`), 'utf8')
+      )
+      expect(sealWork(Buffer.from(v.key, 'base64'), v.facts, Buffer.from(v.nonce, 'base64'))).toBe(
+        v.sealed
+      )
+    }
+  )
 })
 
 describe('what counts as working', () => {
@@ -493,6 +500,126 @@ describe('what counts as working', () => {
   })
 })
 
+const T = 1_900_000_000_000
+const item = (chat: string, state: 'ask' | 'work', o: Partial<WorkItem> = {}): WorkItem => ({
+  chat,
+  project: 'p',
+  title: `Title ${chat}`,
+  state,
+  ...o
+})
+
+describe('the summary under the counts', () => {
+  it('who asks first, who is longest at work, who finished last', () => {
+    const s = new WorkSpans()
+    s.see([item('a', 'work', { at: T - 9 * MIN }), item('b', 'work', { project: 'q' })], T)
+    s.see(
+      [
+        item('a', 'work', { at: T - 9 * MIN }),
+        item('c', 'ask', { kind: 'question', at: T + 1000 }),
+        item('d', 'ask', { kind: 'permission', at: T - 1000 })
+      ],
+      T + MIN
+    )
+    // b only paused so far: neither at work nor finished.
+    expect(s.more()).toEqual({
+      projects: 1,
+      questions: 1,
+      permissions: 1,
+      asked: T - 1000,
+      longest: T - 9 * MIN,
+      rows: [
+        { title: 'Title d', state: 'ask', at: T - 1000 },
+        { title: 'Title c', state: 'ask', at: T + 1000 },
+        { title: 'Title a', state: 'work', at: T - 9 * MIN }
+      ]
+    })
+    s.see([item('a', 'work', { at: T - 9 * MIN })], T + 2 * MIN)
+    expect(s.more()).toMatchObject({ last: T + MIN, projects: 1 })
+    expect(s.more().rows).toEqual([
+      { title: 'Title a', state: 'work', at: T - 9 * MIN },
+      { title: 'Title b', state: 'done', at: T + MIN }
+    ])
+    expect(s.more()).not.toHaveProperty('questions')
+  })
+  it('a pause between two turns keeps "since"; an answered question is not "finished"', () => {
+    const s = new WorkSpans()
+    s.see([item('a', 'work'), item('b', 'ask')], T)
+    s.see([], T + 5000)
+    s.see([item('a', 'work')], T + 10_000)
+    expect(s.more()).toMatchObject({ longest: T })
+    s.see([item('a', 'work')], T + MIN)
+    expect(s.more()).not.toHaveProperty('last')
+  })
+  it('a kind that is not known leaves the breakdown out rather than count wrong', () => {
+    const s = new WorkSpans()
+    s.see([item('a', 'ask', { kind: 'question' }), item('b', 'ask')], T)
+    expect(s.more()).not.toHaveProperty('questions')
+    expect(s.more()).not.toHaveProperty('permissions')
+  })
+  it('forty agents with endless titles: three rows, short titles, far below 4 KB', () => {
+    const { s, w } = setup()
+    const d = (w as unknown as { d: { items?: () => WorkItem[] } }).d
+    d.items = () =>
+      Array.from({ length: 40 }, (_, i) =>
+        item(`c${i}`, 'work', { title: 'ปรับ\n  หน้า 🎨'.repeat(60) })
+      )
+    w.register({ ...phone, titles: true })
+    const { more } = openWork(
+      key,
+      (s.sent[0].payload.aps as { 'content-state': { sealed: string } })['content-state'].sealed
+    )!
+    expect(more!.rows).toHaveLength(3)
+    for (const r of more!.rows!) {
+      expect([...r.title].length).toBeLessThanOrEqual(60)
+      expect(r.title).not.toContain('\n')
+    }
+    expect(JSON.stringify(s.sent[0].payload).length).toBeLessThan(3500)
+  })
+  it('titles only for a phone that asked; turned off, the card is told at once', () => {
+    const { s, w, last } = setup()
+    const d = (w as unknown as { d: { items?: () => WorkItem[] } }).d
+    d.items = () => [item('a', 'work', { title: 'My secret plan' })]
+    w.register(phone)
+    expect(last().more).toMatchObject({ projects: 1 })
+    expect(JSON.stringify(last())).not.toContain('secret')
+    w.register({ ...phone, titles: true })
+    expect(last().more!.rows![0].title).toBe('My secret plan')
+    expect(s.kept[0].titles).toBe(true)
+    w.register(phone)
+    expect(s.sent).toHaveLength(3)
+    expect(JSON.stringify(last())).not.toContain('secret')
+    expect(s.kept[0]).not.toHaveProperty('titles')
+    w.register(phone)
+    expect(s.sent).toHaveLength(3)
+  })
+  it('only the summary changed: not more often than its own gap, and it costs no budget', () => {
+    const { s, w } = setup()
+    let steps = 1
+    const d = (w as unknown as { d: { items?: () => WorkItem[] } }).d
+    d.items = () => [item('a', 'work', { done: steps, total: 7 })]
+    w.register({ ...phone, titles: true })
+    steps = 2
+    s.now += WORK.moreGapMs - 1
+    w.look()
+    expect(s.sent).toHaveLength(1)
+    s.now += 1
+    w.look()
+    expect(s.sent).toHaveLength(2)
+    expect(s.sent[1].priority).toBe(5)
+  })
+  it('one agent or forty: the same length on the wire without titles', () => {
+    const len = (n: number): number => {
+      const { s, w } = setup()
+      const d = (w as unknown as { d: { items?: () => WorkItem[] } }).d
+      d.items = () => Array.from({ length: n }, (_, i) => item(`c${i}`, i % 2 ? 'ask' : 'work'))
+      w.register(phone)
+      return JSON.stringify(s.sent[0].payload).length
+    }
+    expect(len(1)).toBe(len(40))
+  })
+})
+
 describe('on this Mac', () => {
   const OLD = 'cove.companion.workActivity'
   beforeAll(() => void vi.useFakeTimers({ toFake: ['Date'] }))
@@ -515,6 +642,27 @@ describe('on this Mac', () => {
     // The window drops its copies of these and cannot write them back (main.tsx, store.ts kv:set).
     expect(isMainOwnedKey('companion.workActivity')).toBe(true)
     expect(isMainOwnedKey(OLD)).toBe(true)
+  })
+
+  it('the phone is told the summary, with titles only when it asks for them', async () => {
+    const say = (busy: [string, string][]): void => {
+      h.busy = busy
+      h.busyHeard.forEach((f) => f())
+    }
+    h.secret.add('hidden')
+    const began = Date.now()
+    say([
+      ['main', 'w'],
+      ['solo', 'x'],
+      ['hidden', 'y']
+    ])
+    vi.advanceTimersByTime(MIN)
+    expect((await facts()).more).toEqual({ projects: 2, longest: began })
+    const all = (await workActivityRpc('activity.facts', { titles: true }, 'p1')) as unknown as {
+      result: { more: { rows: { title: string }[] } }
+    }
+    expect(all.result.more.rows.map((r) => r.title)).toEqual(['Conductor', 'Title of solo'])
+    say([])
   })
 
   it('an incognito chat does not move "finished"', async () => {
