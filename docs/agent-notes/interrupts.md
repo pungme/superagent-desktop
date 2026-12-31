@@ -164,8 +164,24 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
   ended is said**: "None any more: …" for a section, watches, promises and withdrawn decisions by name. A new section of the block
   belongs in `here` (`buildStateBlock`). Stale waits and titles always whole. **Claude only**: nobody
   hears of a compaction in Codex or Antigravity, so their blocks stay as they were.
+- **Whole only when the conversation lost it** (2026-12-31, "the conductor compacts too often"; 14 compactions in 3 h 48 min). A Main out of
+  sight sleeps after 2 minutes, and each of its 8 starts sent the whole 48 KB block into a conversation that still had it; so did every
+  message that ended a tidy, at 199k tokens, which drove it into the CLI's own compaction. Now `lastRead` keeps what it was told as of the last
+  turn that read everything (`all-read`); a start that resumes the same conversation and messages taken back `unread` go back to that
+  (`backToRead`), and a compaction that gives way or fails leaves it as it was (`compacting-ends`, `compactingGaveUp`). Compacted after all,
+  another conversation, a process that died while compacting, Codex: whole, as before. A lost resume (`resume-lost`) is noticed
+  only after its first message was written: the whole block goes ahead of that message in the new conversation (`wholeStateFor`). A pause or a Stop
+  between two retries is no `all-read` (`interrupted`, quietEnd). Known remainder: a message whose
+  tidy wins the race against its interrupt has only the changes; the next one is whole.
+- A whole block cuts a promise's long "done when" (`shortPromises`), and a quiet agent (done, later, waiting, stopped) seen whole once stays one
+  short line over compactions too. An agent with a question or a check is always whole, and
+  for "status?" all but the finished ones are. A block with a cut summary says where the rest is.
+- A window's "asleep" stop in the middle of a tidy lets it finish first (`agent:stop`). What was sent meanwhile gets its turn also
+  when the tidy fails (`noteTurn`); if none begins in 5 s the agent stops and the message goes to a new run, once. `TIDY_FROM` is 65% (162k): the
+  numbers are in `shared/tidy.ts`.
+  Replay: `ROOM_TURNS=640 ROOM_OUT=<file> npx vitest run src/main/conductor-room.test.ts` (135 to 108 compactions in the same made-up 41 hours).
 - A compaction forgets the block when it STARTS (`compactingBegan`): the first message sent meanwhile carries the whole one, once.
-- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 60% of the room (150k of `ROOM_MAX`, 250k; less in a smaller window) a Conductor is sent `/compact` between two turns once the person
+- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 65% of the room (162k of `ROOM_MAX`, 250k; less in a smaller window) a Conductor is sent `/compact` between two turns once the person
   was quiet for 3 min and nobody else wrote for one; from 80%, 45 s and no such minute. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
   the conversation stays as it was and the message begins the next turn. If it is not over within 3 s, the quick reply answers and the chat says
   that it waits, also when the CLI has not said `compacting` yet (`making`). The interrupt is never sent twice: a late one would cut the
@@ -181,7 +197,7 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
   up the stopped one too; and if results carry no ids (all recorded ones to a message with an id do) and the CLI never began the stopped
   one, the first failure of the new message that is no network error ends quietly, without a retry.
 - **One that made no room counts as failed, however it ended** (`tidyTries`, per chat, counted before it runs): 5, 15, 30 min apart, and
-  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 60%. Before, one that failed was sent
+  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 65%. Before, one that failed was sent
   again every five seconds.
   agents.log: `tidy`, `tidy-ended`, `tidy-over`, `tidy-limit`. That a real CLI ends `/compact` on `interrupt` is read from its own text ("Compaction canceled."),
   not tried: no real session was allowed in this work.
