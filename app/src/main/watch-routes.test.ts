@@ -158,3 +158,41 @@ it('the routine tools ask in a Watch turn, and only there (W6)', async () => {
   await tools.get('delete_routine')!({ id: it0.id })
   expect(listRoutines(ws)).toEqual([])
 })
+
+it("the Conductor's own answer never reaches an agent on a Watch message, and does reach any other (the person's words would end the check)", async () => {
+  const { registerConductorTools, pendingAskOf } = await import('./conductor-tools')
+  const { setSelfAnswer } = await import('./self-answer-setting')
+  const ws = store.addProjectWorkspace('meadow', h.dir)
+  const main = store.createChat(ws, h.dir)
+  enableConductor(store.getDb(), ws, { makeMain: () => main })
+  setSelfAnswer(ws, true)
+  type Fn = (a: Record<string, unknown>, x?: unknown) => Promise<{ content: { text: string }[] }>
+  const tools = new Map<string, Fn>()
+  registerConductorTools({ registerTool: (n: string, _d: unknown, fn: Fn) => void tools.set(n, fn), tool: () => undefined } as never, { chatId: main })
+  const agent = (ticket: number): string => {
+    const id = store.createChat(ws, h.dir)
+    store.setChatProvider(id, 'claude')
+    store.getDb().prepare('UPDATE chats SET conductorParentId = ?, ticketNumber = ? WHERE id = ?').run(main, ticket, id)
+    const text = 'Both read fine.\n\n```ask\n{"question":"Which heading colour?","options":[{"label":"Leave it"},{"label":"Darker green"}]}\n```'
+    // Asked ten minutes ago: a question that was just asked is never answered for the person.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 600_000 })
+    store.appendChatEvent(id, 'assistant', { kind: 'assistant', id: `m${ticket}`, text })
+    vi.useRealTimers()
+    return id
+  }
+  const answer = async (ticket: number): Promise<string> =>
+    (await tools.get('conductor_answer_ask')!({ ticket, mode: 'self', basis: { kind: 'obvious', ref: 'Leave it', reason: 'nothing to gain' } })).content[0].text
+  const usual = agent(901)
+  const watched = agent(902)
+  noteSend(watched, { watch: true })
+  h.runs = []
+
+  expect(await answer(902)).toMatch(/^Not answered: .*an Apple Watch message started its work, so only the person answers it/)
+  expect(h.runs).toEqual([])
+  expect(pendingAskOf(watched)?.question).toBe('Which heading colour?')
+  expect(isWatchTurn(watched)).toBe(true)
+
+  expect(await answer(901)).toContain('with "Leave it"')
+  expect(h.runs).toHaveLength(1)
+  expect(isWatchTurn(usual)).toBe(false)
+})
