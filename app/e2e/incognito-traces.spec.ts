@@ -35,12 +35,6 @@ const words = Object.values(SECRET)
 /** The same things, done in an ordinary chat: these stay. */
 const PLAIN = { site: 'ordinarysite', message: 'Ordinarywords', draft: 'Ordinarydraft', later: 'Ordinarylater', title: 'Ordinarytitle' }
 
-/**
- * The profile the person's sign-ins are in is shared by every chat for now: what a page leaves in it (cookies,
- * cache, site data, Chromium's zoom list) is the person's choice to make (TRACES.md), not this spec's to hide.
- */
-const isProfile = (f: string): boolean => f.startsWith('data/Partitions/browser/')
-
 const CLAUDE = `#!${process.execPath}
 const fs = require('fs'), path = require('path'), crypto = require('crypto')
 const args = process.argv.slice(2)
@@ -116,8 +110,8 @@ const pictures = (): string[] =>
   ['data/attachments', 'data/attachments/shown', 'tmp/superagent-pasted'].flatMap((d) =>
     existsSync(dir(d)) ? readdirSync(dir(d)).filter((n) => n !== 'shown').map((n) => `${d}/${n}: a picture`) : []
   )
-const outsideProfile = (stage: string): string[] => [
-  ...Object.entries(look(stage)).filter(([f]) => !isProfile(f)).map(([f, w]) => `${f}: ${w.join(', ')}`),
+const left = (stage: string): string[] => [
+  ...Object.entries(look(stage)).map(([f, w]) => `${f}: ${w.join(', ')}`),
   ...pictures()
 ]
 
@@ -242,7 +236,7 @@ test.afterEach(async () => {
 })
 
 /** The ordinary chat's things are all where they were, whatever was cleaned. */
-function plainKept(chat: string): void {
+function plainKept(chat: string, killed = false): void {
   expect(sql(`SELECT title FROM chats WHERE id = '${chat}'`)).toBe(PLAIN.title)
   expect(sql(`SELECT text FROM drafts WHERE chatId = '${chat}'`)).toContain(PLAIN.draft)
   expect(sql(`SELECT group_concat(data) FROM transcript_items WHERE chatId = '${chat}'`, 'transcripts.sqlite')).toContain(PLAIN.message)
@@ -251,6 +245,9 @@ function plainKept(chat: string): void {
   expect(sql(`SELECT group_concat(value) FROM kv WHERE key LIKE '%${chat}%'`)).toContain(PLAIN.site)
   expect(sql(`SELECT group_concat(value) FROM kv WHERE key LIKE '%${chat}%'`)).toContain(PLAIN.later)
   expect(sql(`SELECT value FROM kv WHERE key LIKE 'browserTabs:%${chat}'`), 'its own page, not the other chat’s').toContain(PLAIN.site)
+  const kept = Object.keys(traces(join(dir('data'), 'Partitions', 'browser'), [PLAIN.site]))
+  // Chromium writes cookies half a minute late: a kill loses the newest, in any chat.
+  for (const f of killed ? ['Local Storage'] : ['Cookies', 'Local Storage']) expect(kept.some((k) => k.startsWith(f)), `the ordinary chat’s ${f}`).toBe(true)
   const log = traces(join(dir('home'), '.claude', 'projects'), [PLAIN.message])
   expect(Object.keys(log).length, 'the ordinary chat’s own agent log').toBeGreaterThan(0)
 }
@@ -281,13 +278,13 @@ test('deleted, then quit: nothing of an incognito chat is left, all of an ordina
   await page.getByTestId('incognito-notice').getByRole('button', { name: 'Delete now' }).click()
   await expect(page.locator('.sidebar-chat-row.incognito')).toHaveCount(0)
   await page.waitForTimeout(2500)
-  const deleted = outsideProfile('deleted')
+  const deleted = left('deleted')
   await app.close()
-  const quit = outsideProfile('deleted, then quit')
+  const quit = left('deleted, then quit')
   plainKept(plain)
   await launch()
   await page.waitForTimeout(2500)
-  const next = outsideProfile('deleted, quit, next start')
+  const next = left('deleted, quit, next start')
   plainKept(plain)
   expect.soft(deleted, 'deleted').toEqual([])
   expect.soft(quit, 'then quit').toEqual([])
@@ -299,7 +296,7 @@ test('quit with it open: nothing is left', async () => {
   const plain = await ordinaryChat()
   await incognitoChat()
   await app.close()
-  const quit = outsideProfile('quit while open')
+  const quit = left('quit while open')
   plainKept(plain)
   expect.soft(quit).toEqual([])
 })
@@ -314,11 +311,11 @@ test('killed with it open: the next start cleans up, and only that chat', async 
   look('killed while open')
   await launch()
   await page.waitForTimeout(4000)
-  const next = outsideProfile('killed, next start')
-  plainKept(plain)
+  const next = left('killed, next start')
+  plainKept(plain, true)
   await app.close()
-  const quit = outsideProfile('killed, next start, quit')
-  plainKept(plain)
+  const quit = left('killed, next start, quit')
+  plainKept(plain, true)
   expect.soft(next, 'next start').toEqual([])
   expect.soft(quit, 'and quit').toEqual([])
 })

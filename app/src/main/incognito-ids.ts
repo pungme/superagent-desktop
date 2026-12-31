@@ -28,6 +28,16 @@ export function namesIncognito(text: string | null | undefined): boolean {
   return false
 }
 
+/**
+ * The browser profile of a page: an incognito chat's own, in memory only (a name without `persist:`), whatever
+ * was asked for. It starts signed out, and nothing of it reaches the disk.
+ */
+export function profileFor(paneId: string, asked: string): string {
+  for (const id of ids) if (paneId.includes(id)) return incognitoProfile(id)
+  return asked
+}
+export const incognitoProfile = (chatId: string): string => `incognito-${chatId}`
+
 export function incognitoIds(): string[] {
   return [...ids]
 }

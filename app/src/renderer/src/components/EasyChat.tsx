@@ -9040,9 +9040,9 @@ export const EasyChat = memo(function EasyChat({
             <div className="incognito-notice" data-testid="incognito-notice">
               <GhostGlyph size={15} />
               <span>
-                <b>Incognito.</b> This chat is gone when you delete it or quit, and it never shows on
-                your phone. What stays: files your agent makes, cookies and cached pages of sites
-                opened in its browser, and what Codex or Antigravity note themselves. Your
+                <b>Incognito.</b> This chat and its browser are gone when you delete it or quit, and it
+                never shows on your phone. The browser starts signed out. What stays: files your
+                agent makes, files you download, and what Codex or Antigravity note themselves. Your
                 agent&rsquo;s provider still receives what you write.
               </span>
               <button

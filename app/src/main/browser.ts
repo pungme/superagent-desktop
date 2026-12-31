@@ -45,7 +45,7 @@ import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
 import { getRecentHistory } from './store'
-import { namesIncognito } from './incognito-ids'
+import { incognitoProfile, namesIncognito, onIncognitoEnd, profileFor } from './incognito-ids'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
 import { openInSystemBrowser } from './links'
 import { chatTabs } from './chat-browser-tabs'
@@ -235,7 +235,7 @@ async function fetchFavicon(id: string, url: string, onReady: () => void): Promi
     const options = { headers: { 'User-Agent': chromeUserAgent(app.userAgentFallback) } }
     // The app's own session keeps a cache on disk, with the address of every icon.
     const res = await (namesIncognito(id)
-      ? session.fromPartition('incognito-icons', { cache: false }).fetch(url, options)
+      ? session.fromPartition(profileFor(id, 'incognito')).fetch(url, options)
       : recoveringFetch(url, options))
     if (!res.ok) return
     const buf = Buffer.from(await res.arrayBuffer())
@@ -1265,6 +1265,8 @@ function makePane(
   partition: string,
   offscreen: boolean
 ): void {
+  // Decided here, where every page is made (shown, hidden, woken, revived), never by the window's word.
+  partition = profileFor(id, partition)
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
   const view = new WebContentsView({
     webPreferences: {
@@ -1694,6 +1696,13 @@ export function destroyBrowserPane(id: string): void {
     page.close()
   }
 }
+
+// An incognito chat is gone: its pages close (also those asleep), and its profile is emptied at once, not at quit.
+onIncognitoEnd((chatId) => {
+  for (const id of [...panes.keys(), ...sleeping.keys()]) if (id.includes(chatId)) destroyBrowserPane(id)
+  const ses = session.fromPartition(incognitoProfile(chatId))
+  void Promise.all([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()]).catch(() => {})
+})
 
 /** Close a hidden page and keep where it was, to open it again on the next reach. */
 function sleepPane(id: string): void {

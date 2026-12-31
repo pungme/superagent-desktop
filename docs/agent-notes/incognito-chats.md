@@ -12,7 +12,9 @@ and nothing of an ordinary chat may go with it. Measured list: `.superagent/inco
 - Agent sessions are noted in kv `incognito.leftovers` at once, so earlier ones and a crash's are found (`main/incognito.ts`, exact ids only).
 - `pageUrl` holds a tab's address under the pane's id; the project's key is only for badges. Tabs saved from the
   project's key put one chat's page into another's.
-- The browser profile is still the shared one: sites leave cookies and cache there, and the notice says so. Change the
-  notice (EasyChat `incognito-notice`) whenever what stays changes.
+- The browser: each incognito chat has its own profile in memory (`profileFor`, applied in `makePane`, whatever the window
+  asked for), so it starts signed out (the person's choice, 2026-12-31). `onIncognitoEnd` closes its pages and empties it.
+  Never copy sign-ins into it: a site that rotates its cookie then signs the ordinary browser out (measured).
+- Change the notice (EasyChat `incognito-notice`) whenever what stays changes.
 - Tests: `main/incognito-store.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
-  file; COVE_APP_OUT for an old build), `e2e/incognito-real.spec.ts` (COVE_PERF_DATA, INCOGNITO_SHOTS).
+  file; COVE_APP_OUT for an old build), `e2e/incognito-browser.spec.ts` (sign-ins), `e2e/incognito-real.spec.ts` (COVE_PERF_DATA, INCOGNITO_SHOTS).
