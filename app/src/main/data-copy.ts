@@ -3,6 +3,7 @@ import { execFile } from 'child_process'
 import { constants, existsSync, statSync } from 'fs'
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'fs/promises'
 import { join } from 'path'
+import { LIBRARY_TABLES } from '../shared/browser-library'
 
 /**
  * A consistent copy of Superagent's live stores, taken by the app itself, for agents that need real
@@ -191,6 +192,8 @@ export async function stripCopiedCompanion(file: string): Promise<void> {
       ).get(name)
       if (table('devices')) db.exec('DELETE FROM devices')
       if (table('kv')) db.exec("DELETE FROM kv WHERE key LIKE 'companion.%'")
+      // Where the person browsed and what they kept is not an agent's to read.
+      for (const t of LIBRARY_TABLES) if (table(t)) db.exec(`DELETE FROM ${t}`)
     })()
     db.pragma('wal_checkpoint(TRUNCATE)')
   } finally {

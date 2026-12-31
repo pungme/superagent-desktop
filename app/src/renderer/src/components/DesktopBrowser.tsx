@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../state'
 import { BrowserPane } from './BrowserPane'
+import { OPEN_BESIDE } from '../lib/browser-library'
 
 interface Tab {
   id: string
@@ -123,8 +124,19 @@ export function DesktopBrowser({
       if (d.newTab) openTab(d.url)
       else window.cove.browserNavigate(activeId, d.url)
     }
+    const onBeside = (e: Event): void => {
+      const d = (e as CustomEvent<{ paneId: string; url: string }>).detail
+      if (!tabs.some((t) => t.id === d.paneId)) return
+      e.preventDefault()
+      setActiveId(activeId)
+      setTabs((cur) => [...cur, { id: newId(), initialUrl: d.url }])
+    }
     window.addEventListener('cove:desktop-browser-open', onOpen)
-    return () => window.removeEventListener('cove:desktop-browser-open', onOpen)
+    window.addEventListener(OPEN_BESIDE, onBeside)
+    return () => {
+      window.removeEventListener('cove:desktop-browser-open', onOpen)
+      window.removeEventListener(OPEN_BESIDE, onBeside)
+    }
   })
 
   return (

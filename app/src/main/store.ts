@@ -63,6 +63,7 @@ import { chatHistoryBus } from './chat-history-bus'
 import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { ensureFavoriteColumns } from './favorites'
+import { ensureBrowserLibrary, registerBrowserLibraryIpc } from './browser-library'
 import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
@@ -406,6 +407,7 @@ export function initStore(): void {
 
   // Favorites (shared/favorites.ts): the star, and the daily sweep's own marks.
   ensureFavoriteColumns(db)
+  ensureBrowserLibrary(db)
 
   const chatCols6 = db.prepare('PRAGMA table_info(chats)').all() as { name: string }[]
   if (chatCols6.length > 0 && !chatCols6.some((c) => c.name === 'pinnedAt')) {
@@ -2950,16 +2952,7 @@ function registerStoreIpcTail(): void {
   ipcMain.on('chat:clear', (_e, chatId: string) => clearChat(chatId))
 
   // Browsing history — powers omnibar autocomplete.
-  ipcMain.on('history:record', (_e, url: string, title: string, at: number) => {
-    if (!/^https?:\/\//i.test(url)) return
-    db.prepare(
-      `INSERT INTO history (url, title, visitCount, lastVisit) VALUES (?, ?, 1, ?)
-       ON CONFLICT(url) DO UPDATE SET
-         visitCount = visitCount + 1,
-         lastVisit = excluded.lastVisit,
-         title = COALESCE(NULLIF(excluded.title, ''), title)`
-    ).run(url, title || '', at)
-  })
+  registerBrowserLibraryIpc(getDb)
   ipcMain.handle('history:search', (_e, query: string, limit = 6) => {
     const q = `%${query.trim()}%`
     return db

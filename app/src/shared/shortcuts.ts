@@ -32,6 +32,10 @@ export const APP_SHORTCUTS: readonly {
   { id: 'settings', label: 'Settings', accelerator: 'CmdOrCtrl+,' },
   { id: 'preview', label: 'Toggle preview', accelerator: 'CmdOrCtrl+B' },
   { id: 'browser-first', label: 'Browser first', accelerator: 'CmdOrCtrl+Shift+B' },
+  // Ctrl+Y is Redo where ⌘ is Ctrl; Ctrl+H is every browser's history there.
+  { id: 'browser-history', label: 'Browser history', accelerator: 'CmdOrCtrl+Y', other: 'Control+H' },
+  { id: 'bookmarks', label: 'Bookmarks', accelerator: 'Alt+CmdOrCtrl+B' },
+  { id: 'bookmark-page', label: 'Bookmark this page', accelerator: 'CmdOrCtrl+D' },
   { id: 'ask', label: 'Ask Superagent', accelerator: 'CmdOrCtrl+J' },
   { id: 'whole-chat', label: 'Show the whole chat', accelerator: 'CmdOrCtrl+Shift+J' },
   { id: 'new-project', label: 'New project', accelerator: 'CmdOrCtrl+N' },

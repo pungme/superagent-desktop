@@ -5,6 +5,9 @@ import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
 import { useStore } from '../state'
 import { enterTarget, interpretOmnibox, topHit } from '../lib/omnibox'
+import { openBrowserLibrary } from '../lib/browser-library'
+import { keyLabel } from '../lib/platform'
+import { BookmarkStar, Star } from './BookmarkStar'
 import { connectionOf } from '../../../shared/site-address'
 
 interface BrowserPaneProps {
@@ -60,7 +63,7 @@ interface BrowserPaneProps {
 }
 
 interface Suggestion {
-  kind: 'url' | 'search'
+  kind: 'url' | 'search' | 'bookmark'
   target: string // full URL to load
   label: string // primary line
   sub?: string // secondary line (e.g. the URL under a title)
@@ -855,12 +858,13 @@ export function BrowserPane({
 
   // The browser picker's menu (BrowserSourceMenu): the pane's own, so it freezes gently.
   const [menuOpen, setMenuOpen] = useState(false)
+  const [starOpen, setStarOpen] = useState(false)
   const cover = coverKind({
     overlay: overlayOpen,
     away,
     occluded,
     snipping,
-    menu: suggestOpen || menuOpen
+    menu: suggestOpen || menuOpen || starOpen
   })
   const paneCovered = cover !== 'none'
   useLayoutEffect(() => {
@@ -985,13 +989,24 @@ export function BrowserPane({
     syncBoundsSettled()
   }, [viewport, paneId, syncBoundsSettled])
 
+  /** What the history was last told of this page. */
+  const notedRef = useRef({ url: '', title: '' })
   useEffect(() => {
     let alive = true
     const offState = window.cove.onBrowserState(paneId, (s) => {
       setState(s)
       // Remember where this pane is, so a code project's preview can come back
       // after an app restart (browser projects use workspace.browserUrl instead).
-      if (/^(https?|file):/.test(s.url)) localStorage.setItem(`paneUrl:${paneId}`, s.url)
+      if (/^(https?|file):/.test(s.url)) {
+        // Where this pane already stood is no visit: a chat shown again, a start with yesterday's tabs.
+        const got = localStorage.getItem(`paneUrl:${paneId}`) !== s.url
+        const last = notedRef.current
+        if (got || last.url !== s.url || last.title !== s.title) {
+          notedRef.current = { url: s.url, title: s.title }
+          window.cove.historyRecord(s.url, s.title, paneId, got)
+        }
+        localStorage.setItem(`paneUrl:${paneId}`, s.url)
+      }
       notePage(s.url)
       // A fresh load means the page recovered — drop any stale crash overlay.
       if (s.loading) setCrashed(false)
@@ -1167,11 +1182,6 @@ export function BrowserPane({
     if (!focusedRef.current) setAddressInput(state.url)
   }, [state.url])
 
-  // Record real navigations for omnibar autocomplete.
-  useEffect(() => {
-    if (state.url) window.cove.historyRecord(state.url, state.title)
-  }, [state.url, state.title])
-
   // Remember the last page so the preview restores it next launch. Debounced.
   // Only for BROWSER projects: their pane is the workspace, so one workspace-level
   // browserUrl is right. A code project's pane is per-chat (paneId = ws::chat) and
@@ -1214,7 +1224,12 @@ export function BrowserPane({
     const seq = ++suggestSeqRef.current
     const primary = interpretOmnibox(text)
     const out: Suggestion[] = []
-    const hist = text.trim() ? await window.cove.historySearch(text.trim()).catch(() => []) : []
+    const [hist, marks] = text.trim()
+      ? await Promise.all([
+          window.cove.historySearch(text.trim()).catch(() => []),
+          window.cove.bookmarkSearch(text.trim()).catch(() => [])
+        ])
+      : [[], []]
     // Drop results from a superseded keystroke so suggestions can't flicker back.
     if (seq !== suggestSeqRef.current) return
     const hit = complete ? topHit(text, hist) : null
@@ -1227,6 +1242,10 @@ export function BrowserPane({
           : { kind: 'url', target: primary.target, label: text.trim() }
       )
     }
+    // What the person kept, before what they only passed by.
+    for (const b of marks)
+      if (!out.some((s) => s.target === b.url))
+        out.push({ kind: 'bookmark', target: b.url, label: b.title, sub: b.url })
     for (const h of hist) {
       if (out.some((s) => s.target === h.url)) continue
       out.push({ kind: 'url', target: h.url, label: h.title || h.url, sub: h.url })
@@ -1429,6 +1448,7 @@ export function BrowserPane({
               </button>
             </div>
           )}
+          <BookmarkStar paneId={paneId} url={state.url} title={state.title} onOpenChange={setStarOpen} />
           {showSuggest && suggestions.length > 0 && (
             <div className="omnibox-suggest" ref={suggestRef}>
               {suggestions.map((s, idx) => (
@@ -1440,7 +1460,7 @@ export function BrowserPane({
                     go(s.target)
                   }}
                 >
-                  <span className="omnibox-icon">{s.kind === 'search' ? '🔍' : '🌐'}</span>
+                  <span className="omnibox-icon">{s.kind === 'search' ? '🔍' : s.kind === 'bookmark' ? <Star /> : '🌐'}</span>
                   <span className="omnibox-label">{s.label}</span>
                   {s.sub && <span className="omnibox-sub">{s.sub}</span>}
                 </button>
@@ -1448,6 +1468,17 @@ export function BrowserPane({
             </div>
           )}
         </div>
+        <button
+          className={`browser-nav-btn browser-library-btn${connection ? '' : ' alone'}`}
+          aria-label="History and bookmarks"
+          title={keyLabel('History (⌘Y) and bookmarks (⌥⌘B)')}
+          data-agent-off=""
+          onClick={() => openBrowserLibrary('history', paneId)}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+            <path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9L2.6 5.6M2.6 2.7v2.9h2.9M8 5v3.2l2.2 1.3" />
+          </svg>
+        </button>
         {/* Simulated screen sizes are for looking at a site you are building.
             A browser window is not previewing anything — it fills, and the
             switcher there is four buttons that only ever undo themselves. */}

@@ -3,6 +3,7 @@ import { app, ipcMain } from 'electron'
 import { readdirSync, rmSync } from 'fs'
 import { join } from 'path'
 import { getDb } from './store'
+import { LIBRARY_TABLES } from '../shared/browser-library'
 import { killAllAgents } from './agent'
 import { _resetLoopsForTests as stopAllLoops } from './loops'
 import { closeExternalBrowsers } from './external-browser'
@@ -24,7 +25,7 @@ import { closeExternalBrowsers } from './external-browser'
 const TABLES = [
   'chat_events',
   'events',
-  'history',
+  ...LIBRARY_TABLES,
   'queued_sends',
   'cards',
   'routines',

@@ -1,3 +1,4 @@
+import type { Bookmark, BookmarkFolder, Bookmarks, ClearRange, VisitRow } from '../shared/browser-library'
 import type { BuildsPage } from '../shared/builds'
 import type { PermissionAnswer, PermissionCard } from '../main/site-permissions'
 import type { DownloadAct } from '../main/page-downloads'
@@ -1391,8 +1392,30 @@ export interface CoveApi {
   /** Someone else (the phone, another window) changed a chat's unsent text. */
   onDraftChanged: (cb: (p: { chatId: string; text: string }) => void) => () => void
 
-  historyRecord: (url: string, title: string) => void
+  /** `paneId`: whose page it is; an incognito chat's is not recorded. `visited`: it just got there, else only its title changed. */
+  historyRecord: (url: string, title: string, paneId: string, visited: boolean) => void
   historySearch: (query: string) => Promise<{ url: string; title: string }[]>
+  /** The person's history and bookmarks (main/browser-library.ts). */
+  libraryVisits: (query: string, before?: { at: number; id: number }) => Promise<VisitRow[]>
+  /** That page on that day. */
+  libraryRemoveVisit: (url: string, at: number) => Promise<void>
+  /** How many pages a range holds. */
+  libraryCount: (range: ClearRange) => Promise<number>
+  libraryClear: (range: ClearRange) => Promise<void>
+  libraryBookmarks: () => Promise<Bookmarks>
+  bookmarkSearch: (query: string) => Promise<{ url: string; title: string }[]>
+  /** False in an incognito chat. */
+  libraryMayKeep: (paneId: string) => Promise<boolean>
+  bookmarkSave: (
+    b: { id?: string; url: string; title: string; folderId?: string | null; createdAt?: number },
+    paneId: string | null
+  ) => Promise<{ ok: true; bookmark: Bookmark } | { ok: false; error: string }>
+  bookmarkRemove: (id: string) => Promise<void>
+  bookmarkFolderSave: (name: string, id?: string) => Promise<BookmarkFolder | null>
+  bookmarkFolderRemove: (id: string) => Promise<void>
+  onLibraryChanged: (cb: () => void) => () => void
+  /** A page's menu asked for the panel, or to bookmark that page. */
+  onLibraryOpen: (cb: (p: { what: 'history' | 'bookmarks' | 'add'; paneId: string }) => void) => () => void
   /** Absolute path of a dropped/selected File (Electron webUtils). */
   getPathForFile: (file: File) => string
 
@@ -2896,7 +2919,24 @@ const cove: CoveApi = {
   onDraftChanged: (cb) =>
     subscribe('draft:changed', (p) => cb(p as { chatId: string; text: string })),
 
-  historyRecord: (url, title) => ipcRenderer.send('history:record', url, title, Date.now()),
+  historyRecord: (url, title, paneId, visited) =>
+    ipcRenderer.send('history:record', url, title, Date.now(), paneId, visited),
+  libraryVisits: (query, before) => ipcRenderer.invoke('browser-library:visits', query, before),
+  libraryRemoveVisit: (url, at) => ipcRenderer.invoke('browser-library:remove-visit', url, at),
+  libraryCount: (range) => ipcRenderer.invoke('browser-library:count', range),
+  libraryClear: (range) => ipcRenderer.invoke('browser-library:clear', range),
+  libraryBookmarks: () => ipcRenderer.invoke('browser-library:bookmarks'),
+  bookmarkSearch: (query) => ipcRenderer.invoke('browser-library:search-bookmarks', query),
+  libraryMayKeep: (paneId) => ipcRenderer.invoke('browser-library:may-keep', paneId),
+  bookmarkSave: (b, paneId) => ipcRenderer.invoke('browser-library:save-bookmark', b, paneId),
+  bookmarkRemove: (id) => ipcRenderer.invoke('browser-library:remove-bookmark', id),
+  bookmarkFolderSave: (name, id) => ipcRenderer.invoke('browser-library:save-folder', name, id),
+  bookmarkFolderRemove: (id) => ipcRenderer.invoke('browser-library:remove-folder', id),
+  onLibraryChanged: (cb) => subscribe('browser-library:changed', () => cb()),
+  onLibraryOpen: (cb) =>
+    subscribe('browser-library:open', (p) =>
+      cb(p as { what: 'history' | 'bookmarks' | 'add'; paneId: string })
+    ),
   getPathForFile: (file) => webUtils.getPathForFile(file),
   historySearch: (query) => ipcRenderer.invoke('history:search', query),
 
@@ -2989,6 +3029,9 @@ const cove: CoveApi = {
       'menu:focus-composer',
       'menu:newest',
       'menu:prompts',
+      'menu:browser-history',
+      'menu:browser-bookmarks',
+      'menu:bookmark-page',
       'menu:stop',
       'menu:shortcuts',
       ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `menu:project-${n}`)

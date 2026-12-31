@@ -74,6 +74,7 @@ import { ReceivedAppSheet, SendAppSheet } from './components/AppShareSheets'
 import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
 import { PromptLibraryHost } from './components/PromptLibrary'
+import { BrowserLibraryHost } from './components/BrowserLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
@@ -1298,6 +1299,10 @@ function App(): React.JSX.Element {
       <PromptLibraryHost
         onOpen={() => setPaletteOpen(false)}
         onInsert={() => setSettingsOpen(false)}
+      />
+      <BrowserLibraryHost
+        onOpen={() => setPaletteOpen(false)}
+        onGo={() => setSettingsOpen(false)}
       />
       <ArchiveToast />
       <PdfModal />

@@ -30,6 +30,15 @@ the toolbar says Fit and no number (it changes inside the viewer too), and shows
 **A narrow toolbar.** The site button stays at every width, so under 300 px forward and ↗ go (`tiny`) and the buttons stand closer: the address had
 33 px left, and none in the smallest window. Real clicks and keys inside a hidden copy: `e2e/browser-guards.spec.ts` (GUARD_SHOTS).
 
+**History and bookmarks** (2026-12-31; rules `shared/browser-library.ts`, store `main/browser-library.ts`, panel `BrowserLibrary.tsx`, star `BookmarkStar.tsx`,
+opening and going there `lib/browser-library.ts`). ⌘Y, ⌥⌘B, ⌘D (menu bar), the site button's and the page's menus, the toolbar's clock, ⌘K. `history` is one row per address
+(suggestions, the new tab's list); `history_visits` is each visit (days, clearing a time): change both through `removeVisits` / `clearHistory`. A pane that already stood on a
+page makes no visit, and a new title only updates a row that exists, or a page just removed would come back. Addresses go through `savedAddress`: no user name or password.
+`mayKeep(paneId)` is asked on every write from a page: no incognito chat, and no chat whose row is gone (its page still speaks after the delete). Agents get neither: no tool, no kv
+row, the panel is `data-agent-off`, and a data copy goes out without `LIBRARY_TABLES`. The star is in the address field; under 360 px, and while an agent's Stop is there, it is not:
+the menus and ⌘D open the same card. Import from another browser: only written up, `.superagent/browser-parity/IMPORT.md`. Tests: `main/browser-library.test.ts`,
+`e2e/browser-library.spec.ts` (LIBRARY_SHOTS; no clicks or keys in it).
+
 **Bars** (`BrowserBars.tsx`) are in the flow between toolbar and page: nothing can be drawn over a native view.
 
 **Links and tabs.** The person's click on a new-tab link opens a tab beside theirs (`BrowserTabs.tsx`); an agent's click still loads in its page

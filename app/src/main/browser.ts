@@ -643,6 +643,8 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
         { type: 'separator' },
         { label: 'Copy Page URL', click: () => clipboard.writeText(wc.getURL()) },
         { type: 'separator' },
+        ...(id ? libraryItems(/^https?:/i.test(wc.getURL()), askLibrary(window, id)) : []),
+        { type: 'separator' },
         { label: 'Find in Page…', click: () => id && sendKey(window, id, 'find') },
         { label: 'Print…', click: () => wc.print({ printBackground: true }) },
         { label: 'Save Page as PDF…', click: () => void savePageAsPdf(window, wc) }
@@ -709,12 +711,26 @@ async function savePageAsPdf(window: BrowserWindow, wc: Electron.WebContents): P
  * The lock in the address bar: whether what is typed here is private on its way, what the site may use, and
  * clearing what it keeps. A native menu: only the person's pointer or keys reach it.
  */
+export type LibraryAsk = 'history' | 'bookmarks' | 'add'
+/** The person's own list of pages, from a page's menus. */
+const libraryItems = (page: boolean, open: (what: LibraryAsk) => void): Electron.MenuItemConstructorOptions[] => [
+  ...(page ? [{ label: 'Bookmark This Page…', click: () => open('add') }] : []),
+  { label: 'Bookmarks', click: () => open('bookmarks') },
+  { label: 'History', click: () => open('history') }
+]
+const askLibrary =
+  (window: BrowserWindow, paneId: string) =>
+  (what: LibraryAsk): void => {
+    if (!window.isDestroyed()) window.webContents.send('browser-library:open', { what, paneId })
+  }
+
 export function siteMenuTemplate(
   url: string,
   kept: Partial<Record<SiteKind, 'allow' | 'block'>>,
   act: {
     set: (site: string, kind: SiteKind, value: 'allow' | 'block' | null) => void
     clear: (site: string) => void
+    library: (what: LibraryAsk) => void
   },
   loaded = true
 ): Electron.MenuItemConstructorOptions[] {
@@ -749,6 +765,8 @@ export function siteMenuTemplate(
         click: () => act.set(site, kind, value)
       }))
     })),
+    { type: 'separator' },
+    ...libraryItems(true, act.library),
     { type: 'separator' },
     { label: 'Clear What This Site Keeps…', click: () => act.clear(site) }
   ]
@@ -2517,7 +2535,8 @@ export function registerBrowserIpc(): void {
     Menu.buildFromTemplate(
       siteMenuTemplate(url, siteGrants(siteOf(url) ?? ''), {
         set: setSiteGrant,
-        clear: (site) => void clearSite(pane.window, id, site)
+        clear: (site) => void clearSite(pane.window, id, site),
+        library: askLibrary(pane.window, id)
       }, !errorUrlByPane.has(id))
     ).popup({ window: pane.window, x: at.x, y: at.y })
   })

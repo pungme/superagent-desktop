@@ -1,0 +1,408 @@
+/* The browser's history and bookmarks (BrowserLibrary.tsx, on ⌘K's .cmdk-* panel), and the star in the
+   address bar with its card (BookmarkStar.tsx). */
+.blib-backdrop {
+  padding-top: 9vh;
+}
+.blib-panel {
+  width: 760px;
+  height: min(640px, 80vh);
+  max-height: none;
+  container: blib / inline-size;
+}
+.blib-panel button,
+.star-card button {
+  font: inherit;
+  cursor: pointer;
+}
+.blib-panel button:focus-visible,
+.star-card button:focus-visible,
+.browser-star:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.blib-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.blib-views {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+.blib-views button {
+  height: 26px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.blib-views button[aria-selected='true'] {
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px var(--shadow);
+}
+.blib-search {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 14px;
+  outline: none;
+}
+.blib-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.blib-x:hover {
+  background: var(--hover);
+}
+
+.blib-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 10px;
+}
+.blib-list h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  min-height: 34px;
+  padding: 6px 8px 2px;
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.blib-list h3 > span {
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Long lists: rows out of sight cost no layout. */
+.blib-row {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding-right: 4px;
+  border-radius: 7px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+.blib-row:hover,
+.blib-row:focus-within {
+  background: var(--hover);
+}
+.blib-row time {
+  flex: none;
+  width: 62px;
+  padding-left: 8px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.blib-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+}
+.blib-letter {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--active);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+}
+.blib-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.blib-host {
+  flex: 0 1 auto;
+  min-width: 60px;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.blib-act {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 0;
+}
+.blib-row:hover .blib-act,
+.blib-row:focus-within .blib-act,
+.blib-list h3:hover .blib-act,
+.blib-list h3:focus-within .blib-act,
+.blib-act.on {
+  opacity: 1;
+}
+.blib-act:hover {
+  background: var(--active);
+  color: var(--text-primary);
+}
+.star-ic {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.blib-act.on,
+.browser-star.on {
+  color: var(--accent);
+}
+.on > .star-ic {
+  fill: currentColor;
+}
+.blib-hint {
+  margin: 0;
+  padding: 4px 8px 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.blib-foot,
+.blib-clear,
+.blib-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.blib-foot {
+  min-height: 42px;
+  padding: 6px 10px 6px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.blib-note {
+  margin-right: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.blib-clear {
+  flex-wrap: wrap;
+  padding: 9px 12px 9px 16px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+}
+.blib-clear > span {
+  margin-right: 4px;
+}
+.blib-form {
+  flex-wrap: wrap;
+  padding: 6px 8px;
+}
+.blib-form input,
+.blib-form select,
+.star-card input,
+.star-card select {
+  height: 28px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-content);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+}
+.blib-form input {
+  flex: 1 1 160px;
+}
+.blib-error {
+  flex-basis: 100%;
+  color: var(--danger, #c5221f);
+}
+.blib-foot button,
+.blib-clear button,
+.blib-form button,
+.blib-new,
+.star-acts button {
+  flex: none;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.blib-foot button:hover,
+.blib-clear button:hover,
+.blib-form button:hover,
+.blib-new:hover,
+.star-acts button:hover {
+  background: var(--hover);
+}
+.blib-clear button.quiet,
+.blib-form button.quiet {
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+.blib-clear button.danger {
+  border-color: transparent;
+  background: #c5221f;
+  color: #fff;
+}
+.blib-new {
+  margin: 10px 8px 4px;
+}
+@container blib (max-width: 520px) {
+  .blib-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .blib-views {
+    margin-right: auto;
+  }
+  .blib-search {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .blib-row time {
+    width: 50px;
+  }
+}
+
+/* The star, inside the address field at its end. The narrowest bars give its room to the address, and while an
+   agent browses its Stop is there: ⌘D and the site button's menu open the same card. */
+.browser-omnibox:has(.browser-star) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.browser-omnibox:has(.browser-star) .browser-address {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.browser-toolbar:not(.tighter) .browser-omnibox:has(.browser-star) .browser-address:not(.with-browsing) {
+  padding-right: 28px;
+}
+.browser-star {
+  flex: none;
+  margin-left: -28px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.browser-star:hover {
+  background: var(--hover);
+}
+.browser-toolbar.tighter .browser-star,
+.browser-omnibox:has(.browsing-indicator) .browser-star {
+  display: none;
+}
+/* History and bookmarks: always there in a wide bar; in a tight one where there is no site button to hold them. */
+.browser-toolbar.tight .browser-library-btn:not(.alone) {
+  display: none;
+}
+.browser-library-btn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.star-card {
+  position: fixed;
+  z-index: 1500;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  box-shadow: 0 12px 34px var(--shadow);
+  font-size: 13px;
+}
+.star-card form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.star-card p {
+  margin: 0 0 10px;
+  line-height: 1.4;
+}
+.star-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.star-acts button.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.blib-form input:focus,
+.blib-form select:focus,
+.star-card input:focus,
+.star-card select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}

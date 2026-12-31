@@ -24,6 +24,7 @@ import { askNewApp, showApps, openApp, useUserApps } from '../lib/user-apps'
 import { AppTile } from './AppTile'
 import type { UserApp } from '../../../shared/user-apps'
 import { allSaved, readSaved } from '../lib/saved-prompts'
+import { openBrowserLibrary } from '../lib/browser-library'
 import { LIBRARY_KEYS, openPromptLibrary, insertFromLibrary, useLibrary } from '../lib/prompt-library'
 import { searchLibrary } from '../../../shared/prompt-library'
 import { ProjectIcon, ProjectTile } from './ProjectIcon'
@@ -727,6 +728,20 @@ export function CommandPalette({
         label: 'New incognito chat',
         run: () =>
           window.dispatchEvent(new CustomEvent('cove:new-chat', { detail: { incognito: true } }))
+      },
+      {
+        id: 'nav.browser-history',
+        label: 'Browser history',
+        shortcut: keyLabel('⌘Y'),
+        keywords: 'visited pages websites recent clear',
+        run: () => openBrowserLibrary('history')
+      },
+      {
+        id: 'nav.bookmarks',
+        label: 'Bookmarks',
+        shortcut: keyLabel('⌥⌘B'),
+        keywords: 'favorites favourites saved pages websites browser star',
+        run: () => openBrowserLibrary('bookmarks')
       },
       {
         id: 'nav.prompts',

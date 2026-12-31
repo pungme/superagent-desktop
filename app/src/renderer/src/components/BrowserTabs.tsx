@@ -11,6 +11,7 @@ import { useStore } from '../state'
 import { showLocalMenu } from '../lib/local-menu'
 import { SLIDE, still, useDragSensors } from '../lib/reorder'
 import { BrowserPane, openWaits } from './BrowserPane'
+import { OPEN_BESIDE } from '../lib/browser-library'
 import { savedTabs, saveTabs } from '../lib/chat-tabs'
 import { chatTab } from '../../../shared/chat-tabs'
 
@@ -259,6 +260,18 @@ export function BrowserTabs({
     // The page itself too: left alive out of sight, it could go on starting downloads nobody can answer.
     window.cove.browserDestroy(id)
   }
+
+  // A page picked in the history or bookmarks with ⌘ held: beside the tab the panel was opened from.
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const { paneId, url } = (e as CustomEvent<{ paneId: string; url: string }>).detail
+      if (!tabs.some((t) => t.id === paneId)) return
+      e.preventDefault()
+      openTab(url, { after: paneId, background: true })
+    }
+    window.addEventListener(OPEN_BESIDE, on)
+    return () => window.removeEventListener(OPEN_BESIDE, on)
+  })
 
   // browser_open_tab / browser_switch_tab / browser_close_tab, from this
   // chat's own agent — filtered to OUR basePaneId, since every open chat with
