@@ -59,12 +59,21 @@ export function buildNumberIn(subject: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-/** The version such a title names, "1.0.15" above: the one nearest before "build", else the first after it. */
+/**
+ * The app's version such a title names, "1.0.15" above: the one nearest before "build", else the first after it.
+ * Behind a system's name it is the system's ("Fix iOS 18.2 crash, build 272"), unless "build" follows at once.
+ */
 export function versionNamedIn(subject: string): string | null {
   const at = subject.search(/\bbuild \d+ for\b/i)
   const named = [
     ...subject.matchAll(/\bv(?:ersion )?(\d+(?:\.\d+)*)|(?<![\d.])(\d+(?:\.\d+)+)/gi)
-  ].map((m) => ({ i: m.index, v: m[1] ?? m[2] }))
+  ]
+    .filter(
+      (m) =>
+        !/\b(?:iOS|iPadOS|macOS|watchOS|tvOS|visionOS|Xcode|Swift)\s+$/i.test(subject.slice(0, m.index)) ||
+        /^\s+build \d/i.test(subject.slice(m.index + m[0].length))
+    )
+    .map((m) => ({ i: m.index, v: m[1] ?? m[2] }))
   return (named.findLast((n) => n.i < at) ?? named[0])?.v ?? null
 }
 

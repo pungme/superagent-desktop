@@ -35,7 +35,8 @@ for a release stays a question in the chat. Agents read the same page with `app_
   phone gets them, iOS does not draw them yet). `Build.state` stays GitHub's.
 - **Matching**: Xcode Cloud run's `sourceCommit` = the row's commit, in the product whose repository is this one. Else the number in the commit
   title, only when exactly one build of the app has it, uploaded after the commit, of the version the title names, and made by no Xcode
-  Cloud run. Else "Built, not found at Apple". Beyond the 600 newest runs nobody can say: "Built, status not known". Never by day or order.
+  Cloud run. Else "Built, not found at Apple". "Built, status not known" when nobody can say: beyond the 600 newest runs, two builds with the
+  number, one uploaded shortly before the commit, or a much later one when the title names no version. Never by day or order.
 - **A slow Apple holds up nobody**: GitHub's part is written first (`asking`), Apple's when it comes: 15 s a request, 30 s a look, 8 MB an
   answer, counted unpacked. Hold the timer until the body is read: `AbortSignal.timeout()` can be collected before that. A change of the key
   (`appleKeyChanged`) ends the look under way, and only the look in `reading` may write.

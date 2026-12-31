@@ -168,7 +168,7 @@ describe('which build is whose', () => {
     }
     expect(await words(want({ sha: sha('a'), titled: { number: 271, at: MADE } }, { sha: sha('b'), titled: { number: 272, at: MADE } }, { sha: sha('c'), titled: { number: 273, at: MADE } }))).toEqual({
       a: '1.0.6 (271): With internal testers',
-      b: '-: Built, not found at Apple',
+      b: '-: Built, status not known', // two there with this number
       c: '-: Built, not found at Apple'
     })
   })
@@ -182,6 +182,28 @@ describe('which build is whose', () => {
     expect(await words(row())).toEqual({ a: '1.1.0 (5): With internal testers' })
     expect(await words(row('1.1'))).toEqual({ a: '1.1.0 (5): With internal testers' })
     expect(await words(row('1.2'))).toEqual({ a: '-: Built, not found at Apple' })
+  })
+  /** Re-check, 2026-12-31. The match itself stays as strict as it was. */
+  it('one that may be its own, but cannot be told: "not known", never "not found"', async () => {
+    const row = (version?: string): AppleWant[] => want({ sha: sha('a'), titled: { number: 5, at: MADE, ...(version ? { version } : {}) } })
+    const at = (minutes: number): string => new Date(MADE + minutes * 60_000).toISOString()
+    const word = async (uploaded: string, w: AppleWant[]): Promise<string> => {
+      world.builds = { x: { number: '5', version: '1.2', uploaded } }
+      return (await words(w)).a.replace('-: Built, ', '')
+    }
+    // Uploaded a minute before the commit was made.
+    expect(await word(at(-1), row('1.2'))).toBe('status not known')
+    expect(await word(at(-1), row())).toBe('status not known')
+    // Another version's: told by the title, or by being far older.
+    expect(await word(at(-1), row('1.1'))).toBe('not found at Apple')
+    expect(await word(at(-3 * 1440), row())).toBe('not found at Apple')
+    // Months later, and the title names no version.
+    expect(await word(at(90 * 1440), row())).toBe('status not known')
+    expect(await word(at(90 * 1440), row('1.2'))).toBe('1.2 (5): With internal testers')
+    expect(await word(at(10), row())).toBe('1.2 (5): With internal testers')
+    // A run of another commit made it: that is known.
+    world.runs.p1 = [{ sha: sha('b'), builds: ['x'] }]
+    expect(await word(at(-1), row('1.2'))).toBe('not found at Apple')
   })
   it('a build Xcode Cloud made from another commit is not this one’s, whatever its number', async () => {
     world.runs.p1 = [{ sha: sha('b'), builds: ['x'] }]
@@ -244,14 +266,25 @@ describe('an answer that does not end', () => {
   it.each(['nothing after the headers', 'a byte a second'])('%s: ends at 15 seconds', async (how) => {
     vi.useFakeTimers()
     let left = 60
+    let t: NodeJS.Timeout
     world.answer = () => new Response(new ReadableStream({
+      cancel: () => clearInterval(t),
       start(c) {
         if (how === 'a byte a second') {
-          const t = setInterval(() => (left-- ? c.enqueue(new Uint8Array([32])) : (clearInterval(t), c.close())), 1000)
+          t = setInterval(() => (left-- ? c.enqueue(new Uint8Array([32])) : (clearInterval(t), c.close())), 1000)
         }
       }
     }))
     await ends(15_000)
+  })
+  it.each([['a drip', 200, 15_000], ['a refusal whose body hangs', 401, 0]])('%s: the body is let go, so its connection closes', async (_w, status, after) => {
+    vi.useFakeTimers()
+    let left = 0
+    world.answer = () => new Response(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array([32])), cancel: () => void left++ }), { status })
+    const all = tryAppleKey(key).catch((e) => e.problem)
+    await vi.advanceTimersByTimeAsync(after)
+    expect(await all).toBe(status === 401 ? 'refused' : 'silent')
+    expect(left).toBe(1)
   })
   it('many slow answers: all of them together end at 30 seconds', async () => {
     vi.useFakeTimers()

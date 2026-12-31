@@ -118,14 +118,19 @@ async function within<T>(
 async function textOf(res: Response, signal: AbortSignal): Promise<string> {
   const reader = res.body?.getReader()
   if (!reader) return ''
+  // Closes the connection too: with the answer half read, ending the fetch alone may leave it open.
+  const leave = (): void => void reader.cancel().catch(() => undefined)
+  signal.addEventListener('abort', leave)
+  if (signal.aborted) leave()
   const parts: Uint8Array[] = []
   let size = 0
   for (;;) {
     const { done, value } = await reader.read()
+    if (signal.aborted) throw new AppleError('silent')
     if (done) return Buffer.concat(parts).toString('utf8')
     size += value.byteLength
-    if (size > ANSWER_MAX || signal.aborted) {
-      void reader.cancel().catch(() => undefined)
+    if (size > ANSWER_MAX) {
+      leave()
       throw new AppleError('silent')
     }
     parts.push(value)
@@ -164,6 +169,7 @@ async function get(key: Asker, path: string, query: Query, page: Query): Promise
       cache: 'no-store',
       signal: c.signal
     })
+    if (res.status !== 200) void res.body?.cancel().catch(() => undefined)
     if (res.status === 401) throw new AppleError('refused')
     if (res.status === 403) throw new AppleError('forbidden')
     if (res.status !== 200) throw new AppleError('silent')
@@ -331,6 +337,9 @@ export interface AppleWantRow {
   titled?: { number: number; at: number; version?: string }
 }
 
+/** A build with the commit's number uploaded this close to it may be its own, though that is not certain. */
+const NEAR_MS = 24 * 3_600_000
+
 /** "1.1.0" is "1.1". */
 const plainVersion = (v: string): string => v.replace(/(?:\.0+)+$/, '')
 
@@ -437,18 +446,22 @@ async function readRepoBuilds(
           have.set(id, f)
     for (const r of numbered) {
       const t = r.titled!
-      // Numbers may start again with each version, so an old build can have the number of a new one.
-      const could = [...have].filter(
+      const same = [...have].filter(
         ([, f]) =>
           f.number === String(t.number) &&
-          f.uploadedAt > t.at &&
           (!t.version || (!!f.version && plainVersion(f.version) === plainVersion(t.version)))
       )
+      // Numbers may start again with each version, so an old build can have the number of a new one.
+      const could = same.filter(([, f]) => f.uploadedAt > t.at)
       const twice = numbered.filter((x) => x.titled!.number === t.number).length > 1
-      if (could.length !== 1 || twice || cloud.has(could[0][0])) continue
+      const [id, only] = could.length === 1 && !twice ? could[0] : []
+      // Without a version in the title, a much later build with the number may be a later version's.
+      const own = only && (!!t.version || only.uploadedAt - t.at <= NEAR_MS)
       // A run that was not read may have made it from another commit.
-      if (allRuns && alone) add(r.sha, could[0][1])
-      else unsure.add(r.sha)
+      if (own && !cloud.has(id!) && allRuns && alone) add(r.sha, only)
+      // It is there, but whose it is cannot be told: "not found" would be untrue. Only one far older is not it.
+      else if (same.some(([i, f]) => !cloud.has(i) && (!!t.version || f.uploadedAt >= t.at - NEAR_MS)))
+        unsure.add(r.sha)
     }
   }
   return new Map(

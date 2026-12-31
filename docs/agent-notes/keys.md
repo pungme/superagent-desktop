@@ -157,3 +157,4 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 The App Store Connect key of the Builds page is in `own-keys.vault` (`main/own-key-vault.ts`), not in keys.vault (builds.md). Settings lists and
 deletes it; no agent tool sees it. Its text is hidden in what agents read, like the others. A file of its own because an app from before
 writes keys.vault without what it does not know.
+The scrub knows only vaults that were opened: `restoreKeyAsks` opens this one at every start, and a damaged one may not stop that.
