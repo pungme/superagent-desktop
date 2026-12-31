@@ -140,8 +140,8 @@ export function mailFor(mails: OpenMail[], rows: Held[], key: string, number?: s
 }
 
 // ---------- papers ----------
-export interface Line { id: string; key: string; name: string; site: string; state: RowState; mark?: string; facts?: Facts; mail?: string; via?: string; /** Its file is in the folder. */ here: boolean; /** The person left it out. */ out?: boolean; /** Its paper came from an address that is not known for that name. */ strange?: boolean; /** It does not count, because of another line. */ rests?: boolean; /** For one of another month. */ month?: string; /** The person corrected its day into the month that is looked at. */ moved?: boolean }
-export interface Coming { key: string; name: string; site: string; facts: Facts; text: string; mark: string; from: 'mail' | 'site' | 'before'; /** The site of the address it was mailed from; '' when there is none. */ via?: string }
+export interface Line { id: string; key: string; name: string; site: string; state: RowState; mark?: string; facts?: Facts; mail?: string; via?: string; /** Its file is in the folder. */ here: boolean; /** The person left it out. */ out?: boolean; /** Its paper came from an address that is not known for that name. */ strange?: boolean; /** It does not count, because of another line. */ rests?: boolean; /** For one of another month. */ month?: string; /** The person corrected its day into the month that is looked at. */ moved?: boolean; /** The person has said something of it: it stays a line (`arrange`). */ word?: boolean }
+export interface Coming { key: string; name: string; site: string; facts: Facts; text: string; mark: string; from: 'mail' | 'site' | 'before'; /** Their word, for one they dated into this month. */ word?: boolean; /** The site of the address it was mailed from; '' when there is none. */ via?: string }
 export type Placed =
   | { end: 'had'; by: Line }
   | { end: 'filed'; /** It does not count, because of that line. `sure`: they are one expense for certain; else the person is asked. */ beside?: { line: Line; sure: boolean; /** Only because nobody could read one of them: decided again once somebody has (`arrange`). */ unread?: true }; /** Those that do not count any more, because of this one. */ over: Line[]; old?: Line; /** Its own line, when it may not take the company's. */ key: string; site: string; doubts: Doubt[]; via?: string; strange?: true }
@@ -175,15 +175,37 @@ function isReceiptOf(a: Facts, b: Facts): boolean {
 }
 /** On the line of a paper that does not count, about the one that does. `month`: when that is another one. */
 export function besideWords(is: Facts, o: Facts, sure: boolean, month?: string, notRead?: boolean): string {
-  if (sure && month) return goesFirst(is, o) ? `Its ${o.receipt ? 'receipt' : 'reminder'} is in ${monthWords(month)}, and counts there.` : `Its invoice is in ${monthWords(month)}.`
+  if (sure && month) return goesFirst(is, o) ? `Its ${o.receipt ? 'receipt' : 'reminder'} is in ${monthWords(month)}, and counts there.` : aboutOne(is) && !aboutOne(o) ? `Its invoice is in ${monthWords(month)}.` : `The same one is in ${monthWords(month)}, and counts there.`
   const like = is.number && plainNumber(is.number) === plainNumber(o.number) ? 'number' : 'day'
   return `It has the ${like} and sum of ${month ? `one in ${monthWords(month)}` : `the one${o.date ? ` of ${dayWords(o.date)}` : ' above'}`}${notRead ? `, and ${ONE_UNREAD}` : ''}.`
 }
 export const twinIn = (month?: string): string => (month ? `Another paper of theirs in ${monthWords(month)} looks like this one. Check that both count.` : TWIN)
 const TWIN = 'Another paper of theirs looks like this one. Check that both count.'
 const ONE_UNREAD = 'nobody could read one of the two'
-/** A paper of one expense, as it is kept. `word`: it counts or is left out, and the person has said something of it: it stays the line. */
-export interface Stood { id: string; month: string; mark: string; facts: Facts; word?: boolean; out?: boolean }
+/**
+ * The papers of one expense after the first look: four rules, and `groupOf` and `arrange` are the one place that holds them.
+ * main/invoices-job.ts only fetches the papers and writes down what comes out.
+ *
+ * 1. A pair that was read and settled (`Stood.settled`) is never taken apart: the resting one is not worked out again, it only
+ *    follows its line when that one comes to rest too.
+ * 2. A group is made from the papers' own links and from what the papers say (`groupOf`), never from the month looked at, and
+ *    never from what the person made of them: `facts` is always what the paper itself says.
+ * 3. What the person said stays: that paper is a line with their word (`word`), and the others are compared with it like with
+ *    any other. Two they said both count (`apart`) are not compared with each other.
+ * 4. What is not certain asks. Nothing outside the group is touched.
+ */
+export interface Stood { id: string; month: string; mark: string; facts: Facts; /** It counts or is left out, and the person has said something of it: it stays a line. */ word?: boolean; out?: boolean; /** The line it does not count beside now. */ on?: string; settled?: boolean; /** The line they said it counts beside. */ apart?: string; /** From an address nobody knows: it proves nothing about another. */ strange?: boolean }
+const sumOf = (f: Facts): string => `${f.amount ?? f.either?.amount} ${f.cur}`
+/** An invoice, and a receipt within three months that does not say which invoice it is for: no link, but asked about. */
+export const maybeOne = (a: Stood, b: Stood): boolean => sumOf(a.facts) === sumOf(b.facts) && Math.abs(monthsTo(a.month, b.month)) < 3 && samePaper(a.facts, b.facts) === 'maybe'
+/** All that hang together with that one: by a link, by being the same file, or by reading like one expense at most six months apart. A later receipt that names no invoice (`maybe`) is no link: with one price a month that would be the whole year. */
+export function groupOf(papers: Stood[], id: string): Stood[] {
+  const like = (a: Stood, b: Stood): boolean => !a.strange && !b.strange && Math.abs(monthsTo(a.month, b.month)) <= 6 && sumOf(a.facts) === sumOf(b.facts) && !['maybe', null].includes(samePaper(a.facts, b.facts))
+  const linked = (a: Stood, b: Stood): boolean => a.mark === b.mark || [a.on, a.apart].includes(b.id) || [b.on, b.apart].includes(a.id)
+  const group = papers.filter((p) => p.id === id)
+  for (const p of group) group.push(...papers.filter((o) => !group.includes(o) && (linked(p, o) || like(p, o))))
+  return group
+}
 /** Where it stands: a line of its own, `twin` when another line looks like it; or beside the line it does not count because of. */
 export interface Stands { p: Stood; beside?: { line: Stood; sure: boolean; unread?: true }; twin?: Stood }
 /**
@@ -195,8 +217,9 @@ export interface Stands { p: Stood; beside?: { line: Stood; sure: boolean; unrea
 export function arrange(papers: Stood[]): Stands[] {
   const rank = ({ word, facts: f, month, mark }: Stood): string => [word ? 0 : 1, aboutOne(f) ? 1 : 0, f.amount !== undefined ? 0 : f.unasked ? 1 : 2, month, mark].join()
   const lines: Stood[] = []
+  const told = (a: Stood, b: Stood): boolean => a.apart === b.id || b.apart === a.id
   return [...papers].sort((a, b) => (rank(a) < rank(b) ? -1 : 1)).map((p) => {
-    const how = lines.map((r) => {
+    const how = lines.filter((r) => !told(r, p)).map((r) => {
       const is = r.mark === p.mark ? 'same' : samePaper(r.facts, p.facts)
       return { r, is, certain: is === 'same' || (is === 'like' && !unread(r.facts, p.facts) && isReceiptOf(r.facts, p.facts)) }
     }).filter((h) => h.is && (h.is !== 'maybe' || Math.abs(monthsTo(h.r.month, p.month)) < 3))
@@ -236,7 +259,8 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
   // A credit note names the invoice it takes back: that is no second one.
   const notTaken = (h: { r: Line; is: ReturnType<typeof samePaper> }): boolean => !(h.is === 'twin' && worth(h.r.facts!) * worth(x.facts) < 0)
   const near = compare(own).filter(notTaken)
-  const same = near.find((h) => h.is === 'same' && h.certain)
+  // One with the person's word is never taken for another that is here: that one makes room (`arrange`).
+  const same = x.word ? undefined : near.find((h) => h.is === 'same' && h.certain)
   if (same) return { end: 'had', by: same.r }
   const theirs = around.filter((r) => r.key === x.key || sameCompany(r, x))
   // One the person dated into this month makes room for it here.
@@ -244,8 +268,8 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
   const far = compare(theirs.filter((r) => !moved.includes(r))).filter(notTaken)
   const how = [...near, ...far].filter((h) => h.is)
   const alike = how.filter((h) => h.is === 'same' || h.is === 'like')
-  const goes = alike.every((h) => h.certain && goesFirst(x.facts, h.r.facts!))
-  const over = goes ? [...moved, ...alike.map((h) => h.r), ...shaky(own)] : []
+  const goes = x.word || alike.every((h) => h.certain && !h.r.word && goesFirst(x.facts, h.r.facts!))
+  const over = goes ? [...moved, ...alike.filter((h) => h.certain && !h.r.word).map((h) => h.r), ...shaky(own)] : []
   const first = goes ? undefined : (alike.find((h) => h.certain) ?? alike[0])
   const sure = alike.every((h) => h.certain)
   const beside = first && { line: first.r, sure, ...(!sure && !(address && first.r.via !== via) && unread(first.r.facts!, x.facts) ? { unread: true as const } : {}) }

@@ -61,12 +61,18 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
       Two papers with the same number, day and sum of which nobody could read one (`unread`) never settle each other: the second is filed beside the
       first with `beside.unread`, its file is in the folder and the zip, and both lines ask. Only files with the same words (`wordsOf`: all but a line
       "Copy" or "Page 1") are one without a question; an XML has no such mark (`Paper.fields`), as only some fields of it are read.
-      What such papers are to each other is never patched pair by pair: `workOut` takes ALL papers of that company with that sum, over the months around,
-      and `arrange` (pure, `shared/invoice-mails.ts`) puts them in one fixed order (the person's word, an invoice before its receipt or reminder, a read
-      one before an unread one, month, mark). That is sound because every paper, counted or resting, is kept with its facts. So the order of reading and of
-      looking decides nothing. It runs when one was filed or read and only where an unread one is involved; everything else is `place`, once.
-      Not worked out again: what the person settled ("Count it too", "It is the same", left out, moved to another month) and a strange address.
-      `invoice-orders.test.ts` goes through every order of two and three papers: change these rules only with it. A case it lacks goes in there first.
+      What such papers are to each other is never patched pair by pair. Four rules, held in one place (`groupOf` and `arrange`, pure, above them in
+      `shared/invoice-mails.ts`); `workOut` only fetches the papers and writes down what comes out:
+      1. A settled pair is never taken apart: the resting one only follows its line.
+      2. A group is made of links (`beside`, the same file) and of what the papers say, over every month there is, never of the month looked at. A receipt
+         that names no invoice is no link, or one price a month would tie a whole year together.
+      3. What the person said stays: that paper is a line with their word. One they dated into another month keeps what the paper says in `Rec.own`, and is
+         compared by that; `facts` has their day and sum.
+      4. What is not certain asks, and nothing outside the group is touched. A note about another paper has its line in `by`, so it goes when it is no
+         longer true.
+      It runs when one was filed or read and only where one is unread or the person said something; everything else is `place`, once.
+      `invoice-orders.test.ts` goes through every order of two and three papers, `invoice-random.test.ts` through made-up mailboxes of a year and more
+      with looks and answers in any order (SEED, MAILBOXES for others). Change these rules only with both; a case they lack goes in there first.
       A receipt they called money spent stays the line; its invoice rests, says "Its receipt is in …" and is in its month's zip (`forZip`).
       Known: a stamp or a picture page in a PDF that has text is not seen, so two that differ only there are one.
       The fence of the question is new each time.

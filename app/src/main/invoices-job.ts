@@ -25,7 +25,7 @@ import {
   type Senders,
   type Why
 } from '../shared/invoices'
-import { arrange, besideWords, endsOf, isIn, isOut, mailFor, mailWords, ownable, place, plainNumber, quietWords, second, twinIn, goesFirst, type Line, type OpenMail } from '../shared/invoice-mails'
+import { arrange, besideWords, endsOf, groupOf, maybeOne, isIn, isOut, mailFor, mailWords, ownable, place, plainNumber, quietWords, second, twinIn, goesFirst, type Line, type OpenMail } from '../shared/invoice-mails'
 import type { AppGiven } from '../shared/user-apps'
 import { kindOf, markFromWeb, markOf, nameFor, partName, plainFiles, putFile, realFolder, sameIn, type Kind } from './invoice-files'
 import { MAX_FILE } from './invoice-mime'
@@ -64,6 +64,8 @@ export interface Rec {
   note?: string
   /** In cents. */
   facts?: Facts
+  /** Of one the person dated into this month: what the paper itself says. `facts` has their day and sum. */
+  own?: Facts
   /** Its name in the month's folder, and the mark of what it held. */
   file?: string
   mark?: string
@@ -215,6 +217,8 @@ const monthName = (j: Job): string => tilde(join(j.folder, j.month))
 // ---------- the rows ----------
 /** What is here of the months around: an invoice is paid, and its receipt comes, weeks later. */
 const AROUND = [-6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6]
+/** Every month that has a line, and those around that one: what belongs together is not cut by the month looked at. */
+const monthsOf = (id: string, month: string): string[] => [...new Set([month, ...AROUND.map((n) => monthAfter(month, n)), ...[...onPage(id).keys()].map((x) => x.slice(0, 7)).filter(isMonth)])]
 /** The table of that month is not as things stand now. */
 const tellChanged = (id: string, month: string): void => void handIn(paths(id), { say: '', mine: true, put: { months: [{ id: month, changed: true }] } })
 /** The entries as the page has them, with what the person changed: `mine` names those fields, `out` leaves one out. */
@@ -249,6 +253,8 @@ export function forZip(id: string, month: string): { files: Rec[]; more: Rec[] }
 const money = (c: number | undefined): number | undefined => (c === undefined ? undefined : c / 100)
 
 const leftBy = (id: string, row: string, page: Map<string, Page>): boolean => { const o = rowsOf(id, row.slice(0, 7)).find((x) => x.id === row); return isOut(page.get(row), o?.mark) }
+/** They said since that it counts too: then it was not taken from its month after all. */
+const countsToo = (id: string, row: string, page: Map<string, Page>): boolean => { const both = page.get(row)?.both; return !!both && both === rowsOf(id, row.slice(0, 7)).find((x) => x.id === row)?.mark }
 /** What stands for this one now: the paper's word, and the person's over it. */
 export interface Known { rec: Rec; name: string; date?: string; amount?: number; cur?: string; tax?: number; number?: string; doubts: Doubt[]; /** Said, and nothing to ask: see `REMARK`. */ remark: string; state: RowState }
 /** `outToo`: also those the person left out. */
@@ -264,7 +270,7 @@ export function known(id: string, month: string, outToo = false): Known[] {
       const date = own('date', f?.date)
       // Corrected into another month: it may be booked there too. The page has the same rule.
       const strays: Doubt[] = rec.state === 'found' && mine.has('date') && date && date.slice(0, 7) !== month ? [{ of: 'month', say: `Its day is in ${monthWords(date.slice(0, 7))}. It counts there once you look for that month’s invoices.` }] : []
-      return { rec, state: rec.state, name: cleanCompany(own('name', rec.name)) || rec.name, date, amount: own('amount', money(f?.amount)), cur: own('cur', f?.cur), tax: own('tax', money(f?.tax)), number: own('number', f?.number), remark: rec.state === 'found' && f?.remark && !(f.remark === 'name' && (mine.has('amount') || p?.seen?.includes('remark'))) ? REMARK[f.remark] : '', doubts: openDoubts([...(f?.doubts ?? []).filter((d) => !d.by || !leftBy(id, d.by, page)), ...strays], p) }
+      return { rec, state: rec.state, name: cleanCompany(own('name', rec.name)) || rec.name, date, amount: own('amount', money(f?.amount)), cur: own('cur', f?.cur), tax: own('tax', money(f?.tax)), number: own('number', f?.number), remark: rec.state === 'found' && f?.remark && !(f.remark === 'name' && (mine.has('amount') || p?.seen?.includes('remark'))) ? REMARK[f.remark] : '', doubts: openDoubts([...(f?.doubts ?? []).filter((d) => !d.by || !(d.say.startsWith(COUNTED_IN) ? countsToo(id, d.by, page) : leftBy(id, d.by, page))), ...strays], p) }
     })
 }
 export const tallyOf = (rows: Known[]): Tally => tally(rows.map((k) => ({ ...k, doubts: k.doubts.map((d) => d.say) })))
@@ -343,7 +349,7 @@ export function putRow(id: string, month: string, r: Rec, picture?: Buffer | nul
   saveRows(id, month, all)
   // Its paper has gone, is back, or is another one: a table of another month that leaned on it is old.
   if (was && (was.state !== r.state || was.mark !== r.mark))
-    for (const m of AROUND.map((n) => monthAfter(month, n))) if (rowsOf(id, m).some((x) => x.beside?.id === r.id)) tellChanged(id, m)
+    for (const m of monthsOf(id, month)) if (m !== month && rowsOf(id, m).some((x) => x.beside?.id === r.id)) tellChanged(id, m)
   const f = r.facts
   const mine = new Set(saidOf(onPage(id).get(r.id), r)?.mine ?? [])
   const row: Record<string, unknown> = {
@@ -456,8 +462,11 @@ export const strangeSite = (id: string, j: Job, r: Rec): string | undefined => {
   return doubt && `${doubt.say} ${NOT_OPENED}`
 }
 
-const lineOf = (id: string, r: Rec, page: Map<string, Page>, here: boolean): Line => ({ ...r, out: isOut(page.get(r.id), r.mark), ...(saidOf(page.get(r.id), r)?.seen?.includes('name') ? { strange: undefined } : {}), rests: !!restsOn(id, r, page), here })
-const linesAround = (id: string, month: string, page: Map<string, Page>): Line[] => AROUND.map((n) => monthAfter(month, n)).flatMap((m) => rowsOf(id, m).map((r) => ({ ...lineOf(id, r, page, r.state === 'found'), month: m, moved: r.state === 'found' && movedTo(r, page) === month })))
+/** What the paper itself says, whatever the person made of it: that is what two papers are compared by. */
+const paperOf = (r: Rec): Facts => r.own ?? r.facts!
+const hasWord = (r: Rec, page: Map<string, Page>): boolean => !!r.own || page.get(r.id)?.both === r.mark || !!saidOf(page.get(r.id), r)?.mine?.length
+const lineOf = (id: string, r: Rec, page: Map<string, Page>, here: boolean): Line => ({ ...r, ...(r.own ? { facts: r.own } : {}), ...(r.mark && hasWord(r, page) ? { word: true } : {}), out: isOut(page.get(r.id), r.mark), ...(saidOf(page.get(r.id), r)?.seen?.includes('name') ? { strange: undefined } : {}), rests: !!restsOn(id, r, page), here })
+const linesAround = (id: string, month: string, page: Map<string, Page>): Line[] => monthsOf(id, month).filter((m) => m !== month).flatMap((m) => rowsOf(id, m).map((r) => ({ ...lineOf(id, r, page, r.state === 'found'), month: m, moved: r.state === 'found' && movedTo(r, page) === month })).filter((r) => r.moved || AROUND.some((n) => monthAfter(month, n) === m)))
 /** The month the person's own word on the day puts a paper into, when that is another one than its line's. */
 const movedTo = (r: Rec, page: Map<string, Page>): string | undefined => { const p = saidOf(page.get(r.id), r); const to = p?.mine?.includes('date') ? String(p.date ?? '').slice(0, 7) : ''; return to && to !== r.id.slice(0, 7) ? to : undefined }
 /** That very paper from the month's folder where it was filed; undefined when it is not there as it was. */
@@ -476,7 +485,7 @@ function fromFolder(at: string, name: string, mark: string | undefined): Buffer 
 export async function fetchMoved(g: Grip, j: Job, open: (data: Buffer, kind: Kind) => Promise<{ text: string; picture?: Buffer } | 'failed' | null>): Promise<void> {
   const { id } = g.run
   const page = onPage(id)
-  for (const m of AROUND.map((n) => monthAfter(j.month, n)))
+  for (const m of monthsOf(id, j.month).filter((m) => m !== j.month))
     // Left out there is not counted there: its day says that it is of this month.
     for (const k of known(id, m, true)) {
       const r = k.rec
@@ -491,7 +500,7 @@ export async function fetchMoved(g: Grip, j: Job, open: (data: Buffer, kind: Kin
       const cent = (n: number | undefined): number | undefined => (n === undefined ? undefined : Math.round(n * 100))
       const { maybe: _, either: _e, unasked: _u, ...rest } = r.facts!
       const facts: Facts = { ...rest, ...(whose ? {} : { company: k.name }), date: k.date, dated: true, number: k.number, ...movedSum(r.facts!, cent(k.amount)), cur: k.cur, tax: cent(k.tax), doubts: k.doubts.filter((d) => !['date', 'month', 'name'].includes(d.of)) }
-      fileInvoice(g, j, { key: r.key, company: k.name, site: r.site, facts, text: whose ? paper.text : k.name, kind, data, picture: paper.picture, from: r.from ?? 'before', ...(r.via === undefined ? {} : { via: r.via }) })
+      fileInvoice(g, j, { key: r.key, company: k.name, site: r.site, facts, own: paperOf(r), text: whose ? paper.text : k.name, kind, data, picture: paper.picture, from: r.from ?? 'before', ...(r.via === undefined ? {} : { via: r.via }) })
     }
 }
 /** The month in which a paper whose own month is not clear is here already, for certain. */
@@ -506,11 +515,11 @@ function stepBack(id: string, j: Job, line: Line, by: { id: string; mark: string
   const month = line.month ?? j.month
   const mine = rowsOf(id, month).find((r) => r.id === line.id)
   if (!mine) return
-  const note = (r: Rec): string => besideWords(r.facts!, by.facts, r.beside!.sure, r.id.startsWith(j.month) ? undefined : j.month, r.beside!.unread)
+  const note = (r: Rec): string => besideWords(paperOf(r), by.facts, r.beside!.sure, r.id.startsWith(j.month) ? undefined : j.month, r.beside!.unread)
   const put = (m: string, r: Rec): void => putRow(id, m, { ...r, note: note(r) })
   put(month, { ...mine, beside: { id: by.id, mark: by.mark, sure: !line.strange } })
   // What did not count because of that one does not because of the new one.
-  for (const m of [j.month, ...AROUND.map((n) => monthAfter(j.month, n))]) for (const r of rowsOf(id, m)) if (r.beside?.id === line.id) put(m, { ...r, beside: { ...r.beside, id: by.id, mark: by.mark } })
+  for (const m of monthsOf(id, j.month)) for (const r of rowsOf(id, m)) if (r.beside?.id === line.id) put(m, { ...r, beside: { ...r.beside, id: by.id, mark: by.mark } })
   if (month === j.month) return
   // That month is another one now: its table is old, and the company may owe it an invoice.
   stillOwed(id, j, line, month, s)
@@ -520,27 +529,29 @@ function stepBack(id: string, j: Job, line: Line, by: { id: string; mark: string
 
 const COUNTED_IN = 'It was counted in '
 /**
- * Where nobody could read one of two papers, all of that company with that sum are worked out again (`arrange`), over all
- * months and with what the person has said, each time one of them came or was read. So neither the order they are read in
- * nor the order the months are looked at decides anything. Nothing happens where every paper was read at once: `place` did it.
+ * All papers of one expense worked out again, each time one of them came or was read, where nobody could read one of them or the
+ * person has said something of one. The four rules for that are `groupOf` and `arrange` (shared/invoice-mails.ts); this only
+ * fetches the papers and writes down what comes out. Nothing happens where every paper was read at once: `place` did it.
  */
 function workOut(id: string, j: Job, rowId: string): void {
   const page = onPage(id)
-  const all = [j.month, ...AROUND.map((n) => monthAfter(j.month, n))].flatMap((month) => rowsOf(id, month).filter((r) => r.state === 'found' && r.facts && r.mark).map((r) => ({ r, month, on: restsOn(id, r, page) })))
-  const me = all.find((x) => x.r.id === rowId)
+  const rows = monthsOf(id, j.month).flatMap((month) => rowsOf(id, month).filter((r) => r.state === 'found' && r.facts && r.mark).map((r) => ({ r, month })))
+  const me = rows.find((x) => x.r.id === rowId)?.r
   if (!me) return
-  const sum = (f: Facts): string => `${f.amount ?? f.either?.amount} ${f.cur}`
   const said = (r: Rec): Page | undefined => saidOf(page.get(r.id), r)
-  const mine = all.filter(({ r }) => (r.key === me.r.key || sameCompany(r, me.r)) && sum(r.facts!) === sum(me.r.facts!))
-  // What the person settled stays as it is, and so does one from an address nobody knows (`place`), or one they dated into another month.
-  const free = mine.filter(({ r, on }) => !lineOf(id, r, page, true).strange && page.get(r.id)?.both !== r.mark && !(on && (isOut(page.get(r.id), r.mark) || said(r)?.seen?.includes('beside') || movedTo(r, page))))
-  if (!free.some(({ r, on }) => on && r.beside!.unread)) return
-  const stands = arrange(free.map(({ r, month, on }) => {
-    const out = isOut(page.get(r.id), r.mark)
-    return { id: r.id, month, mark: r.mark!, facts: r.facts!, ...(!on && (out || said(r)?.mine?.length || said(r)?.seen?.includes('second')) ? { word: true } : {}), ...(out ? { out } : {}) }
-  }))
-  const ours = new Set(free.map((x) => x.r.id))
-  const rec = new Map(free.map((x) => [x.r.id, x]))
+  const papers = rows.filter(({ r }) => r.key === me.key || r.id === me.beside?.id || r.beside?.id === me.id || sameCompany(r, me)).map(({ r, month }) => {
+    const on = restsOn(id, r, page)
+    const { strange, out, word } = lineOf(id, r, page, true)
+    // What they left out, moved or called the same while it rests is settled too: by them.
+    const settled = !!on && (r.beside!.sure || !!out || !!movedTo(r, page) || !!said(r)?.seen?.includes('beside'))
+    return { r, id: r.id, month, mark: r.mark!, facts: paperOf(r), ...(on ? { on: on.id } : {}), settled, ...(!on && (out || word || said(r)?.seen?.includes('second')) ? { word: true } : {}), ...(out ? { out } : {}), ...(page.get(r.id)?.both === r.mark && r.beside ? { apart: r.beside.id } : {}), ...(strange ? { strange } : {}) }
+  })
+  const group = groupOf(papers, rowId) as typeof papers
+  const free = group.filter((x) => !x.settled && !x.strange)
+  if (!free.some(({ r, on }) => (on ? r.beside!.unread : lineOf(id, r, page, true).word))) return
+  const stands = arrange(free)
+  const ours = new Set(free.map((x) => x.id))
+  const rec = new Map(free.map((x) => [x.id, x]))
   const line = new Map(stands.map((s) => [s.p.id, s.beside?.line ?? s.p]))
   const away = (a: string, b: string): string | undefined => (a === b ? undefined : b)
   const s = sendersOf(id)
@@ -551,28 +562,36 @@ function workOut(id: string, j: Job, rowId: string): void {
     changed.add(month)
   }
   // The others that rest beside one of these go with it.
-  const others = mine.filter(({ r, on }) => on && !ours.has(r.id) && ours.has(on.id))
+  const others = group.filter((x) => x.on && !ours.has(x.id) && ours.has(x.on))
   for (const { r, month } of others) {
     const to = line.get(r.beside!.id)!
-    if (to.id !== r.beside!.id) put(month, { ...r, beside: { ...r.beside!, id: to.id, mark: to.mark }, note: besideWords(r.facts!, to.facts, r.beside!.sure, away(month, to.month), r.beside!.unread) }, r)
+    if (to.id !== r.beside!.id) put(month, { ...r, beside: { ...r.beside!, id: to.id, mark: to.mark }, note: besideWords(paperOf(r), to.facts, r.beside!.sure, away(month, to.month), r.beside!.unread) }, r)
   }
+  // Lines outside the group that a paper which counts from now on may be the receipt of.
+  const near = papers.filter((x) => !x.on && !x.out && !x.strange && !group.includes(x))
   for (const { p, beside, twin } of stands) {
-    const { r, month, on } = rec.get(p.id)!
-    const { beside: _, ...own } = r
+    const { r, month, on, apart } = rec.get(p.id)!
+    const { beside: was, ...own } = r
     // Those that rest beside it now. Of another month, and counted there before: that month may have been sent already.
     const here = stands.filter((x) => x.beside?.line === p)
-    const from = here.find((x) => x.p.month !== month && !rec.get(x.p.id)!.on && x.p.facts.amount !== undefined)
+    const from = here.find((x) => x.p.month !== month && !rec.get(x.p.id)!.on && !x.p.out && x.p.facts.amount !== undefined)
+    const like = twin ?? (on && !beside ? near.find((x) => maybeOne(p, x)) : undefined)
     const ask = beside
       ? []
       : [
-          ...(twin ? [{ of: 'second' as const, say: twinIn(away(month, twin.month)), by: twin.id }] : []),
+          ...(like ? [{ of: 'second' as const, say: twinIn(away(month, like.month)), by: like.id }] : []),
           ...here.filter((x) => !x.beside!.sure && x.p.month === month && !x.p.out).map((x) => ({ of: 'second' as const, say: second(p.facts, x.p.facts, x.beside!.unread), by: x.p.id })),
-          ...others.filter((x) => line.get(x.r.beside!.id) === p && !x.r.beside!.sure && x.month === month && !said(x.r)?.seen?.includes('beside')).map((x) => ({ of: 'second' as const, say: second(p.facts, x.r.facts!), by: x.r.id })),
-          ...(from ? [{ of: 'second' as const, say: countedIn(from.p.month, from.p.facts) }] : [])
-        ].filter((d, i, a) => a.findIndex((x) => x.say === d.say) === i)
-    // Of the questions about two papers only those stay that speak of one outside, and that another month was changed.
-    const keep = r.facts!.doubts.filter((d) => d.of !== 'second' || (d.say.startsWith(COUNTED_IN) ? !beside && !from && here.some((x) => x.p.month !== month) : !!d.by && !ours.has(d.by)))
-    put(month, { ...own, ...(beside ? { beside: { id: beside.line.id, mark: beside.line.mark, sure: beside.sure, ...(beside.unread ? { unread: true as const } : {}) } } : {}), facts: { ...r.facts!, doubts: [...ask, ...keep] }, note: beside ? besideWords(p.facts, beside.line.facts, beside.sure, away(month, beside.line.month), beside.unread) : on ? '' : r.note }, r)
+          ...others.filter((x) => line.get(x.r.beside!.id) === p && !x.r.beside!.sure && x.month === month && !said(x.r)?.seen?.includes('beside')).map((x) => ({ of: 'second' as const, say: second(p.facts, x.facts), by: x.id })),
+          ...(from ? [{ of: 'second' as const, say: countedIn(from.p.month, from.p.facts), by: from.p.id }] : [])
+        ]
+    // Of the questions about two papers only those stay that speak of one outside, that another month was changed, and that one
+    // there looks like this: each month asks for itself.
+    const there = (d: Doubt): boolean => !beside && stands.some((x) => x.p.id === d.by && !x.beside && x.p.month !== month && x.p.apart !== p.id && apart !== x.p.id && d.say === twinIn(x.p.month))
+    const keep = r.facts!.doubts.filter((d) => d.of !== 'second' || there(d) || (d.say.startsWith(COUNTED_IN) ? !beside && !from && (here.some((x) => x.p.month !== month) || others.some((x) => x.month !== month && line.get(x.on!) === p)) : !!d.by && !ours.has(d.by) && d.by !== like?.id))
+    // Beside which line they said that it counts: that one may rest beside another now.
+    const told = apart && was && line.get(apart)
+    const link = beside ? { id: beside.line.id, mark: beside.line.mark, sure: beside.sure, ...(beside.unread ? { unread: true as const } : {}) } : told && told.id !== p.id ? { ...was, id: told.id, mark: told.mark } : apart ? was : undefined
+    put(month, { ...own, ...(link ? { beside: link } : {}), facts: { ...r.facts!, doubts: [...ask, ...keep].filter((d, i, a) => a.findIndex((x) => x.say === d.say) === i) }, note: beside ? besideWords(p.facts, beside.line.facts, beside.sure, away(month, beside.line.month), beside.unread) : on ? '' : r.note }, r)
     if (!beside && on) {
       remember(s, r.key, { name: r.name, site: r.site }, month)
       delete s[r.key].quiet
@@ -592,13 +611,13 @@ function stillOwed(id: string, j: Job, r: { key: string; name: string; site: str
   s[r.key].months = s[r.key].months.filter((x) => x !== month)
   if (expected(s, month).includes(r.key)) addMissing(id, { ...j, month }, { key: r.key, name: r.name, site: r.site, why: 'none' })
 }
-const countedIn = (month: string, by: Facts | undefined): string => `${COUNTED_IN}${monthWords(month)} by ${by?.remark === 'reminder' ? 'a reminder of it' : 'its receipt'}, and is not any more. If you sent that month already, send it again.`
+const countedIn = (month: string, by: Facts | undefined): string => `${COUNTED_IN}${monthWords(month)} by ${by?.remark === 'reminder' ? 'a reminder of it' : by?.receipt ? 'its receipt' : 'another file of it'}, and is not any more. If you sent that month already, send it again.`
 
 /**
  * One invoice into the folder and onto the page, and the only way there. What becomes of it, and with which doubts, says
  * `place` (shared/invoice-mails.ts), also when it was here before and comes back.
  */
-export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; site: string; facts: Facts; text: string; kind: Kind; data: Buffer; picture?: Buffer; from: 'mail' | 'site' | 'before'; via?: string }): 'filed' | 'had' | 'second' | 'else' {
+export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; site: string; facts: Facts; /** What the paper says, where the person dated it here and `facts` is their word. */ own?: Facts; text: string; kind: Kind; data: Buffer; picture?: Buffer; from: 'mail' | 'site' | 'before'; via?: string }): 'filed' | 'had' | 'second' | 'else' {
   g.check()
   const { id } = g.run
   const names = inPlace(j.place, plainFiles)
@@ -608,13 +627,19 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
   const page = onPage(id)
   // It counts in another month, or may be a stranger's: then the company still owes one for this month.
   const ending = (r: Rec, o: Rec): 'second' | 'else' => (!o.id.startsWith(j.month) && (r.strange || settledBeside(r, o, page)) ? 'else' : 'second')
-  const to = place({ ...x, name: x.company, mark }, all.map((r) => lineOf(id, r, page, r.state === 'found' && !!r.file && names.includes(r.file))), knownSites(s, j.month), linesAround(id, j.month, page))
+  const says = x.own ?? x.facts
+  const to = place({ ...x, facts: says, ...(x.own ? { word: true } : {}), name: x.company, mark }, all.map((r) => lineOf(id, r, page, r.state === 'found' && !!r.file && names.includes(r.file))), knownSites(s, j.month), linesAround(id, j.month, page))
   if (to.end === 'had') {
     const it = all.find((r) => r.id === to.by.id)
     const read = it?.facts && nowRead(it.facts, x.facts)
     if (read) {
       putRow(id, j.month, { ...it, facts: read })
       tellChanged(id, j.month)
+      // The same paper where the person dated it: read there too, with their day and sum.
+      for (const m of monthsOf(id, j.month)) for (const r of rowsOf(id, m)) if (r.own && r.mark === mark && r.state === 'found') {
+        putRow(id, m, { ...r, own: nowRead(r.own, x.facts) ?? r.own, facts: nowRead(r.facts!, x.facts) ?? r.facts })
+        tellChanged(id, m)
+      }
     }
     if (it) workOut(id, j, it.id)
     const now = rowsOf(id, j.month).find((r) => r.id === it?.id)
@@ -632,7 +657,7 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
     doubts: [
       ...to.doubts,
       // That month may have gone to the accountant already.
-      ...wasIn.filter((r) => !r.moved).slice(0, 1).map((r) => ({ of: 'second' as const, say: countedIn(r.month!, r.facts) })),
+      ...wasIn.filter((r) => !r.moved && !r.out).slice(0, 1).map((r) => ({ of: 'second' as const, say: countedIn(r.month!, r.facts), by: r.id })),
       ...to.over.filter((r) => r.strange).slice(0, 1).map((r) => ({ of: 'second' as const, say: second(x.facts, r.facts!) })),
       ...x.facts.doubts
     ]
@@ -652,7 +677,7 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
   putRow(
     id,
     j.month,
-    { id: row, key, name, site, state: 'found', note: to.beside ? besideWords(facts, to.beside.line.facts!, to.beside.sure, to.beside.line.month, to.beside.unread) : '', ...(by ? { beside: by } : {}), facts, file, mark, from: x.from, ...(mail ? { mail } : {}), ...(to.via === undefined ? {} : { via: to.via }), ...(to.strange ? { strange: true as const } : {}) },
+    { id: row, key, name, site, state: 'found', note: to.beside ? besideWords(says, to.beside.line.facts!, to.beside.sure, to.beside.line.month, to.beside.unread) : '', ...(by ? { beside: by } : {}), facts, ...(x.own ? { own: x.own } : {}), file, mark, from: x.from, ...(mail ? { mail } : {}), ...(to.via === undefined ? {} : { via: to.via }), ...(to.strange ? { strange: true as const } : {}) },
     x.picture ?? null
   )
   if (x.from !== 'mail') tellMails(id, j.month)
@@ -667,7 +692,7 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
     const other = restsOn(id, now, page)
     return other ? ending(now, other) : 'filed'
   }
-  for (const r of to.over) stepBack(id, j, r, { id: row, mark, facts }, s)
+  for (const r of to.over) stepBack(id, j, r, { id: row, mark, facts: says }, s)
   // One from an address nobody knows says nothing about when that company bills.
   if (!to.strange || site) remember(s, key, { name, site }, j.month)
   // Something came after all.

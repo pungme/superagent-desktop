@@ -1366,6 +1366,97 @@ test('three papers, or two months, end the same in whatever order they were look
   }
 })
 
+/** #830's AA1 to AA3: what was settled, and what the person said, holds through every later look at any month. */
+const PRINTS = { invoice: 'This paper is for you', copy: 'Second print of it', letter: 'This goes the other way', receipt: 'Thanks for paying' }
+const print = (name: string, what: keyof typeof PRINTS, no: string, sum: number, at: string): object => letter(`${name} <billing@${name.toLowerCase().replace(/\W/g, '')}.example>`, 'Your invoice', at, [pdf([name, what === 'receipt' ? 'Receipt' : 'Invoice', `Invoice number: ${no}`, `${what === 'receipt' ? 'Receipt date' : 'Invoice date'}: ${long(at)}`, `${PRINTS[what]} ${no}.`, `Total amount ${sum}.00 EUR`])])
+const answers = (t: Ready, gets: Record<string, string>): void => writeFileSync(join(t.r.tmp, 'gets.json'), JSON.stringify(gets))
+test('a receipt that was settled last winter does not count again after a look at June (AA1)', async () => {
+  const [NOV, DEC, JUN] = [-13, -12, -6].map((n) => monthAfter(M, n))
+  const t = await begin([print('Alder Cloud', 'invoice', 'A-1', 11, day(NOV, 20)), print('Alder Cloud', 'receipt', 'A-1', 11, day(DEC, 5)), print('Birch Post', 'invoice', 'B-1', 5, day(DEC, 9)), print('Alder Cloud', 'invoice', 'A-8', 11, day(JUN, 20)), print('Alder Cloud', 'receipt', 'A-8', 11, day(JUN, 21))], ROUND, { reads: true, gets: {} })
+  const soft = expect.configure({ soft: true })
+  const winter = async (): Promise<void> => {
+    soft(await showMonth(t, NOV)).toMatch(/1 invoice found, €11\.00\s+Nothing is open\./)
+    const dec = await showMonth(t, DEC)
+    soft(dec).toMatch(/1 invoice found, €5\.00\s+Nothing is open\./)
+    soft(dec).toContain(`Its invoice is in ${monthWords(NOV)}.`)
+  }
+  try {
+    for (const m of [NOV, DEC]) await startMonth(t, m)
+    await winter()
+    answers(t, { [`${PRINTS.receipt} A-8`]: '' })
+    await startMonth(t, JUN)
+    soft(await showMonth(t, JUN)).not.toContain('Nothing is open')
+    await winter()
+    answers(t, {})
+    for (const m of [JUN, DEC, NOV]) await startMonth(t, m)
+    await winter()
+    soft(await showMonth(t, JUN)).toMatch(/1 invoice found, €11\.00\s+Nothing is open\./)
+    await showMonth(t, DEC)
+    await t.shot('65-AA1-december')
+  } finally {
+    await t.run.app.close()
+  }
+})
+test('one file that counts too beside a letter is still the same invoice as its other file (AA2)', async () => {
+  const names = ['Birch', 'Cedar', 'Dogwood', 'Elm', 'Fir', 'Hazel'].map((w) => `${w} Energy`)
+  const papers = names.flatMap((name, i) => (['letter', 'invoice', 'copy'] as const).map((what) => print(name, what, `B-${i + 1}`, 20 + i, day(M, 8))))
+  // Nobody could read any: which of the three is the line is up to their files.
+  const t = await begin(papers, ROUND, { reads: true, gets: Object.fromEntries(names.flatMap((_, i) => Object.values(PRINTS).map((p) => [`${p} B-${i + 1}`, '']))) })
+  const soft = expect.configure({ soft: true })
+  type Row = { id: string; name: string; file: string; beside?: string }
+  const rows = async (): Promise<(Row & { what: string })[]> => (JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.map((x) => ({ id: x.id, name: x.name, file: x.file || x.kept, beside: restsOn(x)?.id })))`))) as Row[]).map((x) => ({ ...x, what: Object.entries(PRINTS).find(([, w]) => readFileSync(join(t.folder, x.file), 'latin1').includes(w))![0] }))
+  try {
+    await startMonth(t, M)
+    await showMonth(t, M)
+    const first = await rows(), hit = first.filter((x) => x.what === 'letter' && !x.beside)
+    expect(hit.length, 'a letter is the line of one of them').toBeGreaterThan(0)
+    for (const x of hit) soft(await pressed(t, `Count it too: ${x.name}`), x.name).toBe(true)
+    answers(t, { [PRINTS.letter]: 'reader' })
+    await startMonth(t, M)
+    for (const name of names) {
+      const x = (await rows()).find((r) => r.name === name && r.what === 'letter')!
+      await showMonth(t, M)
+      await inApp(t.run.app, t.id, `pick(${JSON.stringify(x.id)})`)
+      soft(await pressed(t, `Leave out ${name}`), name).toBe(true)
+    }
+    for (let look = 0; look < 2; look++) {
+      // 20 to 25, each once.
+      soft(await showMonth(t, M)).toMatch(/6 invoices found, €135\.00\s+Nothing is open\./)
+      if (!look) await startMonth(t, M)
+    }
+    await t.shot('66-AA2-december')
+  } finally {
+    await t.run.app.close()
+  }
+})
+test('a paper they dated into the next month stays there, with their sum (AA3)', async () => {
+  const N = monthAfter(M, -1)
+  const t = await begin([['Juniper Post', 'J-1', 30], ['Kelp Post', 'K-1', 10]].flatMap(([name, no, sum]) => (['invoice', 'copy'] as const).map((what) => print(String(name), what, String(no), Number(sum), day(N, 20)))), ROUND, { reads: true, gets: { [PRINTS.copy]: '' } })
+  const soft = expect.configure({ soft: true })
+  try {
+    await startMonth(t, N)
+    for (const [name, sum] of [['Juniper Post', 0], ['Kelp Post', 7]] as const) soft(await inApp(t.run.app, t.id, `(() => { const x = DB.invoices.find((x) => x.name === '${name}' && !x.beside); says(x); x.date = '${day(M, 3)}'; x.mine = [...new Set([...x.mine, 'date'])]; if (${sum}) { x.amount = ${sum}; x.mine.push('amount') } save(); redraw(); return x.date })()`), name).toBe(day(M, 3))
+    await startMonth(t, M)
+    soft(await showMonth(t, M)).toContain('2 invoices found, €37.00')
+    // The copies are still unread, so November asks.
+    soft(await showMonth(t, N)).not.toContain('Nothing is open')
+    answers(t, {})
+    for (const m of [N, M, N]) {
+      await startMonth(t, m)
+      soft(await showMonth(t, M), m).toMatch(/2 invoices found, €37\.00\s+Nothing is open\./)
+    }
+    const before = await showMonth(t, N)
+    soft(before).toContain('No invoices found')
+    soft(before.match(new RegExp(`The same one is in ${monthWords(M)}, and counts there\\.`, 'g'))).toHaveLength(4)
+    soft(before).not.toMatch(/It was counted in|Its invoice is in|by its receipt/)
+    await t.shot('68-AA3-november')
+    await showMonth(t, M)
+    await t.shot('67-AA3-december')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
 /** #830's n1 and n3. */
 test('a name nobody knows counts with a note, and a reminder is never handed on as the invoice (n1, n3)', async () => {
   const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),
@@ -1442,7 +1533,7 @@ test('a final invoice whose own day stands under another word is asked about in 
     soft(tableOf(t, before)).toMatch(new RegExp(`"${o}","Harbor Hosting","","500\\.00"`))
     const rest = await showMonth(t, M)
     soft(rest).toContain('2 invoices found, €29.00. 1 to check')
-    soft(rest).toMatch(/Not counted\s+Harbor Hosting\s+Its invoice is in \w+ \d+\./)
+    soft(rest).toMatch(/Not counted\s+Harbor Hosting\s+The same one is in \w+ \d+, and counts there\./)
     // Looked at again, both months stay as they are.
     await startMonth(t, M)
     soft(await showMonth(t, M)).toContain('2 invoices found, €29.00. 1 to check')
