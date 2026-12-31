@@ -15,4 +15,4 @@ the page editor (Milkdown), pictures and PDFs are as before. Both places that sh
   contenteditable, not a textarea: use `isTypingIn` (lib/typing.ts).
 - ⌘[ ⌘] ⌘L stay the app's (filtered from CodeMirror's keymap). ⌘F inside the viewer or file list is the file's find.
 
-Tests: `lib/code-editor.test.ts`; e2e `file-editor.spec.ts` (updated to the new editor, not yet run).
+Tests: `lib/code-editor.test.ts` (with `lib/code-setup.ts`, the editor state they check); e2e `file-editor.spec.ts` (updated to the new editor, not yet run).
