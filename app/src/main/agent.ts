@@ -20,7 +20,6 @@ import { noteAttachments } from './attachment-log'
 import { broadcastToWindows } from './util'
 import { EventEmitter } from 'events'
 import { randomUUID } from 'crypto'
-import os from 'os'
 import { remoteUserMessage } from './remote-user'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -132,6 +131,8 @@ import type {
 } from './agent-backend'
 import { shellGapReason } from '../shared/computer-use'
 import { setShellGapProbe } from './computer-tools'
+import { pastedFolder } from './incognito'
+import { isKnownIncognito } from './incognito-ids'
 import { conductorOfMain } from './conductor-store'
 import {
   decideFold,
@@ -1132,9 +1133,9 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
  * looking for "wherever the app saved it" and there was nothing there. Now
  * there is, and the path travels as text, which nothing drops.
  */
-function saveImageForAgent(im: AgentImage): string | null {
+function saveImageForAgent(im: AgentImage, chatId?: string): string | null {
   try {
-    const dir = join(os.tmpdir(), 'superagent-pasted')
+    const dir = pastedFolder(chatId && isKnownIncognito(chatId) ? chatId : undefined)
     mkdirSync(dir, { recursive: true })
     const ext = (im.mediaType.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '')
     const file = join(dir, `paste-${Date.now()}-${randomUUID().slice(0, 8)}.${ext}`)
@@ -1997,7 +1998,7 @@ export function sendToAgent(
   }
   let paths: string[] = []
   if (images.length > 0) {
-    paths = images.map((im) => saveImageForAgent(im)).filter((p): p is string => !!p)
+    paths = images.map((im) => saveImageForAgent(im, session.chatId)).filter((p): p is string => !!p)
     if (paths.length > 0) {
       if (session.chatId) noteAttachments(session.chatId, origText, paths)
       // The inline image below is the fast path, but it does NOT survive a

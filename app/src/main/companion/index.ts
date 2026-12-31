@@ -200,6 +200,7 @@ export function startCompanion(): void {
   })
   // Save for later: every phone hears a chat's new list.
   savedPromptsBus.on('changed', (chatId: string) => {
+    if (isIncognitoChat(chatId)) return
     const prompts = listSaved(chatId)
     for (const c of conns.values()) if (c.authenticated) c.send({ t: 'saved', chatId, prompts })
   })
@@ -718,6 +719,7 @@ function schedulePushChats(): void {
  * the phone shows what following along on the Mac shows.
  */
 export function pushOpenFile(workspaceId: string, path: string, chatId: string | null): void {
+  if (chatId && isIncognitoChat(chatId)) return
   for (const c of conns.values()) {
     if (c.authenticated) c.send({ t: 'openFile', workspaceId, path, chatId })
   }
@@ -922,6 +924,8 @@ function notifyPhones(
     digest?: { title: string; body: string; ask?: PushAsk }
   }
 ): boolean {
+  // An incognito chat is the Mac's only: no banner says what it asks.
+  if (e.chatId && isIncognitoChat(e.chatId)) return false
   const active = new Set(
     [...conns.values()].filter((c) => c.presenceActive && c.deviceId).map((c) => c.deviceId!)
   )

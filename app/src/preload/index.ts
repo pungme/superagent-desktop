@@ -639,6 +639,9 @@ export interface CoveApi {
   kvAll: () => Promise<Record<string, string>>
   kvSet: (key: string, value: string) => void
   kvDel: (key: string) => void
+  /** Incognito chats, open and just ended: what names one is never written to localStorage. */
+  incognitoIds: () => Promise<string[]>
+  onIncognitoChat: (cb: (chatId: string) => void) => () => void
   eventsDashboard: (rangeDays?: number) => Promise<{
     turnsToday: number
     tasksToday: number
@@ -1383,7 +1386,8 @@ export interface CoveApi {
   /** Someone else (the phone, another window) changed a chat's unsent text. */
   onDraftChanged: (cb: (p: { chatId: string; text: string }) => void) => () => void
 
-  historyRecord: (url: string, title: string) => void
+  /** `paneId`: whose page it is; an incognito chat's is not recorded. */
+  historyRecord: (url: string, title: string, paneId: string) => void
   historySearch: (query: string) => Promise<{ url: string; title: string }[]>
   /** Absolute path of a dropped/selected File (Electron webUtils). */
   getPathForFile: (file: File) => string
@@ -2594,6 +2598,12 @@ const cove: CoveApi = {
   kvAll: () => ipcRenderer.invoke('kv:all'),
   kvSet: (key, value) => ipcRenderer.send('kv:set', key, value),
   kvDel: (key) => ipcRenderer.send('kv:del', key),
+  incognitoIds: () => ipcRenderer.invoke('incognito:ids'),
+  onIncognitoChat: (cb) => {
+    const l = (_e: unknown, chatId: string): void => cb(chatId)
+    ipcRenderer.on('incognito:chat', l)
+    return () => ipcRenderer.removeListener('incognito:chat', l)
+  },
   eventsDashboard: (rangeDays) => ipcRenderer.invoke('events:dashboard', rangeDays),
   chatEnsureBranch: (chatId, projectPath, hint) =>
     ipcRenderer.invoke('chat:ensure-branch', chatId, projectPath, hint),
@@ -2886,7 +2896,8 @@ const cove: CoveApi = {
   onDraftChanged: (cb) =>
     subscribe('draft:changed', (p) => cb(p as { chatId: string; text: string })),
 
-  historyRecord: (url, title) => ipcRenderer.send('history:record', url, title, Date.now()),
+  historyRecord: (url, title, paneId) =>
+    ipcRenderer.send('history:record', url, title, Date.now(), paneId),
   getPathForFile: (file) => webUtils.getPathForFile(file),
   historySearch: (query) => ipcRenderer.invoke('history:search', query),
 

@@ -246,6 +246,12 @@ export function BrowserPane({
     setPageUrl(workspaceId, state.url || '')
     return () => setPageUrl(workspaceId, '')
   }, [workspaceId, state.url, setPageUrl])
+  // And under its own id: chats of one project share the key above, and each saves its own tabs.
+  useEffect(() => {
+    if (workspaceId === paneId) return
+    setPageUrl(paneId, state.url || '')
+    return () => setPageUrl(paneId, '')
+  }, [workspaceId, paneId, state.url, setPageUrl])
   const [crashed, setCrashed] = useState(false)
   const [zoom, setZoom] = useState(1)
   // Host-relative rect of the simulated device screen, so an HTML card can sit
@@ -1139,8 +1145,8 @@ export function BrowserPane({
 
   // Record real navigations for omnibar autocomplete.
   useEffect(() => {
-    if (state.url) window.cove.historyRecord(state.url, state.title)
-  }, [state.url, state.title])
+    if (state.url) window.cove.historyRecord(state.url, state.title, paneId)
+  }, [state.url, state.title, paneId])
 
   // Remember the last page so the preview restores it next launch. Debounced.
   // Only for BROWSER projects: their pane is the workspace, so one workspace-level

@@ -15,6 +15,7 @@ import {
 } from './lib/split'
 import { useEffect } from 'react'
 import { defaultChat } from './lib/default-chat'
+import { noteIncognito } from './lib/incognito-storage'
 import type { TreeGroup, Routine, Chat, GuardrailAsk, SpacesState, Workspace } from '../../preload'
 import { clashWords, keepErrorText } from '../../shared/keep-words'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
@@ -1745,6 +1746,7 @@ export const useStore = create<CoveState>((set, get) => ({
     const run = (async (): Promise<Chat[]> => {
       const list = await window.cove.chatList(workspaceId)
       noteChatsSeen(list)
+      for (const c of list) if (c.incognito === 1) noteIncognito(c.id)
       // A chat that has its copy is not waiting for one. The phone can cut the
       // branch now, and it clears the flag in main — this clears the window's
       // copy, which is otherwise mirrored straight back and the chat would sit
@@ -1815,6 +1817,7 @@ export const useStore = create<CoveState>((set, get) => ({
       .find((w) => w.id === workspaceId)
     const incognito = opts?.incognito === true
     const id = await window.cove.chatCreate(workspaceId, undefined, incognito, space ?? undefined)
+    if (incognito) noteIncognito(id)
     // A repo, or a folder of them: either way there is something to cut a copy
     // of, and main decides which (chat-copy.ts). Not for an incognito chat: it
     // is meant to leave nothing behind, and a branch is something left behind.

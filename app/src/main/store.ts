@@ -63,7 +63,18 @@ import { chatHistoryBus } from './chat-history-bus'
 import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { ensureFavoriteColumns } from './favorites'
-import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
+import { forgetAgentSession, forgetPastedPictures, sessionHomes, type SessionHomes } from './incognito'
+import {
+  dropSetting,
+  endIncognito,
+  incognitoIds,
+  isKnownIncognito,
+  keepSetting,
+  keptSetting,
+  keptSettings,
+  namesIncognito,
+  noteIncognito
+} from './incognito-ids'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
 import { healthLog } from './health'
@@ -480,6 +491,7 @@ export function initStore(): void {
   }
   // Legacy blobs are retained; the worker migrates each chat atomically on first load.
   initTranscripts(app.getPath('userData'))
+  knowIncognitoChats()
 
   // First run starts flat: projects with no group over them. A group is made
   // when the user asks for one (see FLAT_GROUP).
@@ -1725,15 +1737,86 @@ export function moveChatToSpace(chatId: string, toSpaceId: string): boolean {
 }
 
 export function isIncognitoChat(chatId: string): boolean {
+  // Also one that was deleted since the start: what still arrives about it is not an ordinary chat's.
+  if (isKnownIncognito(chatId)) return true
   const row = db.prepare('SELECT incognito FROM chats WHERE id = ?').get(chatId) as
     { incognito: number } | undefined
   return row?.incognito === 1
+}
+
+/**
+ * From the first incognito chat of a run on, what is deleted from the two stores is overwritten as well: a
+ * plain DELETE leaves the words in the file until something else needs the room.
+ */
+function overwriteDeleted(): void {
+  db.pragma('secure_delete = ON')
+  void transcriptRequest('overwrite').catch(console.error)
+}
+
+/** The incognito chats a crash left are known before anything is written about them. */
+function knowIncognitoChats(): void {
+  const rows = db.prepare('SELECT id FROM chats WHERE incognito = 1').all() as { id: string }[]
+  for (const r of rows) noteIncognito(r.id)
+  if (rows.length) overwriteDeleted()
+}
+
+/**
+ * Tables with rows about one chat that go with an incognito one. Not here, on purpose: what was made for the
+ * project (a todo, a calendar date, a routine, an app).
+ */
+const CHAT_ROWS = [
+  'chat_events',
+  'drafts',
+  'queued_sends',
+  'session_edits',
+  'session_field_sets',
+  'conductor_beats',
+  'received_chats'
+]
+
+/** An incognito chat is being deleted: everything the store holds about it, by its id only. */
+function forgetIncognito(chatId: string): void {
+  overwriteDeleted()
+  for (const t of CHAT_ROWS) {
+    try {
+      db.prepare(`DELETE FROM ${t} WHERE chatId = ?`).run(chatId)
+    } catch {
+      // a table made on first use
+    }
+  }
+  try {
+    db.prepare('DELETE FROM chat_counts WHERE id = ?').run(chatId)
+  } catch {
+    // as above
+  }
+  // Written by a version that still did.
+  db.prepare('DELETE FROM kv WHERE instr(key, ?) > 0').run(chatId)
+  tails.forget(chatId)
+  endIncognito(chatId)
+}
+
+/** The words are out of the store's own file; its journal still had them. */
+function emptyJournal(): void {
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)')
+  } catch {
+    // a reader is in it: the quit does it
+  }
 }
 
 const LEFTOVER_KEY = 'incognito.leftovers'
 interface Leftover {
   provider: string
   id: string
+  chatId?: string
+}
+
+function leftovers(): Leftover[] {
+  try {
+    return JSON.parse(kvGet(LEFTOVER_KEY) ?? '[]') as Leftover[]
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -1748,32 +1831,49 @@ export function purgeIncognitoChats(homes: SessionHomes): number {
     .prepare('SELECT id, provider, claudeSessionId FROM chats WHERE incognito = 1')
     .all() as { id: string; provider: string | null; claudeSessionId: string | null }[]
   if (!rows.length) return 0
-  let left: Leftover[] = []
-  try {
-    left = JSON.parse(kvGet(LEFTOVER_KEY) ?? '[]') as Leftover[]
-  } catch {
-    left = []
-  }
+  const left = leftovers()
   for (const r of rows) {
-    if (!r.claudeSessionId) continue
+    if (!r.claudeSessionId || left.some((l) => l.id === r.claudeSessionId)) continue
     const provider = r.provider ?? 'claude'
     forgetAgentSession(provider, r.claudeSessionId, homes)
-    left.push({ provider, id: r.claudeSessionId })
+    left.push({ provider, id: r.claudeSessionId, chatId: r.id })
   }
   kvSet(LEFTOVER_KEY, JSON.stringify(left.slice(-200)))
   for (const r of rows) deleteChat(r.id)
   return rows.length
 }
 
+/** The same at quit, waiting until the conversations' own store has let go of them too. */
+export async function endIncognitoChats(homes: SessionHomes): Promise<void> {
+  if (!incognitoIds().length) return
+  purgeIncognitoChats(homes)
+  await Promise.race([
+    Promise.all(incognitoIds().map((id) => transcriptRequest('forget', id))).catch(() => undefined),
+    new Promise((r) => setTimeout(r, 3000))
+  ])
+  emptyJournal()
+}
+
+/** An incognito chat got a session: written down at once, so its log goes even after a crash or a change of agent. */
+function noteIncognitoSession(chatId: string, id: string, provider?: string | null): void {
+  if (!isIncognitoChat(chatId)) return
+  const left = leftovers()
+  if (left.some((l) => l.id === id)) return
+  left.push({ provider: provider ?? getChatProvider(chatId) ?? 'claude', id, chatId })
+  kvSet(LEFTOVER_KEY, JSON.stringify(left.slice(-200)))
+}
+
 /** Called once at start-up, after a purge: the leftovers' logs are gone for good. */
 export function clearIncognitoLeftovers(homes: SessionHomes): void {
-  let left: Leftover[] = []
-  try {
-    left = JSON.parse(kvGet(LEFTOVER_KEY) ?? '[]') as Leftover[]
-  } catch {
-    left = []
+  for (const l of leftovers()) {
+    forgetAgentSession(l.provider, l.id, homes)
+    // The quit may have been cut short before the conversations' own store let go.
+    if (l.chatId && !getChat(l.chatId)) {
+      noteIncognito(l.chatId)
+      forgetPastedPictures(l.chatId)
+      void transcriptRequest('forget', l.chatId).catch(console.error)
+    }
   }
-  for (const l of left) forgetAgentSession(l.provider, l.id, homes)
   kvDel(LEFTOVER_KEY)
 }
 
@@ -1783,19 +1883,26 @@ export function deleteChat(chatId: string): void {
     .prepare('SELECT incognito, provider, claudeSessionId FROM chats WHERE id = ?')
     .get(chatId) as
     { incognito: number; provider: string | null; claudeSessionId: string | null } | undefined
-  if (gone?.incognito === 1 && gone.claudeSessionId)
-    forgetAgentSession(
-      gone.provider ?? 'claude',
-      gone.claudeSessionId,
-      sessionHomes(app.getPath('userData'))
-    )
-  void transcriptRequest('clear', chatId).catch(console.error)
+  const secret = gone?.incognito === 1
+  if (secret) {
+    noteIncognito(chatId)
+    const homes = sessionHomes(app.getPath('userData'))
+    if (gone.claudeSessionId) forgetAgentSession(gone.provider ?? 'claude', gone.claudeSessionId, homes)
+    // And the sessions it had before that one. They stay on the list: an agent still ending writes once more.
+    for (const l of leftovers()) if (l.chatId === chatId) forgetAgentSession(l.provider, l.id, homes)
+    forgetPastedPictures(chatId)
+  }
+  void transcriptRequest(secret ? 'forget' : 'clear', chatId).catch(console.error)
   deskGone(chatId)
   db.prepare('DELETE FROM chats WHERE id = ?').run(chatId)
   db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
   kvDel(pendingKey(chatId))
   kvDel(nowKey(chatId))
   kvDel(cutsKey(chatId))
+  if (secret) {
+    forgetIncognito(chatId)
+    emptyJournal()
+  }
 }
 
 /**
@@ -1819,6 +1926,7 @@ export function setChatSession(
   claudeSessionId: string,
   provider?: AgentProvider
 ): void {
+  noteIncognitoSession(chatId, claudeSessionId, provider)
   if (provider) {
     db.prepare('UPDATE chats SET claudeSessionId = ?, provider = ? WHERE id = ?').run(
       claudeSessionId,
@@ -1861,6 +1969,12 @@ export function createChat(
   spaceId?: string
 ): string {
   const id = randomUUID()
+  if (incognito) {
+    noteIncognito(id)
+    overwriteDeleted()
+    // Every window, before any of them keeps something of it (incognito-storage.ts).
+    broadcastToWindows('incognito:chat', id)
+  }
   const next =
     ((
       db.prepare('SELECT MAX(position) AS p FROM chats WHERE workspaceId = ?').get(workspaceId) as
@@ -1909,6 +2023,8 @@ export function watchKv(fn: (key: string) => void): void {
 
 /** A mirrored renderer setting (localStorage → kv), or undefined. */
 export function kvGet(key: string): string | undefined {
+  const kept = keptSetting(key)
+  if (kept !== undefined) return kept
   const row = stmt('SELECT value FROM kv WHERE key = ?').get(key) as { value: string } | undefined
   return row?.value
 }
@@ -1918,10 +2034,13 @@ export function kvByPrefix(prefix: string): Map<string, string> {
   const rows = db
     .prepare('SELECT key, value FROM kv WHERE substr(key, 1, ?) = ?')
     .all(prefix.length, prefix) as { key: string; value: string }[]
-  return new Map(rows.map((r) => [r.key, r.value]))
+  const out = new Map(rows.map((r) => [r.key, r.value]))
+  for (const [k, v] of keptSettings()) if (k.startsWith(prefix)) out.set(k, v)
+  return out
 }
 
 export function kvDel(key: string): void {
+  dropSetting(key)
   db.prepare('DELETE FROM kv WHERE key = ?').run(key)
 }
 
@@ -1995,6 +2114,8 @@ export function listQueuedSends(chatId: string): { id: string; text: string }[] 
 }
 
 export function kvSet(key: string, value: string): void {
+  // What is about an incognito chat is kept in memory, and goes with it.
+  if (keepSetting(key, value)) return
   db.prepare(
     'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   ).run(key, value)
@@ -2790,11 +2911,15 @@ function registerStoreIpcTail(): void {
     }[]
     // Main's own settings stay out of the window's copy (shared/kv-owned.ts).
     return Object.fromEntries(
-      rows.filter((r) => !isMainOwnedKey(r.key)).map((r) => [r.key, r.value])
+      [...rows, ...[...keptSettings()].map(([key, value]) => ({ key, value }))]
+        .filter((r) => !isMainOwnedKey(r.key))
+        .map((r) => [r.key, r.value])
     )
   })
+  // The window keeps what names one of these out of its own localStorage (lib/incognito-storage.ts).
+  ipcMain.handle('incognito:ids', () => incognitoIds())
   ipcMain.on('kv:set', (_e, key: string, value: string) => {
-    if (isMainOwnedKey(String(key))) return
+    if (isMainOwnedKey(String(key)) || keepSetting(String(key), String(value))) return
     try {
       db.prepare(
         'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'
@@ -2805,7 +2930,7 @@ function registerStoreIpcTail(): void {
     }
   })
   ipcMain.on('kv:del', (_e, key: string) => {
-    if (isMainOwnedKey(String(key))) return
+    if (isMainOwnedKey(String(key)) || dropSetting(String(key))) return
     try {
       db.prepare('DELETE FROM kv WHERE key = ?').run(String(key))
       kvWatcher?.(String(key))
@@ -2950,8 +3075,8 @@ function registerStoreIpcTail(): void {
   ipcMain.on('chat:clear', (_e, chatId: string) => clearChat(chatId))
 
   // Browsing history — powers omnibar autocomplete.
-  ipcMain.on('history:record', (_e, url: string, title: string, at: number) => {
-    if (!/^https?:\/\//i.test(url)) return
+  ipcMain.on('history:record', (_e, url: string, title: string, at: number, paneId?: string) => {
+    if (!/^https?:\/\//i.test(url) || namesIncognito(paneId)) return
     db.prepare(
       `INSERT INTO history (url, title, visitCount, lastVisit) VALUES (?, ?, 1, ?)
        ON CONFLICT(url) DO UPDATE SET

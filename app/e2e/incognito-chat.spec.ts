@@ -86,7 +86,7 @@ test('an incognito chat is marked, and is gone with the session and its agent lo
     await app.close()
   } finally {
     rmSync(data, { recursive: true, force: true })
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
     rmSync(proj, { recursive: true, force: true })
   }
 })

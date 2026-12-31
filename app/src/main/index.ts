@@ -298,8 +298,9 @@ import { buildDiagnostics } from './diagnostics'
 import { startCrashRelaunch } from './crash-relaunch'
 // Last: it reaches into the companion's send path, which has to be loaded first.
 import { chatToken } from './mcp-token'
-import { appendChatEvent, clearIncognitoLeftovers, kvByPrefix, purgeIncognitoChats } from './store'
+import { appendChatEvent, clearIncognitoLeftovers, endIncognitoChats, kvByPrefix, purgeIncognitoChats } from './store'
 import { sessionHomes } from './incognito'
+import { alsoBeforeQuit } from './quit-drain'
 import { appHotkey, bringAppForward, registerAppHotkey } from './app-hotkey'
 import { askToOpen, registerOpenRequests } from './open-request'
 import {
@@ -992,6 +993,7 @@ app.whenReady().then(async () => {
   registerSidebarKeyIpc()
   startHookServer()
   startRoutines()
+  alsoBeforeQuit(() => endIncognitoChats(sessionHomes(app.getPath('userData'))))
   // Incognito chats do not outlive a session: any a crash left are gone now, with
   // the agents' own logs of them (and of the ones the last quit left behind).
   try {

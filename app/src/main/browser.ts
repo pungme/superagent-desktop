@@ -32,7 +32,8 @@ import {
   app,
   Menu,
   clipboard,
-  dialog
+  dialog,
+  session
 } from 'electron'
 import { connect as tcpConnect } from 'net'
 import { fileURLToPath } from 'url'
@@ -44,6 +45,7 @@ import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
 import { getRecentHistory } from './store'
+import { namesIncognito } from './incognito-ids'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
 import { openInSystemBrowser } from './links'
 import { chatTabs } from './chat-browser-tabs'
@@ -61,6 +63,11 @@ import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../sha
 // One line per event in userData/pane-debug.log, rotated once at ~512 KB.
 let paneLogWrites = 0
 export function paneLog(event: string, id: string, detail = ''): void {
+  // That something happened, not where: the details are mostly addresses.
+  if (namesIncognito(id) || namesIncognito(detail)) {
+    id = 'incognito'
+    detail = ''
+  }
   try {
     const file = join(app.getPath('userData'), 'pane-debug.log')
     // Looked at on the first line and every 500 lines after, not once per run: a run of days
@@ -225,9 +232,11 @@ async function fetchFavicon(id: string, url: string, onReady: () => void): Promi
     // served a page to "Chrome" then sees a favicon request from Electron on
     // the same connection — which is worse than either alone, and is the kind
     // of contradiction bot detection is built to spot.
-    const res = await recoveringFetch(url, {
-      headers: { 'User-Agent': chromeUserAgent(app.userAgentFallback) }
-    })
+    const options = { headers: { 'User-Agent': chromeUserAgent(app.userAgentFallback) } }
+    // The app's own session keeps a cache on disk, with the address of every icon.
+    const res = await (namesIncognito(id)
+      ? session.fromPartition('incognito-icons', { cache: false }).fetch(url, options)
+      : recoveringFetch(url, options))
     if (!res.ok) return
     const buf = Buffer.from(await res.arrayBuffer())
     if (buf.length === 0 || buf.length > 200_000) return // skip empty/absurd

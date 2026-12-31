@@ -112,6 +112,19 @@ export class TranscriptDatabase {
       this.db.prepare('INSERT INTO transcripts(id, revision, length) VALUES (?, 1, 0) ON CONFLICT(id) DO UPDATE SET revision=revision+1, length=0, operation=NULL').run(id)
     })()
   }
+  /** What is deleted from here on is overwritten in the file too (an incognito chat is open). */
+  overwrite(): void {
+    this.db.pragma('secure_delete = ON')
+  }
+  /** An incognito chat ended: no row of it, not even that there was one, and none in the journal. */
+  forget(id: string): void {
+    this.overwrite()
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM transcript_items WHERE chatId=?').run(id)
+      this.db.prepare('DELETE FROM transcripts WHERE id=?').run(id)
+    })()
+    this.db.pragma('wal_checkpoint(TRUNCATE)')
+  }
   reset(): void {
     this.db.transaction(() => {
       this.db.exec('DELETE FROM transcript_items; UPDATE transcripts SET length=0, revision=revision+1, operation=NULL')
