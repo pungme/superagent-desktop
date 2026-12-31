@@ -245,6 +245,11 @@ export class WorkActivity {
       const moved = phase !== was
       // More agents need the person than the card says: never held back.
       const asks = facts.needsYou > (r.sent && was === 'needs' ? r.sent.needsYou : 0)
+      // As many as before, but another one asks: the words stay, a tap must open the right one.
+      const other =
+        !moved &&
+        phase === 'needs' &&
+        (r.sent!.request !== facts.request || r.sent!.chat !== facts.chat)
       if (moved && was && was !== 'away' && !asks && quiet < WORK.moveGapMs) {
         again = true
         continue
@@ -254,7 +259,13 @@ export class WorkActivity {
         (['needsYou', 'working', 'ready', 'done', 'total', 'chat', 'request'] as const).some(
           (k) => r.sent![k] !== facts![k]
         )
-      if (!moved && !asks && !(counted && quiet >= WORK.countGapMs) && quiet < WORK.heartbeatMs)
+      if (
+        !moved &&
+        !asks &&
+        !other &&
+        !(counted && quiet >= WORK.countGapMs) &&
+        quiet < WORK.heartbeatMs
+      )
         continue
       if (this.d.push(workPush(r, facts, 'update', moved || asks ? 10 : 5))) {
         r.sent = facts

@@ -875,7 +875,11 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const sent = push.mock.calls[1][0] as { payload: { aps: { 'content-state': { sealed: string } } } }
     expect(sent).toMatchObject({ token: card.token, pushType: 'liveactivity' })
     expect(openWork(key, sent.payload.aps['content-state'].sealed)).toMatchObject({ away: true, working: 2 })
-    expect(await ask('activity.forget', {})).toMatchObject({ ok: true })
+    // Removed on the phone: said last, and the socket goes right behind it.
+    expect(h.kv.get('companion.workActivity')).toBeTruthy()
+    phone.send({ t: 'req', id: 'bye', method: 'activity.forget', params: {} })
+    phone.ws.close()
+    await vi.waitFor(() => expect(h.kv.get('companion.workActivity')).toBe(''))
     push.mockRestore()
     count.mockRestore()
   })
