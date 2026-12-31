@@ -6,7 +6,7 @@ Say what an app should do (Apps → Create an app, ⌘K, or in any chat) and an 
 
 - `files/` is what the agent writes and the only thing served; `data.json` what the app keeps; `history/` versions for Undo
   (one per turn, 10 steps, never the data). `main/user-app-files.ts` has every way in; no Electron there, tested on real folders.
-- **The lock** (`main/user-app-view.ts`; treat the page as a stranger's): one in-memory session per app; `sa-app://<id>/`
+- **The lock** (`main/user-app-view.ts`; treat the page as a stranger's): one in-memory session per app; `sa-app://<id>/` (`appHost`: an id of digits alone is no host name and gets an `n` before it)
   answered only in that session and only for that id; CSP with no other address; every other request cancelled; a proxy that
   leads nowhere; no permissions, windows, downloads, dialogs, devtools, navigation. Which app speaks
   is known from the view (`wc.ipc`, main frame, own address), never from what the page says. Loosen none of it without an

@@ -84,7 +84,14 @@ export async function checking(sites: Site[], words: string | null, body: (t: Ch
         return []
       }
     }
-    await expect.poll(() => kept('checks').length, { timeout: 30_000 }).toBe(1)
+    // Three runs in a hundred once never got here (fourth review), and nobody knew why: it says so now.
+    let last = ''
+    t.run.app.process().stderr!.on('data', (d) => (last = (last + String(d)).slice(-1500)))
+    for (const from = Date.now(); kept('checks').length !== 1; await wait(100)) {
+      if (Date.now() - from < 45_000) continue
+      const main = await t.run.app.evaluate(({ BrowserWindow, webContents }) => [BrowserWindow.getAllWindows().map((w) => [w.isVisible(), w.contentView.children.length]), webContents.getAllWebContents().map((w) => [w.getURL().slice(0, 60), w.isLoading(), w.isCrashed()])])
+      throw new Error(`the check never came: ${JSON.stringify({ main, page: await inApp(t.run.app, t.id, '[document.readyState, arriving, more, full, keys, taken().length]'), window: (await t.page.evaluate(() => document.body.innerText)).slice(-400), last })}`)
+    }
     await body({
       ...t,
       use,

@@ -26,6 +26,7 @@ import {
   writeData,
   type AppPaths
 } from './user-app-files'
+import { appHost } from '../shared/user-apps'
 
 const ID = 'aaaaaaaaaaaa'
 const OTHER = 'bbbbbbbbbbbb'
@@ -180,4 +181,14 @@ describe('what an app keeps', () => {
     writeData(p, { a: '1' })
     expect(existsSync(p.dir)).toBe(false)
   })
+})
+
+it('an id of digits alone gets an address that is one, and only its own', () => {
+  const id = '607425359016'
+  // In a web address that is an IP number that does not exist, so the page never opened.
+  expect(() => new URL(`https://${id}/`)).toThrow()
+  expect(new URL(`https://${appHost(id)}/`).host).toBe(`n${id}`)
+  expect(readAppFile(p.files, id, `sa-app://${appHost(id)}/index.html`).ok).toBe(true)
+  expect(readAppFile(p.files, id, `sa-app://${ID}/index.html`).ok).toBe(false)
+  expect(appHost(ID)).toBe(ID)
 })

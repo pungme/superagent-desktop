@@ -8,7 +8,7 @@ import { shoot } from './_user-apps'
 
 /**
  * The second security review of Ship check (2026-12-31), each of its probes as a test: sockets, a wrong
- * "Ready", how long a yes lasts and whose it is. What counts is what a server received and what the person reads.
+ * good result, how long a yes lasts and whose it is. What counts is what a server received and what the person reads.
  */
 const THEMES = SHOTS ? (['light', 'dark'] as const) : (['light'] as const)
 const JS = { 'content-type': 'text/javascript' }
@@ -110,8 +110,7 @@ for (const theme of THEMES)
       t.over()
       await expect.poll(() => t.text(), { timeout: 15_000 }).toMatch(/^“Orders” sometimes does not open$/m)
       const now = await t.text()
-      expect(now).not.toMatch(/^Ready/m)
-      expect(now).not.toContain('all fine')
+      expect(now).not.toMatch(/problems found/)
       expect(now).toMatch(/1 of 3 tries/)
       expect(now).toMatch(/2 small things/i)
       expect(now).toMatch(/^Sometimes does not open$/m)
@@ -123,7 +122,7 @@ for (const theme of THEMES)
   })
 
 for (const theme of THEMES)
-  test(`small problems: never "all fine", on the tile too, ${theme}`, async () => {
+  test(`small problems are in the headline, on the tile too, ${theme}`, async () => {
     test.setTimeout(150_000)
     const site = await serve((u): Reply => {
       if (u === '/') return html('<h1>Shop</h1><a href=/broken>Pictures</a> <a href=/about>About</a>')
@@ -134,12 +133,11 @@ for (const theme of THEMES)
       await t.use('ship_look', { check: t.check, url: site.url })
       await ended(t)
       t.over()
-      await expect.poll(() => t.text(), { timeout: 15_000 }).toMatch(/^Ready$/m)
+      await expect.poll(() => t.text(), { timeout: 15_000 }).toMatch(/^No big problems found$/m)
       const now = await t.text()
-      expect(now).toMatch(/^with 2 small things$/m)
-      expect(now).not.toContain('all fine')
+      expect(now).toMatch(/^2 small things$/m)
       // On the tile of that screen, and each in view.
-      expect(now.match(/^2 small things$/gim)!.length).toBeGreaterThanOrEqual(2)
+      expect(now.match(/^2 small things$/gim)!.length).toBeGreaterThanOrEqual(3)
       expect(now).toContain('Missing pictures on “Pictures”')
       // The panel above has settled: it is over, and not "stopped".
       await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 20_000 })
@@ -148,7 +146,7 @@ for (const theme of THEMES)
   })
 
 for (const theme of THEMES)
-  test(`ready, apart from what is left alone on purpose, ${theme}`, async () => {
+  test(`no problems found, and what is left alone on purpose, ${theme}`, async () => {
     test.setTimeout(150_000)
     const site = await serve((u): Reply => (u === '/guide.pdf' ? { h: { 'content-type': 'application/pdf' }, b: '%PDF-1.4' } : html(`<header><a href=/>Home</a> <a href=/about>About</a> <a href=/logout>Log out</a></header><h1>Page ${u}</h1><p>Welcome.</p>${u === '/about' ? '<a href=/guide.pdf>Guide</a>' : ''}`)))
     await checking([site], site.url, async (t) => {
@@ -157,7 +155,7 @@ for (const theme of THEMES)
       expect(site.log).toContain('HEAD /guide.pdf')
       await ended(t)
       t.over()
-      await expect.poll(() => t.text(), { timeout: 15_000 }).toMatch(/^Ready,\s+apart from: (Log out, guide\.pdf|guide\.pdf, Log out)$/m)
+      await expect.poll(() => t.text(), { timeout: 15_000 }).toMatch(/^No problems found\s+not tried: (Log out, guide\.pdf|guide\.pdf, Log out)$/m)
       // The panel above has settled: it is over, and not "stopped".
       await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 20_000 })
       await t.snap('apart')

@@ -1,6 +1,6 @@
 # Ship check (2026-12-30)
 
-"Does my app really work before I release it?" One press on a project opens it like a new user would, and ends with a
+What goes wrong in my app before I release it? One press on a project opens it like a new user would, and ends with a
 verdict. A ready app (docs/agent-notes/app-start.md); this is what it has of its own.
 
 **The path.** Tile (`tiles: 'release'`, one true line from git) → `beginShipCheck` puts the check in the app at once and
@@ -9,27 +9,51 @@ tells the agent its id → `ship_look` opens the screens without a model → the
 
 ## Rules that keep it honest
 
-- **The verdict is worked out from what Superagent saw, never from what the agent reports** (third review, 2026-12-31).
-  `verdictOf` in `catalog/ship-check.html` reads the entries; main writes them from its own ledger (`main/ship-ledger.ts`).
-  The agent's words can only take away from it. "Ready" is said of web apps alone and needs: ended, `looked`, `whole` (main
-  watched from the first page to the last; absent after a restart, and then the page says it cannot tell), no error, nothing
-  left. A problem to fix counts from `seen` 2; once is "went wrong once", never "Ready". iPhone, Mac and unknown apps:
+- **It never says that an app is ready** (fourth review, 2026-12-31). No check can prove that, so the best it says is "No
+  problems found", then what main itself counted (`opened`, `pressed`, `filled` on the check), then one plain line on what a check
+  cannot see (only on hover, after a while or far down, errors the app hides). A fault nobody could see is covered by that line,
+  not by more machinery. Small things: "No big problems found". The same in the store texts (`SHIP_CHECK`), which the iPhone shows too.
+- **The verdict is worked out from what Superagent saw, never from what the agent reports.** `verdictOf` in
+  `catalog/ship-check.html` (the good one is still called `ready` in the code) reads the entries; main writes them from its own
+  ledger (`main/ship-ledger.ts`). The agent's words can only take away from it. The good result is for web apps alone and needs:
+  ended, `looked`, `whole` (main watched from the first page to the last; absent after a restart, and then the page says it cannot
+  tell), no error, nothing left. A problem to fix counts from `seen` 2; once is "went wrong once". iPhone, Mac and unknown apps:
   "No problem in what the agent opened".
 - **Any error it saw** (`answerFault`, `consoleFault`): an own answer of 500 and up, a script or style that does not load, an
   uncaught script error, a press that leads to an error page or an empty one: a problem, on every visit, also after the agent's
-  presses and until 1.5 s after the last. What may be meant (a 4xx of data, `console.error`, an error after the check held
-  something back) stands under "Not checked", because it cannot be told. Missing pictures stay a small thing.
-- **Anything it found and nobody tried** (`seePage`, before and after every tool): links, buttons, `[onclick]`, roles, a hand
-  as pointer, elements that listen for a press (the browser's own list, `heardIn`), fields, forms without a button; also hidden
-  ones, in frames of the same site and open shadow roots. Kept by page AND words AND which of them; after a press that brings
-  up other headings or fields, a button with the same words is another one. Not to be read (closed shadow roots, frames from
-  elsewhere, a page-wide canvas): named. A press answered Cancel was not tried. `ship_look` tells the agent what is left.
-- **"Ready, apart from: Log out"** (amber, in the headline): entries of `skipped` with `aside`, which main alone may set, from
+  presses. What may be meant (a 4xx of data, `console.error`, an error after the check held something back) stands under "Not
+  checked", because it cannot be told. Missing pictures stay a small thing.
+- **It waits before it judges** (`settled`, `SETTLE_MS` 9 s): for the page's own requests and for a page that says it is
+  loading (`IS_LOADING`). What once took longer is not waited for again. A page still loading then is named. Every page is scrolled
+  to its end (`walkPage`, 15 windows at most; a longer one is named), and **before the end every page that answered a plain GET is
+  opened once more** (`lookAgain`, 25 pages, 150 s), twice when something is wrong.
+- **Only the very thing that was pressed or filled in, in that state, counts as tried** (`triedOf`). The state (`sig`) is the
+  headings and fields in view, with their numbers: "Order 2" is not "Order 1"; only counters and prices are left out (`COUNTS`). The
+  same element (`el`, an id per document in our own world) counts once when it is a tab (its press brings up the heading of its
+  name, or it says so by role) or stands in a menu. "Next" is another button on every step. A link with a click of its own counts
+  only when it was pressed. Covered things were tried where they could be reached.
+- **What it finds** (`seePage`, before and after every tool): links, buttons, `[onclick]`, roles, a hand as pointer, elements that
+  listen for a press (the browser's own list, `heardIn`; the root of a React app is left out, it listens for everything), fields,
+  forms without a button; also hidden ones, in frames of the same site and open shadow roots. Named besides: a button that stayed
+  grey, what cannot be read (closed shadow roots, frames from elsewhere, a page-wide canvas). Where a box or the page itself listens for
+  its lines, marked ones (`tabindex`, `data-id`…) count as buttons; unmarked ones are named with `maybe`, which changes no verdict.
+  `ship_look` tells the agent what is left.
+- **"not tried: Log out"** (amber, in the headline): entries of `skipped` with `aside`, which main alone may set, from
   a closed list: `LOG_OUT` and files whose address answers a HEAD without an error (`ship-look.ts`). Nothing else gets in.
 - **The first round reports only what happened twice** (`main/ship-look.ts`): an error status, an empty page, missing
   pictures, a page wider than the window, something behind it that failed, a script error. It waits until the
   text of a page has settled: a picture taken too early looks like a bug.
 - It has a browser pane of its own (`shipPane`, in memory, new for every check, 1280 × 800): a visitor nobody knows, not the tab the person is in.
+
+- **A start that showed nothing** (fourth review, 3 of 94 hidden runs). Found by a run that told what it saw: the app's id was digits
+  alone (12 hex characters, one in 270), and a host of digits is read as an IP number that does not exist, so its page stayed `about:blank`
+  for ever. It hit every kind of app, not this one alone. (Three in 94 is more than chance alone gives, so a second cause is possible.) New ids have a letter (`createUserApp`), and an older one gets an address that is one
+  (`appHost`). For any other reason: `seeTaken` in `main/user-app-view.ts` opens a page that has not taken in its start after 10 s anew once, after
+  10 s more the pane says "This app stopped", with the button. Tests: `e2e/app-start-stuck.spec.ts`.
+- **Another thing, of the hidden runs alone**: now and then Electron never gets its "ready" (`app.isReady()` false, before any code of ours, in
+  two runs at the same second). Why is not known. `_user-apps.ts` starts it once more and says so.
+- **Return in the shared browser tool** (`pressKeyInner` in `automation.ts`) carries its character now. Without it no page ever sent a form or
+  pressed a button on Return, for any agent.
 
 ## What a check may not do, and where that is held (security review, 2026-12-31)
 
@@ -53,7 +77,7 @@ knowledge and never the page's or the agent's: `main/ship-state.ts` (kv `shipChe
   links in its main navigation. A page has 20 s, four slow ones end the round.
 - **Frames and workers with a process of their own** get the page's script too (`firstInEveryPage(…, true)`, auto-attach).
 - **The start command** (`main/ship-start.ts`): every script it calls is read. Closed lists of what is plain (`PLAIN`,
-  `CALLS_PLAIN`); any other word before the app's file, another package (`--prefix`, `-w`, `-r`, `--filter`) or a hook asks, and
+  `CALLS_PLAIN`); any other word before the app's file, a path that starts with `..`, `/` or `~`, an address on the web, another package (`--prefix`, `-w`, `-r`, `--filter`) or a hook asks, and
   the person is told what. Would deploy or delete: not offered.
 - **Claude only** (`AppAgent.only`, `onlyClaude`): Codex in its open mode runs commands past our hooks. Forced in `startAgent`,
   `createUserApp`, `chatOf`, the phone and the picker; without Claude the first screen says so, with "Connect Claude".
@@ -61,11 +85,11 @@ knowledge and never the page's or the agent's: `main/ship-state.ts` (kv `shipChe
   the project and the exact start command. Refused: what is known to change or send, and files with keys. Everything else asks
   the person. Claude gets `--tools` and `--strict-mcp-config`, and `everyToolHook` sends every other tool through the hook.
 - **Measured entries** (`c-xxxxxxxx-s/m/x…`, `looked`) are written by main alone (`handInRefusal`); without `looked` a web app is
-  never "Ready".
+  never the good result.
 - **Stop** and the end of the turn close the pane (`endShipRound`), crash-proof against a script that never ends.
 - No windows, downloads, other apps, permissions, devices or dialogs (`guardPage`). `browser.ts` has `setOwnPane` for this only.
 
-**What it does not hold.** A click handled for a whole list by the box around it, when nothing in it looks pressable. The moment between looking at a port and the request reaching it. Another program that nobody can tell apart is read from and named (`mayHaveRead`), also behind an internet name that leads to this Mac. A GET of the app itself that changes something under an unknown name. What the app does after the
+**What it does not hold.** The moment between looking at a port and the request reaching it. Another program that nobody can tell apart is read from and named (`mayHaveRead`), also behind an internet name that leads to this Mac. A GET of the app itself that changes something under an unknown name. What the app does after the
 person's yes. What its start script does. Reads of an app that was started from the home folder or in a container, from other programs. A GET to a
 server on the internet, also one whose name leads into the home network. Service workers were not tried for WebTransport. Keys written into ordinary code. In the simulator nothing
 can be read or held back, so pressing there needs the person's yes.
@@ -84,10 +108,10 @@ page's `next` key (which button stands out). Any app may use them.
 
 ## Tests
 
-`e2e/ship-check.spec.ts` (the café in `_ship-samples.ts`, with planted bugs, without, and small enough to be "Ready"; `SHIP_SHOTS`
+`e2e/ship-check.spec.ts` (the café in `_ship-samples.ts`, with planted bugs, without, and small enough for the good result; `SHIP_SHOTS`
 takes pictures), `e2e/ship-check-hostile.spec.ts` (made-up sites that mean harm: what the server received counts),
-`e2e/ship-check-again.spec.ts` (the second review: sockets, a wrong "Ready", whose yes, only Codex; helpers in `_ship-bad.ts`),
-`e2e/ship-check-verdict.spec.ts` (the third review: a table of made-up apps with an agent that reports nothing, and the good ones), `e2e/ship-check-real.spec.ts` (first screen over a data copy). `phoneSample` is a tea timer for the simulator
+`e2e/ship-check-again.spec.ts` (the second review: sockets, a wrong good result, whose yes, only Codex; helpers in `_ship-bad.ts`),
+`e2e/ship-check-verdict.spec.ts` (the third and fourth reviews: a table of made-up apps with an agent that reports nothing, and the good ones), `e2e/ship-check-real.spec.ts` (first screen over a data copy). `phoneSample` is a tea timer for the simulator
 with two planted bugs. The store pictures: `SHIP=<SHIP_SHOTS>/entries.json CATALOG=1 node e2e/_shot-pages.cjs <out> ship-check`.
 No test shows what a real agent does.
 
@@ -97,7 +121,8 @@ No test shows what a real agent does.
 ours (a row and a holding file are made already), and a crashed page is brought back by itself, which a check's must not be.
 Run all of `ship-check-again`, `ship-check-verdict`, `ship-check-hostile`, `ship-check`, and the unit tests `ship-*` (with `ship-owner`,
 `ship-session`, `ship-start`, `ship-ledger`), `received-app-phone`, hooks, codex/session, claude/ship-args, approval-words, app-catalog.
-From the reviews (`.superagent/ship-check/`): `security-3/zz-ship-third.spec.ts` and `.test.ts`; of `security-2/zz-ship-again.spec.ts`
+From the reviews (`.superagent/ship-check/`): `security-4/zz-ship-fourth.spec.ts`, `zz-ship-fifth.spec.ts` and `zz-ship-fourth.test.ts` (it replaces
+`security-3/zz-ship-third.test.ts`); `security-3/zz-ship-third.spec.ts` without "a server that says it is Vite"; of `security-2/zz-ship-again.spec.ts`
 only "a wrong Ready", "an ordinary app" and "a key in an address". Look once at "Claude only" in the joined `AppStart.tsx`,
 `AppsPage.tsx`, `EasyChat.tsx`, `user-apps.ts`, `app-catalog.ts`. New to write then: a download in a check (no row, no holding
 file), and the check's pane after a restart of Superagent.

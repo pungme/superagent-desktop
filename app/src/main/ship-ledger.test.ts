@@ -13,14 +13,14 @@ const open = async (html: string): Promise<{ see: () => Promise<Shown>; js: (x: 
   return {
     see: () => p.evaluate(things([])) as Promise<Shown>,
     js: (x) => p.evaluate(x),
-    at: (sel) => p.evaluate(`(() => {${collect([])}\n const f = found.find((x) => x.e.matches(${JSON.stringify(sel)})); return { kind: f.kind, words: f.words, n: f.n, page, sig } })()`) as Promise<Target>
+    at: (sel) => p.evaluate(`(() => {${collect([])}\n const f = found.find((x) => x.e.matches(${JSON.stringify(sel)})); return { kind: f.kind, words: f.words, n: f.n, el: f.el, steady: f.steady, url: f.url, page, sig } })()`) as Promise<Target>
   }
 }
 const names = (l: Ledger): object => Object.fromEntries(Object.entries(restOf(l)).filter(([, v]) => (Array.isArray(v) ? v.length : v)))
 
 it('finds everything there is to press, open and fill in, also in a closed menu', async () => {
   for (const [html, rest] of [
-    ['<button>Buy</button><button disabled>Later</button>', { press: ['Buy'] }],
+    ['<button>Buy</button><button disabled>Later</button>', { press: ['Buy'], grey: ['Later'] }],
     ['<nav style="display:none"><a href=/orders>Orders</a><button>Pay</button></nav>', { press: ['Pay'], links: ['Orders'] }],
     ['<div onclick="1">Buy it all</div><span role=tab>Orders</span><div role=menuitem>Refund</div><div role=switch>Dark</div>', { press: ['Buy it all', 'Refund', 'Orders', 'Dark'] }],
     ['<div style="cursor:pointer"><b>A card</b></div>', { press: ['A card'] }],
@@ -55,13 +55,73 @@ it('a press counts for that button on that page, not for its words', async () =>
   // The same button, with another number.
   expect(restOf(l).press).toEqual(['Next'])
   await press('button')
-  // The next step has a "Next" of its own.
-  expect(restOf(l).press).toEqual(['Next'])
+  // The next step has buttons of its own, and says which.
+  expect(restOf(l).press.sort()).toEqual(['Likes 2 under “Step two”', 'Next', 'Next under “Step two”'])
+  await press('#c')
   await press('button')
   await press('button:nth-of-type(2)')
-  expect(restOf(l).press).toEqual([])
+  // The second one was never pressed on the first step.
+  expect(restOf(l).press).toEqual(['Next under “Step one”'])
   sawPage(l, { ...(await p.see()), page: 'http://shop.example/b?key=1' })
-  expect(restOf(l).press).toEqual(['Next on /b', 'Likes 2 on /b'])
+  expect(restOf(l).press).toEqual(['Next under “Step one” on /a', 'Next on /b', 'Likes 3 on /b'])
+})
+/** What is still open after the presses, one after the other. */
+const after = async (html: string, ...sel: string[]): Promise<object> => {
+  const p = await open(html)
+  const l = newLedger()
+  sawPage(l, await p.see())
+  for (const x of sel) {
+    const [t, was] = [await p.at(x), await p.see()]
+    await p.js(`(() => { const e = document.querySelector(${JSON.stringify(x)}); if (e.matches('input')) { e.value = 'Ann'; e.dispatchEvent(new Event('input')) } else e.click() })()`)
+    const now = await p.see()
+    sawPage(l, now)
+    if (t.kind === 'field') wasFilled(l, was, now)
+    else wasTried(l, t, now)
+  }
+  return names(l)
+}
+const anew = (one: string, two: string): string => `<h1>Settings</h1><div id=a><h2>Profile</h2>${one}</div><button id=t onclick="a.innerHTML='<h2>Billing</h2>${two}'">Next tab</button>`
+it('only the very thing that was pressed, in that state, counts as tried', async () => {
+  for (const [html, sel, rest] of [
+    [anew('<button id=s>Save</button>', '<button id=s>Save</button>'), ['#s', '#t', '#t'], { press: ['Save under “Billing”'] }],
+    [anew('<button id=s>Save</button>', '<button id=s>Save</button>'), ['#s', '#t', '#s', '#t'], {}],
+    [anew('<input id=s placeholder=Name>', '<input id=s placeholder=Name>'), ['#s', '#t', '#t'], { fields: ['Name under “Billing”'] }],
+    // "Next" is another button on every step, also when it is the same element.
+    ['<h1>Step 1 of 2</h1><button id=t onclick="document.querySelector(\'h1\').textContent=\'Step 2 of 2\'">Next</button>', ['#t'], { press: ['Next under “Step 2 of 2”'] }],
+    // Another order in the same place, and no other heading at all.
+    ['<h1>Order 1</h1><button id=o>Open</button><button id=t onclick="document.querySelector(\'h1\').textContent=\'Order 2\'">Other</button>', ['#o', '#t', '#t'], { press: ['Open under “Order 2”'] }],
+    ['<h1>Orders</h1><button id=o>Open 1</button><button id=t onclick="o.textContent=\'Open 2\'">Other</button>', ['#o', '#t'], { press: ['Open 2'] }],
+    // A row of tabs counts once: each press brings up something else, and the buttons stay.
+    ['<h1>Desk</h1><button id=x onclick="go(0)">Mail</button><button id=y onclick="go(1)">Notes</button><button id=z onclick="go(2)">Files</button><main id=m></main><script>function go(i){m.innerHTML="<h2>"+["Mail","Notes","Files"][i]+"</h2>"}go(0)</script>', ['#y', '#z', '#x'], {}],
+    ['<nav><button id=x>Mail</button><button id=y onclick="document.querySelector(\'h1\').textContent=\'Notes\'">Notes</button></nav><h1>Mail</h1>', ['#x', '#y'], {}],
+    // What only counts is the same page.
+    ['<h1>Cart (0)</h1><button id=t onclick="document.querySelector(\'h1\').textContent=\'Cart (1)\'">Add</button><button id=o>Dark</button>', ['#o', '#t'], {}]
+  ] as const) expect(await after(html, ...sel), `${html} ${sel}`).toEqual(rest)
+})
+it('a link with a press of its own counts only when it was pressed', async () => {
+  const p = await open('<a id=x href=/about onclick="event.preventDefault()">About</a><a href=/help>Help</a>')
+  const l = newLedger()
+  const seen = await p.see()
+  sawPage(l, seen)
+  for (const u of ['http://shop.example/about', 'http://shop.example/help']) (l.opened.add(u), l.docs.set(u, u))
+  expect(names(l)).toEqual({ clicks: ['About'] })
+  wasTried(l, await p.at('#x'), seen)
+  expect(names(l)).toEqual({})
+})
+it('names what can be told: grey, still loading, lines around which the page listens', async () => {
+  expect(await after('<button id=g disabled>Place order</button>')).toEqual({ grey: ['Place order'] })
+  expect(await after('<button id=g disabled>Place order</button><input id=i placeholder=Name oninput="g.disabled=false">', '#i', '#g')).toEqual({})
+  for (const [html, is] of [['<p>Loading your orders...</p>', true], ['<div aria-busy=true>.</div>', true], ['<p>Loading</p>', true], ['<p style="display:none">Loading</p>', false], ['<p>Unloading takes a day. Loading too.</p>', false], ['<button>Loading</button>', false], ['<p>Orders</p>', false]] as const) expect(!!(await (await open(html)).see()).loading, html).toBe(is)
+  const lines = async (html: string): Promise<object> => {
+    const p = await browser.newPage()
+    await p.setContent(html)
+    const l = newLedger()
+    sawPage(l, (await p.evaluate(things(['top']))) as Shown)
+    return names(l)
+  }
+  expect(await lines('<h1>Orders</h1><div class=row>Order A</div><div class=row>Order B</div>')).toEqual({ rows: ['Order A', 'Order B'] })
+  expect(await lines('<h1>Orders</h1><div data-act=pay tabindex=0>Order A</div><p>Two open.</p>')).toEqual({ press: ['Order A'] })
+  expect(await lines('<h1>Shop</h1><p>One text.</p><p>Another.</p><button>Buy</button>')).toEqual({ press: ['Buy'] })
 })
 it('a field is filled in when what stands in it changed, and nothing of it is told', async () => {
   const p = await open('<input aria-label=Name value=x><input aria-label=City>')

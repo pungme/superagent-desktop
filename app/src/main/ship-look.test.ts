@@ -40,6 +40,8 @@ async function drive(): Promise<LookBrowser> {
     held: () => [],
     hosts: () => [],
     see: async () => undefined,
+    settle: async () => false,
+    walk: async () => undefined,
     faults: () => [],
     errors: () => [],
     wait: (ms) => page.waitForTimeout(ms),
@@ -56,6 +58,8 @@ it.concurrent('finds what is broken, and what went wrong once is opened a third 
   expect(r.problems.filter((p) => p.seen < 2)).toMatchObject([{ title: '“News” sometimes does not open', weight: 'stops', tries: 3, seen: 1 }])
   expect(r.screens.find((s) => s.name === 'News')).toMatchObject({ state: 'problem' })
   expect(r.problems.every((p) => p.picture)).toBe(true)
+  // The second look at the end does not name the empty page again.
+  expect(r.met).toEqual([expect.stringMatching(/^page http\S+\/hours empty$/), expect.stringMatching(/hours empty$/)])
   expect(r.screens.find((s) => s.name === 'Account')).toMatchObject({ state: 'unopened', why: 'It asks for a sign-in.' })
 })
 it.concurrent('raises nothing on the app without bugs, and says what it could not open', async () => {
@@ -73,7 +77,7 @@ it.concurrent('never follows a link that does something, and names what it did n
 })
 
 const made_up = (over: Partial<LookBrowser>, page: object = {}): LookBrowser => ({
-  open: async (u) => u, status: () => 200, held: () => [], hosts: () => [], net: () => [], see: async () => undefined, faults: () => [], errors: () => [], wait: async () => undefined, waited: () => 0, file: async () => null,
+  open: async (u) => u, status: () => 200, held: () => [], hosts: () => [], net: () => [], see: async () => undefined, settle: async () => false, walk: async () => undefined, faults: () => [], errors: () => [], wait: async () => undefined, waited: () => 0, file: async () => null,
   picture: async () => 'data:image/jpeg;base64,/9j/', run: async () => ({ title: 'T', text: 9, things: 1, broken: [], wide: 0, password: false, links: [], ...page }), ...over
 })
 const link = (url: string, name: string, main = true): object => ({ url: `https://shop.example${url}`, name, main })

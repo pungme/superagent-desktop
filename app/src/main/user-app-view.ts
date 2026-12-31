@@ -10,7 +10,7 @@ import { pickForPage } from './user-app-pick'
 import { AppKeeper } from './user-app-keep'
 import { callHelper, exampleOf, strictPage } from './user-app-mac'
 import { teller } from './user-app-tell'
-import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
+import { APP_LIMITS, APP_SCHEME, appHost } from '../shared/user-apps'
 import { APP_FILE, type MacAnswer } from '../shared/user-app-mac'
 import {
   appHeaders,
@@ -106,7 +106,7 @@ function lockedSession(id: string): Promise<Session> {
   const have = locked.get(id)
   if (have) return have
   const p = paths(id)
-  const own = `${APP_SCHEME}://${id}/`
+  const own = `${APP_SCHEME}://${appHost(id)}/`
   const ses = session.fromPartition(`sa-app-${id}`, { cache: false })
   const ready = (async () => {
     ses.protocol.handle(APP_SCHEME, (req) => {
@@ -194,7 +194,7 @@ async function lockPage(
   data: { get: () => AppData; save: (d: AppData) => void; pages: AppPages },
   mac: (name: unknown, inputs: unknown) => Promise<MacAnswer>
 ): Promise<void> {
-  const own = `${APP_SCHEME}://${id}/`
+  const own = `${APP_SCHEME}://${appHost(id)}/`
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   const stay = (e: Electron.Event<{ url: string }>): void => {
@@ -332,7 +332,7 @@ function sourceChanged(l: Live): void {
     if (l.shown && l.window.isFocused()) wc.reload()
     // Its first page: nothing in use to lose, and an outline beside "it is ready" reads as broken.
     else if (l.shown && outline.has(l.id))
-      void withoutStealingFocus(() => wc.loadURL(`${APP_SCHEME}://${l.id}/index.html`).catch(() => undefined))
+      void withoutStealingFocus(() => wc.loadURL(`${APP_SCHEME}://${appHost(l.id)}/index.html`).catch(() => undefined))
     else l.stale = true
   }, 250)
 }
@@ -355,12 +355,38 @@ function freshen(l: Live): void {
   l.view.webContents.reload()
 }
 
+const TAKES_MS = 10_000
+/**
+ * Something was handed in while the app is on screen, and its page has to take it: a page that hangs before
+ * its first line never does, and the person would look at nothing, for ever. It is opened anew once by itself;
+ * if that does not help, the pane says that the app stopped, with the button to open it again.
+ */
+export async function seeTaken(id: string, taken: () => boolean): Promise<void> {
+  for (const say of [false, true]) {
+    for (let t = 0; t < TAKES_MS; t += 250) {
+      if (taken()) return
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    const w = live.get(id)?.window ?? BrowserWindow.getAllWindows()[0]
+    // Not on screen: it takes it in when it is opened.
+    if (!wanted.get(id) || !w || w.isDestroyed()) return
+    const wc = appPage(id)
+    console.error('[user-apps] a page does not take in what was handed to it', id, JSON.stringify({ opening: opening.has(id), page: wc && { url: wc.getURL(), loading: wc.isLoading(), crashed: wc.isCrashed() }, shown: live.get(id)?.shown }))
+    opening.delete(id)
+    closeApp(id)
+    if (say) w.webContents.send('user-apps:gone', id)
+    // The pane says anew where it wants the app, and that opens it.
+    else w.webContents.send('browser:resync')
+  }
+}
+
 const opening = new Map<string, Promise<Live>>()
 function open(window: BrowserWindow, id: string): Promise<Live> {
   const l = live.get(id)
   if (l) return Promise.resolve(l)
   const busy = opening.get(id)
   if (busy) return busy
+  const mine: { it?: Promise<Live> } = {}
   const made = (async (): Promise<Live> => {
     const ses = await lockedSession(id)
     const view = new WebContentsView({ webPreferences: webPreferences(ses) })
@@ -387,6 +413,11 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
       if (!wc.isDestroyed()) wc.close()
       if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
       throw e
+    }
+    // It took so long that another one was opened in its place.
+    if (opening.get(id) !== mine.it) {
+      wc.close()
+      throw new Error('opened anew')
     }
     pickForPage(wc, () =>
       live.get(id) === next && next.shown && !window.isDestroyed() && window.isVisible() ? window : null
@@ -422,11 +453,11 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     live.set(id, next)
     sweepWhileOpen()
     // A page that loads may bring its window forward: never over the app the person is in.
-    const load = (): Promise<void> => wc.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
+    const load = (): Promise<void> => wc.loadURL(`${APP_SCHEME}://${appHost(id)}/index.html`).catch(() => undefined)
     void (window.isFocused() ? load() : withoutStealingFocus(load))
     return next
-  })().finally(() => opening.delete(id))
-  opening.set(id, made)
+  })().finally(() => opening.get(id) === mine.it && opening.delete(id))
+  opening.set(id, (mine.it = made))
   return made
 }
 
@@ -552,7 +583,7 @@ export function checkApp(
       // Looked at by its agent: a helper gives its example, and nothing of the person's.
       await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d), pages: noPages() }, async (name, inputs) => exampleOf(id, name, inputs))
       let result: string | undefined
-      await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html${o.query ?? ''}`), 8000, 'opening')
+      await within(wc.loadURL(`${APP_SCHEME}://${appHost(id)}/index.html${o.query ?? ''}`), 8000, 'opening')
       if (o.run) {
         const v = await within(
           wc.executeJavaScript(

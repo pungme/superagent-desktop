@@ -38,6 +38,10 @@ export interface ShipState extends Bound {
   asking?: Promise<void>
   /** Requests that are being judged: whose program is there, and what the person says. */
   judging: Set<Promise<unknown>>
+  /** What the open page asked for and has no answer to yet, by request. */
+  flying: Map<number, string>
+  /** What once took longer than the wait, such as an answer that never ends: not waited for again. */
+  slow: Set<string>
   /** Time spent waiting for the person's answers, in ms. */
   waited: number
   /** The person's answer for pressing in the simulator: a yes of its own. */
@@ -83,7 +87,7 @@ const KEPT = ['check', 'appId', 'name', 'kind', 'live', 'origin', 'folder', 'at'
 let visitor = 0
 
 export function newShipState(chatId: string, s: Pick<ShipState, 'check' | 'appId' | 'name' | 'live'> & Partial<ShipState>): ShipState {
-  const now: ShipState = { partition: `ship-check-${++visitor}`, running: false, stopped: false, waited: 0, round: 0, cut: new AbortController(), hosts: new Set(), held: [], told: 0, plain: new Set(), named: new Set(), judging: new Set(), ledger: newLedger(), found: new Map(), acts: new Map(), ...s }
+  const now: ShipState = { partition: `ship-check-${++visitor}`, running: false, stopped: false, waited: 0, round: 0, cut: new AbortController(), hosts: new Set(), held: [], told: 0, plain: new Set(), named: new Set(), judging: new Set(), flying: new Map(), slow: new Set(), ledger: newLedger(), found: new Map(), acts: new Map(), ...s }
   states.set(chatId, now)
   keepShipState(chatId, now)
   return now

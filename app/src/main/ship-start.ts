@@ -28,12 +28,20 @@ const PLAIN: Record<string, RegExp> = {
   bun: /^--(hot|watch|bun|smol|no-clear-screen|inspect)(=|$)/,
   deno: /^(-A|--allow-[a-z]+|--watch|--unstable[a-z-]*|--env-file)(=|$)/,
   python: /^(-u|-B|-O|-X)$/,
-  php: /^(-S|-t|-d)$/,
+  php: /^(-S|-t)$/,
   ruby: /^-W\d?$/
 }
 const CALLS_PLAIN = /^(-s|--silent|--if-present|--loglevel(=.*)?|--color|--no-color|--no-bail|--stream|--parallel=false)$/
 /** Words that make any program run or load something more, wherever they stand. */
 const MORE = /(^|[\s"'=])(--?(exec|import|require|loader|experimental-loader|on-?success|on-?failure|on-?error|script-shell|node-options|prefix|workspaces?|filter|recursive|cwd|dir|eval|print)(?![\w-])|-r\s)|\b(PATH|BASH_ENV|ENV|SHELL|PYTHONSTARTUP|PYTHONPATH|RUBYOPT|npm_config_\w+|DYLD_\w+|LD_\w+)=/i
+/** A place outside the project, or on the web: what stands there is not the app's. This Mac's own addresses are. */
+const OUTSIDE = /^(\.\.(\/|$)|\/|~)|^\w+:\/\/(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(:|\/|$))/i
+const outside = (w: string): boolean => [w, ...w.split(/[=,]/)].some((x) => OUTSIDE.test(x.replace(/^["']+/, '')) || /(^|\/)\.\.(\/|$)/.test(x))
+/** What nodemon starts: a file that is not JavaScript is a program of its own. */
+const oddFile = (rest: string[]): boolean => {
+  const f = rest.find((x, i) => !x.startsWith('-') && !/^(-w|--watch|-e|--ext|-i|--ignore|-d|--delay|--signal)$/.test(rest[i - 1] ?? ''))
+  return !!f && (/\.\w+$/.test(f) ? !/\.([cm]?[jt]sx?|json)$/.test(f) : f.includes('/'))
+}
 /** A folder of its own that a script is called in, where it can be read. */
 const elsewhere = (words: string[]): string | undefined => {
   const i = words.findIndex((w) => /^(--prefix|-C|--cwd|--dir|-w|--workspace)(=|$)/.test(w))
@@ -73,6 +81,7 @@ export function startOf(at: string): Start | undefined {
     const files = parts.filter((p) => RUNS_FILE.test(verb(p)[0] ?? ''))
     if (files.length > 1 || (files.length && (!main || files[0] !== parts.at(-1)))) asks = true
     for (const p of parts) {
+      if (p.split(/\s+/).some(outside)) asks = true
       const [v = '', ...rest] = verb(p)
       const args = rest.filter((x) => !x.startsWith('-'))
       if (main && (v === 'next' || v === 'vite') && (!args[0] || /^(dev|serve)$/.test(args[0]) || !/^[a-z]+$/.test(args[0]))) dev = v
@@ -80,10 +89,8 @@ export function startOf(at: string): Start | undefined {
       const file = rest.findIndex((x) => !x.startsWith('-') && /[./]/.test(x))
       const plain = PLAIN[v.replace(/3$/, '')]
       if (plain && (v === 'nodemon' ? rest : rest.slice(0, file < 0 ? undefined : file)).some((x) => x.startsWith('-') && !plain.test(x) && !(v === 'python3' || v === 'python' ? x === '-m' && /^(http\.server|flask|uvicorn|django|streamlit)$/.test(args[0] ?? '') : false))) asks = true
-      if (v === 'nodemon' && watched) asks = true
+      if (v === 'nodemon' && (watched || oddFile(rest))) asks = true
       if (v === 'deno' && args[0] === 'task') asks = true
-      // A settings file is a program too: one from outside the project is not the app's.
-      if (rest.some((x, i) => (/^(-c|--config)$/.test(x) && /^(\/|~|\.\.)/.test(rest[i + 1] ?? '')) || /^--config=(\/|~|\.\.)/.test(x))) asks = true
       const called = /^npm:/.test(v)
         ? [v.slice(4)]
         : /^(npm|pnpm|yarn|bun)$/.test(v) && args[0] === 'run'

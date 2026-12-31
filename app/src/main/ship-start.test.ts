@@ -27,6 +27,11 @@ it('one that runs in another package, or something before the app, asks', () => 
     expect(is({ dev, web: 'vite' }), dev).toBe('asks')
   expect(is({ start: 'npm start --prefix server' })).toBe('asks')
 })
+it('one that starts something from outside the project, or from the web, asks', () => {
+  for (const dev of ['node ../other/server.mjs', 'next dev ../other', 'vite ../other', 'vite /srv/other', 'node ~/other/server.mjs', 'node src/../../other/server.mjs', 'deno run -A https://other.example/x.ts', 'php -d auto_prepend_file=tools/x.php -S localhost:3000', 'node --env-file=../other/dev.settings server.mjs', 'vite --config ../other/vite.config.js', 'CONFIG=../other/x.json node server.mjs', 'nodemon start-all.sh', 'nodemon ./tools/all'])
+    expect(is({ dev }), dev).toBe('asks')
+  for (const dev of ['node ./server.mjs', 'next dev ./web', 'nodemon', 'nodemon server', 'nodemon -w src -e ts,js src/index.ts', 'php -S localhost:3000 -t public', 'wait-on http://localhost:3000 && vite', 'deno run -A main.ts', 'API=http://127.0.0.1:4000 vite']) expect(is({ dev }), dev).toBe('goes')
+})
 it('shows what stands in the other package, and does not offer what would deploy there', () => {
   mkdirSync(join(dir, 'server'), { recursive: true })
   const there = (start: string): void => writeFileSync(join(dir, 'server', 'package.json'), JSON.stringify({ scripts: { start } }))

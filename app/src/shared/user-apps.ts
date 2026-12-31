@@ -9,6 +9,8 @@ import type { MacState } from './user-app-mac'
 
 /** `sa-app://<app id>/index.html`: an app's own address, answered only inside that app's view. */
 export const APP_SCHEME = 'sa-app'
+/** An id of digits alone would be read as an IP number, and one that does not exist: such a page never opened. */
+export const appHost = (id: string): string => (/^\d+$/.test(id) ? `n${id}` : id)
 
 /** An id is a host name in the address above: lower case, nothing that could mean a path. */
 export const isAppId = (s: unknown): s is string => typeof s === 'string' && /^[a-z0-9]{12}$/.test(s)

@@ -1,15 +1,16 @@
 /**
  * What Superagent itself saw in the browser of a Ship check: everything a page has to open, press or fill
- * in, what of it was tried, and every error. "Ready" is worked out from this and never from what the agent
- * says: what is in here and was not tried is named under "Not checked", and one error is enough to not be
- * ready. It is no list of all there is: a click can be handled anywhere, so what cannot be told is said.
+ * in, what of it was tried, and every error. "No problems found" is worked out from this and never from what
+ * the agent says: what is in here and was not tried is named under "Not checked". It is no list of all there
+ * is: the result says in one plain line what a check cannot see.
  */
 import { isFinal, isLogOut, plainAddress } from '../shared/ship-limits'
 import { isSide } from '../shared/ship-check'
 
 /** A thing on a page. `n`: which of those with the same words. `shown`: a person could press it now. */
 export interface Thing {
-  kind: 'press' | 'field' | 'form' | 'link'
+  /** `row`: a line of text in a list whose box or page listens for presses, and nothing says that it reacts. */
+  kind: 'press' | 'field' | 'form' | 'link' | 'row'
   words: string
   n: number
   shown: boolean
@@ -17,6 +18,14 @@ export interface Thing {
   url?: string
   /** Of a field: changes with what stands in it, and says nothing about it. */
   val?: number
+  /** The very element, as long as its page stays loaded. */
+  el?: string
+  /** It stands in a menu or a row of tabs: the same thing whatever the page shows beside it. */
+  steady?: boolean
+  /** A link that does something of its own when it is pressed: its address says nothing about that. */
+  own?: boolean
+  /** A button that is there and cannot be pressed now. */
+  grey?: boolean
 }
 export interface Shown {
   /** The address with all that makes it another page: a key in the ledger, never told or kept. */
@@ -30,9 +39,11 @@ export interface Shown {
   more: number
   /** Nothing stands on it at all. */
   empty?: boolean
+  /** It says that it is still loading. */
+  loading?: boolean
 }
 /** What a press would land on. */
-export type Target = Pick<Thing, 'kind' | 'words' | 'n'> & { page: string; sig: string }
+export type Target = Pick<Thing, 'kind' | 'words' | 'n' | 'el' | 'steady' | 'url'> & { page: string; sig: string }
 
 /** `page`: the page itself answered with an error. `data`: something behind it did. `script`: an error nobody caught. `maybe`, `console`: it may be meant. */
 export interface Fault {
@@ -45,10 +56,19 @@ export interface Fault {
   /** Nothing answered, or a script stopped: that can come of what the check held back. */
   soft?: boolean
 }
-type Entry = Thing & { page: string; sig: string }
+type Entry = Thing & { page: string; sig: string; els: Set<string> }
 export interface Ledger {
   things: Map<string, Entry>
-  tried: (Target & { stepped: boolean })[]
+  /** `tab`: the press brought up what it is called: "Notes" the heading "Notes". "Next" is another button on every step. */
+  tried: (Target & { tab: boolean })[]
+  /** Buttons that were grey when they were seen. */
+  grey: Map<string, Entry>
+  /** Pages that still said they were loading after the wait, by page and state. */
+  loading: Map<string, string>
+  /** Pages too long to be scrolled to their end. */
+  low: Set<string>
+  /** Pages whose own address answered as it should, without what is no other page, with the address itself. */
+  docs: Map<string, string>
   /** Addresses that were opened, or that the first round named already. */
   opened: Set<string>
   /** Pages that could not be read, by their path. */
@@ -59,7 +79,7 @@ export interface Ledger {
   /** Said already, by kind and what. */
   met: Set<string>
 }
-export const newLedger = (): Ledger => ({ things: new Map(), tried: [], opened: new Set(), unread: new Set(), blind: new Map(), more: new Map(), faults: [], met: new Set() })
+export const newLedger = (): Ledger => ({ things: new Map(), tried: [], grey: new Map(), loading: new Map(), low: new Set(), docs: new Map(), opened: new Set(), unread: new Set(), blind: new Map(), more: new Map(), faults: [], met: new Set() })
 
 export const bare = (u: string): string => u.replace(/#(?!!?\/).*$/, '').replace(/\/$/, '')
 export const pathOf = (u: string): string => {
@@ -71,47 +91,77 @@ export const pathOf = (u: string): string => {
   }
 }
 
-/** A number in it may count what was pressed. */
+/** What only counts or tells the time is no other thing: "Cart (2)", "3 notes left", "Resend in 12 s". Every other number is: "Order 2". */
+const COUNTS = `(s) => s.replace(/\\(\\d+\\)/g, '(#)').replace(/^\\d+ (?=\\p{Ll})/u, '# ').replace(/\\b\\d+:\\d\\d\\b|\\b\\d+ ?s\\b/g, '#').replace(/[$€£] ?\\d+([.,]\\d+)*|\\d+([.,]\\d+)* ?[$€£]/g, '#')`
+const counts = new Function(`return ${COUNTS}`)() as (s: string) => string
 const digits = (s: string): string => s.replace(/\d+/g, '#')
-const same = (a: Target, b: Target): boolean => a.page === b.page && a.kind === b.kind && digits(a.words) === digits(b.words) && a.n === b.n
+const same = (a: Target, b: Target): boolean => a.page === b.page && a.kind === b.kind && counts(a.words) === counts(b.words) && a.n === b.n
 export function sawPage(l: Ledger, s: Shown): void {
   l.opened.add(bare(s.page))
   l.unread.delete(pathOf(s.page))
+  const state = `${s.page}\n${s.sig}`
+  if (s.loading) l.loading.set(state, pathOf(s.page))
+  else l.loading.delete(state)
   for (const x of s.things) {
-    const key = [s.page, s.sig, x.kind, digits(x.words), x.n, x.url ?? ''].join('\n')
-    const had = l.things.get(key)
-    if (had) had.shown ||= x.shown
-    else if (l.things.size < 5000) l.things.set(key, { ...x, page: s.page, sig: s.sig })
+    const key = [state, x.kind, counts(x.words), x.n, x.url ?? ''].join('\n')
+    const all = x.grey ? l.grey : l.things
+    const had = all.get(key)
+    if (had) {
+      had.shown ||= x.shown
+      if (x.el) had.els.add(x.el)
+    } else if (all.size < 5000) all.set(key, { ...x, page: s.page, sig: s.sig, els: new Set(x.el ? [x.el] : []) })
     else l.more.set('all pages', 1)
   }
   for (const b of s.blind) l.blind.set(`${s.page}\n${b}`, b)
   if (s.more) l.more.set(pathOf(s.page), s.more)
 }
-/**
- * It was pressed, sent or filled in. After a press that brought up the next step of the same page, a button
- * with the same words there is another one.
- */
+/** It was pressed, sent or filled in, there and in that state. */
 export function wasTried(l: Ledger, t: Target, after?: Shown): void {
-  l.tried.push({ ...t, stepped: !!after && after.page === t.page && after.sig !== t.sig })
+  const say = t.words.toLowerCase()
+  const tab = !!after && (after.page !== t.page || after.sig !== t.sig) && after.sig.toLowerCase().split('|').some((h) => h === say) && !t.sig.toLowerCase().split('|').includes(say)
+  l.tried.push({ ...t, tab })
+  // "Likes 1" that says "Likes 2" after its own press is the button that was pressed.
+  const now = after?.page === t.page && !after.things.some((x) => same({ ...x, page: t.page, sig: t.sig }, t)) ? after.things.find((x) => x.kind === t.kind && x.n === t.n && digits(x.words) === digits(t.words)) : undefined
+  if (now) l.tried.push({ ...t, words: now.words, sig: after!.sig, tab })
 }
 /** Fields that hold something else than before the tool: the tool filled them in. */
 export function wasFilled(l: Ledger, before: Shown | undefined, after: Shown | undefined): void {
   if (!before || !after || before.page !== after.page) return
   for (const f of after.things) {
     if (f.kind !== 'field') continue
-    const was = before.things.find((x) => x.kind === 'field' && digits(x.words) === digits(f.words) && x.n === f.n)
-    if (was && was.val !== f.val) wasTried(l, { ...f, page: after.page, sig: after.sig }, after)
+    const was = before.things.find((x) => x.kind === 'field' && counts(x.words) === counts(f.words) && x.n === f.n && (before.sig === after.sig || (!!x.el && x.el === f.el)))
+    // Another field of the same name in the next tab was not filled in by getting there. What it brought up may have a heading of its own: it was filled in before that, too.
+    if (was && was.val !== f.val) for (const { sig } of [before, after]) wasTried(l, { ...f, page: after.page, sig })
   }
 }
 
+/**
+ * Only the very thing that was pressed or filled in, in that state of the page, was tried. The same element
+ * counts once when it is a tab (its press brings up the heading of its name) or stands in a menu; so does a
+ * link in the menu of every page. What is covered or in a closed menu now was tried where it could be reached.
+ */
 const triedOf = (l: Ledger, e: Entry): boolean =>
-  e.kind === 'link' ? l.opened.has(bare(e.url ?? '')) : l.tried.some((t) => same(t, e) && (t.sig === e.sig || !t.stepped || !e.shown))
+  (e.kind === 'link' && (e.own && l.docs.has(bare(e.url ?? '')) ? false : l.opened.has(bare(e.url ?? '')))) ||
+  l.tried.some((t) =>
+    same(t, e)
+      ? t.sig === e.sig || !e.shown || (!!t.el && e.els.has(t.el) && (t.tab || !!e.steady))
+      : t.kind === e.kind && counts(t.words) === counts(e.words) && ((!!t.el && e.els.has(t.el) && (t.tab || !!e.steady)) || (!!t.steady && !!e.steady && !!t.url && bare(t.url) === bare(e.url ?? '')))
+  )
 
 export interface Rest {
   press: string[]
   links: string[]
   fields: string[]
   forms: string[]
+  /** Links whose address opens and that nobody pressed, though they do something of their own then. */
+  clicks: string[]
+  /** Buttons that never could be pressed. */
+  grey: string[]
+  /** Lines of text that may react to a press. */
+  rows: string[]
+  /** Pages that said they were loading, and pages too long to be seen to their end. */
+  loading: string[]
+  low: string[]
   /** What nobody could look into. */
   blind: string[]
   logOut: boolean
@@ -119,17 +169,30 @@ export interface Rest {
 /** Everything that was found and not opened, pressed or tried. What pays or deletes first: that is what somebody wants to know. */
 export function restOf(l: Ledger): Rest {
   const left = [...l.things.values()].filter((e) => !triedOf(l, e))
-  const names = (kind: Thing['kind']): string[] => {
-    const mine = left.filter((e) => e.kind === kind && !(kind !== 'field' && isLogOut(e.words)))
-    const pages = (w: string): number => new Set([...l.things.values()].filter((e) => e.kind === kind && e.words === w).map((e) => e.page)).size
-    const all = new Set(mine.map((e) => (kind !== 'link' && pages(e.words) > 1 ? `${e.words} on ${pathOf(e.page)}` : e.words)))
-    return [...all].sort((a, b) => Number(isFinal(b)) - Number(isFinal(a)))
+  const all = [...l.things.values()]
+  const pages = (e: Entry): number => new Set(all.filter((x) => x.kind === e.kind && x.words === e.words).map((x) => x.page)).size
+  const say = (e: Entry): string => {
+    if (e.kind === 'link') return e.words
+    // One of the same name was tried on this page: which one it is, then.
+    const t = l.tried.find((t) => t.page === e.page && t.kind === e.kind && counts(t.words) === counts(e.words) && t.sig !== e.sig)
+    const under = t && e.sig.split('|').find((x) => x && !x.startsWith('·') && !t.sig.split('|').includes(x))
+    return `${e.words}${under ? ` under “${under.slice(0, 40)}”` : ''}${pages(e) > 1 ? ` on ${pathOf(e.page)}` : ''}`
   }
+  const sorted = (of: Entry[]): string[] => [...new Set(of.filter((e) => e.kind === 'field' || !isLogOut(e.words)).map(say))].sort((a, b) => Number(isFinal(b)) - Number(isFinal(a)))
+  const names = (kind: Thing['kind']): string[] => sorted(left.filter((e) => e.kind === kind && !clicked(e)))
+  const clicked = (e: Entry): boolean => e.kind === 'link' && !!e.own && l.docs.has(bare(e.url ?? ''))
+  // Grey once, and pressable later in the same place: that one is looked for among the others.
+  const grey = [...l.grey.values()].filter((g) => !all.some((e) => e.kind === 'press' && e.page === g.page && ([...g.els].some((x) => e.els.has(x)) || (e.sig === g.sig && e.n === g.n && counts(e.words) === counts(g.words)))))
   return {
     press: names('press'),
     links: names('link'),
     fields: names('field'),
     forms: names('form'),
+    rows: names('row'),
+    clicks: sorted(left.filter(clicked)),
+    grey: sorted(grey),
+    loading: [...new Set(l.loading.values())],
+    low: [...l.low],
     blind: [...new Set(l.blind.values()), ...[...l.unread].map((p) => `what was on ${p}`), ...[...l.more].map(([p, n]) => `${n} more things on ${p}`)],
     logOut: left.some((e) => (e.kind === 'press' || e.kind === 'link') && isLogOut(e.words))
   }
@@ -176,10 +239,16 @@ export const IS_BUTTON = 'button,summary,input[type=submit],input[type=button],i
 const IS_PRESSED = '[onclick],[ondblclick],[onmousedown],[onmouseup],[onpointerdown],[onpointerup],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],[role=link],[role=switch],[role=checkbox],[role=radio],[role=slider],video[controls],audio[controls]'
 const IS_FIELD = 'input:not([type=hidden]),select,textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=combobox]'
 
+/** Still busy, in its own words: what it shows now is not all there is. The first element that says so. */
+export const IS_LOADING = `(all) => [...all].find((e) => {
+  const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join(' ').replace(/\\s+/g, ' ').trim()
+  return (e.getAttribute('aria-busy') === 'true' || (own.length < 60 && /^(still )?(loading|please wait|one moment|just a moment|fetching|bitte warten|wird geladen|lädt|chargement|cargando|caricamento|carregando)(?![\\p{L}\\d-])/iu.test(own))) && !e.closest('a,button,label,option') && e.getBoundingClientRect().height > 1 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+})`
+
 /**
  * In the page, apart from its own scripts: every thing it has, through frames of the same site and open
  * shadow roots, also what stands in a closed menu. `heard`: the paths of elements with a click of their own
- * that the browser itself knows of (`heardIn` in ship-session.ts). Defines `found`, `page`, `sig`, `blind`.
+ * that the browser itself knows of (`heardIn` in ship-session.ts), `top` for the page itself. Defines `found`, `page`, `sig`, `blind`.
  */
 export const collect = (heard: string[]): string => `
   const flat = (s) => String(s || '').replace(/\\s+/g, ' ').trim()
@@ -188,7 +257,9 @@ export const collect = (heard: string[]): string => `
   const roots = [document], every = [], blind = []
   const size = (e) => e.getBoundingClientRect()
   const seen = (e) => { const r = size(e); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden' }
-  const digits = (s) => s.replace(/\\d+/g, '#')
+  const digits = (s) => s.replace(/\\d+/g, '#'), counts = ${COUNTS}
+  const ids = (globalThis.__shipIds ??= { doc: Math.random().toString(36).slice(2, 8), of: new WeakMap(), n: 0 })
+  const idOf = (e) => { if (!ids.of.has(e)) ids.of.set(e, ids.doc + ':' + ++ids.n); return ids.of.get(e) }
   for (let i = 0; i < roots.length && i < 300; i++) for (const e of roots[i].querySelectorAll('*')) {
     every.push(e)
     if (e.shadowRoot) roots.push(e.shadowRoot)
@@ -201,10 +272,13 @@ export const collect = (heard: string[]): string => `
     }
     if (e.tagName === 'CANVAS' && seen(e) && size(e).width * size(e).height > innerWidth * innerHeight * 0.4) blind.push('a drawing that fills the page')
   }
-  const strong = new Map()
+  const strong = new Map(), grey = new Set()
   const place = (e, h) => { const t = h.replace(/^#/, ''); try { return e.getRootNode().getElementById?.(decodeURIComponent(t)) || document.getElementsByName(t)[0] } catch { return null } }
   for (const e of every) {
-    if (e.disabled || e.closest('[inert]')) continue
+    if (e.closest('[inert]')) continue
+    const off = e.matches(':disabled')
+    if ((off || e.getAttribute('aria-disabled') === 'true') && e.matches('${IS_BUTTON}')) { strong.set(e, 'press'); grey.add(e); continue }
+    if (off) continue
     const raw = /^(a|area)$/i.test(e.tagName) ? e.getAttribute('href') ?? e.getAttribute('xlink:href') : null
     if (e.matches('${IS_BUTTON}')) strong.set(e, 'press')
     else if (raw !== null && !/^#(?!!?\\/)/.test(raw)) strong.set(e, 'link')
@@ -228,6 +302,14 @@ export const collect = (heard: string[]): string => `
     const hand = getComputedStyle(e).cursor === 'pointer' && !(up(e) && getComputedStyle(up(e)).cursor === 'pointer')
     if ((hand || (heard.has(e) && !holds.has(e))) && !within(e)) kinds.set(e, 'press')
   }
+  // A box or the page itself listens for what is in it: lines that are marked count as buttons, the others may be.
+  const boxes = [...(paths.has('top') ? [document.documentElement] : []), ...[...heard].filter((e) => holds.has(e) || e === document.body || e === document.documentElement)]
+  if (boxes.length) for (const e of every) {
+    if (kinds.has(e) || holds.has(e) || within(e) || !flat(e.textContent) || !boxes.some((b) => b !== e && b.contains(e)) || !seen(e)) continue
+    const marked = e.hasAttribute('tabindex') || [...e.attributes].some((a) => /^data-(id|act|action|click|href|url|open|target|toggle|go|to|key|index|row|item)$/.test(a.name))
+    const alike = (e.matches('li,tr,article,[role=row],[role=listitem]') || (e.tagName === 'DIV' && e.className)) && [...(e.parentElement?.children || [])].filter((x) => x.tagName === e.tagName && x.className === e.className).length > 1
+    if ((marked || alike) && !(() => { for (let a = up(e); a; a = up(a)) if (kinds.has(a) && kinds.get(a) !== 'form') return true })() && !e.querySelector('h1,h2,h3,li,tr,article')) kinds.set(e, marked ? 'press' : 'row')
+  }
   const labelled = (e) => flat(e.getAttribute('aria-label') || (e.getAttribute('aria-labelledby') || '').split(/\\s+/).map((i) => i && e.getRootNode().getElementById?.(i)?.textContent).filter(Boolean).join(' ') || [...(e.labels || [])].map((l) => { const c = l.cloneNode(true); for (const x of c.querySelectorAll('input,select,textarea')) x.remove(); return c.textContent }).join(' ') || e.placeholder || e.title || e.name || e.id || (e.type && e.type !== 'text' ? 'a field for ' + e.type : 'a field without a name')).slice(0, 40)
   const hash = (s) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h }
   const count = new Map(), found = []
@@ -245,14 +327,24 @@ export const collect = (heard: string[]): string => `
     }
     let url
     if (kind === 'link') try { url = new URL(e.getAttribute('href') ?? e.getAttribute('xlink:href'), e.baseURI).href } catch { url = '' }
-    found.push({ e, kind, words, key: digits(words), n, shown, url, val: kind === 'field' ? hash(/^(checkbox|radio)$/.test(e.type) ? String(e.checked) : e.tagName === 'SELECT' ? [...e.options].map((o) => +o.selected).join('') : e.files ? String(e.files.length) : String(e.value ?? e.textContent)) : undefined })
+    const menu = e.closest('nav,[role=navigation],[role=tablist],[role=menubar]')
+    found.push({ e, kind, words, key: counts(words), n, shown, url, el: idOf(e), grey: grey.has(e) || undefined, own: (kind === 'link' && (heard.has(e) || e.matches('[onclick],[onmousedown],[onpointerdown]'))) || undefined, steady: e.matches('[role=tab],[aria-selected],[aria-current]') || (menu && !menu.querySelector('h1,h2,h3,h4,input,select,textarea')) || undefined, val: kind === 'field' ? hash(/^(checkbox|radio)$/.test(e.type) ? String(e.checked) : e.tagName === 'SELECT' ? [...e.options].map((o) => +o.selected).join('') : e.files ? String(e.files.length) : String(e.value ?? e.textContent)) : undefined })
   }
-  // "Step 1 of 3" is another step; "Cart (2)" is the same page.
-  const step = (s) => (/\\d+\\s*(\\/|of|von|de|di|van|sur)\\s*\\d+|\\b(step|schritt|étape|paso)\\s*\\d/i.test(s) ? s : digits(s))
-  const sig = [...every.filter((e) => e.matches('h1,h2,h3,h4,legend,[role=heading],dialog[open],[role=dialog],[aria-current=step]') && seen(e)).map((e) => step(flat(e.getAttribute('aria-label') || (/dialog/i.test(e.tagName + e.getAttribute('role')) ? 'dialog' : e.innerText)).slice(0, 60))), ...found.filter((f) => f.kind === 'field' && f.shown).map((f) => f.key)].join('|').slice(0, 1200)
+  // "Order 2" is another one than "Order 1"; "Cart (2)" is the same page.
+  const sig = [...every.filter((e) => e.matches('h1,h2,h3,h4,legend,[role=heading],dialog[open],[role=dialog],[aria-current=step]') && seen(e)).map((e) => counts(flat(e.getAttribute('aria-label') || (/dialog/i.test(e.tagName + e.getAttribute('role')) ? 'dialog' : e.innerText)).slice(0, 60))), ...found.filter((f) => f.kind === 'field' && f.shown).map((f) => '·' + f.key)].join('|').replace(/\\n/g, ' ').slice(0, 1200)
 `
 /** Where an element stands, the same for two worlds of one page. */
 export const PATH_OF = `(e) => { const at = []; for (let n = e; n && n.nodeType === 1; ) { const p = n.parentNode; at.push(p ? [].indexOf.call(p.childNodes, n) : 0); if (p && p.nodeType === 11) { at.push('s'); n = p.host } else if (p && p.nodeType === 9) { n = p.defaultView && (() => { try { return p.defaultView.frameElement } catch { return null } })(); if (n) at.push('f') } else n = p } return at.join('.') }`
 export const things = (heard: string[]): string => `(() => {${collect(heard)}
-  return { page, sig, empty: !flat(document.body?.innerText) && !every.some((e) => /^(img|svg|canvas|video|input|iframe)$/i.test(e.tagName) && seen(e)), blind: [...new Set(blind)].slice(0, 12), more: Math.max(0, found.length - 500), things: found.slice(0, 500).map(({ kind, words, n, shown, url, val }) => ({ kind, words, n, shown, ...(url === undefined ? {} : { url }), ...(val === undefined ? {} : { val }) })) }
+  return { page, sig, loading: !!(${IS_LOADING})(every), empty: !flat(document.body?.innerText) && !every.some((e) => /^(img|svg|canvas|video|input|iframe)$/i.test(e.tagName) && seen(e)), blind: [...new Set(blind)].slice(0, 12), more: Math.max(0, found.length - 500), things: found.slice(0, 500).map(({ e, key, ...x }) => JSON.parse(JSON.stringify(x))) }
+})()`
+/** One window further down, in the page and in every large part of it that scrolls by itself; `0`: back to the top. True: there is more. */
+export const scrollOn = (step: number): string => `(() => {
+  let more = false
+  for (const e of [document.scrollingElement, ...document.querySelectorAll('body, body *')]) {
+    if (!e || e.scrollHeight - e.clientHeight < 40 || e.clientHeight < innerHeight * 0.4 || (e !== document.scrollingElement && !/auto|scroll/.test(getComputedStyle(e).overflowY))) continue
+    e.scrollTo({ top: ${step} * e.clientHeight * 0.85, behavior: 'instant' })
+    if (e.scrollTop + e.clientHeight < e.scrollHeight - 8) more = true
+  }
+  return more
 })()`

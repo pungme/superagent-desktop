@@ -32,6 +32,7 @@ import {
   takeAppFile
 } from './user-app-share'
 import { appPaths, keepVersion, listSource, undoSteps, undoVersion, type AppPaths } from './user-app-files'
+import { waiting } from './user-app-hand'
 import {
   appPage,
   appStill,
@@ -43,6 +44,7 @@ import {
   forgetApp,
   placeApp,
   reloadApp,
+  seeTaken,
   setUserAppsRoot
 } from './user-app-view'
 import {
@@ -192,6 +194,7 @@ export async function startUserApp(id: string, given: AppGiven): Promise<AppStar
     now: Date.now
   })
   tellApps()
+  if (done.ok) void seeTaken(id, () => !waiting(pathsOf(id)).length)
   return done
 }
 /** Out of the window's message, only what a start can be made of. */
@@ -228,7 +231,7 @@ export function createUserApp(
 ): UserApp {
   let id = ''
   do id = randomBytes(6).toString('hex')
-  while (appRow(getDb(), id) || existsSync(pathsOf(id).dir))
+  while (/^\d+$/.test(id) || appRow(getDb(), id) || existsSync(pathsOf(id).dir))
   const p = pathsOf(id)
   const asked = cleanAppName(o.name)
   const name = asked && !reservedName(asked) ? asked : 'New app'

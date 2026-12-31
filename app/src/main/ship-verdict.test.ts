@@ -5,7 +5,7 @@ import { expect, it } from 'vitest'
 /** The very code of the page, so the test and the person see the same verdict. */
 const page = readFileSync(join(__dirname, 'catalog', 'ship-check.html'), 'utf8')
 type Row = Record<string, unknown>
-const verdictOf = new Function(`${/\/\* verdict \*\/([\s\S]*?)\/\* end \*\//.exec(page)![1]}; return verdictOf`)() as (c: Row, s: Row[], p: Row[], k: Row[]) => { is: string; first: Row[]; small: Row[]; once: Row[]; shaky: Row[]; left: Row[]; aside: Row[]; opened: number }
+const verdictOf = new Function(`${/\/\* verdict \*\/([\s\S]*?)\/\* end \*\//.exec(page)![1]}; return verdictOf`)() as (c: Row, s: Row[], p: Row[], k: Row[]) => { is: string; first: Row[]; small: Row[]; once: Row[]; shaky: Row[]; left: Row[]; aside: Row[]; maybe: Row[]; opened: number }
 
 const done = { ended: true, kind: 'web', looked: true, whole: true }
 const fine = { name: 'Cart', state: 'fine' }
@@ -58,6 +58,16 @@ it('ready, apart from what Superagent leaves alone on purpose', () => {
   expect(verdictOf(done, [fine], [], [{ what: 'Log out' }]).is).toBe('part')
   expect(verdictOf(done, [fine], [], [out, { what: 'Buttons: Buy' }]).is).toBe('part')
   expect(verdictOf(done, [fine], [{ ...bug, seen: 1 }], [out]).is).toBe('shaky')
+})
+it('it never says that an app is ready, and always says what a check cannot see', () => {
+  expect(page).not.toMatch(/>Ready|'Ready|all fine|every button/)
+  expect(page).toContain('No problems found')
+  expect(page).toContain('A check cannot see everything')
+})
+it('a line that may react to a press is named and does not change the result', () => {
+  const row = { what: 'Lines of a list: Order A', maybe: true }
+  expect(verdictOf(done, [fine], [], [row])).toMatchObject({ is: 'ready', maybe: [row], left: [] })
+  expect(verdictOf(done, [fine], [], [row, { what: 'Buttons: Buy' }])).toMatchObject({ is: 'part', left: [{ what: 'Buttons: Buy' }] })
 })
 it('the page takes pictures only as small picture data', () => {
   const CHECK: Record<string, (v: unknown) => unknown> = {}

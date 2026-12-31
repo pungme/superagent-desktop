@@ -10,7 +10,7 @@ import { SHIP_SEND_TOOL } from '../shared/approval-words'
 import * as auto from './automation'
 import { destroyBrowserPane, ensureOffscreenPane, getPaneWebContents, setOwnPane, setUnseenSize } from './browser'
 import { requestApprovalOutcome } from './hooks'
-import { answerFault, bare, consoleFault, PATH_OF, pathOf, sawPage, things, type Fault, type Shown } from './ship-ledger'
+import { answerFault, bare, consoleFault, IS_LOADING, PATH_OF, pathOf, sawPage, scrollOn, things, type Fault, type Shown } from './ship-ledger'
 import { folderBehind, homeOf, mayRead, ownerOf, type Owner } from './ship-owner'
 import { keepShipState, shipState, type ShipState } from './ship-state'
 import { DESKTOP_WORKSPACE_ID } from './store'
@@ -188,14 +188,17 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
       const host = hostOf(d.url)
       if (host) s.hosts.add(host)
     }
+    if (/^(mainFrame|subFrame|xhr|script|stylesheet|image|font|object|other)$/.test(d.resourceType)) s.flying.set(d.id, plainAddress(d.url))
     const judging = judge(s, { url: d.url, method: d.method, page }).then((go) => cb(go ? {} : { cancel: true }), () => cb({ cancel: true }))
     s.judging.add(judging)
     void judging.finally(() => s.judging.delete(judging))
   })
+  ses.webRequest.onCompleted((d) => void now()?.flying.delete(d.id))
   ses.webRequest.onResponseStarted((d) => {
     const s = now()
     if (!s) return
     if (d.resourceType === 'mainFrame') {
+      if (d.method === 'GET' && d.statusCode < 400 && isOwn(s, d.url)) s.ledger.docs.set(bare(d.url), d.url)
       s.doc = { url: d.url, status: d.statusCode }
       s.ledger.opened.add(bare(d.url))
     }
@@ -204,6 +207,7 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
   ses.webRequest.onBeforeRedirect((d) => void (d.resourceType === 'mainFrame' && now()?.ledger.opened.add(bare(d.url))))
   ses.webRequest.onErrorOccurred((d) => {
     const s = now()
+    s?.flying.delete(d.id)
     if (s) fault(s, answerFault({ url: d.url, type: d.resourceType, method: d.method, error: d.error, own: isOwn(s, d.url) }))
   })
   ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
@@ -277,7 +281,10 @@ export async function openShipPane(chatId: string, s: ShipState): Promise<string
 export function closeShipPane(chatId: string): void {
   const s = shipState(chatId)
   const wc = s?.wc
-  if (s) s.wc = undefined
+  if (s) {
+    s.wc = undefined
+    s.flying.clear()
+  }
   // Whoever reaches for it next, from anywhere, gets it with these limits or not at all.
   try {
     if (wc && !wc.isDestroyed()) {
@@ -342,12 +349,14 @@ async function heardIn(wc: WebContents): Promise<string[]> {
   try {
     const doc = (await send('Runtime.evaluate', { expression: 'document', objectGroup })) as unknown as { result: { objectId?: string } }
     const { listeners = [] } = (await send('DOMDebugger.getEventListeners', { objectId: doc.result.objectId, depth: -1, pierce: true })) as unknown as { listeners?: { type: string; backendNodeId?: number }[] }
-    const nodes = [...new Set(listeners.filter((l) => PRESSED.test(l.type) && l.backendNodeId).map((l) => l.backendNodeId!))].slice(0, 500)
+    // The root of a React app listens for everything there is: that says nothing about what is in it.
+    const roots = new Set(listeners.filter((l) => l.type === 'canplay').map((l) => l.backendNodeId))
+    const nodes = [...new Set(listeners.filter((l) => PRESSED.test(l.type) && l.backendNodeId && !roots.has(l.backendNodeId)).map((l) => l.backendNodeId!))].slice(0, 500)
     if (!nodes.length) return []
     const { frameTree } = (await send('Page.getFrameTree')) as unknown as { frameTree: { frame: { id: string } } }
     const { executionContextId } = (await send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'ship-check' })) as unknown as { executionContextId: number }
     const there = await Promise.all(nodes.map((backendNodeId) => (send('DOM.resolveNode', { backendNodeId, executionContextId, objectGroup }) as unknown as Promise<{ object: { objectId: string } }>).then((r) => r.object.objectId, () => null)))
-    const { result } = (await send('Runtime.callFunctionOn', { executionContextId, returnByValue: true, arguments: there.filter(Boolean).map((objectId) => ({ objectId })), functionDeclaration: `(...all) => { const path = ${PATH_OF}; return all.filter((e) => e.nodeType === 1).map(path) }` })) as unknown as { result: { value?: string[] } }
+    const { result } = (await send('Runtime.callFunctionOn', { executionContextId, returnByValue: true, arguments: there.filter(Boolean).map((objectId) => ({ objectId })), functionDeclaration: `(...all) => { const path = ${PATH_OF}; return all.filter((e) => e.nodeType === 1 || e === document).map((e) => (e === document ? 'top' : path(e))) }` })) as unknown as { result: { value?: string[] } }
     return result.value ?? []
   } finally {
     void send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => undefined)
@@ -372,6 +381,54 @@ export async function seePage(chatId: string, s: ShipState): Promise<Shown | und
   }
   s.ledger.unread.add(pathOf(at))
   return undefined
+}
+
+/** Longer than this the page's own requests, and a page that says it is loading, are not waited for. */
+export const SETTLE_MS = 9000
+const LOADING = `!!(${IS_LOADING})(document.querySelectorAll('body, body *'))`
+/** Until what the page asked for has come and it no longer says it is loading: only then is it judged. True: it had to be waited for. */
+export async function settled(chatId: string, s: ShipState): Promise<boolean> {
+  const { round, waited } = s
+  const from = Date.now()
+  const page = (): string => `loading ${pathOf(s.wc?.getURL() ?? '')}`
+  const busy = async (): Promise<boolean> => [...s.flying.values()].some((u) => !s.slow.has(u)) || (!s.slow.has(page()) && !!(await readApart(chatId, s, LOADING).catch(() => false)))
+  let had = false
+  // Quiet twice: one answer often sets off the next request.
+  for (let quiet = 0; s.wc && !s.wc.isDestroyed() && s.round === round; ) {
+    if (!(await busy())) {
+      if (!had || ++quiet > 2) return had
+    } else {
+      had = true
+      quiet = 0
+      if (Date.now() - from - (s.waited - waited) > SETTLE_MS) {
+        for (const u of s.flying.values()) s.slow.add(u)
+        s.slow.add(page())
+        return true
+      }
+    }
+    while (s.asking) await s.asking
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  return had
+}
+/** Down the page to its end and back up, as a reader would: some of it is fetched only then. */
+export async function walkPage(chatId: string, s: ShipState): Promise<void> {
+  const page = pathOf(s.wc?.getURL() ?? '')
+  try {
+    let more = (await readApart(chatId, s, scrollOn(0))) as boolean
+    if (!more) return void s.ledger.low.delete(page)
+    for (let i = 1; more && i <= 15; i++) {
+      more = (await readApart(chatId, s, scrollOn(i))) as boolean
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    if (more) s.ledger.low.add(page)
+    else s.ledger.low.delete(page)
+    await settled(chatId, s)
+    await seePage(chatId, s)
+    await readApart(chatId, s, scrollOn(0))
+  } catch {
+    s.ledger.low.add(page)
+  }
 }
 
 /** Held back since the last time, for the agent: so that it does not take our limits for the app's faults. */

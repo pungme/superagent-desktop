@@ -225,6 +225,6 @@ test('Stop stops the browser too, and a hover that fails presses nothing', async
     expect(await looking).toContain('stopped this check')
     expect(await t.use('browser_navigate', { url: site.url })).toMatch(/stopped this check/)
     expect(site.log.length).toBe(n)
-    expect(String(await inApp(t.run.app, t.id, 'document.body.innerText'))).not.toMatch(/^Ready$/m)
+    expect(String(await inApp(t.run.app, t.id, 'document.body.innerText'))).not.toMatch(/problems found$/m)
   })
 })

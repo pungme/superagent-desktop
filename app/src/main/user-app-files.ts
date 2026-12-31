@@ -18,7 +18,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, extname, join, sep } from 'node:path'
 import { createHash } from 'node:crypto'
-import { APP_LIMITS, APP_SCHEME, isAppId } from '../shared/user-apps'
+import { APP_LIMITS, APP_SCHEME, appHost, isAppId } from '../shared/user-apps'
 import { FROM_AGENT } from '../shared/app-catalog'
 import { EMPTY_BYTES, entryBytes, goodKey } from '../shared/user-app-data'
 
@@ -128,7 +128,7 @@ export function readAppFile(filesDir: string, appId: string, url: string): Serve
   let path: string
   try {
     const u = new URL(url)
-    if (u.protocol !== `${APP_SCHEME}:` || u.host !== appId || u.username || u.password)
+    if (u.protocol !== `${APP_SCHEME}:` || u.host !== appHost(appId) || u.username || u.password)
       return no(403, 'another app')
     path = decodeURIComponent(u.pathname)
   } catch {

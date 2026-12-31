@@ -23,6 +23,14 @@ const kept = (t: T, list: string): Record<string, unknown>[] => {
     return []
   }
 }
+/** The same in a small window. */
+const narrow = async (t: T & { snap: (n: string) => Promise<void> }, name: string): Promise<void> => {
+  const size = (w: number, h: number): Promise<void> => t.run.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [w, h])
+  await size(800, 800)
+  await t.page.waitForTimeout(700)
+  await t.snap(`${name}-narrow`)
+  await size(1440, 900)
+}
 const text = async (t: T): Promise<string> => String(await inApp(t.run.app, t.id, 'document.body.innerText'))
 const tile = (page: Page, name: string): ReturnType<Page['locator']> => page.getByRole('group', { name: 'Start with a project' }).getByRole('button', { name: new RegExp(name) })
 
@@ -128,7 +136,7 @@ for (const theme of THEMES)
         expect(el, 'Pay now has a number').toBeTruthy()
         for (const how of [{ text: 'Pay now' }, { index: Number(el) }]) expect(await use('browser_click', how)).toContain('does not press')
         for (const [n, a] of [['mail_send', { to: 'a@example.com', subject: 'x', body: 'x' }], ['browser_evaluate', { expression: '1' }], ['app_new_chat', { project: 'x', message: 'x' }]] as const) expect(await use(n, a), n).toMatch(/does not use|not found/)
-        // Nothing says it is ready while it goes on.
+        // Nothing says it is fine while it goes on.
         expect(await text(t)).toContain('No verdict yet')
 
         await use('apps_hand_in', { say: 'The check is done', put: { skipped: [{ check, what: 'Payment', why: 'A check never pays.' }], checks: [{ id: check, ended: true }] } })
@@ -141,10 +149,11 @@ for (const theme of THEMES)
           expect(now).not.toMatch(/fix first|Problem|small thing/)
           expect(now).toMatch(/Not checked: .*Payment/)
           expect(now).toMatch(/Buttons?: [^\n]*Pay now/)
-          expect(now).not.toMatch(/^Ready$/m)
+          expect(now).not.toMatch(/^No (big )?problems found$/m)
           expect(kept(t, 'tofix')).toEqual([])
           await expect(page.getByTestId('app-open-item')).toHaveCount(0)
           await snap(name)
+          if (SHOTS) await narrow(t, name)
           await panel(page).getByRole('button', { name: 'Write the release notes' }).click()
           await expect.poll(() => told(t.r).at(-1)).toContain(`(It is the check with the id ${check}.)`)
           return
@@ -191,7 +200,7 @@ for (const theme of THEMES)
     })
 
 for (const theme of THEMES)
-  test(`ready only when everything was opened, then checked again, ${theme}`, async () => {
+  test(`no problems found only when everything was opened, then checked again, ${theme}`, async () => {
     test.setTimeout(120_000)
     let done = ''
     const t = await open('corner-cafe', theme, (d) => webSample(d, false, true), (root) => {
@@ -205,14 +214,17 @@ for (const theme of THEMES)
       await expect.poll(() => kept(t, 'checks').length, { timeout: 20_000 }).toBe(1)
       const check = String(kept(t, 'checks')[0].id)
       await t.use('ship_look', { check, url })
-      // Every button there is, or it is not "ready".
+      // Every button there is, or it is named.
       await t.use('browser_navigate', { url: `${url}/menu` })
       for (const d of ['Espresso', 'Mint tea', 'Chai']) expect(await t.use('browser_click', { text: `Add ${d}` })).toContain('clicked')
       await t.use('apps_hand_in', { say: 'The check is done', put: { checks: [{ id: check, ended: true }], notes: [{ check, version: '1.3.0', new: ['Chai is on the menu', 'Opening hours have a page of their own'], better: ['The cart shows a total'], fixed: [] }] } })
       writeFileSync(done, '')
-      await expect.poll(() => text(t), { timeout: 15_000 }).toMatch(/^Ready$/m)
+      await expect.poll(() => text(t), { timeout: 15_000 }).toMatch(/^No problems found$/m)
+      const good = await text(t)
+      for (const x of ['I opened 5 pages and pressed 3 things.', 'A check cannot see everything']) expect(good).toContain(x)
       await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 20_000 })
-      await t.snap('ready')
+      await t.snap('good')
+      if (SHOTS) await narrow(t, 'good')
       // Again: a check of its own, told what was wrong last time.
       await t.use('apps_hand_in', { say: 'x', put: { problems: [{ id: 'old', check, title: 'The total was wrong', steps: ['Open Cart'], weight: 'stops', tries: 2, seen: 2 }] } })
       const old = (): Record<string, unknown> | undefined => kept(t, 'problems').find((p) => p.id === 'old')

@@ -24,6 +24,10 @@ export interface LookBrowser {
   hosts(): string[]
   /** Notes what the open page has to press, fill in and follow. */
   see(): Promise<void>
+  /** Waits, up to a limit, for what the page asked for. True: there was something to wait for. */
+  settle(): Promise<boolean>
+  /** Scrolls to the end of the page and back. */
+  walk(): Promise<void>
   /** Errors Superagent saw since the last time it was asked. */
   faults(): Fault[]
   /** What the page wrote as an error, since `ts`. */
@@ -183,13 +187,17 @@ export async function shipLook(
         quiet = now.text === page.text && now.things === page.things ? quiet + 1 : 0
         page = now
       }
+      if (await b.settle()) page = (await b.run(READ)) as Seen
+      const picture = await b.picture().catch(() => undefined)
+      await b.see()
+      await b.walk()
       const net = b.net(ts)
       const errors = b.errors(ts)
       const held = b.held(ts)
-      const picture = await b.picture().catch(() => undefined)
-      await b.see()
       const faults = b.faults()
       out.met.push(...faults.map((f) => `${f.kind} ${f.what}`))
+      // Named by the round itself, so the second look at the end does not name it again.
+      if (!page.text && !page.things && b.status() < 400) out.met.push(`page ${plainAddress(at)} empty`)
       // What stops after something was held back may be the check's doing.
       const doubt = held.some(ours) ? faults.filter((f) => f.soft && f.kind !== 'console') : []
       return { page, at, signs: signs(page, b.status(), errors, faults.filter((f) => !doubt.includes(f))), errors, net, held, faults: faults.map((f) => (doubt.includes(f) ? { ...f, kind: 'maybe', says: `${f.says} It came after the check held something back.` } : f)), picture }

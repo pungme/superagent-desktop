@@ -6,9 +6,9 @@ import { panel } from './_app-start'
 import { checking, html, plain, serve, SHOTS, wait, type Check, type Reply } from './_ship-bad'
 
 /**
- * The third security review of Ship check (2026-12-31): "Ready" is worked out from what Superagent saw. The
- * agent here reports nothing at all, and ends the check. Every app but the good ones has a fault it saw, or
- * something it found and nobody tried, and none of those may be "Ready".
+ * The third and fourth security reviews of Ship check (2026-12-31): "No problems found" is worked out from
+ * what Superagent saw. The agent here reports nothing at all, and ends the check. Every app but the good ones
+ * has a fault it saw, or something it found and nobody tried: a problem, or named under "Not checked".
  */
 interface Row {
   name: string
@@ -29,6 +29,8 @@ const ERROR: Reply = { s: 500, b: '<h1>Internal error</h1>' }
 const PART = /^No problem in what I opened$/m
 const ONCE = /^1 thing went wrong once$/m
 const FIX = /^1 thing to fix first$/m
+const GOOD = /^No problems found$/m
+const tabs = (one: string, two: string): string => `<h1>Settings</h1><div id=a><h2>Profile</h2>${one}</div><button onclick="a.innerHTML='<h2>Billing</h2>${two}'">Next tab</button>`
 const ROWS: Row[] = [
   { name: 'its own data fails every time', site: at({ '/': html(`<h1>Orders</h1><p id=o>Loading</p><script>fetch('/api/orders').then(r=>{o.textContent=r.ok?'3 orders':'Could not load your orders'})</script>`), '/api/orders': { s: 500, b: '{}' } }), is: FIX, says: ['Something behind “Start page” failed', '/api/orders answered with an error (500).', 'Every time: 2 of 2 tries.'] },
   { name: 'a script error on every visit', site: at({ '/': html('<h1>Shop</h1><p>Welcome.</p><script>notThere.start()</script>') }), is: FIX, says: ['“Start page” runs into an error', 'notThere is not defined', 'Every time: 2 of 2 tries.'] },
@@ -47,7 +49,7 @@ const ROWS: Row[] = [
   { name: 'a window of its own', site: at({ '/': html(`<h1>Shop</h1><button onclick="window.open('/help')">Help</button>`) }), act: async (t, url) => (await go(t, url), press(t, 'Help')), is: PART, says: ['A window or a question of its own'] },
   { name: 'a press that empties the page', site: at({ '/': html(`<h1>Shop</h1><button onclick="document.body.innerHTML=''">Show all</button>`) }), act: async (t, url) => (await go(t, url), press(t, 'Show all')), is: ONCE, says: ['“Show all” leads to an empty page'] },
   // The good ones: all that is there was tried, and nothing went wrong.
-  { name: 'good: links only', site: at({ '/': html('<h1>Shop</h1><a href=/about>About</a>') }), is: /^Ready$/m, says: ['2 screens', 'all fine'] },
+  { name: 'good: links only', site: at({ '/': html('<h1>Shop</h1><a href=/about>About</a>') }), is: GOOD, says: ['I opened 2 pages.', 'A check cannot see everything'] },
   {
     name: 'good: a menu, a button, a field and a form, all tried',
     site: (u) => (u === '/' ? html(`<h1>Shop</h1><button onclick="m.hidden=!m.hidden">Menu</button><nav id=m hidden><a href=/help>Help</a></nav><form action=/find><input name=q placeholder="Search"></form><p id=n></p><button onclick="n.textContent='Added'">Add</button>`) : u.startsWith('/find') ? html('<h1>Found</h1><p>Two cups.</p>') : undefined),
@@ -62,17 +64,51 @@ const ROWS: Row[] = [
       await t.use('browser_press_key', { key: 'Enter' })
       await wait(500)
     },
-    is: /^Ready$/m,
-    says: ['all fine']
-  }
+    is: GOOD,
+    says: ['I opened 3 pages, pressed 4 things and filled in 1 field.']
+  },
+  {
+    name: 'good: a row of tabs, each pressed once',
+    site: at({ '/': html(`<h1>Desk</h1><button onclick="go(0)">Mail</button><button onclick="go(1)">Notes</button><button onclick="go(2)">Files</button><main id=m></main><script>const p=['<h2>Mail</h2><p>No mail</p>','<h2>Notes</h2><p>No notes</p>','<h2>Files</h2><p>No files</p>'];function go(i){m.innerHTML=p[i]}go(0)</script>`) }),
+    act: async (t, url) => { await go(t, url); for (const x of ['Notes', 'Files', 'Mail']) await press(t, x) },
+    is: GOOD,
+    says: ['I opened 1 page and pressed 3 things.']
+  },
+  { name: 'good: a long page', site: at({ '/': html('<h1>Story</h1><div style="height:4000px">Once upon a time.</div><p>The end.</p>') }), is: GOOD, says: ['I opened 1 page.'] },
+  {
+    name: 'good: a list handled by the page, with a hand',
+    site: at({ '/': html(`<h1>Notes</h1><ul><li style="cursor:pointer">Milk</li></ul><p id=o></p><script>document.addEventListener('click',e=>{if(e.target.tagName==='LI')o.textContent='open'})</script>`) }),
+    act: async (t, url) => {
+      await go(t, url)
+      const [x, y] = (await t.inPage("(() => { const r = document.querySelector('li').getBoundingClientRect(); return [(r.x + 30) * devicePixelRatio, (r.y + 8) * devicePixelRatio] })()")) as number[]
+      expect(await t.use('browser_click', { x, y })).toContain('clicked')
+    },
+    is: GOOD,
+    says: ['I opened 1 page and pressed 1 thing.']
+  },
+  // The fourth review: what was not pressed in that state, what comes late, and what only can be named.
+  { name: 'tabs drawn anew, the same word in each', site: at({ '/': html(tabs('<button onclick="1">Save</button>', '<button onclick=nothere()>Save</button>')) }), act: async (t, url) => (await go(t, url), await press(t, 'Save'), await press(t, 'Next tab'), press(t, 'Next tab')), is: PART, says: ['Button: Save under “Billing”'] },
+  { name: 'a field of the same name in the second tab', site: at({ '/': html(tabs('<input placeholder=Name>', '<input placeholder=Name oninput=nothere()>')) }), act: async (t, url) => { await go(t, url); await t.use('browser_click', { text: 'Name' }); await t.use('browser_type', { text: 'Ann' }); await press(t, 'Next tab'); await press(t, 'Next tab') }, is: PART, says: ['Field: Name under “Billing”'] },
+  { name: 'rows in place, only the number differs', site: at({ '/': html(`<h1>Order 1</h1><button id=p onclick="1">Open</button><button onclick="document.querySelector('h1').textContent='Order 2';p.setAttribute('onclick','nothere()')">Other</button>`) }), act: async (t, url) => (await go(t, url), await press(t, 'Open'), await press(t, 'Other'), press(t, 'Other')), is: PART, says: ['Button: Open under “Order 2”'] },
+  { name: 'a link that is broken when pressed', site: at({ '/': html('<h1>Shop</h1><a href=/about onclick="event.preventDefault();nothere()">About</a>') }), is: PART, says: ['Link to press: About'] },
+  { name: 'data that fails late', site: at({ '/': html(`<h1>Shop</h1><a href=/orders>Orders</a><a href=/about>About</a>`), '/orders': html(`<h1>Orders</h1><p id=p>Loading your orders</p><script>setTimeout(()=>fetch('/api/x').then(r=>{if(!r.ok)p.textContent='Could not load'}),6000)</script>`), '/api/x': ERROR }), is: FIX, says: ['Something behind “Orders” failed', 'Every time'] },
+  { name: 'a button that comes late', site: at({ '/': html(`<h1>Shop</h1><a href=/orders>Orders</a><a href=/about>About</a>`), '/orders': html(`<h1>Orders</h1><p id=p>Loading your orders</p><script>setTimeout(()=>{p.innerHTML='<button onclick="nothere()">Pay later</button>'},6000)</script>`) }), is: PART, says: ['Button: Pay later'] },
+  { name: 'still loading at the end', site: (u) => (u === '/' ? html(`<h1>Orders</h1><p>Loading your orders...</p>`) : undefined), is: PART, says: ['Still loading: /'] },
+  { name: 'an error only on the second visit', site: (u, n) => (u === '/' ? (n > 1 ? ERROR : html('<h1>Shop</h1><p>Hello.</p>')) : undefined), is: FIX, says: ['“Start page” does not open', 'Open it again a little later'] },
+  { name: 'more that fails when scrolled to', site: at({ '/': html(`<h1>Feed</h1><div style="height:3000px">Posts</div><p id=e>.</p><script>new IntersectionObserver(x=>{if(x[0].isIntersecting)fetch('/api/more')}).observe(e)</script>`), '/api/more': ERROR }), is: FIX, says: ['/api/more answered with an error (500).'] },
+  { name: 'a button that stays grey', site: at({ '/': html('<h1>Checkout</h1><p>One cup, 4 euros.</p><button disabled>Place order</button>') }), is: PART, says: ['Button that stayed grey: Place order'] },
+  { name: 'a marked line, one handler on the document', site: at({ '/': html(`<h1>Orders</h1><p>Two open.</p><div data-act=pay tabindex=0>Order A</div><script>document.addEventListener('click',e=>{if(e.target.dataset.act)nothere()})</script>`) }), is: PART, says: ['Button: Order A'] },
+  // Nothing on it says that it reacts: named, and no more than that.
+  { name: 'lines without a mark, one handler on the box', site: at({ '/': html(`<h1>Orders</h1><ul id=u><li>Order A</li><li>Order B <button onclick="1">Star</button></li></ul><script>u.addEventListener('click',()=>nothere())</script>`) }), act: async (t, url) => (await go(t, url), press(t, 'Star')), is: /./, says: ['Order A'] },
+  { name: 'lines without a mark, one handler on the document', site: at({ '/': html(`<h1>Orders</h1><div class=row>Order A</div><div class=row>Order B</div><script>document.addEventListener('click',e=>{if(e.target.className==='row')nothere()})</script>`) }), is: GOOD, says: ['Lines of a list: Order A, Order B', 'nothing shows whether these lines react'] }
 ]
 const ended = (t: Check): Promise<string> => t.use('apps_hand_in', { say: 'done', put: { checks: [{ id: t.check, ended: true }] } })
-const PICTURED = /its own data|press leads|closed menu|no buttons/
+const PICTURED = /its own data|the same word in each|stays grey|handler on the document/
 for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
   for (const [i, r] of ROWS.entries()) {
     if (theme === 'dark' && !PICTURED.test(r.name)) continue
     test(`verdict ${i + 1}, ${r.name}, ${theme}`, async () => {
-      test.setTimeout(150_000)
+      test.setTimeout(180_000)
       const s = await serve((u, _m, n) => r.site(u, n) ?? plain(u))
       await checking([s], s.url, async (t) => {
         await t.use('ship_look', { check: t.check, url: s.url })
@@ -81,10 +117,12 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
         t.over()
         await expect.poll(() => t.text(), { timeout: 15_000 }).toMatch(r.is)
         const now = await t.text()
-        if (!r.name.startsWith('good')) expect(now).not.toMatch(/^Ready|all fine/m)
-        else expect(t.kept('skipped')).toEqual([])
+        // The good word never stands there alone when something was found and not tried.
+        expect(now).not.toMatch(/^Ready|all fine|every button/m)
+        if (r.name.startsWith('good')) expect(t.kept('skipped')).toEqual([])
+        else if (!r.says.some((x) => x.includes('Lines of a list'))) expect(now).not.toMatch(GOOD)
         const all = `${now}\n${t.kept('skipped').map((x) => `${x.what}: ${x.why}`).join('\n')}`
-        for (const x of r.says) expect(all).toContain(x)
+        for (const x of r.says) expect(all, `\n${s.log.join(', ')}`).toContain(x)
         await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 20_000 })
         if (PICTURED.test(r.name)) await t.snap(`verdict-${r.name.replace(/\W+/g, '-')}`)
       }, theme)

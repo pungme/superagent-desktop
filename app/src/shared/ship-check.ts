@@ -1,8 +1,8 @@
 /**
- * Ship check: "Does my app really work before I release it?" What its agent is told, and the rules for
+ * Ship check: what goes wrong in my app before I release it? What its agent is told, and the rules for
  * what it opens. The verdict is worked out by the page from what came in (main/catalog/ship-check.html,
- * `verdictOf`), never written by the agent: only a problem that came back counts, and "Ready" is only
- * said when nothing was left unopened. Pure: main and the tests use it.
+ * `verdictOf`), never written by the agent: only a problem that came back counts, and the best it says is
+ * "No problems found", with what was opened and pressed. No check can know that an app is ready. Pure: main and the tests use it.
  */
 import type { CatalogApp } from './app-catalog'
 import { NO, isFinal, isSecret, linkStop, plainAddress } from './ship-limits'
@@ -24,24 +24,24 @@ The message that starts a check names its id and folder; the check is in the app
 4. What ship_look handed in stays as it was measured. For each screen of a path use an entry with an id of your own ("cart-two-drinks"): hand it in as "trying", then with its state, and call ship_picture while it is on the screen.
 5. A problem counts only when it comes back. Do its steps again from the start, at least twice, and give tries and seen as they were. What happened once stays in with seen 1; the page keeps it apart. Slow because this Mac is busy, a missing test account, a warning in the console and your own slip are no problems. If the wrong thing may be meant that way, say so in meets and make it "small". stops: people lose work or money, or cannot go on. Everything else is small, five at most.
 6. Everything you could not open or did not try goes into "skipped". Never leave it out.
-Superagent keeps its own list of every button, link, field and form it saw and of every error, and names what nobody tried under "Not checked": the app is not called ready then. ship_look tells you what is on it. Press and fill in what you can on each page where it stands, open menus and the links in them, and send a form without a button with Return; leave what pays, sends or deletes.
-7. Last: end what you started, then hand in the check with ended true. The page gives the verdict; never call the app ready yourself, and in the chat say one line.
+Superagent keeps its own list of every button, link, field and form it saw and of every error, and names what nobody tried under "Not checked". ship_look tells you what is on it. A button counts as tried only where it was pressed: after a press that brings up another heading, the buttons under it are new ones. A link that does something of its own has to be pressed. Press and fill in what you can on each page where it stands, open menus and the links in them, and send a form without a button with Return; leave what pays, sends or deletes.
+7. Last: end what you started, then hand in the check with ended true. Superagent then opens every page once more, which can take a minute or two. The page gives the verdict; never say that the app is ready or works, and in the chat say one line.
 Asked for the release notes: "notes" for that check, for the people who use the app: what is new, better, fixed, one line each, only what a commit shows; leave out what nobody will notice. Never write them into the project.
 Asked to change something in the checked app: you cannot, "Fix this" above the app starts an agent for that. ${NEVER} ${STRANGER}`
 
 export const SHIP_CHECK: CatalogApp = {
   id: SHIP_CHECK_ID,
   name: 'Ship check',
-  line: 'Opens your app like a new user and says what stands in the way of a release',
+  line: 'Opens your app like a new user and shows what goes wrong',
   icon: 'check',
   color: 'green',
   version: 1,
   featured: true,
   agent: {
-    does: ['Opens your app’s screens like a new user, with a picture of each one it opened', 'Counts a problem when it goes wrong twice, and asks you once before a web app may save or send anything from the check’s browser', 'Names what it did not open or press, and starts a fix when you press the button'],
+    does: ['Opens your app’s screens like a new user, with a picture of each one it opened', 'Counts a problem when it goes wrong twice, and asks you once before a web app may save or send anything from the check’s browser', 'Says what it opened and pressed, names what it found and did not try, and starts a fix when you press the button'],
     uses: ['projects', 'web'],
     never: 'An app that is online is only looked at.',
-    know: ['Opening a page can already change something if your app is built that way.', 'Starting your app runs its own start command, with everything that does.', 'Use test data and test keys.'],
+    know: ['It cannot see everything: things that show only on hover, after a while or far down, and errors the app hides.', 'Opening a page can already change something if your app is built that way.', 'Starting your app runs its own start command, with everything that does.', 'Use test data and test keys.'],
     // What Codex runs by itself in its open mode comes past no guard of ours: Claude alone, for now.
     only: 'claude',
     reads: 'The project you pick: its code and git history, and the app it starts from it on this Mac. Reading git goes ahead; other commands are refused or ask you first.',
