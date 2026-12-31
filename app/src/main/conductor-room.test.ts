@@ -9,7 +9,7 @@ import { tidyDue } from '../shared/tidy'
  * 14 compactions in 3 h 48 min), through the real `conductorTurnPrefix`. ROOM_OUT writes the numbers
  * (ROOM_TURNS=640 for ten such mornings).
  */
-const h = vi.hoisted(() => ({ db: null as unknown, session: 'conv-1' }))
+const h = vi.hoisted(() => ({ db: null as unknown, session: 'conv-1', lines: 0 }))
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 vi.mock('./session-git', () => ({
   cachedGit: () => ({ branch: 'b', unmerged: 2, files: [] }),
@@ -19,7 +19,7 @@ vi.mock('./session-git', () => ({
 }))
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 vi.mock('./prompts', () => ({ setConductorProbe: () => undefined }))
-vi.mock('./companion/log', () => ({ record: () => undefined }))
+vi.mock('./companion/log', () => ({ record: () => void h.lines++ }))
 vi.mock('./store', () => ({
   getDb: () => h.db,
   getChat: () => ({ cwd: '/tmp/wt', title: 'x', claudeSessionId: h.session }),
@@ -39,7 +39,7 @@ vi.mock('./store', () => ({
 }))
 
 const tools = await import('./conductor-tools')
-const { conductorTurnPrefix, afterCompact, compactingBegan, forgetSentState } = tools
+const { conductorTurnPrefix, compactingBegan, forgetSentState } = tools
 const { enableConductor, remember, connectChat } = await import('./conductor-store')
 const { promiseKey, formatPromise } = await import('../shared/conductor-promises')
 /** The wiring of index.ts; before 2026-12-31 a start and a compaction that gave up were a plain forget. */
@@ -47,6 +47,15 @@ const now = tools as unknown as Partial<Record<'stateRead' | 'backToRead' | 'com
 const started = (): void => (now.backToRead ? now.backToRead('main', h.session) : forgetSentState('main'))
 const read = (): void => now.stateRead?.('main')
 const gaveUp = (): void => now.compactingGaveUp?.('main')
+/**
+ * It writes its line through a dynamic import nobody waits for. One at a time: of several that load at once, vitest
+ * gives only the first the stand-in and the others the real companion/log, which fails on the stand-in store.
+ */
+const afterCompact = async (...a: Parameters<typeof tools.afterCompact>): Promise<void> => {
+  const before = h.lines
+  expect(tools.afterCompact(...a)).toBe(true)
+  await vi.waitFor(() => expect(h.lines).toBe(before + 1), { timeout: 20_000, interval: 5 })
+}
 
 const db = (): Database.Database => h.db as Database.Database
 const LONG = 'the screens are looked at in light and dark, the tests for the files it changed are green, the branch is pushed and the person was told in one line what they get and where to look at it'
@@ -112,26 +121,26 @@ describe('a Conductor keeps its room', () => {
     expect(again).toContain('work number 90')
     expect(again).toContain('Wants the key for the sample shop')
   })
-  it('after a compaction everything once, also when a message was sent meanwhile', () => {
+  it('after a compaction everything once, also when a message was sent meanwhile', async () => {
     conductorTurnPrefix('main', 'hello')
     read()
     compactingBegan('main')
     expect(isWhole(conductorTurnPrefix('main', 'meanwhile'))).toBe(true)
-    afterCompact('main', 200_000, 18_000)
+    await afterCompact('main', 200_000, 18_000)
     expect(isWhole(conductorTurnPrefix('main', 'next'))).toBe(false)
     read()
     compactingBegan('main')
-    afterCompact('main', 200_000, 18_000)
+    await afterCompact('main', 200_000, 18_000)
     started()
     expect(isWhole(conductorTurnPrefix('main', 'next'))).toBe(true)
   })
-  it('one that gives way leaves what was told; compacted after all, the next block is whole', () => {
+  it('one that gives way leaves what was told; compacted after all, the next block is whole', async () => {
     conductorTurnPrefix('main', 'hello')
     read()
     compactingBegan('main')
     gaveUp()
     expect(isWhole(conductorTurnPrefix('main', 'I write'))).toBe(false)
-    afterCompact('main', 200_000, 18_000)
+    await afterCompact('main', 200_000, 18_000)
     expect(isWhole(conductorTurnPrefix('main', 'next'))).toBe(true)
   })
   it('a process that dies while it compacts: nobody knows, so everything', () => {
@@ -150,7 +159,7 @@ describe('a Conductor keeps its room', () => {
     expect(b).toContain('conductor_recall with its words has the rest')
   })
 
-  it('"status?" has every waiting agent in full; any other whole block says where the rest of a cut one is', () => {
+  it('"status?" has every waiting agent in full; any other whole block says where the rest of a cut one is', async () => {
     const END = 'the person must renew the certificate by Friday'
     const REST = 'conductor_list_sessions has the rest'
     agent(20, 'waiting', `The part is pushed. ${'It waits for the review of the other part. '.repeat(4)}${END}`)
@@ -161,17 +170,17 @@ describe('a Conductor keeps its room', () => {
     expect(conductorTurnPrefix('main', 'status?')).toContain(END)
     read()
     compactingBegan('main')
-    afterCompact('main', 200_000, 18_000)
+    await afterCompact('main', 200_000, 18_000)
     const whole = conductorTurnPrefix('main', 'go on')
     expect(isWhole(whole)).toBe(true)
     expect(whole).toContain('- #120 · ')
     expect(whole).not.toContain(END)
     expect(whole).toContain(REST)
     compactingBegan('main')
-    afterCompact('main', 200_000, 18_000)
+    await afterCompact('main', 200_000, 18_000)
     expect(conductorTurnPrefix('main', 'status?')).toContain(END)
   })
-  it('the same made-up morning: how often it is compacted', () => {
+  it('the same made-up morning: how often it is compacted', async () => {
     // Per 1,000 characters of a block: 38 KB were about 17k tokens (interrupts.md).
     const tokens = (chars: number): number => chars / 2.24
     const FIXED = 60_000 // the system prompt, tools and project notes: what 97k after a compaction leaves
@@ -195,8 +204,8 @@ describe('a Conductor keeps its room', () => {
       }
       return tokens(b.length)
     }
-    const compacted = (): void => {
-      afterCompact('main', held, SUMMARY)
+    const compacted = async (): Promise<void> => {
+      await afterCompact('main', held, SUMMARY)
       held = FIXED + SUMMARY
       got.compactions++
     }
@@ -216,7 +225,7 @@ describe('a Conductor keeps its room', () => {
           gaveUp()
           got.gaveWay++
         } else {
-          compacted()
+          await compacted()
           got.tidy++
         }
         break
@@ -236,7 +245,7 @@ describe('a Conductor keeps its room', () => {
         held += work / 4
         if (held < AUTO) continue
         compactingBegan('main')
-        compacted()
+        await compacted()
         got.auto++
       }
       read()
