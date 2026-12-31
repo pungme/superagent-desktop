@@ -7,6 +7,7 @@ export type { ChatRef }
 import type { RemoveResult } from '../shared/folder-stays'
 import type { AppGiven, AppStarted, UserApp } from '../shared/user-apps'
 import type { MacAsk, MacConnected, MacView } from '../shared/user-app-mac'
+import { INBOX_CALLS, INBOX_EVENT, type InboxApi } from '../shared/inbox'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
@@ -414,7 +415,7 @@ export interface GuardrailAsk {
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
-  card?: { note: string; says: string; always?: string; noAlways?: string }
+  card?: { note: string; says: string; always?: string; noAlways?: string; once?: string }
   /** Why the guard card asks, when it is not that the turn read web content; then it asks each time. */
   why?: string
 }
@@ -490,6 +491,8 @@ export interface CoveApi {
   onLinkOpenPane: (cb: (url: string) => void) => () => void
   /** Main asks every mounted pane to re-push its bounds (e.g. after the user returns). */
   onBrowserResync: (cb: () => void) => () => void
+  /** Inbox, the app Superagent draws itself (main/inbox/). */
+  inbox: InboxApi
   /** Find in page. `next`: step from the last match, `back`: upwards; empty text clears. */
   browserFind: (id: string, text: string, back?: boolean, next?: boolean) => void
   /** Close the find bar: the match stays selected and the page has the keyboard again. */
@@ -2522,6 +2525,12 @@ const cove: CoveApi = {
   linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),
   onLinkOpenPane: (cb) => subscribe('link:open-pane', (u) => cb(String(u))),
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
+  inbox: {
+    ...(Object.fromEntries(
+      Object.entries(INBOX_CALLS).map(([k, channel]) => [k, (...a: unknown[]) => ipcRenderer.invoke(`inbox:${channel}`, ...a)])
+    ) as unknown as Omit<InboxApi, 'on'>),
+    on: (cb) => subscribe(INBOX_EVENT, (id) => cb(String(id)))
+  },
   browserFind: (id, text, back, next) => ipcRenderer.send('browser:find', id, text, !!back, !!next),
   browserFindStop: (id) => ipcRenderer.send('browser:find-stop', id),
   onBrowserFound: (id, cb) =>

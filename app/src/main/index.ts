@@ -252,6 +252,7 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { registerInbox } from './inbox'
 import { catchAppFiles } from './user-app-share'
 
 catchAppFiles()
@@ -981,6 +982,7 @@ app.whenReady().then(async () => {
   registerConnectorsIpc()
   registerDrafts()
   registerUserApps()
+  registerInbox()
   void watchScreenshots()
   registerFilesIpc()
   registerChatCopyIpc()

@@ -132,6 +132,8 @@ interface PendingGate {
   expiresAt: number
   /** Asked each time: no "for this turn". */
   eachTime?: boolean
+  /** A yes is for this one thing, never for the turn (ApprovalCard.once). */
+  once?: true
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -245,6 +247,11 @@ export interface ApprovalCard {
   always?: string
   /** Why it is not. */
   noAlways?: string
+  /**
+   * Superagent's own app asks, by this name, after the person's press (Inbox): all of the text is open from the
+   * start, and there is no "for this turn", which a yes to one thing of a chat's agent would otherwise give.
+   */
+  once?: string
 }
 
 /** How long a card waits when it is not what its kind says, and whether it outlives its call (secure-ask.ts). */
@@ -510,6 +517,7 @@ export function requestApprovalOutcome(
       kind,
       expiresAt,
       ...(life?.why ? { eachTime: true } : {}),
+      ...(card?.once ? { once: true as const } : {}),
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
     signal?.addEventListener('abort', close, { once: true })
@@ -533,7 +541,8 @@ export function requestApprovalOutcome(
       kind,
       // The phone shows it, and can say no, but the yes is the Mac's to give.
       ...(macOnly ? { macOnly: true } : {}),
-      ...(card ? { card } : {}),
+      // A phone knows a card's extra words only for a key or a login.
+      ...(card && !card.once ? { card } : {}),
       ...(life?.outlives ? { outlives: true } : {}),
       ...(life?.why ? { why: life.why } : {}),
       expiresAt
@@ -622,7 +631,7 @@ export function resolveGate(
   if (p.login && by !== 'desktop') return false
   // "For this turn" is the injection check's answer; from a phone it covers nothing else.
   if (by !== 'desktop' && (p.macOnly || p.kind !== 'guardrail')) trustRest = false
-  if (p.eachTime) trustRest = false
+  if (p.eachTime || p.once) trustRest = false
   // Its time is up, though a sleeping Mac's timer has not fired yet: no.
   if (approve && Date.now() >= p.expiresAt) return false
   pendingGates.delete(requestId)
