@@ -116,12 +116,13 @@ const JUST_TOLD_MS = 15_000
 export const UNTOLD_MS = 2 * 60_000
 
 let queue = new SimLine()
-/** Every agent that wants a simulator, and which: in line, promised one, or with a call open. */
+/** Every agent that wants a simulator, and which: in line, promised one, with a call open, or in a joined run. */
 function simWants(): { udid: string; chatId: string }[] {
   return [
     ...queue.udids().flatMap((udid) => queue.of(udid).map((e) => ({ udid, chatId: e.chatId }))),
     ...[...promised].map(([udid, p]) => ({ udid, chatId: p.chatId })),
-    ...[...waiters].map(([chatId, w]) => ({ udid: w.udid, chatId }))
+    ...[...waiters].map(([chatId, w]) => ({ udid: w.udid, chatId })),
+    ...runs.all().flatMap((r) => [r.by, ...r.covers.map((c) => c.chatId)].map((chatId) => ({ udid: r.udid, chatId })))
   ]
 }
 /** The agents that want this device: their apps on it stay. */

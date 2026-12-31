@@ -67,11 +67,8 @@ only the bundle id ends in `.xctrunner`, the folder does not. Any look that fail
 - The device is held for the first in line while the app goes (`granting` in `sim-handoff.ts`). `waitForSimulator` gives
   up the place in line only once the device is really that agent's.
 - `grant` is the hand-over itself; `afterRelease` only puts the clean-up in front of it.
-- **Joining with the joined test runs (#810, checked against `db1ee847`)**: git merges the two without a conflict, but
-  one line is needed. Covered agents leave the line until the results are in, and their apps must stay, so `simWants` in
-  `sim-handoff.ts` must also list `runs` (sim-joined.ts, which #810 keeps until the run is reported or given up):
-  `...runs.all().flatMap((r) => [r.by, ...r.covers.map((c) => c.chatId)].map((chatId) => ({ udid: r.udid, chatId })))`.
-  `sim-app-joined.test.ts` sleeps until `sim-joined.ts` exists and then fails without that line. Delete this item then.
+- Agents of a joined test run (`conductor/joined-simulator-tests.md`) are out of the line until the results are in, but
+  their apps stay: `simWants` lists them too (`sim-app-joined.test.ts`).
 - 15 seconds of looking at most (`HANDOFF_LOOK_MS`), then the device goes on and nothing more is sent. An uninstall that
   was sent is awaited: 10 seconds, plus 5 to see whether the app is gone.
 - An uninstall that failed or timed out may still finish later. Unless the app is confirmed gone, the device is fenced
