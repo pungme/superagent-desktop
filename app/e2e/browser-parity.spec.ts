@@ -215,6 +215,9 @@ const key = (keyCode: string, ...modifiers: ('meta' | 'shift' | 'control')[]): P
     },
     [keyCode, modifiers] as const
   )
+/** The page of a tab opened behind has loaded: ⌃Tab in the moment the tab is drawn comes before the app counted it. */
+const loaded = (path: string): Promise<void> =>
+  expect.poll(() => js('document.readyState', base + path)).toBe('complete')
 const tabs = (w: Page) => w.locator('.cbt-tab:visible')
 const menu = (): Promise<string[]> =>
   app.evaluate(() =>
@@ -353,6 +356,7 @@ test("the person's link opens a tab beside theirs; an agent's stays in its page"
   await expect(tabs(window)).toHaveCount(2)
   // ⌘-click: behind.
   expect(await shown()).toBe(base + '/')
+  await loaded('/three')
   await key('Tab', 'control')
   await expect.poll(() => shown()).toBe(base + '/three')
   await key('w', 'meta')
@@ -360,6 +364,7 @@ test("the person's link opens a tab beside theirs; an agent's stays in its page"
   await expect.poll(() => shown()).toBe(base + '/')
   await press('plain', true)
   await expect(tabs(window)).toHaveCount(2)
+  await loaded('/three')
   await key('Tab', 'control')
   await expect.poll(() => shown()).toBe(base + '/three')
   await key('w', 'meta')

@@ -252,6 +252,20 @@ describe('what changes while the picture is taken', () => {
   })
 })
 
+describe('a list that moves all the time', () => {
+  const moving = async (n: number): Promise<number> => {
+    show(LIST)
+    onShot = () => {
+      for (let i = 0; i < n; i++) show([{ ...LIST[0], x: LIST[0].x + (i % 7) / 10 }])
+    }
+    return greys(await picture())
+  }
+  it('to more places than are taken: the whole window is covered, never only the first ones', async () => {
+    expect(await moving(300)).toBeLessThan(200 * 200)
+    expect(await moving(500)).toBe(200 * 200)
+  })
+})
+
 describe('a window that does not answer', () => {
   it('had no list open: nothing is covered, and it costs a moment', async () => {
     answers = false

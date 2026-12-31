@@ -232,6 +232,10 @@ export function installAgentGuard(): void {
     true
   )
   Object.assign(window, { __agentGuard: report, __agentLists: { start: startWatch, stop: stopWatch } })
-  // A page just loaded has none.
-  window.cove?.agentLists?.(false)
+  // A page just loaded has none. Said after its first paint: until then the screen may still show the page before it.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (!lists.size) window.cove?.agentLists?.(false)
+    })
+  )
 }

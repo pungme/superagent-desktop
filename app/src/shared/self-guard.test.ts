@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_RECTS,
   inRegions,
   normalChord,
   parseGuardReport,
+  parseRects,
   personIsTyping,
   screenRegions,
   selfKeysRefusal,
@@ -34,6 +36,10 @@ describe('the report is trusted only when whole', () => {
     expect(parseGuardReport({ ...base, regions: [{ x: 1, y: 2, w: NaN, h: 3 }] })).toBeNull()
     expect(parseGuardReport({ ...base, zoom: 0 })).toBeNull()
     expect(parseGuardReport({ ...base, pending: 'no' })).toBeNull()
+    // Cut short it would lose the places noted last.
+    const many = (n: number): unknown[] => Array.from({ length: n }, () => base.regions[0])
+    expect(parseRects(many(MAX_RECTS))).toHaveLength(MAX_RECTS)
+    expect(parseRects(many(MAX_RECTS + 1))).toBeNull()
   })
 })
 

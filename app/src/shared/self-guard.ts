@@ -34,10 +34,13 @@ export interface GuardReport {
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
+/** More than this is no answer: taking the first ones dropped the newest, where a list is now. */
+export const MAX_RECTS = 400
+
 export function parseRects(raw: unknown): GuardRect[] | null {
-  if (!Array.isArray(raw)) return null
+  if (!Array.isArray(raw) || raw.length > MAX_RECTS) return null
   const out: GuardRect[] = []
-  for (const g of raw.slice(0, 400)) {
+  for (const g of raw) {
     const o = g as Record<string, unknown>
     const x = num(o?.x),
       y = num(o?.y),

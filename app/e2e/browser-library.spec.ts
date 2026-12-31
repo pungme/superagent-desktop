@@ -445,6 +445,50 @@ test('a page that does not load is no visit, and does not rename the page', asyn
   expect((await visits('')).filter((v) => /Couldn.t load/.test(v.title))).toEqual([])
 })
 
+test('suggestions of one site can be told apart, in a narrow bar too, and the list stays inside it', async () => {
+  await showChat(chatId)
+  await go('/Tomato%20beds')
+  const look = async (): Promise<{ rows: string[]; list: number[]; bar: number[]; field: number }> => {
+    const bar = window.locator('.browser-address:visible')
+    await bar.fill('docs')
+    await expect(window.locator('.omnibox-item:visible')).toHaveCount(7)
+    return window.evaluate(() => {
+      const box = (e: Element): number[] => ((r) => [r.left, r.right])(e.getBoundingClientRect())
+      const list = [...document.querySelectorAll('.omnibox-suggest')].find((e) => e.getClientRects().length)!
+      /** What of it is drawn: all of its words, or as many as its box has room for. */
+      const seen = (e: Element | null): string => {
+        if (!e) return ''
+        const [r, t] = [e.getBoundingClientRect(), document.createRange()]
+        t.selectNodeContents(e)
+        const all = t.getBoundingClientRect().width
+        return all <= r.width + 1 ? e.textContent! : e.textContent!.slice(0, Math.max(0, Math.floor((r.width / all) * e.textContent!.length) - 1))
+      }
+      return {
+        rows: [...list.querySelectorAll('.omnibox-item')].map((r) => ['.omnibox-label', '.omnibox-sub > span', '.omnibox-sub > bdi'].map((s) => seen(r.querySelector(s))).join(' | ')),
+        list: box(list),
+        bar: box(list.closest('.browser-toolbar')!),
+        field: list.parentElement!.getBoundingClientRect().width
+      }
+    })
+  }
+  const check = async (name: string): Promise<void> => {
+    const l = await look()
+    if (SHOTS) console.log(name, JSON.stringify(l))
+    expect(new Set(l.rows).size, l.rows.join('\n')).toBe(l.rows.length)
+    await expect(window.locator('.pane-dock:visible')).toHaveCount(0)
+    expect(l.list[0]).toBeGreaterThanOrEqual(l.bar[0])
+    expect(l.list[1]).toBeLessThanOrEqual(l.bar[1])
+    await shot(`suggestions-${name}`)
+    await window.locator('.browser-address:visible').blur()
+  }
+  await check('usual')
+  await size(1150, 800)
+  await check('narrow')
+  await size(1900, 900)
+  await check('wide')
+  await size(1500, 900)
+})
+
 test('the address bar completes from history for the person, and is off limits to an agent while it does', async () => {
   await showChat(chatId)
   await go('/Tomato%20beds')

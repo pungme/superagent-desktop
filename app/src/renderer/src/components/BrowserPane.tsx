@@ -75,6 +75,20 @@ interface Suggestion {
   kept?: boolean
 }
 
+/** The address of a suggestion. Pages of one site differ in its end, so with little room the site gives way first. */
+function Where({ address }: { address: string }): React.JSX.Element {
+  const [, site = address, page = ''] = /^(?:https?:\/\/(?:www\.)?)?([^/?#]*)(.*)$/i.exec(address) ?? []
+  return (
+    <span className="omnibox-sub">
+      <span>{site}</span>
+      {page.length > 1 && <bdi>{page}</bdi>}
+    </span>
+  )
+}
+
+/** The list is as wide as the bar when that is wider than a narrow address field, up to this. */
+const SUGGEST_W = 480
+
 function holdFromAgents(input: HTMLInputElement, on: boolean): void {
   input.toggleAttribute('data-agent-off', on)
   markUnseen(input, on)
@@ -879,6 +893,17 @@ export function BrowserPane({
   // over a still of the page instead of shoving the live page down.
   const suggestOpen = showSuggest && suggestions.length > 0
   const suggestRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const list = suggestRef.current
+    const bar = toolbarRef.current?.getBoundingClientRect()
+    const field = list?.parentElement?.getBoundingClientRect()
+    if (!list || !bar || !field) return
+    const width = Math.max(field.width, Math.min(SUGGEST_W, bar.width - 8))
+    // From the field's start, moved back only as far as the bar's end asks.
+    const left = Math.min(0, bar.right - 4 - field.left - width)
+    list.style.left = `${left}px`
+    list.style.width = `${width}px`
+  }, [suggestOpen, suggestions, barW])
 
   /**
    * While the user is in another app the live view is taken out of the window
@@ -1535,7 +1560,7 @@ export function BrowserPane({
                 >
                   <span className="omnibox-icon">{s.kind === 'search' ? '🔍' : s.kind === 'bookmark' ? <Star /> : '🌐'}</span>
                   <span className="omnibox-label">{s.label}</span>
-                  {s.sub && <span className="omnibox-sub">{s.sub}</span>}
+                  {s.sub && <Where address={s.sub} />}
                 </button>
               ))}
             </div>
@@ -1824,7 +1849,8 @@ export function BrowserPane({
           hugs the browser rather than floating off in the pane corner). Card modes
           only — fit mode is edge-to-edge, so ✂ stays in the omnibar there. Never
           over the native view. Row layout so more tools can sit alongside later. */}
-      {onCard && simFrame && dockFits && (
+      {/* Not over the suggestions, which reach down here in a low page. */}
+      {onCard && simFrame && dockFits && !suggestOpen && (
         <div
           className="pane-dock"
           style={{
