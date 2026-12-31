@@ -143,10 +143,13 @@ export function howFar(id: string, given: GivenJob | undefined, answered: boolea
   return given.item === id || (given.open && !given.open.includes(id)) ? 'begun' : 'open'
 }
 
+/** `//server/…` or `\\server\…`: only looking whether it is there would call that server, on Windows with the person's sign-in. */
+export const onServer = (path: string): boolean => /^[\\/]{2}/.test(path)
+
 /** Where the entry picked in the page is: a web address or a file on this Mac, nothing else. */
 export function pickedPlace(a: { origin: string; catalogId: string | null }, lists: Lists, picked: unknown): { text: string; where: string } | undefined {
   const o = agentOf(a)?.opens
   const x = o && picked ? lists(o.list).find((x) => x.id === picked) : undefined
   const where = String((o && x?.[o.where]) ?? '').trim()
-  return o && x && /^(https?:\/\/[^\s/]|~?\/)/i.test(where) && where.length < 2000 ? { text: String(x[o.text] ?? '').slice(0, 200), where } : undefined
+  return o && x && /^(https?:\/\/[^\s/]|~?\/)/i.test(where) && !onServer(where) && where.length < 2000 ? { text: String(x[o.text] ?? '').slice(0, 200), where } : undefined
 }

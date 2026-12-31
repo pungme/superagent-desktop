@@ -418,6 +418,7 @@ button.appsp-tile:hover { background: var(--hover); }
 .appsp-lead-pic .appsp-pic { border: 0; border-radius: 0; }
 .appsp-lead-foot, .appsp-item-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; }
 .appsp-lead-foot { padding: 12px 18px; border-top: 1px solid var(--border); }
+.appsp-lead .appsp-kept { margin: 0; padding: 9px 18px 10px; border-top: 1px solid var(--border); background: var(--hover); font-size: 12.5px; color: var(--text-primary); }
 .appsp-shop { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 0 34px; margin-top: 14px; }
 .appsp-item-row { padding: 9px 0; border-bottom: 1px solid var(--border); }
 .appsp-lead .appsp-open, .appsp-item-row .appsp-open { flex: 1 1 0; }

@@ -26,7 +26,8 @@ test('brought back by a restart before the list is there, the person’s own app
     await page.reload()
     const store = page.getByTestId('apps-page')
     await expect(store).toBeVisible({ timeout: 30_000 })
-    // It is not known yet: nothing says there are none.
+    // It is not known yet: nothing says there are none, and nothing is there to be pushed down.
+    expect(await order(page)).toEqual([])
     expect(await store.innerText()).not.toContain('None yet')
     await expect(store.locator('.appsp-mine')).toHaveCount(0, { timeout: 1 })
     await expect(store.locator('.appsp-mine')).toHaveCount(2, { timeout: 15_000 })
@@ -80,6 +81,33 @@ test('the menu gives focus back, never takes it from what a pick opened; a sched
     await shop.getByRole('button', { name: 'Get Bills' }).click()
     await expect(store.locator('.appsp-mine')).toHaveCount(2)
     expect((await page.evaluate(() => window.cove.routinesList()))[0].enabled).toBe(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a list that could not be read says so, not that there is none; theirs come first once it can be', async () => {
+  test.setTimeout(90_000)
+  const { app, page } = await rig().launch()
+  try {
+    await page.evaluate(() => window.cove.userApps.addOurs('bills', false))
+    const list = await page.evaluate(() => window.cove.userApps.list())
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('user-apps:list')
+      ipcMain.handle('user-apps:list', () => Promise.reject(new Error('not now')))
+    })
+    await page.evaluate(() => localStorage.setItem('cove.overlay', 'apps'))
+    await page.reload()
+    const store = page.getByTestId('apps-page')
+    await expect(store.getByRole('alert')).toContainText('Your apps could not be loaded', { timeout: 30_000 })
+    await expect(store.getByRole('button', { name: 'Try again' })).toBeVisible()
+    expect(await store.innerText()).not.toContain('None yet')
+    expect(await order(page)).toEqual([])
+    // Main tells the window when they change: that is as good as asking again.
+    await app.evaluate(({ BrowserWindow }, list) => BrowserWindow.getAllWindows()[0].webContents.send('user-apps:changed', list), list)
+    await expect(store.locator('.appsp-mine')).toHaveCount(1)
+    await expect(store.getByRole('alert')).toHaveCount(0)
+    expect((await order(page)).slice(0, 2)).toEqual(['Your apps', 'Get apps'])
   } finally {
     await app.close()
   }

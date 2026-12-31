@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, isAbsolute } from 'node:path'
 import { agentOf } from '../shared/app-catalog'
 import { isMonth, monthWords } from '../shared/months'
-import { countFound, howFar, jobState, openItems, pickedPlace, type GivenJob, type JobEvent } from '../shared/app-job'
+import { countFound, howFar, jobState, onServer, openItems, pickedPlace, type GivenJob, type JobEvent } from '../shared/app-job'
 import type { AppGiven, AppJobState, AppOpenItem, AppStarted } from '../shared/user-apps'
 import { handIn, waiting } from './user-app-hand'
 import { readData, type AppPaths } from './user-app-files'
@@ -175,8 +175,7 @@ export function shownFile(a: { origin: string; catalogId: string | null }, label
     .lists(show.list)
     .map((x) => String(x[show.where] ?? '').trim().replace(/^~(?=\/)/, homedir()))
     .reverse()
-    // Never a server's (\\server\share): only looking whether it is there would call it.
-    .find((f) => isAbsolute(f) && !/^[\\/]{2}/.test(f) && existsSync(f))
+    .find((f) => isAbsolute(f) && !onServer(f) && existsSync(f))
 }
 
 /** What the agent says it is on (apps_hand_in's `doing`): better words than its last tool call. */

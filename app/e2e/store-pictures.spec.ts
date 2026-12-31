@@ -89,3 +89,60 @@ for (const theme of ['light', 'dark'] as const)
       await app.close()
     }
   })
+
+/** Two rare states, brought about without a click: one they removed that worked by itself, and a list that cannot be read. */
+for (const theme of ['light', 'dark'] as const)
+  test(`removed, and not loaded, ${theme}`, async () => {
+    test.setTimeout(120_000)
+    mkdirSync(SHOTS!, { recursive: true })
+    const r = rig()
+    const { app, page } = await r.launch({ FAKE_MS: '300', FAKE_MAP: JSON.stringify(Object.entries(SAID).map(([c, say]) => [`Do ${c}`, '', say])) })
+    const store = page.getByTestId('apps-page')
+    const back = async (): Promise<void> => {
+      await page.reload()
+      await page.waitForSelector('.sidebar')
+      await page.addStyleTag({ content: `.sidebar,body{background:${theme === 'dark' ? '#242426' : '#ededee'}!important}` })
+      await expect(store).toBeVisible({ timeout: 30_000 })
+    }
+    const both = async (name: string): Promise<void> => {
+      for (const [size, width] of [['wide', 1440], ['narrow', 800]] as const) {
+        await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), width)
+        await page.waitForTimeout(900)
+        expect(await store.locator('.appsp-scroll').evaluate((e) => e.scrollWidth - e.clientWidth), `${name} ${size}`).toBeLessThanOrEqual(0)
+        await shoot(app, page, null, join(SHOTS!, `${name}-${size}-${theme}.png`))
+      }
+    }
+    try {
+      await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), theme)
+      const ids: Record<string, string> = {}
+      for (const [c, say] of Object.entries(SAID)) {
+        const { id } = (await page.evaluate((c) => window.cove.userApps.addOurs(c, false), c))!
+        ids[c] = id
+        writeFileSync(join(r.data, 'apps', id, 'data.json'), JSON.stringify(Object.fromEntries(Object.entries((DATA as Record<string, object>)[c]).map(([k, v]) => [`d:${k}`, JSON.stringify(v)]))))
+        await page.evaluate(([id, c]) => window.cove.userApps.start(id, { words: `Do ${c}` }), [id, c])
+        await expect.poll(() => page.evaluate(async (id) => (await window.cove.userApps.list()).find((a) => a.id === id)?.agent?.last?.text, id), { timeout: 30_000 }).toContain(say.slice(0, 20))
+      }
+      // The way it is kept once "Remove from Your apps" was chosen, with its own time switched off.
+      await page.evaluate(async ([id, theme]) => {
+        await window.cove.userApps.ownTime(id, 'mon 08:00')
+        await window.cove.userApps.ownTime(id, null)
+        const kept = JSON.parse(localStorage.getItem('cove.stripApps.v1') ?? '{}')
+        localStorage.setItem('cove.stripApps.v1', JSON.stringify({ builtins: [], ...kept, removed: [id] }))
+        localStorage.setItem('cove.theme', theme)
+        localStorage.setItem('cove.overlay', 'apps')
+      }, [ids['monday-report'], theme])
+      await back()
+      await expect(store.locator('.appsp-lead .appsp-kept')).toHaveText('What you had is kept. Working by itself stays off until you switch it on.')
+      await store.locator('.appsp-lead').evaluate((e) => e.scrollIntoView({ block: 'center' }))
+      await both('7-removed')
+      await app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler('user-apps:list')
+        ipcMain.handle('user-apps:list', () => Promise.reject(new Error('not now')))
+      })
+      await back()
+      await expect(store.getByRole('alert')).toContainText('Your apps could not be loaded')
+      await both('8-not-loaded')
+    } finally {
+      await app.close()
+    }
+  })

@@ -64,7 +64,10 @@ describe('what it is on', () => {
   it('opens only a web address or a file', () => {
     const place = (where: string): unknown => pickedPlace(a, () => [{ id: 'i', name: 'N', where }], 'i')
     expect(place('https://a.example/x')).toEqual({ text: 'N', where: 'https://a.example/x' })
+    for (const w of ['/Users/me/a.pdf', '~/a.pdf']) expect(place(w)).toEqual({ text: 'N', where: w })
     for (const w of ['javascript:alert(1)', 'file:///etc/passwd', 'x', '']) expect(place(w)).toBeUndefined()
+    // Only looking for one of these would call the server it names.
+    for (const w of ['//server/share/a.pdf', '/\\server/share/a.pdf', '\\\\server\\share\\a.pdf', ' //server/a']) expect(place(w), w).toBeUndefined()
   })
 })
 

@@ -9,6 +9,7 @@ import {
   getOurApp,
   openApp,
   openAppFile,
+  refreshApps,
   setAppsView,
   useUserApps
 } from '../lib/user-apps'
@@ -67,6 +68,7 @@ export function AppsPage(): React.JSX.Element {
   // Who has some finds them first. Settled once, when the list is known (after a restart the page is there before it):
   // Get must not move the list under the pointer.
   const loaded = useUserApps((s) => s.loaded)
+  const unread = useUserApps((s) => s.failed && !s.loaded)
   const [mineFirst, setMineFirst] = useState<boolean | null>(loaded ? active.length > 0 : null)
   if (loaded && mineFirst === null) setMineFirst(active.length > 0)
   // The new tile may begin a row above the shop: the page scrolls along, so the button stays where it was pressed.
@@ -150,9 +152,9 @@ export function AppsPage(): React.JSX.Element {
       </p>
     )
   /** One they removed: what Get brings back, and what not. */
-  const removedLine = (c: CatalogApp): React.ReactNode => {
+  const kept = (c: CatalogApp): string | undefined => {
     const mine = added(c)
-    return mine && membership.removed.includes(mine.id) && <small>{keptWords(mine)}</small>
+    return mine && membership.removed.includes(mine.id) ? keptWords(mine) : undefined
   }
   const shopRow = (c: CatalogApp): React.JSX.Element => (
     <div key={c.id} className="appsp-item-row" data-app={c.id}>
@@ -161,7 +163,7 @@ export function AppsPage(): React.JSX.Element {
         <span>
           <b>{c.name}</b>
           <small>{c.line}</small>
-          {removedLine(c)}
+          {kept(c) && <small>{kept(c)}</small>}
         </span>
       </button>
       {getButton(c)}
@@ -180,11 +182,11 @@ export function AppsPage(): React.JSX.Element {
           <span>
             <b>{c.name}</b>
             <small>{c.line}</small>
-            {removedLine(c)}
           </span>
         </button>
         {getButton(c)}
       </div>
+      {kept(c) && <p className="appsp-kept">{kept(c)}</p>}
       {oops(c)}
     </div>
   )
@@ -287,7 +289,7 @@ export function AppsPage(): React.JSX.Element {
   )
   // Return does what the list shows first.
   const enter = (): void => {
-    if (!q.trim()) return
+    if (!q.trim() || mineFirst === null) return
     if (mineFound[0]) openApp(mineFound[0].id)
     else if (ours[0]) setAppsView({ item: ours[0].id })
     else if (builtins[0]) setAppsView({ item: builtins[0].id })
@@ -510,58 +512,86 @@ export function AppsPage(): React.JSX.Element {
               <h1 className="appsp-hero">Apps that do the work</h1>
               <p className="appsp-sub">Get one, give it the thing, and its agent starts at once.</p>
               <Search q={q} setQ={setQ} enter={enter} />
-              {mineFirst && yours}
-              {mineFirst !== null && shop}
-              {mineFirst === false && yours}
-              {addedTools.some((b) => found(b.name, b.line)) && (
-                <section aria-label="Tools from Superagent">
-                  <h2>Tools from Superagent</h2>
-                  <div className="appsp-grid">
-                    {addedTools.filter((b) => found(b.name, b.line)).map(builtinRow)}
-                  </div>
-                </section>
-              )}
-              {(removed.length > 0 || builtins.some((b) => !membership.builtins.includes(b.id))) && (
-              <section aria-label="Ready to add">
-                <h2>Ready to add</h2>
-                {removed.length > 0 && (
-                  <div className="appsp-grid">
-                    {removed.map((a) =>
-                      row(
-                        a.id,
-                        a,
-                        a.name,
-                        keptWords(a),
-                        <button
-                          className="appsp-bt"
-                          aria-label={`Add ${a.name}`}
-                          onClick={() => setAppAdded(a.id, true)}
-                        >
-                          Add
-                        </button>
-                      )
+              {unread && <NotLoaded />}
+              {/* Until it is known what they have, nothing: it would be pushed down. */}
+              {mineFirst !== null && (
+                <>
+                  {mineFirst && yours}
+                  {shop}
+                  {!mineFirst && yours}
+                  {addedTools.some((b) => found(b.name, b.line)) && (
+                    <section aria-label="Tools from Superagent">
+                      <h2>Tools from Superagent</h2>
+                      <div className="appsp-grid">
+                        {addedTools.filter((b) => found(b.name, b.line)).map(builtinRow)}
+                      </div>
+                    </section>
+                  )}
+                  {(removed.length > 0 || builtins.some((b) => !membership.builtins.includes(b.id))) && (
+                  <section aria-label="Ready to add">
+                    <h2>Ready to add</h2>
+                    {removed.length > 0 && (
+                      <div className="appsp-grid">
+                        {removed.map((a) =>
+                          row(
+                            a.id,
+                            a,
+                            a.name,
+                            keptWords(a),
+                            <button
+                              className="appsp-bt"
+                              aria-label={`Add ${a.name}`}
+                              onClick={() => setAppAdded(a.id, true)}
+                            >
+                              Add
+                            </button>
+                          )
+                        )}
+                      </div>
                     )}
-                  </div>
-                )}
-                {builtins.some((b) => !membership.builtins.includes(b.id)) && <h3>Tools from Superagent</h3>}
-                <div className="appsp-grid">
-                  {builtins.filter((b) => !membership.builtins.includes(b.id)).map(builtinRow)}
-                </div>
-              </section>
-              )}
-              {!mineFound.length && !ours.length && !builtins.length && !removed.length && (
-                <div className="appsp-none">
-                  <b>No agent for that yet</b>
-                  <p className="appsp-note">Yours can be. It is built from the words you typed.</p>
-                  <button className="appsp-bt go" onClick={() => askNewApp(q.trim())}>
-                    Create it
-                  </button>
-                </div>
+                    {builtins.some((b) => !membership.builtins.includes(b.id)) && <h3>Tools from Superagent</h3>}
+                    <div className="appsp-grid">
+                      {builtins.filter((b) => !membership.builtins.includes(b.id)).map(builtinRow)}
+                    </div>
+                  </section>
+                  )}
+                  {!mineFound.length && !ours.length && !builtins.length && !removed.length && (
+                    <div className="appsp-none">
+                      <b>No agent for that yet</b>
+                      <p className="appsp-note">Yours can be. It is built from the words you typed.</p>
+                      <button className="appsp-bt go" onClick={() => askNewApp(q.trim())}>
+                        Create it
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Not "None yet": they may have some. Nothing else is offered either, as what they have already is not known. */
+function NotLoaded(): React.JSX.Element {
+  const [trying, setTrying] = useState(false)
+  const again = async (): Promise<void> => {
+    if (trying) return
+    setTrying(true)
+    await refreshApps()
+    setTrying(false)
+    // The button is gone then: the keyboard goes on in the search box.
+    if (useUserApps.getState().loaded) document.querySelector<HTMLElement>('.appsp-search')?.focus()
+  }
+  return (
+    <div className="appsp-none" role="alert">
+      <b>Your apps could not be loaded</b>
+      <p className="appsp-note">The list of your apps could not be read just now.</p>
+      <button className="appsp-bt go" aria-disabled={trying} onClick={() => void again()}>
+        {trying ? 'Trying…' : 'Try again'}
+      </button>
     </div>
   )
 }
