@@ -4,7 +4,7 @@ import { createServer, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { NO_KEYCHAIN, OFFLINE, standIn } from './stand-in'
+import { NO_KEYCHAIN, NO_REOPEN, OFFLINE, standIn } from './stand-in'
 
 /**
  * A page behind a browser sign-in that has the password in everything a page can put it in (address, title,
@@ -203,7 +203,7 @@ test.beforeAll(async () => {
   writeFileSync(join(project, 'README.md'), '# Made up\n')
   const urlFile = join(data, 'mcp-url.txt')
   app = await electron.launch({
-    args: [join(__dirname, '../out/main/index.js'), OFFLINE, ...NO_KEYCHAIN],
+    args: [join(__dirname, '../out/main/index.js'), OFFLINE, ...NO_KEYCHAIN, ...NO_REOPEN],
     env: {
       ...process.env,
       ...fake.env,

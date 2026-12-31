@@ -5,7 +5,7 @@ import { createServer, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { NO_KEYCHAIN, OFFLINE, standIn } from './stand-in'
+import { NO_KEYCHAIN, NO_REOPEN, OFFLINE, standIn } from './stand-in'
 
 /**
  * Where the address of a page behind a browser sign-in goes in the real window: the address history, the
@@ -111,9 +111,6 @@ async function shot(name: string): Promise<void> {
     rmSync(json)
   }
 }
-
-/** Electron now and then crashes while it quits; macOS then holds the next start behind its "reopen windows?" question. */
-const NO_REOPEN = ['-ApplePersistenceIgnoreState', 'YES']
 
 async function launch(urlFile: string): Promise<void> {
   app = await electron.launch({

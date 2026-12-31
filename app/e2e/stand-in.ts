@@ -4,6 +4,8 @@ import { join } from 'path'
 
 /** Every launch of a test copy passes these, so it never asks for the login keychain. */
 export const NO_KEYCHAIN = ['--use-mock-keychain', '--password-store=basic']
+/** Electron now and then crashes while it quits; macOS then holds the next start behind its "reopen windows?" question. */
+export const NO_REOPEN = ['-ApplePersistenceIgnoreState', 'YES']
 /** Pages in the app under test find this Mac and nothing else: a made-up login never leaves it. */
 export const OFFLINE =
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE *.localhost'
