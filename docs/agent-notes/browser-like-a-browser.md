@@ -16,13 +16,15 @@ that only looks sees "denied" until the person allows it. The lock in the addres
 
 **An opened PDF or picture** fills the pane whatever the screen size: that is `docMode`, part of `viewport` in `BrowserPane.tsx`, so the
 toolbar leaves the card and stands above it. Never let only the page know (a ref did): from August to 2026-12-31 it lay over the address,
-Back and ✕. A picked screen size holds for that document. A frame shrinks the page by its zoom; main keeps whose zoom is on
-the page (`frameZoomed`), so a pane shown again drops a frame's and keeps the person's (`browserLeaveFrameZoom`). Pages are in no window screenshot: use `layers()` in the e2e below.
+Back and ✕. A picked screen size holds for that document. A frame shrinks the page by its zoom; a pane that
+fills its place again drops that (`browserLeaveFrameZoom`). Pages are in no window screenshot: use `layers()` in the e2e below.
 
-**Zoom.** Chromium has one zoom per site, shared by all pages on it and kept on disk. Main keeps each pane's own (`zoomFactors`, also
-while it sleeps) and `holdZoom` puts it on the page when it is shown, navigates, or another page goes; never on a hidden page, which would
-change the one on screen. A page seen for the first time takes over a whole step (the person's), not a frame's scale (`shared/page-zoom.ts`).
-Two pages of one site on screen AT ONCE (split) still share it: Electron has no zoom per page. Test: `e2e/browser-zoom.spec.ts`.
+**Zoom.** The person's is one per site (host, or one local file), kept by main (kv `browser:zooms`, `shared/page-zoom.ts`): a tab that moves takes
+the next site's, every chat on it says the same. A screen frame's scale is noted per pane (`frameScale`) and never becomes the person's.
+Never read zoom back from Chromium: it has one per site, frames included. `holdZoom` puts the meant one on a page when it is shown, navigates
+or another page goes; never on a hidden page, which would change the one on screen. Two pages of one site on screen AT ONCE (split), one of them
+framed, still share it: Electron has no zoom per page. A PDF is zoomed by Chromium's own viewer: the buttons call it (`main/pdf-zoom.ts`),
+the toolbar says Fit and no number (it changes inside the viewer too), and shows no zoom when the viewer does not answer. Test: `e2e/browser-zoom.spec.ts`.
 
 **Bars** (`BrowserBars.tsx`) are in the flow between toolbar and page: nothing can be drawn over a native view.
 

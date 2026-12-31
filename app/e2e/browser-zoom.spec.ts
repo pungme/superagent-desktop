@@ -8,7 +8,7 @@ import type { AddressInfo } from 'net'
 /**
  * A page on screen has the zoom its toolbar says. Chromium has one zoom per site, shared by every page on it and kept
  * on disk, so another chat, a sleep (4 s here) or a restart could change it behind the toolbar (main/browser.ts,
- * holdZoom). Buttons are pressed by the page's own script: no clicks, no keys. Pictures: ZOOM_SHOTS, SHOT_TAG.
+ * holdZoom). The person's zoom is kept per site, a frame's scale never, and a PDF's is its viewer's. Buttons are pressed by the page's own script: no clicks, no keys. Pictures: ZOOM_SHOTS, SHOT_TAG.
  */
 let app: ElectronApplication
 let window: Page
@@ -73,6 +73,10 @@ test.beforeAll(async () => {
     '<svg xmlns="http://www.w3.org/2000/svg" width="560" height="360"><rect width="560" height="360" rx="24" fill="#0f766e"/><text x="60" y="200" font-size="64" font-family="Helvetica" fill="#fff">Floor plan</text></svg>'
   )
   site = createServer((req, res) => {
+    if (req.url === '/invoice') {
+      res.writeHead(200, { 'Content-Type': 'application/pdf' })
+      return void res.end(pdf('Invoice'))
+    }
     res.writeHead(200, { 'Content-Type': 'text/html' })
     res.end(
       `<!doctype html><title>Shop ${req.url}</title><body style="margin:0;font:18px Helvetica;background:#fff"><div style="background:#0f766e;color:#fff;padding:28px;font-size:32px">Shop</div><p style="padding:0 28px">Page ${req.url}</p>`
@@ -154,6 +158,27 @@ async function shots(name: string): Promise<void> {
   }
 }
 
+/** A one-page PDF with a word and a box on it. */
+function pdf(text: string): Buffer {
+  const draw = `0.06 0.46 0.43 rg 40 420 320 120 re f 1 1 1 rg BT /F1 28 Tf 60 470 Td (${text}) Tj ET`
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 580] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+  ]
+  let out = '%PDF-1.4\n'
+  const at = objects.map((o, i) => {
+    const start = out.length
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`
+    return start
+  })
+  const xref = out.length
+  out += `xref\n0 6\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`
+  return Buffer.from(out + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
+}
+
 test('a picture left in a frame until its page sleeps comes back at its own size', async () => {
   test.setTimeout(120_000)
   const other = await newChat()
@@ -193,7 +218,7 @@ test("the person's own zoom is there after a sleep, and the toolbar says it", as
   await expect.poll(seen).toEqual(at(siteUrl + 'own2', 1))
 })
 
-test('two chats on one site keep each their own zoom', async () => {
+test('two chats on one site: a frame in one leaves the other alone, the person\'s zoom is the site\'s in both', async () => {
   test.setTimeout(90_000)
   const [a, b, c] = [await newChat(), await newChat(), await newChat()]
   const [ua, ub, uc] = ['a', 'b', 'c'].map((x) => siteUrl + x)
@@ -212,7 +237,7 @@ test('two chats on one site keep each their own zoom', async () => {
   // B still has its frame.
   await show(b)
   expect.soft(await settled(ub), 'B, in its frame').toEqual({ url: ub, page: framed, says: null })
-  // The person's own zoom in C changes neither.
+  // The person's own zoom in C is the site's, as in any browser: A has it too, and says it. B keeps its frame.
   await show(c)
   await tool('browser_navigate', { url: uc })
   await press('Responsive')
@@ -220,7 +245,9 @@ test('two chats on one site keep each their own zoom', async () => {
   await press('Zoom in')
   await expect.poll(seen).toEqual(at(uc, 1.1))
   await show(a)
-  expect.soft(await settled(ua), 'A, after C at 110%').toEqual(at(ua, 1))
+  expect.soft(await settled(ua), 'A, after C at 110%').toEqual(at(ua, 1.1))
+  await show(b)
+  expect.soft(await settled(ub), 'B, after C at 110%').toEqual({ url: ub, page: framed, says: null })
   await show(c)
   expect.soft(await settled(uc), 'C, at its own').toEqual(at(uc, 1.1))
   // A page that loads out of sight takes nothing from the one on screen.
@@ -247,6 +274,7 @@ test("after a restart the person's zoom is kept and said; a frame's is not", asy
   await show(own)
   expect.soft(await settled(url), 'own zoom').toEqual(at(url, 1.2))
 
+  await press('Reset zoom')
   await press('Desktop')
   await expect.poll(async () => (await seen()).page).toBeLessThan(0.95)
   await window.evaluate((id) => localStorage.setItem(id, 'none'), await window.evaluate(() => {
@@ -258,4 +286,120 @@ test("after a restart the person's zoom is kept and said; a frame's is not", asy
   await launch()
   await show(own)
   expect.soft(await settled(url), "a frame's").toEqual(at(url, 1))
+})
+
+/** Opens in the pane's own width: the default is the Desktop frame. */
+const responsiveChat = async (): Promise<string> => {
+  const id = await newChat()
+  await window.evaluate((k) => localStorage.setItem(k, 'none'), `viewport:${wsId}::${id}`)
+  return id
+}
+
+test("a tab that moves to another site takes that site's zoom and leaves both as they were", async () => {
+  test.setTimeout(90_000)
+  const first = siteUrl
+  const second = siteUrl.replace('127.0.0.1', 'localhost')
+  const [a, b, c] = [await responsiveChat(), await responsiveChat(), await responsiveChat()]
+  await show(a)
+  await tool('browser_navigate', { url: first + 'one' })
+  await settled(first + 'one')
+  await press('Reset zoom')
+  for (let i = 0; i < 5; i++) await press('Zoom in')
+  await expect.poll(seen).toEqual(at(first + 'one', 1.5))
+  await show(b)
+  await tool('browser_navigate', { url: second + 'two' })
+  expect.soft(await settled(second + 'two'), 'the second site').toEqual(at(second + 'two', 1))
+  await tool('browser_navigate', { url: first + 'three' })
+  expect.soft(await settled(first + 'three'), 'on to the first').toEqual(at(first + 'three', 1.5))
+  await shots('two-sites')
+  await tool('browser_back')
+  expect.soft(await settled(second + 'two'), 'back on the second').toEqual(at(second + 'two', 1))
+  await show(c)
+  await tool('browser_navigate', { url: first + 'four' })
+  expect.soft(await settled(first + 'four'), 'a new chat on the first').toEqual(at(first + 'four', 1.5))
+  // Through a frame and back: the person's zoom for the site is still there.
+  await press('Desktop')
+  await expect.poll(async () => (await seen()).page).toBeLessThan(0.95)
+  await press('Responsive')
+  await expect.poll(seen).toEqual(at(first + 'four', 1.5))
+  await press('Reset zoom')
+})
+
+test("a frame's scale that is a whole step is not taken for the person's zoom", async () => {
+  test.setTimeout(90_000)
+  const [a, b] = [await newChat(), await responsiveChat()]
+  await show(a)
+  await tool('browser_navigate', { url: siteUrl + 'half' })
+  await press('Desktop')
+  // The Desktop frame in a pane of 764 is exactly half size.
+  const paneWidth = (): Promise<number> =>
+    window.evaluate(() => [...document.querySelectorAll<HTMLElement>('.browser-host')].find((e) => e.checkVisibility())!.clientWidth)
+  let width = 1900
+  for (let i = 0; i < 12 && (await paneWidth()) !== 764; i++) {
+    width += Math.round((764 - (await paneWidth())) * 1.5) || 1
+    await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows().find((x) => !x.getParentWindow())!.setContentSize(w, 800), width)
+    await window.waitForTimeout(400)
+  }
+  await expect.poll(async () => (await seen()).page).toBe(0.5)
+  await show(b)
+  await tool('browser_navigate', { url: siteUrl + 'whole' })
+  expect(await settled(siteUrl + 'whole')).toEqual(at(siteUrl + 'whole', 1))
+})
+
+test('the zoom buttons zoom a PDF, and the toolbar says no number there', async () => {
+  test.setTimeout(90_000)
+  const path = join(projectDir, 'report.pdf')
+  writeFileSync(path, pdf('Quarterly report'))
+  const url = `file://${encodeURI(path)}`
+  /** The size the PDF is drawn at, from its viewer. */
+  const drawn = (): Promise<number> =>
+    app.evaluate(async ({ webContents }, u) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL() === u)
+      const viewer = wc?.mainFrame.framesInSubtree.find((f) => f.url.startsWith('chrome-extension://'))
+      const z = (await viewer?.executeJavaScript("document.querySelector('pdf-viewer')?.viewport?.getZoom() ?? 0")) as number
+      return Math.round((z ?? 0) * 100) / 100
+    }, url)
+  const says = async (): Promise<string | null> => (await seen()).says
+  const chat = await newChat()
+  await show(chat)
+  await tool('open_file', { path })
+  await expect.poll(async () => (await seen()).url).toBe(url)
+  await expect.poll(drawn, { timeout: 10_000 }).toBeGreaterThan(0)
+  await window.waitForTimeout(1500)
+  const fit = await drawn()
+  expect.soft(await says()).toBe('Fit')
+  await press('Zoom out')
+  await press('Zoom out')
+  await window.waitForTimeout(600)
+  const small = await drawn()
+  expect.soft(small, 'two steps out').toBeLessThan(fit)
+  await shots('pdf')
+  await press('Zoom in')
+  await expect.soft.poll(drawn, { message: 'a step in', timeout: 3000 }).toBeGreaterThan(small)
+  await window.locator('.browser-zoom-level:visible').evaluate((b: HTMLElement) => b.click())
+  await expect.soft.poll(drawn, { message: 'fit', timeout: 3000 }).toBe(fit)
+  // The size it was given is still there when the chat is shown again, and it can be read after a frame.
+  await press('Zoom out')
+  await window.waitForTimeout(600)
+  const chosen = await drawn()
+  await show(await newChat())
+  await expect.poll(async () => (await seen()).url).toBe('')
+  await show(chat)
+  await expect.poll(async () => (await seen()).url).toBe(url)
+  await window.waitForTimeout(1000)
+  expect.soft(await drawn(), 'chat shown again').toBe(chosen)
+  await press('Desktop')
+  await window.waitForTimeout(800)
+  await press('Responsive')
+  await window.waitForTimeout(800)
+  await window.locator('.browser-zoom-level:visible').evaluate((b: HTMLElement) => b.click())
+  await expect.soft.poll(drawn, { message: 'fit after a frame', timeout: 3000 }).toBe(fit)
+  await shots('pdf-fit')
+  // A site after it says its number again.
+  await tool('browser_navigate', { url: siteUrl + 'after' })
+  await press('Responsive')
+  await expect.poll(says, { timeout: 8000 }).toBe('100%')
+  // Another PDF, sent by the site under a name that does not say so.
+  await tool('browser_navigate', { url: siteUrl + 'invoice' })
+  await expect.soft.poll(says, { timeout: 8000 }).toBe('Fit')
 })

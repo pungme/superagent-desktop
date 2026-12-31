@@ -143,6 +143,8 @@ export interface BrowserState {
   canGoForward: boolean
   loading: boolean
   favicon?: string // data: URI of the current page's favicon, if loaded
+  /** The page is a PDF, which has a zoom of its own: our buttons reach it ('zoom') or not ('plain'). */
+  pdf?: 'zoom' | 'plain'
 }
 
 export interface Workspace {

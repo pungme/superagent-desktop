@@ -1484,7 +1484,7 @@ export function BrowserPane({
           </div>
         )}
         {/* Manual zoom only applies when not simulating a device (the sim owns zoom). */}
-        {viewport === 'none' && (
+        {viewport === 'none' && state.pdf !== 'plain' && (
           <div className="browser-zoom">
             <button className="browser-nav-btn" onClick={() => doZoom('out')} title="Zoom out (⌘−)">
               −
@@ -1492,9 +1492,10 @@ export function BrowserPane({
             <button
               className="browser-zoom-level"
               onClick={() => doZoom('reset')}
-              title="Reset zoom (⌘0)"
+              title={state.pdf ? 'Fit the PDF to the width (⌘0)' : 'Reset zoom (⌘0)'}
             >
-              {Math.round(zoom * 100)}%
+              {/* No number for a PDF: its viewer has its own zoom, also changed inside it. */}
+              {state.pdf ? 'Fit' : `${Math.round(zoom * 100)}%`}
             </button>
             <button className="browser-nav-btn" onClick={() => doZoom('in')} title="Zoom in (⌘+)">
               +

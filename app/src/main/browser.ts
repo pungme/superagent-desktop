@@ -44,8 +44,9 @@ import { appendFileSync, renameSync, statSync, writeFileSync } from 'fs'
 import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
-import { getRecentHistory } from './store'
-import { firstZoom } from '../shared/page-zoom'
+import { getRecentHistory, kvGet, kvSet } from './store'
+import { parseZooms, withZoom, zoomSite, type Zooms } from '../shared/page-zoom'
+import { isPdfPage, pdfZoom, pdfZoomReady } from './pdf-zoom'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
 import { openInSystemBrowser } from './links'
 import { chatTabs } from './chat-browser-tabs'
@@ -166,7 +167,8 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   if (window && !window.isDestroyed()) {
     window.webContents.send(`browser:state:${id}`, {
       ...state,
-      favicon: empty ? undefined : faviconByPane.get(id)
+      favicon: empty ? undefined : faviconByPane.get(id),
+      pdf: pdfPages.get(id)
     })
   }
 }
@@ -1291,6 +1293,7 @@ function makePane(
     emitPaneState(id, wc, window)
   }
   watchPlace(window, id, wc)
+  watchPdf(id, wc, sendState)
   wc.on('did-navigate', sendState)
   wc.on('did-navigate', () => holdZoom(id))
   wc.on('did-navigate-in-page', sendState)
@@ -1627,52 +1630,92 @@ function bigPaneOf(id: string): boolean {
   return !!bigPane && (id === bigPane || id.startsWith(`${bigPane}::`))
 }
 
-// The zoom each pane is meant to have. getZoomFactor() doesn't reflect a just-set
-// value within the same tick, so reading it back would drop rapid +/- clicks. And
-// Chromium has one zoom per SITE, shared by every page on it and kept on disk: what a
-// page really has may be another chat's. So this is kept while the page sleeps, and put
-// on it again whenever it is shown (holdZoom).
-const zoomFactors = new Map<string, number>()
-/** Panes whose zoom is a screen frame's (desktop, phone, mini), not the person's. Kept here: the window forgets it when the pane is unmounted. */
-const frameZoomed = new Set<string>()
+// The zoom each page is meant to have: its screen frame's scale, else the person's for that site (shared/page-zoom.ts).
+// Kept here and never read back from Chromium, which has one zoom per SITE, shared by every page on it, frames
+// included, and kept on disk: what a page really has may be another chat's. holdZoom puts the meant one on it.
+/** Panes in a screen frame (desktop, phone, mini) and its scale. Not the person's zoom; the window forgets it when the pane is unmounted. */
+const frameScale = new Map<string, number>()
+const ZOOMS_KEY = 'browser:zooms'
+let zooms: Zooms | undefined
 
-/** The pane fills its place: a zoom left by a frame goes, the person's own stays. Returns the zoom on the page. */
-function leaveFrameZoom(id: string): number {
-  // Also for a sleeping page, which the window asks about before it wakes.
-  if (frameZoomed.delete(id)) zoomFactors.set(id, 1)
-  holdZoom(id)
-  return zoomFactors.get(id) ?? 1
+/** The site a pane's zoom belongs to; also for a sleeping page, which the window asks about before it wakes. */
+function zoomSiteOf(id: string): string {
+  return zoomSite(errorUrlByPane.get(id) ?? livePage(panes.get(id))?.getURL() ?? sleepingUrl(id))
+}
+function meantZoom(id: string): number {
+  zooms ??= parseZooms(kvGet(ZOOMS_KEY))
+  return frameScale.get(id) ?? zooms[zoomSiteOf(id)] ?? 1
 }
 
-/** Put a page on screen at the zoom its toolbar says, whatever another page on the same site did to it. */
+/** The pane fills its place: its frame's scale goes, the person's zoom for the site is back. Returns the zoom on the page. */
+function leaveFrameZoom(id: string): number {
+  frameScale.delete(id)
+  holdZoom(id)
+  return meantZoom(id)
+}
+
+/** The toolbar says the zoom meant, and a page on screen has it, whatever another page on the same site did to it. */
 function holdZoom(id: string): void {
   const pane = panes.get(id)
   const wc = livePage(pane)
+  if (!pane || !wc || pane.window.isDestroyed()) return
+  const zoom = meantZoom(id)
+  if (!frameScale.has(id)) pane.window.webContents.send(`browser:zoom:${id}`, zoom)
   // Not while hidden: that would change the page somebody looks at. Beside its phone twin the two share a site.
-  if (!pane?.visible || !wc || pane.window.isDestroyed() || twin?.forPane === id) return
-  let zoom = zoomFactors.get(id)
-  if (zoom === undefined) {
-    if (!/^(https?|file):/.test(wc.getURL())) return
-    zoom = firstZoom(wc.getZoomFactor())
-    zoomFactors.set(id, zoom)
-    if (zoom !== 1) pane.window.webContents.send(`browser:zoom:${id}`, zoom)
-  }
+  if (!pane.visible || twin?.forPane === id) return
+  // A PDF's viewer writes its own size there.
+  if (pdfPages.has(id)) return
   if (Math.abs(wc.getZoomFactor() - zoom) > 0.001) wc.setZoomFactor(zoom)
 }
 
 /** Step/reset the pane's zoom, clamp it, tell the renderer, and return the factor. */
 export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
-  const pane = panes.get(id)
-  const wc = pane?.view.webContents
-  if (!pane || !wc) return 1
-  const cur = zoomFactors.get(id) ?? 1
+  const wc = livePage(panes.get(id))
+  if (!wc) return 1
+  const cur = meantZoom(id)
+  // A PDF is zoomed by its viewer; the page around it has nothing to zoom.
+  if (pdfPages.has(id)) {
+    void pdfZoom(wc, action)
+    return cur
+  }
   let next = action === 'reset' ? 1 : cur + (action === 'in' ? 0.1 : -0.1)
   next = Math.min(3, Math.max(0.3, Math.round(next * 10) / 10))
-  zoomFactors.set(id, next)
-  if (action === 'reset') frameZoomed.delete(id)
   wc.setZoomFactor(next)
-  if (!pane.window.isDestroyed()) pane.window.webContents.send(`browser:zoom:${id}`, next)
+  // In a frame it lasts as long as the frame's scale does.
+  if (frameScale.has(id)) {
+    frameScale.set(id, next)
+    return next
+  }
+  const site = zoomSiteOf(id)
+  zooms = withZoom(zooms ?? {}, site, next)
+  kvSet(ZOOMS_KEY, JSON.stringify(zooms))
+  for (const other of panes.keys()) if (zoomSiteOf(other) === site) holdZoom(other)
   return next
+}
+
+/** Pages that are a PDF: 'zoom' once its viewer takes our zoom buttons, 'plain' until then or when it never does. */
+const pdfPages = new Map<string, 'zoom' | 'plain'>()
+function watchPdf(id: string, wc: Electron.WebContents, sendState: () => void): void {
+  let load = 0
+  wc.on('did-navigate', (_e, url) => {
+    load++
+    // A local one is known by its name at once, so the toolbar never shows a number first.
+    if (/^file:.*\.pdf$/i.test(url.split(/[?#]/)[0])) pdfPages.set(id, 'plain')
+    else pdfPages.delete(id)
+  })
+  wc.on('dom-ready', () => {
+    const mine = load
+    const still = (): boolean => load === mine && !wc.isDestroyed()
+    void (async () => {
+      if (!pdfPages.has(id) && !(await isPdfPage(wc))) return
+      if (!still()) return
+      pdfPages.set(id, 'plain')
+      sendState()
+      if (!(await pdfZoomReady(wc, still)) || !still()) return
+      pdfPages.set(id, 'zoom')
+      sendState()
+    })()
+  })
 }
 
 /**
@@ -1705,8 +1748,7 @@ function holdShownZooms(): void {
 /** One page is closed for good, a tab of a chat for one. What waits in its bars goes with it. */
 export function destroyBrowserPane(id: string): void {
   closePane(id)
-  zoomFactors.delete(id)
-  frameZoomed.delete(id)
+  frameScale.delete(id)
   holdShownZooms()
   closePaneDownloads(id)
 }
@@ -1722,6 +1764,7 @@ function closePane(id: string): void {
   lastState.delete(id)
   browserBus.emit('state', { paneId: id, state: null })
   faviconByPane.delete(id)
+  pdfPages.delete(id)
   errorUrlByPane.delete(id)
   detachedWhileAway.delete(id)
   const held = compositingHeld.get(id)
@@ -2471,8 +2514,7 @@ export function registerBrowserIpc(): void {
     const wc = pane?.view.webContents
     if (!pane || !wc) return
     const f = Math.min(3, Math.max(0.2, factor))
-    zoomFactors.set(id, f)
-    frameZoomed.add(id)
+    frameScale.set(id, f)
     wc.setZoomFactor(f)
   })
   ipcMain.on('browser:open-external', (_e, id: string) => {
