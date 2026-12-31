@@ -6,6 +6,9 @@ import { cleanCompany, openDoubts, type Doubt, type Facts } from '../shared/invo
 import {
   INVOICES_ID,
   isMonth,
+  monthAfter,
+  nameDoubt,
+  sameCompany,
   keepsOut,
   likelyMonth,
   remember,
@@ -19,6 +22,7 @@ import {
   type Senders,
   type Why
 } from '../shared/invoices'
+import { leftOver, mailFor, mailWords, plainNumber, type OpenMail } from '../shared/invoice-mails'
 import type { AppGiven } from '../shared/user-apps'
 import { markFromWeb, markOf, nameFor, partName, plainFiles, putFile, realFolder, sameIn, type Kind } from './invoice-files'
 import { inPlace, reach, takePlace, type Place } from './invoice-place'
@@ -43,7 +47,7 @@ export interface Job {
   /** What the last press asked for, for "Try again". What it may do now is not here but in invoice-run.ts. */
   powers: Power[]
   row?: string
-  /** Per month whose mails were gone through to the end: what was left out, in words, or nothing. */
+  /** Per month whose mails were gone through to the end: whether the mailbox was too large, in words, or nothing. */
   looked?: Record<string, string>
 }
 export interface Rec {
@@ -60,6 +64,8 @@ export interface Rec {
   file?: string
   mark?: string
   from?: Row['from']
+  /** The open mail this paper is the invoice of, when it came another way. */
+  mail?: string
 }
 const paths = (id: string): AppPaths => appPaths(join(app.getPath('userData'), 'apps'), id)
 const json = <T>(key: string, or: T): T => {
@@ -150,6 +156,7 @@ function begin(a: { id: string; chatId: string }, was: Job): undefined {
   if (!run.powers.includes('mail')) return void setJob(a.id, was)
   const { [was.month]: _, ...looked } = was.looked ?? {}
   setJob(a.id, { ...was, at: run.at, phase: 'mail', looked })
+  tellMails(a.id, was.month)
   tellMonth(a.id, 'mail', { cut: false, left: '', why: '', aside: [] })
   sweepParts(was.place)
 }
@@ -197,7 +204,9 @@ const monthName = (j: Job): string => tilde(join(j.folder, j.month))
 
 // ---------- the rows ----------
 /** The entries as the page has them, with what the person changed: `mine` names those fields, `out` leaves one out. */
-interface Page { id: string; mine?: string[]; /** Doubts they said they checked, by what they are about. */ seen?: string[]; out?: boolean; date?: string; amount?: number; cur?: string; tax?: number; number?: string; name?: string }
+interface Page { id: string; mine?: string[]; /** Doubts they said they checked, by what they are about. */ seen?: string[]; out?: boolean; date?: string; amount?: number; cur?: string; tax?: number; number?: string; name?: string; /** The paper `mine` and `seen` were said about. */ said?: string }
+/** What the person said counts for the paper they said it about, never for the next one on the same line. */
+const saidOf = (p: Page | undefined, r: Rec): Page | undefined => (p && p.said === r.mark ? p : undefined)
 const onPage = (id: string): Map<string, Page> => new Map((keptIn(paths(id)).lists('invoices') as unknown as Page[]).map((r) => [r.id, r]))
 const money = (c: number | undefined): number | undefined => (c === undefined ? undefined : c / 100)
 
@@ -209,15 +218,41 @@ export function known(id: string, month: string): Known[] {
     .filter((r) => !page.get(r.id)?.out)
     .map((rec) => {
       const f = rec.facts
-      const p = page.get(rec.id)
+      const p = saidOf(page.get(rec.id), rec)
       const mine = new Set(p?.mine ?? [])
       const own = <T>(k: keyof Page, or: T): T => (mine.has(k) ? (p![k] as T) : or)
       return { rec, state: rec.state, name: cleanCompany(own('name', rec.name)) || rec.name, date: own('date', f?.date), amount: own('amount', money(f?.amount)), cur: own('cur', f?.cur), tax: own('tax', money(f?.tax)), number: own('number', f?.number), doubts: openDoubts(f?.doubts, p) }
     })
 }
 export const tallyOf = (rows: Known[]): Tally => tally(rows.map((k) => ({ ...k, doubts: k.doubts.map((d) => d.say) })))
-/** What nobody looked at for this month. A pass that never came to its end is no whole month either. */
-export const leftOf = (id: string, month: string): string => jobOf(id)?.looked?.[month] ?? 'The mail was not gone through to the end. Press Look again.'
+/** Why the mails themselves were not all gone through. A pass that never came to its end is no whole month either. */
+export const cutOf = (id: string, month: string): string => jobOf(id)?.looked?.[month] ?? 'The mail was not gone through to the end. Press Look again.'
+
+// ---------- the mails ----------
+const mailsOf = (id: string, month: string): OpenMail[] => json(`invoices.mails:${id}:${month}`, [])
+/** The mails nobody has an answer for (shared/invoice-mails.ts), as things stand now. */
+export function openMails(id: string, month: string): OpenMail[] {
+  const here = new Map<string, Set<string>>()
+  for (const by of [-3, -2, -1, 0, 1])
+    for (const r of rowsOf(id, monthAfter(month, by))) if (r.state === 'found' && r.facts?.number) here.set(r.key, (here.get(r.key) ?? new Set()).add(plainNumber(r.facts.number)))
+  const settled = new Set((keptIn(paths(id)).lists('mails') as { id?: unknown; ok?: unknown }[]).filter((m) => m.ok === 'have' || m.ok === 'not').map((m) => String(m.id)))
+  return leftOver(mailsOf(id, month), rowsOf(id, month), here, settled)
+}
+/** What the last look through the mails left open, instead of what the one before did. */
+export function saveMails(id: string, month: string, mails: OpenMail[]): void {
+  const gone = mailsOf(id, month).filter((m) => !mails.some((x) => x.id === m.id))
+  kvSet(`invoices.mails:${id}:${month}`, JSON.stringify(mails))
+  tellMails(id, month, gone)
+}
+/** The page shows those that are open. Said again whenever a paper came in: it may be the answer to one. */
+export function tellMails(id: string, month: string, gone: OpenMail[] = []): void {
+  const all = mailsOf(id, month)
+  if (!all.length && !gone.length) return
+  const open = new Set(openMails(id, month).map((m) => m.id))
+  handIn(paths(id), { say: '', mine: true, put: { mails: [...all, ...gone].map((m) => ({ id: m.id, month, name: m.name, day: m.day, subject: m.subject, why: m.why, open: open.has(m.id) })) } })
+}
+/** All that is still open of a month, in words. Empty is the only thing that lets anybody call it whole. */
+export const leftOf = (id: string, month: string): string => [cutOf(id, month), mailWords(openMails(id, month))].filter(Boolean).join(' ')
 export const words = (id: string, month: string): string => tallyWords(tallyOf(known(id, month)), month, leftOf(id, month))
 /** Companies the person left out because there is nothing to expect: not asked about next month. */
 export const leftOut = (id: string, month: string): Rec[] => {
@@ -225,14 +260,15 @@ export const leftOut = (id: string, month: string): Rec[] => {
   return rowsOf(id, month).filter((r) => page.get(r.id)?.out)
 }
 
-export function putRow(id: string, month: string, r: Rec, picture?: Buffer): void {
+/** `picture`: null, the paper has none; left out, the one on the page stays. */
+export function putRow(id: string, month: string, r: Rec, picture?: Buffer | null): void {
   const all = rowsOf(id, month)
   const at = all.findIndex((x) => x.id === r.id)
   if (at < 0) all.push(r)
   else all[at] = r
   saveRows(id, month, all)
   const f = r.facts
-  const mine = new Set(onPage(id).get(r.id)?.mine ?? [])
+  const mine = new Set(saidOf(onPage(id).get(r.id), r)?.mine ?? [])
   const row: Record<string, unknown> = {
     id: r.id,
     month,
@@ -240,11 +276,13 @@ export function putRow(id: string, month: string, r: Rec, picture?: Buffer): voi
     state: r.state,
     // What is the person's to get has no "Get it" that could not help.
     settled: r.state !== 'missing' && r.state !== 'needs',
-    date: f?.date,
-    amount: money(f?.amount),
-    cur: f?.cur,
-    tax: money(f?.tax),
-    number: f?.number,
+    paper: r.mark,
+    // Empty is said too: nothing of an earlier paper stays on the line.
+    date: f?.date ?? '',
+    amount: money(f?.amount) ?? '',
+    cur: f?.cur ?? '',
+    tax: money(f?.tax) ?? '',
+    number: f?.number ?? '',
     file: r.state === 'found' ? (r.file ?? '') : '',
     where: r.state === 'found' && r.file ? tilde(join(placeOf(id, month), r.file)) : (r.site ? siteUrl(r.site) : undefined),
     from: r.from,
@@ -255,7 +293,7 @@ export function putRow(id: string, month: string, r: Rec, picture?: Buffer): voi
   for (const k of mine) delete row[k]
   const put = (o: object): boolean => handIn(paths(id), { say: '', mine: true, put: { invoices: [{ ...row, ...o }] } }).ok
   // A page that is closed takes only so much in at once: the row matters, its picture does not.
-  if (!(picture && put({ picture: small(picture) }))) put({})
+  if (!(picture && put({ picture: small(picture) }))) put(picture === undefined ? {} : { picture: '' })
 }
 function small(jpg: Buffer): string | undefined {
   const i = nativeImage.createFromBuffer(jpg)
@@ -286,21 +324,21 @@ export function addMissing(id: string, j: Job, c: { key: string; name: string; s
 }
 
 /**
- * One invoice into the folder and onto the page. The same paper, or the same number, is never there twice; one
- * that says the same day and sum without a number of its own is not counted, and that is said.
+ * One invoice into the folder and onto the page, and the only way there. The same paper, or the same number, is never
+ * there twice; one that says the same day and sum without a number of its own is not counted, and that is said.
+ * `text` is asked who issued the paper (`nameDoubt`), also when it was here before and comes back.
  */
-export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; site: string; facts: Facts; kind: Kind; data: Buffer; picture?: Buffer; from: 'mail' | 'site' | 'before' }): 'filed' | 'had' {
+export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; site: string; facts: Facts; text: string; kind: Kind; data: Buffer; picture?: Buffer; from: 'mail' | 'site' | 'before' }): 'filed' | 'had' {
   g.check()
   const { id } = g.run
   const names = inPlace(j.place, plainFiles)
   const all = rowsOf(id, j.month)
   const mark = markOf(x.data)
-  const own = all.filter((r) => r.key === x.key)
+  const own = all.filter((r) => r.key === x.key || sameCompany(r, { name: x.company, site: x.site }))
   const here = (r: Rec): boolean => r.state === 'found' && !!r.file && names.includes(r.file)
-  const num = (n?: string): string => (n ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
   if (all.some((r) => r.mark === mark && here(r))) return 'had'
   for (const r of own.filter((r) => r.facts && here(r))) {
-    const [a, b] = [num(r.facts!.number), num(x.facts.number)]
+    const [a, b] = [plainNumber(r.facts!.number), plainNumber(x.facts.number)]
     if (a && a === b) return 'had'
     if (!(a && b) && x.facts.amount !== undefined && r.facts!.amount === x.facts.amount && r.facts!.cur === x.facts.cur && r.facts!.date === x.facts.date) {
       const said = 'A second paper with the same day and sum came too. It is not counted.'
@@ -308,24 +346,32 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
       return 'had'
     }
   }
+  // Its own line when there was none, or the one that waited for it, or whose file has gone.
+  const old = own.find((r) => r.mark === mark) ?? own.find((r) => r.state !== 'found')
+  const key = old?.key ?? x.key
+  const name = old?.name ?? x.company
+  const site = x.site || old?.site || ''
+  // Nobody could read it at all: that doubt says it already.
+  const doubt = x.facts.doubts.some((d) => d.of === 'unread') ? undefined : nameDoubt(x.text, x.facts.company, { name, site }, x.from)
+  const facts = doubt ? { ...x.facts, doubts: [doubt, ...x.facts.doubts] } : x.facts
   const file = inPlace(j.place, (dir) => {
     const same = sameIn(dir, x.data)
     if (same) return same
-    const name = putFile(dir, nameFor({ date: x.facts.date, month: j.month, company: x.company, number: x.facts.number }, x.kind), x.data)
-    void markFromWeb(join(dir, name))
-    return name
+    const made = putFile(dir, nameFor({ date: facts.date, month: j.month, company: name, number: facts.number }, x.kind), x.data)
+    void markFromWeb(join(dir, made))
+    return made
   })
-  // Its own row when there was none, or the one that waited for it, or whose file has gone.
-  const old = own.find((r) => r.mark === mark) ?? own.find((r) => r.state !== 'found')
-  const free = !all.some((r) => r.id === `${j.month}:${x.key}`)
+  const free = !all.some((r) => r.id === `${j.month}:${key}`)
+  const mail = old?.mail ?? (x.from === 'mail' ? undefined : mailFor(mailsOf(id, j.month), all, key, facts.number))
   putRow(
     id,
     j.month,
-    { id: old?.id ?? `${j.month}:${x.key}${free ? '' : `:${mark.slice(0, 6)}`}`, key: x.key, name: old?.name ?? x.company, site: x.site || old?.site || '', state: 'found', note: '', facts: x.facts, file, mark, from: x.from },
-    x.picture
+    { id: old?.id ?? `${j.month}:${key}${free ? '' : `:${mark.slice(0, 6)}`}`, key, name, site, state: 'found', note: '', facts, file, mark, from: x.from, ...(mail ? { mail } : {}) },
+    x.picture ?? null
   )
+  if (x.from !== 'mail') tellMails(id, j.month)
   const s = sendersOf(id)
-  remember(s, x.key, { name: old?.name ?? x.company, site: x.site || old?.site || '' }, j.month)
+  remember(s, key, { name, site }, j.month)
   saveSenders(id, s)
   return 'filed'
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { expected, followRefusal, INVOICES, invoicesToolRefusal, keyOf, likelyMonth, mayBill, monthAfter, fitOf, openRefusal, remember, requestRefusal, saysKeepOut, senderOf, siteOfHost, tally, tallyWords, whose, type Senders } from './invoices'
+import { expected, followRefusal, INVOICES, invoicesToolRefusal, keyOf, likelyMonth, mayBill, monthAfter, fitOf, issuerIn, nameDoubt, openRefusal, remember, requestRefusal, saysKeepOut, senderOf, siteOfHost, tally, tallyWords, whose, type Senders } from './invoices'
 
 describe('who bills', () => {
   it('is one company however its mails are signed', () => {
@@ -90,8 +90,8 @@ it('a month with something missing is never called complete, and nothing unread 
 })
 
 it('a month of which something was left out is never told as whole (R6)', () => {
-  expect(tallyWords(tally([{ name: 'A', state: 'found', amount: 1, cur: 'EUR' }]), '2026-12', 'One mail could not be read whole.')).toBe('December 2026: 1 of 1 invoices, EUR 1.00. Not everything was looked at: One mail could not be read whole.')
-  expect(tallyWords(tally([]), '2026-12', 'Some mails were left out.')).toContain('Not everything was looked at')
+  expect(tallyWords(tally([{ name: 'A', state: 'found', amount: 1, cur: 'EUR' }]), '2026-12', 'One mail could not be read whole.')).toBe('December 2026: 1 of 1 invoices, EUR 1.00. Still open: One mail could not be read whole.')
+  expect(tallyWords(tally([]), '2026-12', 'Some mails were left out.')).toContain('Still open')
 })
 
 it('says before the first start what leaves this Mac, and promises only what is held (R8, R1)', () => {
@@ -125,4 +125,21 @@ describe('whose paper a saved file is (N2)', () => {
     expect(whose(paper('Harbor'), 'Harbor', 'Harbor Cloud december.pdf', two)).toEqual({ row: two[1], sure: false })
     expect(whose(paper('Willow Domains', 'Kestrel Mobile'), 'Willow Domains', 'kestrel-mobile.pdf', [kestrel])).toEqual({ row: kestrel, sure: false })
   })
+})
+
+it('the one check of who issued a paper, whatever way it came (M2, M3)', () => {
+  const text = (from: string, more = ''): string => `${from}\nInvoice number: 7\nBill to: Example Studio\nTotal amount 96.00 EUR\n${more}`
+  const kestrel = { name: 'Kestrel Mobile', site: 'kestrel.example' }
+  for (const from of ['mail', 'site', 'before'] as const) {
+    expect(nameDoubt(text('Willow Domains', 'Paid with your Kestrel Mobile account'), 'Willow Domains', kestrel, from)).toEqual({ of: 'name', say: 'The paper says it is from Willow Domains. Check that it is from Kestrel Mobile.' })
+    expect(nameDoubt(text('Kestrel Mobile'), 'Kestrel Mobile Ltd', kestrel, from)).toBeUndefined()
+    // Only named as the one who gets it.
+    expect(nameDoubt(text('Willow Domains').replace('Example Studio', 'Kestrel Mobile'), 'Kestrel Mobile', kestrel, from)).toMatchObject({ of: 'name' })
+  }
+  // Nearly the name: enough only from their own address.
+  expect(nameDoubt(text('Kestrel Mobile Services'), 'Kestrel Mobile Services', kestrel, 'mail')).toBeUndefined()
+  expect(nameDoubt(text('Kestrel Mobile Services'), 'Kestrel Mobile Services', kestrel, 'before')).toMatchObject({ of: 'name' })
+  expect(nameDoubt(text('Kestrel Mobile Services'), 'Kestrel Mobile Services', { ...kestrel, site: '' }, 'mail')).toMatchObject({ of: 'name' })
+  expect(issuerIn('Willow\nBill to:\nExample Studio\nTotal', 'Example Studio')).toBeUndefined()
+  expect(issuerIn('Bill to: Example Studio\nWillow Domains\nTotal', 'Willow Domains')).toBe('Willow Domains')
 })

@@ -169,10 +169,16 @@ export function cleanCompany(raw: unknown): string {
 /** Money in cents as a person reads it on a line about a doubt. */
 const said = (c: number): string => (c / 100).toFixed(2)
 
+const NAMED = /\b(invoice|receipt|credit note|rechnung|gutschrift|quittung|beleg|facture|reçu|avoir|factura|fatura|recibo|fattura|ricevuta|factuur|faktura|faktúra|kvitto|lasku|račun|arve|rėķins|sąskaita)|számla|фактура|счёт|счет|рахунок|τιμολόγιο|חשבונית|فاتورة|請求書|领收|領収書|发票|發票|청구서/iu
+const hasAmount = (text: string): boolean => linesOf(text).some((l) => amountsIn(l).length > 0)
 /** Whether a text is an invoice or a receipt at all: general terms, a leaflet or a delivery note is not. */
-export function looksLikeInvoice(text: string): boolean {
-  return /\b(invoice|receipt|credit note|rechnung|gutschrift|quittung|beleg|facture|reçu|avoir|factura|recibo|fattura|ricevuta|factuur|számla|faktura|kvitto)/i.test(text) && linesOf(text).some((l) => amountsIn(l).length > 0)
-}
+export const looksLikeInvoice = (text: string): boolean => NAMED.test(text) && hasAmount(text)
+const COMMON = /(?<!\p{L})(the|and|of|to|is|for|und|der|die|das|mit|für|de|la|le|les|et|des|el|los|y|en|il|di|che|e|het|van|een|os|da|i|w|na|z|je|se|a|az|és|och|att|det|og|er|ja|on|şi|cu|ve|bir)(?!\p{L})/giu
+/**
+ * A paper beside an invoice that no rule here knows for one, yet may be: there is money on it, or its words are in no
+ * tongue these rules know (letters without a map, a foreign script). Terms and leaflets are neither.
+ */
+export const mayBeInvoice = (text: string): boolean => hasAmount(text) || (text.match(COMMON)?.length ?? 0) < 2
 export const isCreditNote = (text: string): boolean => /\bcredit note\b|\bgutschrift\b|\bnota di credito\b|\bcreditnota\b|\bnota de crédito\b/i.test(linesOf(text).slice(0, 25).join('\n'))
 
 /** The two readings against the paper. `mailed`: the day it came, only ever to settle which of two readings of "03/04/2026" is meant. */

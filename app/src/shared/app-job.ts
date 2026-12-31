@@ -114,7 +114,7 @@ export function jobState(
   return {
     what: job.what,
     at: job.at,
-    ...(n ? { found: `${n} ${n === 1 ? start.found.one : start.found.many}` } : {}),
+    ...(n ? { found: `${n} ${job.had ? 'new ' : ''}${n === 1 ? start.found.one : start.found.many}` } : {}),
     ...(job.item ? { item: job.item } : {}),
     ...(steps.length ? { steps } : {}),
     ...(waits ? { waits } : {}),

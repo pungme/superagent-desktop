@@ -13,12 +13,15 @@ import type { Kind } from './invoice-files'
  */
 const SCRIPT = `
 ObjC.import('PDFKit'); ObjC.import('AppKit'); ObjC.import('Vision')
+let failed = false
 function words(path) {
   const h = $.VNImageRequestHandler.alloc.initWithURLOptions($.NSURL.fileURLWithPath(path), $({}))
   const q = $.VNRecognizeTextRequest.alloc.init
   q.recognitionLevel = 0; q.usesLanguageCorrection = false
   h.performRequestsError($([q]), null)
   const out = [], r = q.results
+  // No list at all is Vision giving up (a busy Mac), not a paper without words.
+  if (r.count === undefined) { failed = true; return '' }
   for (let i = 0; i < r.count; i++) { const c = r.objectAtIndex(i).topCandidates(1); if (c.count) out.push(c.objectAtIndex(0).string.js) }
   return out.join('\\n')
 }
@@ -46,7 +49,7 @@ function run(argv) {
     save(img, small, 0.6)
     text = words(file); scan = true
   }
-  return JSON.stringify({ ok: true, pages, text: text.slice(0, 60000), scan, part: text.length > 60000 || (scan ? pages > 1 : pages > 6) })
+  return JSON.stringify({ ok: true, failed, pages, text: text.slice(0, 60000), scan, part: text.length > 60000 || (scan ? pages > 1 : pages > 6) })
 }`
 
 export const WARM = `
@@ -90,23 +93,44 @@ export interface Paper {
 /**
  * Vision compiles its model on first use into a cache the fence may read and not write: with none there (a new Mac,
  * a cleaned one) every picture reads as empty. It is filled by reading a small picture of our own, outside the
- * fence; a stranger's paper is only ever read inside. Once per run of the app.
+ * fence; a stranger's paper is only ever read inside. Once per run of the app, unless it did not work.
  */
 let warmed: Promise<void> | undefined
+/** On a busy Mac one picture took 37 seconds, on an idle one a quarter of a second. */
+const READ_MS = 90_000
 export const warmReader = (): Promise<void> =>
   (warmed ??= new Promise((done) =>
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', WARM], { timeout: 60_000 }, () => done())
+    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', WARM], { timeout: READ_MS }, (_err, out) => {
+      // It can give up too, without an error: only our own picture read makes it ready.
+      if (String(out ?? '').trim() !== '1') warmed = undefined
+      done()
+    })
   ))
 
 export async function openPaper(data: Buffer, kind: Kind, warm: () => Promise<void> = warmReader, signal?: AbortSignal): Promise<Paper | null> {
-  const p = await openOnce(data, kind, signal)
-  if (!p?.scan || p.text.trim() || signal?.aborted) return p
-  await warm()
-  return (await openOnce(data, kind, signal)) ?? p
+  return again(() => openOnce(data, kind, signal), warm, signal)
 }
-async function openOnce(data: Buffer, kind: Kind, signal?: AbortSignal): Promise<Paper | null> {
-  if (kind === 'xml' || kind === 'csv') return { text: kind === 'xml' ? xmlWords(data.toString('utf8')) : data.toString('utf8').slice(0, 60_000), pages: 1, ...(kind === 'csv' && data.length > 60_000 ? { part: true } : {}) }
-  if (process.platform !== 'darwin') return { text: '', pages: 1 }
+/** 'failed': the reader did not get to an answer, which says nothing about the paper. null: it is no such file. */
+export type Opened = { paper: Paper; failed?: boolean } | 'failed' | null
+/** An empty picture is empty when it reads so twice; a reader that failed is made ready again and asked up to four times. */
+export async function again(once: () => Promise<Opened>, warm: () => Promise<void>, signal?: AbortSignal): Promise<Paper | null> {
+  let best: Paper | null = null
+  for (let i = 0; i < 4; i++) {
+    const p = await once()
+    if (p === null) return best
+    const failed = p === 'failed' || !!p.failed
+    if (p !== 'failed') {
+      best = p.paper
+      if (!failed && (!best.scan || best.text.trim() || i)) return best
+    }
+    if (signal?.aborted) return best
+    if (i < 3) await warm()
+  }
+  return best
+}
+async function openOnce(data: Buffer, kind: Kind, signal?: AbortSignal): Promise<Opened> {
+  if (kind === 'xml' || kind === 'csv') return { paper: { text: kind === 'xml' ? xmlWords(data.toString('utf8')) : data.toString('utf8').slice(0, 60_000), pages: 1, ...(kind === 'csv' && data.length > 60_000 ? { part: true } : {}) } }
+  if (process.platform !== 'darwin') return { paper: { text: '', pages: 1 } }
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'superagent-paper-')))
   const [file, small, large] = [`in.${kind}`, 'small.jpg', 'large.jpg'].map((n) => join(dir, n))
   try {
@@ -115,16 +139,17 @@ async function openOnce(data: Buffer, kind: Kind, signal?: AbortSignal): Promise
       execFile(
         '/usr/bin/sandbox-exec',
         ['-p', readerFence(dir, realpathSync.native(homedir())), '/usr/bin/osascript', '-l', 'JavaScript', '-e', SCRIPT, file, kind, small, large],
-        { timeout: 30_000, signal, maxBuffer: 4 * 1024 * 1024, cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir } },
+        { timeout: READ_MS, signal, maxBuffer: 4 * 1024 * 1024, cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir } },
         (_err, out) => done(String(out ?? ''))
       )
     )
-    const r = JSON.parse(said.trim() || '{}') as { ok?: boolean; pages?: number; text?: string; scan?: boolean; locked?: boolean; part?: boolean }
+    if (!said.trim()) return 'failed'
+    const r = JSON.parse(said) as { ok?: boolean; failed?: boolean; pages?: number; text?: string; scan?: boolean; locked?: boolean; part?: boolean }
     if (!r.ok) return null
     const picture = existsSync(small) ? readFileSync(small) : undefined
-    return { text: String(r.text ?? ''), pages: Number(r.pages) || 1, ...(r.scan ? { scan: true } : {}), ...(r.locked ? { locked: true } : {}), ...(r.part ? { part: true } : {}), ...(picture && picture.length < 260_000 ? { picture } : {}) }
+    return { ...(r.failed ? { failed: true } : {}), paper: { text: String(r.text ?? ''), pages: Number(r.pages) || 1, ...(r.scan ? { scan: true } : {}), ...(r.locked ? { locked: true } : {}), ...(r.part ? { part: true } : {}), ...(picture && picture.length < 260_000 ? { picture } : {}) } }
   } catch {
-    return null
+    return 'failed'
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

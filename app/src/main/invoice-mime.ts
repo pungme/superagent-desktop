@@ -17,7 +17,13 @@ export interface OpenedMail {
   text: string
   /** Something was cut off or could not be unpacked. */
   partly: boolean
+  /** How many attached files are named in it without a byte of them: not loaded by Mail yet. */
+  missing: number
+  /** Mails inside this one: Mail counts each as a file. */
+  inside: number
 }
+/** A name that says it is a paper, or a photo of one. */
+export const PAPER = /\.(pdf|xml|csv|hei[cf]|tiff?)$/i
 const MAX_PARTS = 60
 const MAX_DEPTH = 8
 export const MAX_FILE = 20 * 1024 * 1024
@@ -64,15 +70,15 @@ const words = (html: string): string =>
     .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&euro;/gi, '€').replace(/&pound;/gi, '£')
 
 export function openMail(source: string): OpenedMail {
-  const out: OpenedMail = { files: [], text: '', partly: false }
+  const out: OpenedMail = { files: [], text: '', partly: false, missing: 0, inside: 0 }
   let html = ''
   let seen = 0
   const walk = (raw: string, depth: number): void => {
     if (++seen > MAX_PARTS || depth > MAX_DEPTH) return void (out.partly = true)
     const cut = /\r?\n\r?\n/.exec(raw)
-    if (!cut) return
-    const h = headers(raw.slice(0, cut.index))
-    const body = raw.slice(cut.index + cut[0].length)
+    // Without an empty line there is no body: a file that is only named here, or nothing.
+    const h = headers(cut ? raw.slice(0, cut.index) : raw)
+    const body = cut ? raw.slice(cut.index + cut[0].length) : ''
     const ct = h.get('content-type') ?? 'text/plain'
     const type = ct.split(';')[0].trim().toLowerCase()
     if (type.startsWith('multipart/')) {
@@ -96,13 +102,13 @@ export function openMail(source: string): OpenedMail {
       return
     }
     // A mail inside the mail is somebody else's, forwarded: its files count too.
-    if (type === 'message/rfc822') return walk(body, depth + 1)
+    if (type === 'message/rfc822') return (out.inside++, walk(body, depth + 1))
     if (body.length > MAX_FILE * 1.4) return void (out.partly = true)
     const data = decode(body, h.get('content-transfer-encoding') ?? '')
     const inline = !/^attachment/i.test(where) && h.has('content-id')
     if (data.length) out.files.push({ type, name: name.slice(0, 200), data, ...(inline ? { inline: true as const } : {}) })
-    // Attached, and nothing of it is here.
-    else if (!inline) out.partly = true
+    // Attached, and nothing of it is here. A drawing in the words may be a logo; anything else is no drawing.
+    else if (!inline || !/^image\//.test(type) || PAPER.test(name)) out.missing++
   }
   walk(source, 0)
   out.text = (out.text.trim() || html).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim().slice(0, 60_000)

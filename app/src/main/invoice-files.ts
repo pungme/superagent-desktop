@@ -74,6 +74,8 @@ function cellsOf(text: string, sep: string): string[][] | null {
 }
 /** The person's spreadsheet may be told by the file itself where to cut. */
 const OWN_CUT = /^[\s"'\ufeff]*sep\s*=/i
+/** An old format (SYLK) by its first letters, whatever the file is called: sums in it need no "=". A plain table may start so too; it is refused and named. */
+const SYLK = /^[\s"'\ufeff]*(ID|[Ii][Dd](?!\p{L}))/u
 /**
  * Every cell of the whole file, cut at each sign a spreadsheet might cut at (which one it takes depends on the
  * person's country): none may be something it would run. One that cannot be cut cleanly is not kept.
@@ -82,7 +84,7 @@ const OWN_CUT = /^[\s"'\ufeff]*sep\s*=/i
  */
 export function safeTable(text: string): boolean {
   if (Buffer.byteLength(text) > TABLE.bytes) return false
-  if (OWN_CUT.test(text) || text.split(/[,;\t|\r\n\v\f\u0085\u2028\u2029]/).some(runs)) return false
+  if (OWN_CUT.test(text) || SYLK.test(text) || text.split(/[,;\t|\r\n\v\f\u0085\u2028\u2029]/).some(runs)) return false
   let table = false
   for (const sep of [',', ';', '\t', '|']) {
     const rows = cellsOf(text, sep)
@@ -175,6 +177,8 @@ export function nameIt(dir: string, part: string, name: string): string {
 /** The plain files in there, without the hidden ones. */
 export const plainFiles = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name)
+/** What a person sees in there, with whether it is a plain file. */
+export const savedFiles = (dir: string): { name: string; plain: boolean }[] => readdirSync(dir, { withFileTypes: true }).filter((e) => !e.name.startsWith('.')).map((e) => ({ name: e.name, plain: e.isFile() }))
 /** The very same file is there already, from an earlier run or put there by the person: its name. */
 export function sameIn(dir: string, data: Buffer): string | undefined {
   const mark = markOf(data)

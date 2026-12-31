@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Senders } from '../shared/invoices'
 import { bill, mail, pdf } from './__fixtures__/invoices/make'
-import { beginMail, goOnMail, leftOutOf, type Found, type Head, type MailDeps } from './invoice-mail'
+import { leftOver, mailWords, plainNumber } from '../shared/invoice-mails'
+import { beginMail, goOnMail, type Found, type Head, type MailDeps } from './invoice-mail'
 import { FolderChanged } from './invoice-place'
 import { readPaper, type Paper } from './invoice-read'
 
@@ -11,7 +12,7 @@ interface M extends Head { source: string; files?: number }
 const inv = (o: Partial<Parameters<typeof bill>[0]> & { company: string; number: string }, more?: string[]): Buffer => bill({ date: '2026-12-03', net: '20.00', tax: '4.00', total: '24.00', cur: 'EUR', ...o }, more)
 const m = (from: string, subject: string, date: string, files: Buffer[] = [], text = 'Hello'): M => ({ sender: from, subject, date: `${date}T09:00:00.000Z`, rfc: `${from}${subject}${date}`, source: mail({ from, subject, text, files: files.map((data, i) => ({ name: `f${i}.pdf`, data })) }) })
 
-async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}): Promise<{ found: Found[]; pending: string[]; senders: Senders; read: number; left: string }> {
+async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}): Promise<{ found: Found[]; pending: string[]; senders: Senders; read: number; cut: boolean; left: string }> {
   const found: Found[] = []
   let read = 0
   const d: MailDeps<M> = {
@@ -27,7 +28,12 @@ async function run(box: M[], senders: Senders = {}, o: Partial<MailDeps<M>> = {}
   }
   const p = await beginMail('2026-12', senders, d)
   await goOnMail(p, d, 1e9)
-  return { found, pending: [...p.pending].map(([k, x]) => `${k}: ${x.lost ?? x.why}`), senders, read, left: leftOutOf(p) }
+  const here = new Map<string, Set<string>>()
+  for (const f of found) if (f.facts.number) here.set(f.key, (here.get(f.key) ?? new Set()).add(plainNumber(f.facts.number)))
+  const open = leftOver(p.open, found.map((f) => ({ key: f.key, state: 'found' })), here, new Set())
+  // What would get a line under Missing, and what would be named.
+  const pending = open.filter((x, i) => !x.other && !found.some((f) => f.key === x.key) && open.findIndex((y) => y.key === x.key) === i)
+  return { found, pending: pending.map((x) => `${x.key}: ${x.note ?? (x.site ? 'site' : 'nowhere')}`), senders, read, cut: p.cut, left: mailWords(open) }
 }
 
 describe('a made-up mailbox', () => {
@@ -51,6 +57,8 @@ describe('a made-up mailbox', () => {
     ])
     expect(r.found.map((f) => f.facts.number)).toEqual(['P-12'])
     expect(r.pending).toEqual([])
+    // A mail of December all the same: named, not dropped.
+    expect(r.left).toBe('One mail gave no invoice for this month: Late Ltd, 2 December (its invoice is of November 2026).')
   })
   it('a mail that only says "it is ready" is missing, and so is a file Mail has not loaded', async () => {
     const r = await run([
@@ -102,15 +110,15 @@ describe('hostile mails', () => {
 describe('what is left out is said (R6)', () => {
   it('more mails than are opened, more files than are looked at, and a file that is not here', async () => {
     const many = Array.from({ length: 401 }, (_, i) => m(`C${i} <billing@c${i}.example>`, 'Invoice', '2026-12-04'))
-    expect((await run(many)).left).toContain('some mails were left out')
-    expect((await run(many.slice(0, 400))).left).toBe('')
+    expect((await run(many)).cut).toBe(true)
+    expect((await run(many.slice(0, 400))).cut).toBe(false)
     const files = Array.from({ length: 13 }, (_, i) => inv({ company: 'Many', number: `M-${i + 100}`, total: `${i + 30}.00` }))
     const r = await run([m('Many <billing@many.example>', 'Invoice', '2026-12-04', files)])
-    expect([r.found.length, r.left]).toEqual([12, 'One mail could not be read whole: Many, 4 December (it has more files than are looked at).'])
+    expect([r.found.length, r.left]).toEqual([12, 'One mail gave no invoice for this month: Many, 4 December (it has more files than are looked at).'])
     // Also when the same company has another invoice here, so that no line of its own says it.
     const one = m('Two <billing@two.example>', 'Invoice', '2026-12-04', [inv({ company: 'Two', number: 'T-200' })])
     const two = await run([one, { ...m('Two <billing@two.example>', 'Invoice again', '2026-12-05'), files: 1 }])
-    expect([two.found.length, two.left]).toEqual([1, 'One mail could not be read whole: Two, 5 December (its file is not on this Mac yet).'])
+    expect([two.found.length, two.left]).toEqual([1, 'One mail gave no invoice for this month: Two, 5 December (its file is not on this Mac yet).'])
   })
   // N1. Each beside a good invoice of the same company, which hid it before.
   const good = inv({ company: 'Two', number: 'T-200' })
@@ -133,7 +141,7 @@ describe('what is left out is said (R6)', () => {
     ['a large picture without words', [{ name: 'photo.png', type: 'image/png', data: PNG }], 1, 'a picture in it has no words to read']
   ])('a mail whose paper is %s is counted and named, also beside another invoice of theirs (N1)', async (_what, files, found, why) => {
     const r = await run(second(files), {}, { open })
-    expect([r.found.length, r.left]).toEqual([found, `One mail could not be read whole: Two, 5 December (${why}).`])
+    expect([r.found.length, r.left]).toEqual([found, `One mail gave no invoice for this month: Two, 5 December (${why}).`])
   })
   it('what is no paper is no reason to worry: a logo in the words, a signature, a date', async () => {
     const r = await run(second([{ name: 'a.pdf', data: other }, { name: 'logo.png', type: 'image/png', data: PNG, cid: true }, { name: 'smime.p7s', type: 'application/pkcs7-signature', data: Buffer.alloc(90, 1) }, { name: 'due.ics', type: 'text/calendar', data: Buffer.from('BEGIN:VCALENDAR'.padEnd(40)) }]), {}, { open })
@@ -141,7 +149,7 @@ describe('what is left out is said (R6)', () => {
   })
   it('many of them are counted, three are named', async () => {
     const r = await run(Array.from({ length: 5 }, (_, i) => m(`C${i} <billing@c${i}.example>`, 'Invoice', `2026-12-0${i + 1}`, [other.subarray(0, 300)])))
-    expect(r.left).toMatch(/^5 mails could not be read whole: C0, 1 December .*; C2, 3 December \(a PDF in it is damaged\); and 2 more\.$/)
+    expect(r.left).toMatch(/^5 mails gave no invoice for this month: C0, 1 December .*; C2, 3 December \(a PDF in it is damaged\); and 2 more\.$/)
     expect(r.left.length).toBeLessThan(400)
   })
 })
@@ -160,5 +168,61 @@ describe('a stop holds after every wait (R2)', () => {
     })
   it('a folder that changed ends the pass, it is no unread mail', async () => {
     await expect(run(box, {}, { found: () => { throw new FolderChanged() } })).rejects.toThrow(/not the one you chose/)
+  })
+})
+
+describe('every invoice mail of the month has one end (M1)', () => {
+  const NW = 'Northwind Cloud <billing@northwind.example>'
+  const good = m(NW, 'Your invoice', '2026-12-02', [inv({ company: 'Northwind Cloud', number: 'NW-1' })])
+  type P = { h: string[]; data?: Buffer; body?: string }
+  const part = (name: string, type: string, data: Buffer, how = 'attachment', more: string[] = []): P => ({ h: [`Content-Type: ${type}; name="${name}"`, `Content-Disposition: ${how}; filename="${name}"`, 'Content-Transfer-Encoding: base64', ...more], data })
+  const only = (name: string, type: string, o: { how?: string; more?: string[]; body?: string } = {}): P => ({ h: part(name, type, Buffer.alloc(0), o.how, o.more).h, body: o.body })
+  const raw = (parts: P[], text = 'Hello'): string => ['Content-Type: multipart/mixed; boundary="b"', '', '--b', 'Content-Type: text/plain', '', text, ...parts.flatMap((p) => ['--b', ...p.h, ...(p.data ? ['', p.data.toString('base64')] : p.body === undefined ? [] : ['', p.body])]), '--b--', ''].join('\n')
+  const more = (parts: P[], o: { text?: string; subject?: string; day?: string; from?: string; files?: number } = {}): M => ({ ...m(o.from ?? NW, o.subject ?? 'Your invoice', o.day ?? '2026-12-12'), rfc: `more${o.day}${o.subject}`, source: raw(parts, o.text), files: o.files ?? parts.length })
+  const logo = part('l.png', 'image/png', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(90)]), 'inline', ['Content-Id: <l>'])
+  const icelandic = pdf(['Northwind Cloud', 'Reikningur nr 5512', 'Samtals 24,00 EUR', 'Takk fyrir viðskiptin'])
+  const garbled = pdf(['Qruwkzlqg Forxg', 'Lqyrlfh qxpehu QZ 3', 'Wrwdo dprxqw 24.00 HXU', 'Wkdqn brx iru brxu rughu'])
+  const lost = 'its file is not on this Mac yet'
+  it.each<[string, M, string]>([
+    ['only says it is ready', more([]), 'no invoice found in it'],
+    ['a language no rule knows', more([part('r.pdf', 'application/pdf', icelandic)]), 'a PDF in it may be an invoice, but nobody could tell'],
+    ['letters without a map', more([part('r.pdf', 'application/pdf', garbled)]), 'a PDF in it may be an invoice, but nobody could tell'],
+    ['terms and nothing else', more([part('t.pdf', 'application/pdf', pdf(['General terms of the house', 'Nothing here is to be paid by anybody and all of it is long']))]), 'no invoice found in it'],
+    ['a photo in the words, as an iPhone sends it', more([part('IMG_1.HEIC', 'image/heic', Buffer.alloc(90_000, 7), 'inline', ['Content-Id: <p>'])]), 'a file in it is of a kind that is not kept'],
+    ['a PDF not loaded, beside a logo', more([logo, only('b.pdf', 'application/pdf')]), lost],
+    ['the same with an empty body', more([logo, only('b.pdf', 'application/pdf', { body: '' })]), lost],
+    ['the same drawn in the words', more([logo, only('b.pdf', 'application/pdf', { how: 'inline', more: ['Content-Id: <p>'], body: '' })]), lost],
+    ['a file Mail counts and the raw mail does not have', more([logo], { files: 2 }), lost],
+    ['no sender', more([], { from: 'Accounts', subject: 'Invoice 7731' }), 'no invoice found in it'],
+    ['an offer beside it, and a file', more([part('r.pdf', 'application/pdf', garbled)], { subject: 'Your invoice and a special offer' }), 'a PDF in it may be an invoice, but nobody could tell'],
+    ['sent in January about December', more([], { subject: 'Your December invoice is ready', day: '2027-01-02' }), 'no invoice found in it']
+  ])('%s: named, also beside a good invoice of theirs', async (_what, second, why) => {
+    const r = await run([good, second], {}, { now: () => Date.parse('2027-01-10T12:00:00Z') })
+    expect([r.found.length, r.left.includes(`(${why})`), r.left.startsWith('One mail gave no invoice for this month')]).toEqual([1, true, true])
+  })
+  it('a second paper in the same mail that may be an invoice is not lost behind the first', async () => {
+    const r = await run([more([part('a.pdf', 'application/pdf', inv({ company: 'Northwind Cloud', number: 'NW-1' })), part('b.pdf', 'application/pdf', garbled)])])
+    expect([r.found.length, r.left]).toEqual([1, 'One mail gave no invoice for this month: Northwind Cloud, 12 December (a PDF in it may be an invoice, but nobody could tell).'])
+    const terms = pdf(['General terms of the house', 'Nothing here is to be paid by anybody and all of it is long'])
+    expect((await run([more([part('a.pdf', 'application/pdf', inv({ company: 'Northwind Cloud', number: 'NW-1' })), part('t.pdf', 'application/pdf', terms)])])).left).toBe('')
+  })
+  it('no false alarm: a reminder whose number is here, a leaflet, a mail of January', async () => {
+    const box = [good, more([], { subject: 'Reminder: invoice NW-1' , day: '2026-12-10' }), more([], { subject: 'Invoice template for you', day: '2026-12-11' }), more([], { subject: 'Your invoice is ready', day: '2027-01-05' })]
+    // NW-1 has three signs: enough. Nobody named, and no line of its own.
+    expect(await run(box, {}, { now: () => Date.parse('2027-01-10T12:00:00Z') })).toMatchObject({ left: '', pending: [] })
+  })
+})
+
+describe('whose paper came by mail (M3)', () => {
+  const willow = (more: string[] = []): Buffer => inv({ company: 'Willow Domains', number: 'WD-1' }, more)
+  const says = async (): Promise<string> => JSON.stringify({ company: 'Willow Domains' })
+  const go = (from: string, subject: string, senders: Senders = {}): ReturnType<typeof run> => run([m(from, subject, '2026-12-05', [willow()])], senders, { read: (p, mailed) => readPaper(p, says, mailed) })
+  it('a paper somebody passed on is of who issued it, under the line that company has', async () => {
+    expect((await go('Anna Berg <anna@studio.example>', 'Fwd: Invoice WD-1')).found[0]).toMatchObject({ company: 'Willow Domains', key: '~willow-domains', site: '' })
+    expect((await go('Anna Berg <anna@gmail.com>', 'Invoice WD-1')).found[0]).toMatchObject({ company: 'Willow Domains' })
+    expect((await go('Anna Berg <anna@studio.example>', 'WG: Invoice', { 'willow.example': { name: 'Willow', site: 'willow.example', months: [] }, 'x.example': { name: 'Willow Domains', site: 'x.example', months: [] } })).found[0]).toMatchObject({ key: 'x.example' })
+  })
+  it('one a company sent stays under the company; filing it asks whether it is theirs', async () => {
+    expect((await go('Kestrel Mobile <billing@kestrel.example>', 'Your invoice')).found[0]).toMatchObject({ company: 'Kestrel Mobile', facts: { company: 'Willow Domains' }, text: expect.stringContaining('Willow Domains') })
   })
 })

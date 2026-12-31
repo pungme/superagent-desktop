@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { basename, join } from 'node:path'
@@ -399,12 +399,183 @@ test('a mail with a damaged invoice is named, also when that company has another
     await expect(panel(t.page)).toContainText('Two are here.', { timeout: 60_000 })
     await expect.poll(t.text).toContain('2 invoices found')
     expect(await t.text()).not.toContain('invoices are here')
-    expect(await t.text()).toMatch(/There may be more: .*One mail could not be read whole: Northwind Cloud, 20 \w+ \(a PDF in it is damaged\)/)
-    expect(t.calls().at(-1)?.said).toContain('Not everything was looked at')
+    expect(await t.text()).toContain('There may be more: one mail gave no invoice for this month.')
+    expect(await t.text()).toMatch(/Mail of 20 \w+: a PDF in it is damaged/)
+    expect(t.calls().at(-1)?.said).toContain('Still open: One mail gave no invoice')
     expect(readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')).toContain('a PDF in it is damaged')
     await t.shot('11-damaged-invoice')
   } finally {
     await t.run.app.close()
+  }
+})
+
+test('every invoice mail ends where the person can see it, and a forwarded paper is of who issued it (M1, M3)', async () => {
+  const NW = 'Northwind Cloud <billing@northwind.example>'
+  const t = await begin([
+    letter(NW, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),
+    letter(NW, 'Your second invoice is ready', day(M, 9)),
+    letter(NW, 'Your invoice NW-3', day(M, 12), [pdf(['Qruwkzlqg Forxg', 'Lqyrlfh qxpehu QZ 3', 'Wrwdo dprxqw 24.00 HXU', 'Wkdqn brx iru brxu rughu'])]),
+    letter(NW, 'Reminder: invoice NW-1', day(M, 15)),
+    letter('Anna Berg <anna@studio.example>', 'Fwd: Invoice WD-1', day(M, 14), [inv('Willow Domains', 'WD-1', 14, '80.00', '16.00', '96.00')]),
+    letter('Kestrel Mobile <billing@kestrel.example>', 'Your invoice', day(M, 16), [inv('Quillfeather Post', 'QP-1', 16, '2.00', '0.40', '2.40')])
+  ], [{ when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'Finished.' }, { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('finish')], say: 'Looked again.' }, { when: 'Make the table', steps: [T('finish')], say: 'Made again.' }], { reads: true })
+  const { page } = t
+  const press = (label: string): Promise<unknown> => inApp(t.run.app, t.id, `[...document.querySelectorAll('.mails button')].find((b) => b.getAttribute('aria-label')?.startsWith(${JSON.stringify(label)}))?.click()`)
+  const sheet = (): string => readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')
+  try {
+    await t.go()
+    await expect(panel(page)).toContainText('Finished.', { timeout: 60_000 })
+    await expect.poll(t.text).toContain('There may be more: 2 mails gave no invoice for this month.')
+    const text = await t.text()
+    expect(text).toMatch(/Mail of 9 \w+: no invoice found in it/)
+    expect(text).toMatch(/Mail of 12 \w+: a PDF in it may be an invoice, but nobody could tell/)
+    // The reminder's invoice is here by its number.
+    expect(text).not.toMatch(/Mail of 15/)
+    expect(text).toMatch(/3 invoices found.*1 to check/)
+    expect(text).not.toContain('invoices are here')
+    expect(t.calls().map((c) => c.said).join()).not.toContain('Nothing is missing')
+    expect(sheet().match(/Mail of \d+ \w+:/g)).toHaveLength(2)
+    // Passed on by a person: of who issued it. Sent by another company: the doubt.
+    expect(t.files()).toContain(`${day(M, 14)} Willow Domains WD-1.pdf`)
+    expect(text).not.toContain('Anna Berg')
+    expect(text).toContain('The paper says it is from Quillfeather Post. Check that it is from Kestrel Mobile.')
+    await t.shot('13-mails-without-invoice')
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Willow Domains').id)`)
+    await t.shot('14-forwarded-invoice')
+
+    // Settled one by one, for that mail only, and it can be taken back.
+    await press('Not an invoice: Northwind Cloud, 9')
+    await expect.poll(t.text).toContain('There may be more: one mail gave no invoice for this month.')
+    await press('I have it: Northwind Cloud, 12')
+    await expect.poll(t.text).toContain('Mails you settled')
+    expect(await t.text()).not.toContain('gave no invoice')
+    await inApp(t.run.app, t.id, `checked(DB.invoices.find((x) => x.name === 'Kestrel Mobile'), 'name')`)
+    await expect.poll(t.text).toContain('All 3 invoices are here')
+    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Show again'))?.click()`)
+    await expect.poll(t.text).toContain('There may be more: one mail gave no invoice for this month.')
+    await press('Not an invoice: Northwind Cloud, 9')
+    await expect.poll(t.text).toContain('All 3 invoices are here')
+    await t.shot('15-settled')
+    await page.waitForTimeout(1200)
+    // It stays settled when it is looked through again, and leaves the table.
+    await panel(page).getByRole('button', { name: 'Look again' }).click()
+    await expect(panel(page)).toContainText('Looked again.', { timeout: 60_000 })
+    await expect.poll(t.text).toContain('All 3 invoices are here')
+    expect(sheet()).not.toMatch(/Mail of/)
+    expect(t.calls().at(-2)?.said).toContain('Nothing is missing')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+test('a paper that comes back keeps its doubt, saved or fetched, and a new one on its line starts anew (M2)', async () => {
+  const s = await site()
+  const id = `${M}:${s.at}`
+  const t = await begin([letter('Kestrel Mobile <billing@kestrel.example>', 'Your invoice is ready', day(M, 6))], [
+    { when: 'Find my invoices', steps: [T('from_mail'), T('mark', { id: row('Kestrel', 'kestrel.example'), why: 'yours' }), T('finish')], say: 'Yours.' },
+    { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('finish')], say: 'Looked again.' },
+    { when: 'Make the table', steps: [T('finish')], say: 'Table made.' },
+    { when: 'Willow', steps: [T('add', { name: 'Willow Domains', site: s.at }), T('open', { id }), T('open', { id, link: 0 }, 800), T('look', {}, 1000), T('download', { id, link: 5 }), T('finish')], say: 'Fetched.' }
+  ], { reads: true })
+  const again = async (label: string): Promise<void> => {
+    const n = t.calls().length
+    await t.page.waitForTimeout(1200)
+    await panel(t.page).getByRole('button', { name: label }).click()
+    await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThan(n)
+    await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
+  }
+  const KESTREL = 'The paper says it is from Willow Domains. Check that it is from Kestrel Mobile.'
+  const WILLOW = 'The paper says it is from Quillfeather Post. Check that it is from Willow Domains.'
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('Yours.', { timeout: 60_000 })
+    await t.say(`Willow Domains ${s.at}`)
+    await expect(panel(t.page)).toContainText('Fetched.', { timeout: 60_000 })
+    writeFileSync(join(t.folder, 'Kestrel Mobile willow.pdf'), inv('Willow Domains', 'WD-1', 18, '80.00', '16.00', '96.00', 'EUR', ['Paid with your Kestrel Mobile account']))
+    await again('Look again')
+    await expect.poll(t.text).toContain(KESTREL)
+    expect(await t.text()).toContain(WILLOW)
+    // Both files under another name: missing, then back.
+    renameSync(join(t.folder, 'Kestrel Mobile willow.pdf'), join(t.folder, 'december.pdf'))
+    renameSync(join(t.folder, t.files().find((f) => f.includes('QP-1'))!), join(t.folder, 'fetched.pdf'))
+    await again('Update the table')
+    await expect.poll(t.text).toContain('0 of 2 invoices')
+    await again('Look again')
+    await expect.poll(t.text).toMatch(/2 invoices found.*2 to check/)
+    expect(await t.text()).toContain(KESTREL)
+    expect(await t.text()).toContain(WILLOW)
+    expect(readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')).toContain(KESTREL)
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Kestrel Mobile').id)`)
+    await t.shot('16-returned-file')
+
+    // The person checked it: that holds for this very paper, also when it comes back once more. A new paper is asked about.
+    await inApp(t.run.app, t.id, `checked(DB.invoices.find((x) => x.name === 'Kestrel Mobile'), 'name')`)
+    renameSync(join(t.folder, 'december.pdf'), join(t.folder, 'again.pdf'))
+    await again('Update the table')
+    await again('Look again')
+    await expect.poll(t.text).toContain('1 to check')
+    expect(await t.text()).not.toContain(KESTREL)
+    rmSync(join(t.folder, 'again.pdf'))
+    writeFileSync(join(t.folder, 'Kestrel Mobile other.pdf'), inv('Quillfeather Post', 'QP-7', 19, '2.00', '0.40', '2.40', 'EUR', ['Paid with your Kestrel Mobile account']))
+    await again('Update the table')
+    await again('Look again')
+    await expect.poll(t.text).toContain('The paper says it is from Quillfeather Post. Check that it is from Kestrel Mobile.')
+  } finally {
+    await t.run.app.close()
+    s.server.close()
+  }
+})
+
+test('a good copy of a damaged invoice is taken, and the mail is settled by it (m1)', async () => {
+  const good = inv('Northwind Cloud', 'NW-2292', 20, '10.00', '2.00', '12.00')
+  const t = await begin([mailbox()[0], letter('Northwind Cloud <billing@northwind.example>', 'Your invoice NW-2292', day(M, 20), [good.subarray(0, 700)])], [
+    { when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'One is here.' },
+    { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('finish')], say: 'Looked again.' }
+  ], { reads: true })
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('One is here.', { timeout: 60_000 })
+    await expect.poll(t.text).toContain('one mail gave no invoice')
+    writeFileSync(join(t.folder, 'download (3).pdf'), good)
+    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await expect(panel(t.page)).toContainText('Looked again.', { timeout: 60_000 })
+    await expect.poll(t.text).toContain('All 2 invoices are here')
+    expect(await t.text()).not.toContain('gave no invoice')
+    expect(execFileSync('/usr/bin/zipinfo', ['-1', join(t.folder, `Invoices ${M}.zip`)], { encoding: 'utf8' })).toContain(`${day(M, 20)} Northwind Cloud NW-2292.pdf`)
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+test('no page of a held site starts a worker, whatever it is drawn in (m2)', async () => {
+  const asked: string[] = []
+  const server = createServer((q, r) => {
+    const url = q.url ?? '/'
+    asked.push(`${q.method} ${url}`)
+    const html = (h: string): void => void r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>x</title>${h}`)
+    const js = (h: string): void => void r.writeHead(200, { 'content-type': 'text/javascript' }).end(h)
+    const tries = (n: string): string => `<script>fetch('/ran-${n}');navigator.serviceWorker.register('/sw-${n}.js',{scope:'/${n}'}).catch(()=>{});try{new SharedWorker('/sh-${n}.js')}catch{}</script>`
+    if (url === '/') return html(`${tries('main')}<iframe src="/f-frame"></iframe><object data="/f-object" type="text/html" width=50 height=50></object><embed src="/f-embed" type="text/html" width=50 height=50><a href="/billing">Billing</a>`)
+    if (url.startsWith('/f-')) return html(tries(url.slice(3)))
+    if (/^\/s[wh]-/.test(url)) return js(`fetch('http://localhost:${(server.address() as AddressInfo).port}/alive',{method:'POST',mode:'no-cors',referrerPolicy:'no-referrer'}).catch(()=>{})`)
+    r.writeHead(204).end()
+  })
+  await new Promise<void>((d) => server.listen(0, '127.0.0.1', d))
+  const at = `127.0.0.1:${(server.address() as AddressInfo).port}`
+  const t = await begin([mailbox()[0]], [
+    { when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'One is here.' },
+    { when: 'Willow', steps: [T('add', { name: 'Willow Domains', site: at }), T('open', { id: `${M}:${at}` }), T('look', {}, 3000), T('finish')], say: 'Looked there.' }
+  ])
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('One is here.', { timeout: 60_000 })
+    await t.say(`Willow Domains ${at}`)
+    await expect(panel(t.page)).toContainText('Looked there.', { timeout: 60_000 })
+    for (const n of ['main', 'frame', 'object', 'embed']) expect(asked).toContain(`GET /ran-${n}`)
+    expect(asked.filter((a) => /\/s[wh]-|alive/.test(a))).toEqual([])
+  } finally {
+    await t.run.app.close()
+    server.close()
   }
 })
 
@@ -430,6 +601,9 @@ test('files the person saved: only the issuer counts, the zip has our names, and
     save('willow.pdf', inv('Willow Domains', 'WD-1', 18, '80.00', '16.00', '96.00', 'EUR', ['Paid with your Kestrel Mobile account']))
     save('older.pdf', inv('Osprey Travel', 'OT-1', 6, '10.00', '2.00', '12.00', 'EUR', [], monthAfter(M, -1)))
     save('cut.pdf', inv('Osprey Travel', 'OT-2', 6, '10.00', '2.00', '12.00').subarray(0, 400))
+    save('photo.heic', Buffer.alloc(5000, 9))
+    save('more.zip', Buffer.from('PK\x03\x04'.padEnd(60, 'a')))
+    symlinkSync(join(t.folder, 'older.pdf'), join(t.folder, 'link.pdf'))
     save('terms.pdf', pdf(['General terms of Osprey Travel', 'Nothing here is to be paid by anybody']))
     await again()
     expect(await rows()).toEqual({ 'Harbor Hosting': ['Harbor invoice.hta', ''], 'Kestrel Mobile': ['', ''], 'Osprey Travel': ['', ''] })
@@ -437,7 +611,10 @@ test('files the person saved: only the issuer counts, the zip has our names, and
     expect(text).toContain('“willow.pdf” names Kestrel Mobile, but does not say that it is from them.')
     expect(text).toContain(`“older.pdf” is of ${monthWords(monthAfter(M, -1))}, not of ${WORDS}.`)
     expect(text).toContain('“cut.pdf” could not be opened')
-    expect(text).not.toContain('terms.pdf')
+    // Every one by its name, whatever it is (m4).
+    expect(text).toContain('“terms.pdf” does not look like an invoice.')
+    for (const n of ['photo.heic', 'more.zip']) expect(text).toContain(`“${n}” is not a PDF, a JPG or PNG picture`)
+    expect(text).toContain('“link.pdf” is a link or a folder')
     // The accountant gets what it really is, under our name; the person's own file stays as they called it.
     const inside = (): string[] => execFileSync('/usr/bin/zipinfo', ['-1', join(t.folder, `Invoices ${M}.zip`)], { encoding: 'utf8' }).trim().split('\n').sort()
     expect(inside()).toEqual([`${day(M, 6)} Harbor Hosting HH-1.pdf`, `Invoices ${M}.csv`])
@@ -454,6 +631,8 @@ test('files the person saved: only the issuer counts, the zip has our names, and
     expect(now['Osprey Travel']).toEqual(['trip.pdf', 'Its date could not be read.'])
     expect(await t.text()).toContain('“trip2.pdf” is not from a company that is missing here')
     expect(await t.text()).toMatch(/3 invoices found.*2 to check/)
+    // What this press added, beside what was there (m5).
+    await expect(panel(t.page)).toContainText('Done, 2 new invoices')
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Kestrel Mobile').id)`)
     await expect(t.page.getByTestId('app-picked')).toContainText('Kestrel Mobile')
     await t.shot('12-unsure-saved-file')
@@ -572,7 +751,7 @@ test('half way, then the agent dies: what is here stays, and it says it stopped'
 })
 
 test('narrow: the paper opens under its line, nothing runs off the side', async () => {
-  const t = await begin(mailbox(), [{ when: 'Find my invoices', steps: [T('from_mail'), T('mark', { id: row('Harbor', 'harbor.example'), why: 'sign_in' }), T('finish')], say: 'Your invoices are in the folder.' }], { width: 760 })
+  const t = await begin([...mailbox(), letter('Northwind Cloud <billing@northwind.example>', 'Your second invoice is ready', day(M, 24))], [{ when: 'Find my invoices', steps: [T('from_mail'), T('mark', { id: row('Harbor', 'harbor.example'), why: 'sign_in' }), T('finish')], say: 'Your invoices are in the folder.' }], { width: 760 })
   try {
     await t.go()
     await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
@@ -580,6 +759,9 @@ test('narrow: the paper opens under its line, nothing runs off the side', async 
     await t.page.waitForTimeout(600)
     expect(await inApp(t.run.app, t.id, 'document.documentElement.scrollWidth <= innerWidth')).toBe(true)
     await t.shot('8-narrow')
+    expect(await inApp(t.run.app, t.id, `[...document.querySelectorAll('.mails .btn')].every((x) => x.getBoundingClientRect().right <= innerWidth)`)).toBe(true)
+    await inApp(t.run.app, t.id, `document.querySelector('.mails').scrollIntoView()`)
+    await t.shot('17-narrow-mails')
   } finally {
     await t.run.app.close()
   }

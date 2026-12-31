@@ -56,8 +56,14 @@ export const keyOf = (site: string, name: string): string => (isGoBetween(site) 
 
 const BILL = /\b(e-?invoices?|invoice[sd]?|receipts?|billing statement|payment (received|confirmation)|your (bill|statement|order receipt)|bill (is|for)|rechnung(en)?|\w*rechnung|quittung|beleg|zahlungsbestätigung|factures?|reçus?|facturas?|recibos?|fatture?|fattura|ricevut[ae]|facturen|factuur|számla|számlája|faktur[ay]?|faktura|kvitto|kvittering)\b/iu
 const NOT_BILL = /\b(newsletter|webinar|how to|tips|template|invoice(s)? (software|app|template)|your invoice to|you sent an invoice|reminder to send|survey|unsubscribe|quote|angebot|offer|proposal)\b/i
+const BILLER = /\b(billing|invoices?|invoicing|rechnung(en)?|buchhaltung|receipts?|facturation|facturacion|fatture|faktura|szamla|accounts?|accounting|finance|payments?|orders?|service|support|info|office|kontakt|contact|hello|team|noreply|no-reply|donotreply|do-not-reply|notifications?)[\w.+-]*@/i
+const speaks = (subject: string, sender: string): boolean => BILL.test(subject) || /\b(billing|invoices?|rechnung(en)?|receipts?|facturation|facturacion|szamla|accounts?receivable)[\w.-]*@/i.test(sender)
 /** Worth opening: the subject or the sender speaks of an invoice. */
-export const mayBill = (subject: string, sender: string): boolean => (BILL.test(subject) || /\b(billing|invoices?|rechnung(en)?|receipts?|facturation|facturacion|szamla|accounts?receivable)[\w.-]*@/i.test(sender)) && !NOT_BILL.test(subject)
+export const mayBill = (subject: string, sender: string): boolean => speaks(subject, sender) && !NOT_BILL.test(subject)
+/** Speaks of one like a leaflet does ("invoice template"): it counts only when it brings a file. */
+export const maybeAd = (subject: string, sender: string): boolean => speaks(subject, sender) && NOT_BILL.test(subject)
+/** Somebody passed on what may be another's paper: a forwarded mail, or a person's address and not a company's. */
+export const passesOn = (subject: string, sender: string): boolean => /^\s*(fwd?|wg|tr|rv|i|vs|fs|doorst|továbbítás|továbbítva|pd|enc)\s*:/i.test(subject) || !BILLER.test(sender)
 
 // ---------- who should have sent one ----------
 /** What is remembered between months, per company: no amounts, no numbers. */
@@ -202,7 +208,7 @@ export function followRefusal(url: string, site: string): string | null {
 }
 
 // ---------- whose paper it is ----------
-const LEGAL = new Set('gmbh mbh ltd limited inc incorporated llc llp lp ag se sa sas sarl bv nv ab as oy aps sl slu spa srl kft zrt bt co corp corporation company plc kg ug pbc pty ek ev sro doo'.split(' '))
+const LEGAL = new Set('gmbh mbh ltd limited inc incorporated llc llp lp ag se sa sas sarl bv nv ab as oy aps sl slu spa srl kft zrt bt technologies ireland europe emea international deutschland germany france uk usa eu co corp corporation company plc kg ug pbc pty ek ev sro doo'.split(' '))
 /** "Harbor B.V." as harbor, bv: whole words, never a part of one. */
 const tokens = (s: string): string[] =>
   s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/(?<![\p{L}\p{N}])(?:\p{L}\.){2,}/gu, (m) => `${m.replaceAll('.', '')} `).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
@@ -226,19 +232,29 @@ function says(all: string[], name: string): boolean {
 const siteIn = (text: string, site: string): boolean => !!ownWord(site) && new RegExp(`(?<![\\p{L}\\p{N}-])${site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\.?[\\p{L}\\p{N}-])`, 'iu').test(text)
 /** Where the paper starts to speak of who gets it. */
 const TO = /\b(bill(ed)?|invoice|ship|sold|issued) to\b|\b(customer|client|recipient|rechnung an|kunde|empfänger|facturé à|destinataire|client[ei]|klant|vevő)\b/i
+const TO_ALONE = new RegExp(`(?:${TO.source})\\W*$`, 'i')
 type Company = { name: string; site: string }
 /** Worth asking a model who issued it: some word of the company is there at all. */
 export const mayName = (text: string, c: Company): boolean => {
   const all = tokens(text)
   return says(all, c.name) || siteIn(text, c.site) || all.includes(nameOf(c.name)[0]) || (!!ownWord(c.site) && all.includes(ownWord(c.site)))
 }
+/** Who issued it, unless the paper names them only as the one who gets it. */
+export function issuerIn(text: string, issuer: string | undefined): string | undefined {
+  if (!issuer) return undefined
+  const lines = text.split(/\r?\n/).filter((l) => l.trim())
+  const at = lines.flatMap((l, i) => (says(tokens(l), issuer) ? [i] : []))
+  return at.length && at.every((i) => TO.test(lines[i]) || (i > 0 && TO_ALONE.test(lines[i - 1]))) ? undefined : issuer
+}
+/** One company under two names: "Acme" and "Acme GmbH", or its site. */
+export const sameCompany = (a: Company, b: Company): boolean => fitOf('', a.name, b) === 'theirs' || fitOf('', b.name, a) === 'theirs'
 /**
  * How far a paper is this company's. `issuer`: who issued it, as a model read it and the paper says it. Theirs is only
  * one whose issuer has their name. `like`: nearly that name, or nobody could say and it stands alone on top. `named`:
  * it is only mentioned, as in "Paid with your Kestrel account".
  */
-export function fitOf(text: string, issuer: string | undefined, c: Company): 'theirs' | 'like' | 'named' | null {
-  const [is, want] = [nameOf(issuer ?? ''), nameOf(c.name)]
+export function fitOf(text: string, read: string | undefined, c: Company): 'theirs' | 'like' | 'named' | null {
+  const [is, want] = [nameOf(issuerIn(text, read) ?? ''), nameOf(c.name)]
   if (is.length && want.length) {
     const it = is.join('')
     if (it === want.join('') || it === ownWord(c.site)) return 'theirs'
@@ -252,6 +268,19 @@ export function fitOf(text: string, issuer: string | undefined, c: Company): 'th
 }
 /** The doubt about a paper whose issuer is not surely that company; the person settles it with the company's name, or says they checked. */
 export const issuerDoubt = (issuer: string | undefined, name: string): { of: 'name'; say: string } => ({ of: 'name', say: issuer && nameOf(issuer).join('') !== nameOf(name).join('') ? `The paper says it is from ${issuer}. Check that it is from ${name}.` : `It is not clear who this paper is from. Check that it is from ${name}.` })
+
+/**
+ * The one check of who issued a paper, whatever way it came; `fileInvoice` (main/invoices-job.ts) asks it for every paper
+ * it files, also for one that was here before. Sure: the issuer has the company's name. Nearly that name is enough only
+ * when it came from the company's own address (`from`), which carries that name too. Else a doubt, which only the person removes.
+ */
+export function nameDoubt(text: string, read: string | undefined, c: Company, from: 'mail' | 'site' | 'before'): { of: 'name'; say: string } | undefined {
+  const fit = fitOf(text, read, c)
+  const [first] = nameOf(c.name)
+  const own = ownWord(c.site)
+  if (fit === 'theirs' || (fit === 'like' && from !== 'before' && !!own && (first === own || nameOf(c.name).join('') === own))) return undefined
+  return issuerDoubt(issuerIn(text, read), c.name)
+}
 
 /**
  * Whose of the missing ones a saved file is: the one it was issued by. Nearly that name: with a doubt. Where it only
@@ -303,9 +332,9 @@ export function tally(rows: Pick<Row, 'name' | 'state' | 'amount' | 'cur' | 'dou
   for (const r of have) if (r.amount !== undefined && r.cur) sums.set(r.cur, Math.round((sums.get(r.cur) ?? 0) * 100 + r.amount * 100) / 100)
   return { have: have.length, all: rows.length, missing: [...new Set(rows.filter((r) => r.state !== 'found').map((r) => r.name))], doubts: have.filter((r) => r.doubts?.length).length, sums: [...sums].sort((a, b) => b[1] - a[1]) }
 }
-/** `left`: what was not looked at, so that nobody takes the month for whole. */
+/** `left`: what is still open, so that nobody takes the month for whole. */
 export function tallyWords(t: Tally, month: string, left = ''): string {
-  const cut = left && ` Not everything was looked at: ${left}`
+  const cut = left && ` Still open: ${left}`
   if (!t.all) return `No invoices found for ${monthWords(month)}.${cut}`
   const money = t.sums.map(([c, n]) => `${c} ${n.toFixed(2)}`).join(' and ')
   const lack = t.missing.length ? ` Missing: ${t.missing.slice(0, 5).join(', ')}${t.missing.length > 5 ? ` and ${t.missing.length - 5} more` : ''}.` : ''

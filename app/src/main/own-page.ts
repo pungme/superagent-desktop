@@ -54,9 +54,9 @@ function ask(d: Electron.OnBeforeRequestListenerDetails, answer: (r: Electron.Ca
   }
   answer({})
 }
-/** One more policy beside the page's own: both hold. */
+/** One more policy beside the page's own: both hold. On every answer, since a page also comes by <object>, <embed> or under another type. */
 function noWorkers(d: Electron.OnHeadersReceivedListenerDetails, answer: (r: Electron.HeadersReceivedResponse) => void): void {
-  if (d.webContentsId === undefined || !held.has(d.webContentsId) || (d.resourceType !== 'mainFrame' && d.resourceType !== 'subFrame')) return answer({})
+  if (d.webContentsId === undefined || !held.has(d.webContentsId)) return answer({})
   const h = { ...d.responseHeaders }
   const key = Object.keys(h).find((k) => k.toLowerCase() === 'content-security-policy') ?? 'Content-Security-Policy'
   h[key] = [...(h[key] ?? []), "worker-src 'none'"]

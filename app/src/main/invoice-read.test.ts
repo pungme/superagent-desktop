@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { kindOf } from './invoice-files'
-import { openPaper, readerFence, readPaper, WARM, xmlWords } from './invoice-read'
+import { again, openPaper, readerFence, readPaper, WARM, xmlWords } from './invoice-read'
 import { bill, pdf } from './__fixtures__/invoices/make'
 
 const mac = process.platform === 'darwin'
@@ -47,7 +47,7 @@ describe.skipIf(!mac)('a real PDF, read by macOS in the fence', () => {
     expect(run(read(join(dir, 'mine')))).toBe('readable')
     expect(run(read(join(process.cwd(), 'package.json')))).toBe('nil')
     expect(run(`const a = Application.currentApplication(); a.includeStandardAdditions = true; a.doShellScript('id')`)).toBe('refused')
-  }, 60_000)
+  }, 280_000)
 })
 
 it('an e-invoice is read from its own fields', async () => {
@@ -64,7 +64,7 @@ it.skipIf(!mac)('a photo is read too, and marked', async () => {
   const f = await readPaper(photo, nobody)
   expect(f.amount).toBe(2400)
   expect(f.doubts).toEqual([{ of: 'scan', say: 'Read from a picture. Check the numbers.' }])
-}, 60_000)
+}, 280_000)
 
 it.skipIf(!mac)('a picture that reads as empty is tried once more after the reader was made ready, with our own picture', async () => {
   expect(execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', WARM]).toString().trim()).toBe('1')
@@ -72,7 +72,22 @@ it.skipIf(!mac)('a picture that reads as empty is tried once more after the read
   let times = 0
   expect((await openPaper(blank, 'jpg', async () => void times++))!.text.trim()).toBe('')
   expect(times).toBe(1)
-}, 60_000)
+}, 280_000)
+
+it('a reader that gives up says nothing about the paper: it is asked again, and an empty paper is not asked for ever', async () => {
+  const good = { paper: { text: 'Northwind', pages: 1, scan: true } }
+  const empty = { paper: { text: '', pages: 1, scan: true } }
+  const asked = async (...said: Awaited<ReturnType<Parameters<typeof again>[0]>>[]): Promise<[unknown, number, number]> => {
+    let n = 0, warm = 0
+    return [(await again(async () => said[n++], async () => void warm++))?.text ?? null, n, warm]
+  }
+  expect(await asked(good)).toEqual(['Northwind', 1, 0])
+  expect(await asked('failed', good)).toEqual(['Northwind', 2, 1])
+  expect(await asked({ ...empty, failed: true }, { ...empty, failed: true }, good)).toEqual(['Northwind', 3, 2])
+  expect(await asked(empty, empty)).toEqual(['', 2, 1])
+  expect(await asked('failed', 'failed', 'failed', 'failed')).toEqual([null, 4, 3])
+  expect(await asked(null)).toEqual([null, 1, 0])
+})
 
 it('a paper that was not read to its end says so (R6)', async () => {
   const text = 'Northwind\nInvoice date 2026-12-03\nTotal 5.00 EUR\n'
