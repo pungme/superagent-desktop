@@ -123,7 +123,9 @@ function simWants(): { udid: string; chatId: string }[] {
   return [
     ...queue.udids().flatMap((udid) => queue.of(udid).map((e) => ({ udid, chatId: e.chatId }))),
     ...[...promised].map(([udid, p]) => ({ udid, chatId: p.chatId })),
-    ...[...waiters].map(([chatId, w]) => ({ udid: w.udid, chatId }))
+    ...[...waiters].map(([chatId, w]) => ({ udid: w.udid, chatId })),
+    // Out of the line until the results are in: their apps stay too.
+    ...runs.all().flatMap((r) => [r.by, ...r.covers.map((c) => c.chatId)].map((chatId) => ({ udid: r.udid, chatId })))
   ]
 }
 /** The agents that want this device: their apps on it stay. */

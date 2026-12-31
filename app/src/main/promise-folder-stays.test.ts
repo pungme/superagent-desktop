@@ -1,3 +1,4 @@
+/// <reference path="../preload/index.d.ts" />
 import { execFileSync } from 'node:child_process'
 import {
   existsSync,
