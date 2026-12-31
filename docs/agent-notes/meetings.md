@@ -45,5 +45,8 @@ Files: shared/meetings.ts (shapes, words), shared/meeting-minutes.ts (the prompt
 steps), main/meetings/agent.ts (the run without tools), main/meetings/index.ts (IPC), lib/meetings.ts (the microphone),
 components/meetings/MeetingsView.tsx, native/callsound.swift, native/onlyours.swift.
 
+**Before a release that holds Meetings:** the build log must show `dictate: built` and `callsound: built` (`native/build.sh` goes on
+without one that does not compile, and Meetings then has Whisper only, or no sound of a call).
+
 Not proven when it was built (2026-12-30): a click-through in the running app (the person said to leave it untested), a real
 microphone, the call's sound (nor a signed build of its helper: that Superagent itself is answered there), minutes by a real model, Windows.
