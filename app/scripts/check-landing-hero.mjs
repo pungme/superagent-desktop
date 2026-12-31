@@ -114,7 +114,7 @@ try {
     assert.equal(await page.locator('.mock').getAttribute('data-step'), 'asks')
     const names = page.locator('.mock-ex button'), marked = () => names.evaluateAll(bs => bs.map(b => b.getAttribute('aria-pressed')))
     assert.deepEqual(await marked(), ['true', 'false', 'false', 'false', 'false'])
-    for (const [k, still] of ['send-ask', 'sim-asks', 'trip-asks', 'launch-asks'].entries()) {
+    for (const [k, still] of ['send-ask', 'build-asks', 'trip-asks', 'launch-asks'].entries()) {
       await names.nth(k + 1).click(); await page.waitForTimeout(500); await page.clock.runFor(15000)
       assert.equal(await page.locator('.mock').getAttribute('data-step'), still); assert.deepEqual(await marked(), names5.map((_, n) => String(n === k + 1)))
     }
@@ -180,7 +180,7 @@ try {
         if (document.documentElement.scrollWidth > innerWidth) fail('sideways scroll')
         if (JSON.stringify(box(phone)) !== place) fail('the iPhone moved')
         if (document.documentElement.scrollHeight !== tall) fail('the page changed its height')
-        const own = { sim: 'courier-app', tri: 'Vienna', lau: 'tideline' }[step.slice(0, 3)]
+        const own = { bui: 'courier-app', tri: 'Vienna', lau: 'tideline' }[step.slice(0, 3)]
         if (innerWidth > 734) {
           const win = box(document.querySelector('.hl-mac')), cards = [...root.querySelectorAll('.cr[data-chat]')], rows = [...root.querySelectorAll('.sidebar-conductor-mark')].map(e => e.closest('.sidebar-conductor') || e.parentElement)
           if (everyday) {
@@ -202,7 +202,11 @@ try {
         } else {
           if (!box(phone).width || box(phone).left < 0 || box(phone).right > innerWidth) fail('iPhone outside the page')
           if (box(document.querySelector('.mock-bar')).right > innerWidth || [...document.querySelectorAll('.mock-nav, .mock-toggle')].some(e => box(e).left < 0 || box(e).right > innerWidth)) fail('the switch is cut')
-          if (box(phone).bottom > box(document.querySelector('.mock-bar')).top) fail('iPhone over the switch')
+          const bar = box(document.querySelector('.mock-bar'))
+          if (box(phone).bottom > bar.top && bar.bottom > box(phone).top) fail('iPhone over the switch')
+          // One line of controls, and an iPhone large enough to read, alone.
+          if (bar.height > 48 || box(phone).width < 320 || box(document.querySelector('.mock-win')).height) fail('the phone layout is not one line and one large iPhone')
+          if (performance.getEntriesByType('resource').some(e => /hero-card/.test(e.name))) fail('pictures of windows nobody sees are fetched')
         }
         requestAnimationFrame(sample)
       }

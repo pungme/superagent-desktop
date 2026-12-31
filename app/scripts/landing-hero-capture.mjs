@@ -4,7 +4,8 @@
 // and the app's own CSS rules that match it. docs/hero-live.js plays it. Run again when the app's look changes:
 //   npx electron-vite build && node scripts/landing-hero-capture.mjs [folder for pictures of the real app]
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
@@ -15,7 +16,12 @@ import { pages, css as pageCss } from './landing-hero-pages.mjs'
 const docs = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs')
 const shots = process.argv[2] && resolve(process.argv[2])
 if (shots) mkdirSync(shots, { recursive: true })
-const W = 1320, H = 825
+const W = 1200, H = 750
+// The pictures in the replies: files for the app to read, and their copies in docs/shots for the page.
+const pics = mkdtempSync(join(tmpdir(), 'hero-pics-'))
+execFileSync(process.execPath, [join(import.meta.dirname, 'landing-hero-pictures.mjs'), pics])
+const shown = {}
+const real = (text) => text.replace(/!\[([^\]]*)\]\(pic:(\w+)\)/g, (_, alt, name) => { shown[alt] = `shots/hero-pic-${name}.webp`; return `![${alt}](${pics}/${name}.png)` })
 
 /** In the page: which style rules match what is on screen, in this theme (indexes into one flat list, the same every time). */
 const matchRules = (state) => {
@@ -44,7 +50,7 @@ const matchRules = (state) => {
 }
 
 /** In the page: the markup of what is on screen, without what cannot be seen, private paths, or the app's own bookkeeping. */
-const takeMarkup = ({ keep, title, name, address }) => {
+const takeMarkup = ({ keep, title, name, address, shown }) => {
   const root = document.querySelector('.app'), again = new Set(keep)
   const out = (e) => {
     if (e.nodeType === 3) return document.createTextNode(e.data)
@@ -53,6 +59,7 @@ const takeMarkup = ({ keep, title, name, address }) => {
     if (cs.display === 'none' || (!svg && cs.visibility === 'hidden' && !e.querySelector('*'))) return null
     const c = document.createElementNS(e.namespaceURI, e.localName)
     for (const a of e.attributes) if (svg || ['class', 'style', 'src', 'placeholder', 'rows', 'type', 'disabled'].includes(a.name) || again.has(a.name)) c.setAttribute(a.name, a.value)
+    if (shown[e.alt]) c.setAttribute('src', shown[e.alt])
     if (e.scrollTop) c.setAttribute('data-top', Math.round(e.scrollTop))
     if (e.offsetWidth - e.clientWidth === 10 && getComputedStyle(e).overflowY !== 'visible') c.setAttribute('data-bar', '') // the room its scrollbar takes
     for (const k of e.childNodes) { const x = out(k); if (x) c.append(x) }
@@ -114,28 +121,30 @@ try {
       if (shots) writeFileSync(join(shots, `app-${id}-${t}.png`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
     }
     await look('dark'); await look('light')
-    const html = await page.evaluate(takeMarkup, { keep, title, name, address })
+    const html = await page.evaluate(takeMarkup, { keep, title, name, address, shown })
     taken.push({ id, page: shows || null, hole, html })
     console.log(id, html.length, hole)
   }
   const only = process.env.HERO_ONLY?.split(',') // some slides only, to look at (writes nothing in docs)
   if (!only) for (const step of steps) {
     await d.state(settled.map((s, i) => (i === step.project ? step.agents : s)))
-    await d.show(step.project, { main: step.talk })
+    await d.show(step.project, { main: step.talk.map((x) => (x.msg ? { ...x, msg: { ...x.msg, text: real(x.msg.text) } } : x)) })
     await take(step.id, projects[step.project].name)
     if (step.press) { await page.locator('.easy-msg .easy-choices button:visible', { hasText: step.press }).first().click(); await page.waitForTimeout(1200) }
   }
   // The landing shows these people no Conductor: the app's offer to start one stays out of the picture.
-  const plain = () => page.evaluate(() => { const c = document.querySelector('[data-testid="sidebar-conductor-empty"]'); if (c) c.style.display = 'none' })
+  const plain = () => page.evaluate(() => { const c = document.querySelector('[data-testid="sidebar-conductor-empty"]'); if (c) c.style.display = 'none'
+    // Three chats in a window this small: the buttons that only show under the pointer leave their room to the chats' names.
+    for (const b of document.querySelectorAll('.tile-tools > *')) if (getComputedStyle(b).opacity === '0' || getComputedStyle(b.parentElement).opacity === '0') b.style.display = 'none' })
   // The everyday chat: one agent, one turn, one question before the email goes out.
   if (!only) {
-    const p = everyday, day = await d.plainChats({ space: p.space, project: p.project, chats: [p.title], others: p.chats, home: true }), e = day.talks[0]
+    const p = everyday, day = await d.plainChats({ space: p.space, project: p.project, chats: [p.title], before: [p.before], others: p.chats, home: true }), e = day.talks[0]
     await e.ask(p.asks)
     e.words(p.first)
     for (let i = 1; i < 14; i++) e.tool('Read', { file_path: `/Home/Receipts/receipt-${i}.jpg` }, 'ok')
     const last = e.tool('Read', { file_path: '/Home/Receipts/receipt-14.jpg' })
     await page.waitForTimeout(2000); await plain(); await take('receipts', p.project)
-    e.result(last, 'ok'); e.tool('Write', { file_path: `/Home/${p.title}.pdf`, content: 'x' }, 'ok'); e.words(p.ready)
+    e.result(last, 'ok'); e.tool('Write', { file_path: `/Home/${p.title}.pdf`, content: 'x' }, 'ok'); e.words(real(p.ready))
     const mail = e.tool('mcp__cove-browser__mail_send', p.mail), pdf = { title: p.title + '.pdf', page: 'report' }
     await page.locator('.tile-browser-btn:visible').click(); await page.waitForTimeout(1200)
     await day.send('guardrail:ask', { requestId: 'r1', workspaceId: day.ws, sessionId: e.chat, toolName: 'mcp__cove-browser__mail_send', kind: 'permission', preview: p.preview })
@@ -147,8 +156,8 @@ try {
   // The other slides: normal chats, played turn by turn.
   await d.simulator()
   for (const c of chats.filter((x) => !only || only.includes(x.key))) {
-    const list = c.chats || [{ title: c.title, asks: c.asks }]
-    const h = await d.plainChats({ ...c, name: 'Launch day', chats: list.map((x) => x.title) })
+    const list = c.chats || [c]
+    const h = await d.plainChats({ ...c, name: 'Launch day', chats: list.map((x) => x.title), before: list.map((x) => x.before) })
     for (const [i, x] of list.entries()) await h.talks[i].ask(x.asks)
     if (c.pane === 'browser') { await page.locator('.tile-browser-btn:visible').first().click(); await page.waitForTimeout(1200) }
     const open = list.map(() => null)
@@ -159,7 +168,7 @@ try {
         const k = h.talks[i]
         if (open[i]) { k.result(open[i], 'ok'); open[i] = null }
         for (const [name, input] of one.does || []) k.tool(name, input, 'ok')
-        k.words(one.says)
+        k.words(real(one.says))
         if (one.then) open[i] = k.tool(...one.then); else k.end()
       }
       await page.waitForTimeout(2500); await plain()
@@ -200,4 +209,4 @@ try {
     console.log(`${file} ${js.length}, gzip ${gzipSync(js).length}`)
   }
   }
-} catch (err) { if (shots) await page.screenshot({ path: join(shots, 'failed.png') }).catch(() => {}); throw err } finally { await d.close() }
+} catch (err) { if (shots) await page.screenshot({ path: join(shots, 'failed.png') }).catch(() => {}); throw err } finally { await d.close(); rmSync(pics, { recursive: true, force: true }) }

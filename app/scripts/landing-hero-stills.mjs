@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 const out = resolve(process.argv[2]), docs = resolve(import.meta.dirname, '../../docs')
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', headless: true, args: ['--use-mock-keychain', '--password-store=basic'] })
-const first = { software: 'jobs', expenses: 'receipts', testing: 'sim-try', trip: 'trip-look', launch: 'launch-start' }, keys = Object.keys(first)
+const first = { software: 'jobs', expenses: 'receipts', building: 'build-work', trip: 'trip-look', launch: 'launch-start' }, keys = Object.keys(first)
 const jobs = ['light', 'dark'].flatMap((theme) => [['mac', 1600], ['phone', 390], ...keys.map((k) => [k, 1600])].map((x) => [theme, ...x]))
 const shoot = async ([theme, part, width]) => {
   const page = await browser.newPage({ viewport: { width, height: 1700 }, deviceScaleFactor: 2, colorScheme: theme }), window = part !== 'phone', k = keys.indexOf(part)

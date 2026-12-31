@@ -7,7 +7,7 @@
    Names, arrows, a click on a neighbour, a swipe and the arrow keys go to another one. By itself it moves on after each story,
    and not while the pointer, the keyboard or a finger is on it: then the same story starts again. It all waits while out of sight.
    Only the page beside the chat is drawn here (the app shows it in a native view, which has no markup).
-   Phone widths show the iPhone app instead of a window too small to read. Reduced motion holds each example still; the
+   Phone widths show the iPhone alone, large, instead of a window too small to read. Reduced motion holds each example still; the
    pictures shots/hero-conductor-* stay for no-JS. All names and numbers are made up. */
 (() => {
   const mock = document.querySelector('.mock'), win = mock && mock.querySelector('.mock-win')
@@ -19,10 +19,12 @@
   const outer = `
 .mock.live .mock-mac, .mock.live .mock-phone { display: none; }
 .hl-mac { position: absolute; inset: 0; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 50px 100px -30px rgba(30,30,60,.45), 0 18px 40px -20px rgba(30,30,60,.3); }
-.hl-phone { position: absolute; z-index: 2; left: -6%; bottom: -24px; width: 18.5%; max-width: 211px; aspect-ratio: 600 / 1227; filter: drop-shadow(0 30px 40px rgba(20,20,40,.35)); }
+.hl-phone { position: absolute; z-index: 2; left: max(-12%, calc((100% - 100vw) / 2 + 10px)); bottom: -68px; width: 18.5%; max-width: 211px; aspect-ratio: 600 / 1227; filter: drop-shadow(0 30px 40px rgba(20,20,40,.35)); }
 .hl-phone > .fr { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .hl-screen { position: absolute; left: 5.333%; top: 2.5%; width: 89.333%; height: 94.98%; border-radius: 12.4% / 5.72%; overflow: hidden; background: #fff; } .mock[data-theme="dark"] .hl-screen { background: #1e1e20; }
-.hl-screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transition: opacity .45s ease; } .hl-screen img.on { opacity: 1; } .hl-screen.apart img { transition-duration: .22s; }
+.hl-screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transition: opacity .45s ease; } .hl-screen img.on { opacity: 1; }
+/* another example: its screen pushes the old one out, the way the windows move */
+.hl-screen img.new { transform: translateX(calc(var(--way) * 100%)); } .hl-screen.push img { opacity: 1; transition: transform .6s cubic-bezier(.32,.72,.16,1); } .hl-screen.push img.on { transform: none; } .hl-screen.push img.old { transform: translateX(calc(var(--way) * -100%)); }
 /* the carousel: --d is a window's place, 0 in the middle */
 .mock.live { touch-action: pan-y; --gap: 30px; }
 .hl-card, .hl-mac { --d: 0; transform: translateX(calc(var(--d) * (93% + var(--gap)))) scale(calc(1 - .14 * max(var(--d), -1 * var(--d)))); transition: transform .8s cubic-bezier(.32,.72,.16,1), opacity .5s ease; }
@@ -34,7 +36,7 @@
 .hl-mac { z-index: 2; pointer-events: none; }
 .hl-mac.leave { opacity: 0; transition-delay: 0s, .3s; } .hl-now, .hl-now .hl-card { transition: none !important; }
 @media (max-width: 1068px) { .mock.live { --gap: 14px; } }
-@media (max-width: 734px) { .mock.live { --gap: 24px; } .mock.live .hl-phone { position: relative; left: auto; bottom: auto; width: min(86%, 320px); max-width: none; margin: -44px auto 0; } }
+@media (max-width: 734px) { .mock.live .hl-phone { position: relative; left: auto; bottom: auto; width: 100%; max-width: 380px; margin: 0 auto; } }
 @media (prefers-reduced-motion: reduce) { .hl-screen img, .hl-card, .hl-mac { transition: none; } }`
   const inner = `
 :host { all: initial; }
@@ -79,18 +81,22 @@
     </div></div>`
 
   /* ---------- the iPhone ---------- */
-  const PHONE = ['jobs', 'asks', 'answered', 'all-done', 'receipts', 'send-ask', 'sent', 'sim-try', 'sim-asks', 'sim-fixed', 'trip-look', 'trip-asks', 'trip-ready', 'launch-start', 'launch-asks', 'launch-done'] // the steps it has a picture of
+  const PHONE = ['jobs', 'asks', 'answered', 'all-done', 'receipts', 'send-ask', 'sent', 'build-work', 'build-asks', 'build-done', 'trip-look', 'trip-asks', 'trip-ready', 'launch-start', 'launch-asks', 'launch-done'] // the steps it has a picture of
   const phone = h('<div class="hl-phone" aria-hidden="true"><div class="hl-screen"></div><img class="fr" src="shots/iphone-frame-600.webp" alt="" width="600" height="1227"></div>')
   const screen = phone.firstElementChild
-  /** `apart`: another example, so the old picture is gone before the new one comes. Within one example they fade across. */
-  const phoneShow = (id, apart) => {
+  /** `way`: another example, whose screen pushes the old one out to that side. Within one example they fade across. */
+  const phoneShow = (id, way) => {
     const t = mock.dataset.theme || 'light', name = `shots/hero-ios-${t}-${id}.webp`
     if (screen.dataset.now === name) return
     screen.dataset.now = name
     const img = new Image(); img.alt = ''; img.src = name; screen.append(img)
-    const swap = async () => {
-      if (apart) { screen.classList.add('apart'); for (const o of screen.children) o.classList.remove('on'); await new Promise((r) => setTimeout(r, 240)); screen.classList.remove('apart') }
-      if (screen.dataset.now !== name) return img.remove(); void img.offsetWidth; img.classList.add('on'); setTimeout(() => { for (const o of [...screen.children]) if (o !== img && screen.dataset.now === name) o.remove() }, 500)
+    const swap = () => {
+      if (screen.dataset.now !== name) return img.remove()
+      const old = screen.querySelector('img.on')
+      screen.classList.remove('push')
+      if (way && old && !reduce.matches) { screen.style.setProperty('--way', way); img.classList.add('new'); void img.offsetWidth; screen.classList.add('push'); old.classList.add('old') }
+      void img.offsetWidth; img.classList.add('on')
+      setTimeout(() => { if (screen.dataset.now !== name) return; for (const o of [...screen.children]) if (o !== img) o.remove(); screen.classList.remove('push'); img.classList.remove('new') }, 640)
     }
     img.decode().then(swap, () => img.remove())
   }
@@ -164,13 +170,13 @@
   /* ---------- the story ---------- */
   // How long each step stays, in ms.
   const STAY = { jobs: 3400, asks: 3600, 'tests-pass': 2600, answered: 3000, 'all-done': 3600, receipts: 3400, 'send-ask': 4200, sent: 4200,
-    'sim-try': 3400, 'sim-asks': 4200, 'sim-fixed': 4200, 'trip-look': 3400, 'trip-asks': 4400, 'trip-ready': 4600, 'launch-start': 3800, 'launch-asks': 4400, 'launch-done': 4200 }
-  const PRESS = { 'tests-pass': ['.cr', 'Add an index'], 'send-ask': ['.easy-guard', 'Allow'], 'sim-asks': ['.easy-choices', 'Keep Continue'], 'trip-asks': ['.easy-choices', 'Hotel Amselhof'], 'launch-asks': ['.easy-choices', 'Your notes'] }
+    'build-work': 3600, 'build-asks': 4400, 'build-done': 4400, 'trip-look': 3400, 'trip-asks': 4400, 'trip-ready': 4600, 'launch-start': 3800, 'launch-asks': 4400, 'launch-done': 4200 }
+  const PRESS = { 'tests-pass': ['.cr', 'Add an index'], 'send-ask': ['.easy-guard', 'Allow'], 'build-asks': ['.easy-choices', 'The customer'], 'trip-asks': ['.easy-choices', 'Hotel Amselhof'], 'launch-asks': ['.easy-choices', 'Your notes'] }
   const TAP = 560, FADE = 220, GLIDE = 820
   const EXAMPLES = [
     { key: 'software', steps: ['jobs', 'asks', 'tests-pass', 'answered', 'all-done'], still: 'asks', says: 'Superagent on a Mac. The Conductor hands three jobs to three agents: a failing checkout test, dark mode for settings and a slow search. It shows who is working, asks one question and reports back. The same is on the iPhone.' },
     { key: 'expenses', steps: ['receipts', 'send-ask', 'sent'], still: 'send-ask', says: 'Superagent on a Mac: one chat. Asked to turn 14 receipts into an expense report, it opens the finished report beside the chat, €1,486.40 in total, and asks before it emails it. The same chat is on the iPhone.' },
-    { key: 'testing', steps: ['sim-try', 'sim-asks', 'sim-fixed'], still: 'sim-asks', says: 'Superagent on a Mac: a courier app runs in the iPhone simulator beside the chat. The agent signs up as a new person, finds that the keyboard covers the Continue button, asks how to fix it, fixes it and tries again. The same chat is on the iPhone.' },
+    { key: 'building', steps: ['build-work', 'build-asks', 'build-done'], still: 'build-asks', says: 'Superagent on a Mac: the agent adds a new step to a courier app, a photo of the parcel at the door. The app runs in the iPhone simulator beside the chat. The agent asks who should get the photo, finishes it and tries it from start to end. The same chat is on the iPhone.' },
     { key: 'trip', steps: ['trip-look', 'trip-asks', 'trip-ready'], still: 'trip-asks', says: 'Superagent on a Mac: the browser beside the chat shows hotels in Vienna. The agent marks three that fit, asks which one, fills in the booking and stops before paying. The same chat is on the iPhone.' },
     { key: 'launch', steps: ['launch-start', 'launch-asks', 'launch-done'], still: 'launch-asks', says: 'Superagent on a Mac: three chats side by side on launch day. One writes the release notes, one drafts answers to reviews, one writes an email and asks which subject line to use. The email chat is on the iPhone.' }
   ]
@@ -240,7 +246,8 @@
     return (c.ready = img.decode().then(() => { if (c.shows !== name) return; const old = [...c.children]; c.append(img); void img.offsetWidth; img.classList.add('on'); setTimeout(() => old.forEach((o) => o.remove()), 320) }, () => { if (c.shows === name) c.shows = '' }))
   }
   let wanted = false
-  const pictures = () => { if (wanted) for (const d of [0, 1, N - 1, 2, N - 2]) picture((example + d) % N) }
+  const pictures = () => { if (wanted && !narrow.matches) // a phone shows no windows, so it fetches no pictures of them
+    for (const d of [0, 1, N - 1, 2, N - 2]) picture((example + d) % N) }
   /** The other slides, once. */
   let loading = null
   const load = () => (loading ??= new Promise((ok, no) => {
@@ -254,7 +261,7 @@
   const glide = async (k, way, ok) => {
     const soon = (p) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, 1500))])
     try { await load() } catch { return false }
-    await soon(picture(k)); if (!ok()) return false
+    if (!narrow.matches) await soon(picture(k)); if (!ok()) return false
     const from = example
     fill?.cancel(); fill = null
     // A jump over several slides comes in from the side it lies on, and the ones between stay out of the way.
@@ -262,7 +269,7 @@
     cards.forEach((c, j) => c.classList.toggle('off', jump && j !== k && j !== from))
     if (jump) now(win, () => { cards[k].style.setProperty('--d', way) })
     const first = EXAMPLES[k].steps[0]
-    phoneAt = first; phoneShow(first, true)
+    phoneAt = first; phoneShow(first, way)
     name(k); place(k)
     cards[from].style.setProperty('--d', -way)
     mac.style.setProperty('--d', -way); mac.classList.add('leave')
@@ -312,6 +319,7 @@
     const rest = () => setTimeout(() => { wanted = true; pictures(); load().catch(() => {}) }, 600)
     document.readyState === 'complete' ? rest() : addEventListener('load', rest)
     new ResizeObserver(fit).observe(mock)
+    narrow.addEventListener('change', () => { fit(); pictures() })
     new MutationObserver(() => { theme(); pictures() }).observe(mock, { attributes: true, attributeFilter: ['data-theme'] })
     new IntersectionObserver((es) => { seen = es[es.length - 1].isIntersecting; look() }, { threshold: 0.15 }).observe(mock)
     document.addEventListener('visibilitychange', look)
