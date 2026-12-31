@@ -21,6 +21,7 @@ import {
   allBookmarks,
   clearHistory,
   ensureBrowserLibrary,
+  forgetTabs,
   keepTabPrivate,
   mayStartWith,
   recordPage,
@@ -88,6 +89,17 @@ describe('history', () => {
     h.on.get('desktop:gone')!({})
     visit(G, 3, '', 'dtab-1')
     expect(visits(db)).toHaveLength(1)
+  })
+  it('every tab an incognito chat used stays private until it is closed, however many there are', () => {
+    const ids = Array.from({ length: 250 }, (_, i) => `dtab-${i}`)
+    registerDesktopIpc()
+    h.on.get('desktop:report')!({}, { tabs: ids.map((id) => ({ id, url: '', active: false })) })
+    for (const id of ids) keepTabPrivate(db, id)
+    for (const id of ids) visit(G, 1, '', id)
+    expect(visits(db)).toEqual([])
+    forgetTabs(db, ids.slice(1))
+    expect(JSON.parse(db.prepare('SELECT value FROM kv').pluck().get() as string)).toEqual(['dtab-0'])
+    h.on.get('desktop:gone')!({})
   })
   it('a project never starts with an incognito chat’s page, nor with another project’s', () => {
     const may = (id: unknown): boolean => mayStartWith(db, 'ws', id)

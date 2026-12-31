@@ -84,12 +84,17 @@ export function DesktopBrowser({
    * computer_state can say what the user is looking at.
    */
   const reportedRef = useRef('')
+  const idsRef = useRef<string[]>([])
   useEffect(() => {
     const list = tabs.map((t) => ({ id: t.id, url: pageUrls[t.id] ?? '', active: t.id === activeId }))
     const key = JSON.stringify(list)
     if (key === reportedRef.current) return
     reportedRef.current = key
     window.cove.desktopReport?.({ tabs: list })
+    // After the report, so a closed tab is unknown before it is no longer private.
+    const closed = idsRef.current.filter((id) => !tabs.some((t) => t.id === id))
+    idsRef.current = tabs.map((t) => t.id)
+    if (closed.length) window.cove.libraryTabsClosed?.(closed)
   })
   // Closing the Browser window leaves no tab to drive.
   useEffect(() => () => window.cove.desktopReport?.({ tabs: [] }), [])

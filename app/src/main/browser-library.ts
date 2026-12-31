@@ -97,10 +97,18 @@ function privateTabs(db: Db): string[] {
  */
 export function keepTabPrivate(db: Db, id: string): void {
   const list = privateTabs(db)
-  if (list.includes(id)) return
+  if (!list.includes(id)) setPrivateTabs(db, [...list, id])
+}
+/** Those tabs are closed: their ids never come back. */
+export function forgetTabs(db: Db, ids: string[]): void {
+  const list = privateTabs(db)
+  const left = list.filter((id) => !ids.includes(id))
+  if (left.length !== list.length) setPrivateTabs(db, left)
+}
+function setPrivateTabs(db: Db, ids: string[]): void {
   db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
     PRIVATE_TABS,
-    JSON.stringify([...list, id].slice(-200))
+    JSON.stringify(ids)
   )
 }
 
@@ -319,6 +327,9 @@ export function registerBrowserLibraryIpc(getDb: () => Db): void {
   ipcMain.handle('history:search', (e, query: unknown) => (ours(e) ? topPages(getDb(), text(query)) : []))
   ipcMain.on('browser-library:private-tab', (e, id: unknown) => {
     if (ours(e) && isId(id)) keepTabPrivate(getDb(), id)
+  })
+  ipcMain.on('browser-library:tabs-closed', (e, ids: unknown) => {
+    if (ours(e) && Array.isArray(ids)) forgetTabs(getDb(), ids.filter(isId))
   })
   ipcMain.handle('browser-library:visits', (e, query: unknown, before: unknown) => {
     if (!ours(e)) return []

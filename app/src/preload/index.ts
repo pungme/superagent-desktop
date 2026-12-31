@@ -1419,6 +1419,7 @@ export interface CoveApi {
   libraryMayKeep: (paneId: string) => Promise<boolean>
   /** Nothing from this tab of the Computer's browser is saved from now on: an incognito chat uses it. */
   libraryPrivateTab: (tabId: string) => void
+  libraryTabsClosed: (tabIds: string[]) => void
   bookmarkSave: (
     b: {
       id?: string
@@ -2949,6 +2950,7 @@ const cove: CoveApi = {
   libraryClear: (range) => ipcRenderer.invoke('browser-library:clear', range),
   libraryBookmarks: () => ipcRenderer.invoke('browser-library:bookmarks'),
   bookmarkSearch: (query) => ipcRenderer.invoke('browser-library:search-bookmarks', query),
+  libraryTabsClosed: (tabIds) => ipcRenderer.send('browser-library:tabs-closed', tabIds),
   libraryPrivateTab: (tabId) => ipcRenderer.send('browser-library:private-tab', tabId),
   libraryMayKeep: (paneId) => ipcRenderer.invoke('browser-library:may-keep', paneId),
   bookmarkSave: (b, paneId) => ipcRenderer.invoke('browser-library:save-bookmark', b, paneId),

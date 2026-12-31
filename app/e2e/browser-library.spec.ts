@@ -380,6 +380,24 @@ test('an incognito chat in Chats: its agent works in the Computer’s tabs, and 
   await window.waitForTimeout(600)
   expect(await visits('Hush')).toEqual([])
   expect(await may()).toEqual([false, false])
+  // The window writes its own copies of settings back at the next start: not of this one, or this tab were forgotten.
+  for (const start of ['second', 'third']) {
+    await window.reload()
+    await window.waitForSelector('.sidebar', { timeout: 20_000 })
+    await tool('app_open_view', { view: 'computer' })
+    await at('/Hush%20four')
+    expect(await may(), `${start} start`).toEqual([false, false])
+  }
+  await window.evaluate(([id, u]) => window.cove.browserNavigate(id, u), [tabs[0], base + '/Hush%20five'])
+  await at('/Hush%20five')
+  await window.waitForTimeout(600)
+  expect(await visits('Hush')).toEqual([])
+  // Closed tabs are not kept.
+  await window.locator('.dbrowser-tab-x').first().evaluate((el: HTMLElement) => el.click())
+  await expect(window.locator('.dbrowser-tab')).toHaveCount(1)
+  const stored = (): string =>
+    execFileSync('/usr/bin/sqlite3', ['-readonly', join(dataDir, 'cove.db'), "SELECT value FROM kv WHERE key = 'browser.privateTabs'"], { encoding: 'utf8' }).trim()
+  await expect.poll(stored).toBe(JSON.stringify([tabs[1]]))
 })
 
 test('an incognito chat’s page does not become the address its project opens with', async () => {
