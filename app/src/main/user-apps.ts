@@ -368,7 +368,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   if (s) stopAgent(s.id, 'its app was deleted', { final: true })
   // Its helpers stop now, and what was allowed ends, whatever happens to the folder.
   disconnect(id)
-  ;(await import('./inbox')).inboxGone(id)
+  const inbox = (await import('./inbox')).closeInbox(id)
   // Its last changes are written before the folder moves.
   flushAllAppData()
   forgetApp(id)
@@ -385,11 +385,13 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
       await shell.trashItem(named)
     } catch (e) {
       if (existsSync(named) && !existsSync(from)) renameSync(named, from)
+      inbox?.(false)
       console.error('[user-apps] could not move to the Trash', id, e)
       return { ok: false, why: 'It could not be moved to the Trash, so nothing was deleted.' }
     }
   }
   dropAppRow(getDb(), id)
+  inbox?.(true)
   forgetMac(id)
   dropOwnTime(getDb(), id)
   kvDel(`appJob:${id}`)
