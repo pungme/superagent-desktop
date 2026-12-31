@@ -115,7 +115,7 @@ export function watchPlace(window: BrowserWindow, place: Place, wc: WebContents)
     const down = input.type === 'keyDown' || input.type === 'rawKeyDown'
     if (!down && d.guard.owner() === place) return
     if (!down && place === APP_PLACE) return
-    if (!d.guard.key(place, input.key)) return
+    if (!d.guard.key(place, input.key, input.isAutoRepeat)) return
     const out = replayKey(input)
     e.preventDefault()
     giveBack(d)
@@ -149,6 +149,11 @@ export function hasKeyboard(window: BrowserWindow, place: Place): boolean {
 /** The person clicked or typed in this page just now: a window it opens is theirs. */
 export function personActedIn(window: BrowserWindow, place: Place): boolean {
   return !!desks.get(window)?.guard.actedIn(place)
+}
+
+/** Which click or key of theirs that was (its time), so it can be used for one thing only. */
+export function personGesture(window: BrowserWindow, place: Place): number | null {
+  return desks.get(window)?.guard.gesture(place) ?? null
 }
 
 /** The tabs of one chat's browser are one place to an agent: `<workspace>::<chat>[::t<n>]`. */

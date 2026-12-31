@@ -143,6 +143,8 @@ export interface BrowserState {
   canGoForward: boolean
   loading: boolean
   favicon?: string // data: URI of the current page's favicon, if loaded
+  /** The page is a PDF, which has a zoom of its own: our buttons reach it ('zoom') or not ('plain'). */
+  pdf?: 'zoom' | 'plain'
 }
 
 export interface Workspace {
@@ -469,7 +471,8 @@ export interface CoveApi {
   browserSetBounds: (id: string, b: { x: number; y: number; width: number; height: number }) => void
   browserHide: (id: string) => void
   browserAlive: (id: string) => void
-  browserNavigate: (id: string, url: string) => void
+  /** `restore`: only where the pane was last time; it gives way to a page an agent just opened there. */
+  browserNavigate: (id: string, url: string, restore?: boolean) => void
   browserBack: (id: string) => void
   browserForward: (id: string) => void
   /** Reload the page, bypassing the cache — the pane is always a dev server or a page the agent just edited, so a cached reload has no use here. Always reloads, even mid-load. */
@@ -549,8 +552,9 @@ export interface CoveApi {
   }
   /** Whether the app window is focused — main's word, the renderer can't tell. */
   onAppFocus: (cb: (focused: boolean) => void) => () => void
+  /** Close one tab's page, and only that one. */
   browserDestroy: (id: string) => void
-  /** Free ALL of a workspace's panes (the bare id + every per-chat pane). */
+  /** Free ALL panes of a workspace, or of one chat ("<workspace>::<chat>") with all its tabs. */
   browserDestroyWorkspace: (workspaceId: string) => void
   browserZoom: (id: string, action: 'in' | 'out' | 'reset') => Promise<number>
   /** The chat pane whose page shows big over the Conductor (null: none); Esc on it closes it. */
@@ -558,6 +562,8 @@ export interface CoveApi {
   /** Esc pressed on the big page (it had the keyboard). */
   onBrowserBigEsc: (cb: (id: string) => void) => () => void
   browserSetZoom: (id: string, factor: number) => void
+  /** The pane fills its place: drops a zoom a screen frame left, keeps the person's own, returns what is on the page. */
+  browserLeaveFrameZoom: (id: string) => Promise<number>
   /** Corner radius of the native view; uniform, so it's chosen per viewport mode. */
   browserSetRadius: (id: string, radius: number) => void
   /** Side-by-side mode: position the mobile twin (null = tear it down). */
@@ -1288,6 +1294,8 @@ export interface CoveApi {
     basePaneId: string,
     tabs: { id: string; url: string; title: string; active: boolean }[]
   ) => void
+  /** The saved tabs of a chat that is not on screen yet, once per start. */
+  browserTabsSaved: (basePaneId: string, ids: string[]) => void
   /** browser_set_viewport, relayed to the pane showing this paneId. */
   onBrowserViewportCommand: (
     cb: (c: { paneId: string; viewport: 'none' | 'desktop' | 'mobile' | 'both' }) => void
@@ -2479,7 +2487,7 @@ const cove: CoveApi = {
   browserSetBounds: (id, b) => ipcRenderer.send('browser:set-bounds', id, b),
   browserHide: (id) => ipcRenderer.send('browser:hide', id),
   browserAlive: (id) => ipcRenderer.send('browser:alive', id),
-  browserNavigate: (id, url) => ipcRenderer.send('browser:navigate', id, url),
+  browserNavigate: (id, url, restore) => ipcRenderer.send('browser:navigate', id, url, restore),
   browserBack: (id) => ipcRenderer.send('browser:back', id),
   browserForward: (id) => ipcRenderer.send('browser:forward', id),
   browserReload: (id) => ipcRenderer.send('browser:reload', id),
@@ -2547,6 +2555,7 @@ const cove: CoveApi = {
   browserBig: (id) => ipcRenderer.send('browser:big', id),
   onBrowserBigEsc: (cb) => subscribe('browser:big-esc', (id) => cb(id as string)),
   browserSetZoom: (id, factor) => ipcRenderer.send('browser:set-zoom-factor', id, factor),
+  browserLeaveFrameZoom: (id) => ipcRenderer.invoke('browser:leave-frame-zoom', id),
   browserSetRadius: (id, radius) => ipcRenderer.send('browser:set-radius', id, radius),
   browserTwinBounds: (id, bounds, zoom) =>
     ipcRenderer.send('browser:twin-bounds', id, bounds, zoom),
@@ -2837,6 +2846,7 @@ const cove: CoveApi = {
   desktopGone: () => ipcRenderer.send('desktop:gone'),
   browserTabsReport: (basePaneId, tabs) =>
     ipcRenderer.send('browser:tabs-report', basePaneId, tabs),
+  browserTabsSaved: (basePaneId, ids) => ipcRenderer.send('browser:tabs-saved', basePaneId, ids),
   onBrowserTabsCommand: (cb) =>
     subscribe('browser:tabs-command', (c) => cb(c as Parameters<typeof cb>[0])),
   onBrowserViewportCommand: (cb) =>

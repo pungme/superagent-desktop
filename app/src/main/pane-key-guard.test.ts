@@ -111,3 +111,22 @@ describe('replayKey', () => {
     expect(replayKey({ type: 'keyDown', key: 'Shift', shift: true })).toEqual([])
   })
 })
+
+it('one click or key is one gesture; a key held down does not make more', () => {
+  const { c, g } = clock()
+  expect(g.gesture(PAGE)).toBeNull()
+  g.mouseDown(PAGE)
+  const first = g.gesture(PAGE)
+  c.t += 100
+  expect(g.gesture(PAGE)).toBe(first)
+  for (let i = 0; i < 5; i++) {
+    c.t += 30
+    g.key(PAGE, 'a', true)
+  }
+  expect(g.gesture(PAGE)).toBe(first)
+  g.key(PAGE, 'b')
+  expect(g.gesture(PAGE)).not.toBe(first)
+  expect(g.gesture(OTHER)).toBeNull()
+  c.t += ACTED_MS + 1
+  expect(g.gesture(PAGE)).toBeNull()
+})

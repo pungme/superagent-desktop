@@ -109,6 +109,7 @@ import {
   paneViewSize,
   skipNativeMenuFor
 } from '../browser'
+import { standingTab } from '../chat-browser-tabs'
 import { playingInput } from '../keyboard-owner'
 import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
@@ -1639,7 +1640,7 @@ export async function handleRpc(
 function paneFor(chatId: string): string | null {
   const chat = getChat(chatId)
   if (!chat) return null
-  const perChat = `${chat.workspaceId}::${chatId}`
+  const perChat = standingTab(`${chat.workspaceId}::${chatId}`)
   if (getPaneWebContents(perChat)) return perChat
   if (getPaneWebContents(chat.workspaceId)) return chat.workspaceId
   return perChat

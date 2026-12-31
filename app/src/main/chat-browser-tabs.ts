@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { chatTab, isTabOf } from '../shared/chat-tabs'
 
 /**
  * A chat's browser tabs, as the main process knows them.
@@ -22,6 +23,15 @@ export interface ChatTabInfo {
 }
 
 const tabsByChat = new Map<string, ChatTabInfo[]>()
+/** The tabs a chat had when it was last on screen: it still has them while its strip is not up. */
+const lastTabs = new Map<string, { id: string; active?: boolean }[]>()
+const knownTabs = (basePaneId: string): { id: string; active?: boolean }[] =>
+  tabsByChat.get(basePaneId) ?? lastTabs.get(basePaneId) ?? []
+
+/** The tab that stands for the chat (shared/chat-tabs.ts), on screen or not. */
+export function standingTab(basePaneId: string): string {
+  return chatTab(knownTabs(basePaneId), basePaneId)
+}
 
 export function chatTabs(basePaneId: string): ChatTabInfo[] {
   return tabsByChat.get(basePaneId) ?? []
@@ -47,11 +57,11 @@ export function activeChatTab(basePaneId: string): string {
 const agentTabByChat = new Map<string, string>()
 
 export function agentChatTab(basePaneId: string): string {
-  const tabs = tabsByChat.get(basePaneId) ?? []
+  const tabs = knownTabs(basePaneId)
   const pinned = agentTabByChat.get(basePaneId)
   if (pinned && tabs.some((t) => t.id === pinned)) return pinned
-  // First use, or its tab was closed: take the one in front, and keep it.
-  const id = activeChatTab(basePaneId)
+  // First use, or its tab was closed: take the one in front, and keep it. Off screen none is in front.
+  const id = tabsByChat.has(basePaneId) ? activeChatTab(basePaneId) : standingTab(basePaneId)
   if (tabs.length) agentTabByChat.set(basePaneId, id)
   return id
 }
@@ -84,8 +94,16 @@ export function registerChatBrowserTabsIpc(): void {
   ipcMain.on('browser:tabs-report', (_e, basePaneId: string, tabs: ChatTabInfo[]) => {
     // Numbered as they arrive, so the first numbers follow the order on screen.
     for (const t of tabs) tabNumber(basePaneId, t.id)
-    if (tabs.length) tabsByChat.set(basePaneId, tabs)
-    else tabsByChat.delete(basePaneId)
+    if (tabs.length) {
+      tabsByChat.set(basePaneId, tabs)
+      lastTabs.set(basePaneId, tabs)
+    } else tabsByChat.delete(basePaneId)
+  })
+  // The saved tabs of a chat this run has not shown yet.
+  ipcMain.on('browser:tabs-saved', (_e, basePaneId: unknown, ids: unknown) => {
+    if (typeof basePaneId !== 'string' || !Array.isArray(ids) || lastTabs.has(basePaneId)) return
+    const mine = ids.filter((id) => isTabOf(id, basePaneId))
+    if (mine.length) lastTabs.set(basePaneId, mine.map((id) => ({ id })))
   })
 }
 
