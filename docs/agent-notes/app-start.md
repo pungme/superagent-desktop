@@ -36,7 +36,7 @@ The first screen's main button always does something: with nothing written it op
 They are found by their name; nothing else has to list them. The smallest one is `example` (the entry in
 `app-catalog.ts` and `catalog/example.html`), which only the tests can add.
 
-Flags: `featured: true` puts it first on the store page (one app: Monday report until the new Meetings takes it); `left: true` takes it off the page (who has it keeps it, it
+Flags: `featured: true` puts it first on the store page (one app: Monday report); `left: true` takes it off the page (who has it keeps it, it
 still starts and gets fixes); `retired: true` is the old kind that never changes again.
 
 ## What it declares (`agent` in the entry)

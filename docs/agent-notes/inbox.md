@@ -36,3 +36,5 @@ Tests: `main/inbox/*.test.ts` (`review.test.ts`: the security review's four find
 `review-2.test.ts`, `review-3.test.ts`: the second and third review's examples), `shared/inbox-read.test.ts`, `e2e/inbox.spec.ts` (made-up Mail `_fake-mail.cjs`, stand-in agent;
 INBOX_SHOTS, INBOX_PICTURE for the store's pictures, COVE_PERF_DATA for 5,000 mails on a data_copy). No test starts a real
 Claude, Codex or Apple Mail.
+
+Files: `shared/inbox.ts` (shapes, words, calls), `shared/inbox-read.ts` (what is believed), `main/inbox/`, `components/inbox/InboxView.tsx`.

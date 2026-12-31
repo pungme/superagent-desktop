@@ -252,6 +252,10 @@ it('a turn from the Watch asks in full access too, only for what it may not do, 
     expect(requestApproval).not.toHaveBeenCalled()
     expect(await ask('git push origin main')).toEqual({ decision: 'decline' })
     expect(vi.mocked(requestApproval).mock.calls[0][4]).toBe('guardrail')
+    // What takes the screen is declined outright there too: no card, no free pass.
+    vi.mocked(requestApproval).mockReset().mockResolvedValue(true)
+    expect(await ask('open build/Notes.app && git push origin main')).toEqual({ decision: 'decline' })
+    expect(requestApproval).not.toHaveBeenCalled()
   } finally {
     watch.on = false
   }
@@ -291,4 +295,64 @@ it('a file change of a turn from the Watch asks when it deletes, or when it was 
   } finally {
     watch.on = false
   }
+})
+
+it('declines a command that takes the screen without a card, and tells the running turn why', async () => {
+  const { client } = run('m')
+  await settle()
+  vi.mocked(requestApproval).mockReset().mockResolvedValue(true)
+  const ask = (command: string) => {
+    const respond = vi.fn()
+    client.emit('request', { method: 'item/commandExecution/requestApproval', params: { command }, respond, respondError: vi.fn() })
+    return respond
+  }
+  expect(ask('open build/Notes.app')).toHaveBeenCalledWith({ decision: 'decline' })
+  expect(requestApproval).not.toHaveBeenCalled()
+  await vi.waitFor(() =>
+    expect(client.turnSteer).toHaveBeenCalledWith('original-thread', 'turn-1', [
+      expect.objectContaining({ text: expect.stringMatching(/not the person[\s\S]*agents work headless[\s\S]*open build\/Notes\.app/) })
+    ])
+  )
+  // The person asked for it: the ordinary permission question, not a free pass.
+  const yes = ask('SUPERAGENT_ON_SCREEN=1 open build/Notes.app')
+  await vi.waitFor(() => expect(yes).toHaveBeenCalledWith({ decision: 'accept' }))
+  expect(requestApproval).toHaveBeenCalledTimes(1)
+})
+
+describe('the explanation after a declined command only steers', () => {
+  const refuse = (client: ReturnType<typeof run>['client'], params = {}) =>
+    client.emit('request', { method: 'item/commandExecution/requestApproval', params: { command: 'open build/Notes.app', ...params }, respond: vi.fn(), respondError: vi.fn() })
+
+  it('starts nothing when the turn ended meanwhile (Stop)', async () => {
+    const { client, host } = run('m')
+    await settle()
+    refuse(client)
+    client.emit('notification', 'turn/completed', { threadId: 'original-thread', turn: { id: 'turn-1', status: 'interrupted' } })
+    await settle()
+    refuse(client)
+    await settle()
+    expect(client.turnSteer).not.toHaveBeenCalled()
+    expect(client.turnStart).toHaveBeenCalledTimes(1)
+    expect(host.exit).not.toHaveBeenCalled()
+  })
+  it('a refused steer does not end the session, and the next message still goes out', async () => {
+    const { client, host, backend } = run('m')
+    await settle()
+    client.turnSteer.mockRejectedValueOnce(new Error('turn is not steerable'))
+    refuse(client)
+    await settle()
+    expect(client.turnSteer).toHaveBeenCalledTimes(1)
+    expect(client.turnStart).toHaveBeenCalledTimes(1)
+    expect(host.exit).not.toHaveBeenCalled()
+    backend.send('Go on.', [], [])
+    await settle()
+    expect(client.turnSteer).toHaveBeenCalledTimes(2)
+  })
+  it("answers a child thread's command in that thread", async () => {
+    const { client } = run('m')
+    await settle()
+    refuse(client, { threadId: 'child', turnId: 'turn-c' })
+    await settle()
+    expect(client.turnSteer).toHaveBeenCalledWith('child', 'turn-c', expect.anything())
+  })
 })

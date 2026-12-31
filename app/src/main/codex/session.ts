@@ -19,6 +19,7 @@ import { requestApproval, reportAgentLifecycle } from '../hooks'
 import { WATCH_CARD_LINE, isWatchTurn, watchActOf, watchToolAct, watchWhy } from '../watch-turn'
 import { UNREAD, type WatchAct } from '../watch-acts'
 import { computerShellVerdict } from '../computer-guard'
+import { screenShellVerdict } from '../screen-guard'
 import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } from '../agent-backend'
 
 /**
@@ -193,6 +194,18 @@ export function startCodexSession(
           req.respond({ decision: 'decline' })
           return
         }
+        // The headless way instead (screen-guard.ts). A decline carries no words, so they follow
+        // into the running turn. In full access nothing is asked, and only the rule in the prompt holds.
+        const front = screenShellVerdict(command)
+        if (front) {
+          req.respond({ decision: 'decline' })
+          explain(
+            `[Superagent, not the person] ${front}\nThe command: ${command.slice(0, 500)}`,
+            typeof p.threadId === 'string' ? p.threadId : threadId,
+            typeof p.turnId === 'string' ? p.turnId : activeTurn
+          )
+          return
+        }
         const act = watchTurn
           ? watchActOf(opts.chatId!, command, typeof p.cwd === 'string' ? p.cwd : threadOptions.cwd)
           : null
@@ -271,6 +284,17 @@ export function startCodexSession(
     ...imagePaths.map((path) => ({ type: 'localImage', path })),
     ...(text ? [{ type: 'text', text, text_elements: [] }] : [])
   ]
+
+  /**
+   * Words of Superagent's own for the turn that is running, and only for that one: never a new turn (the
+   * person may have pressed Stop meanwhile), and a refused steer is dropped, not an end of the session.
+   */
+  const explain = (text: string, thread: string, turn: string | null): void => {
+    delivery = delivery.then(async () => {
+      if (ended || !turn || (thread === threadId && turn !== activeTurn)) return
+      await client.turnSteer(thread, turn, encode(text, [])).catch(() => {})
+    })
+  }
 
   const deliver = (text: string, imagePaths: string[]): void => {
     const input = encode(text, imagePaths)
