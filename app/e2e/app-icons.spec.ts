@@ -2,15 +2,17 @@ import { expect, test } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import DATA from './_catalog-data.cjs'
-import { inApp, onAppsPage, openFromPage, rig, shoot } from './_user-apps'
+import { inApp, openPage, onAppsPage, openFromPage, rig, shoot } from './_user-apps'
 
 /**
- * The six agents' own icons, wherever an app shows one: the Apps page, an open app, the bar beside a
+ * Our agents' own icons, wherever an app shows one: the Apps page, an open app, the bar beside a
  * project's chat, the sidebar's Splits and ⌘K. An app the person made keeps its plain tile.
  * ICON_SHOTS=<folder> keeps the pictures.
  */
 const SHOTS = process.env.ICON_SHOTS
-const SIX = ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills', 'release-notes']
+const OURS = ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills', 'bug-triage', 'monday-report', 'release-notes']
+/** What the page offers; the others only stay with whoever has them. */
+const OFFERED = ['monday-report', 'bug-triage', 'bills', 'meetings', 'follow-ups']
 
 for (const theme of ['light', 'dark'] as const)
   test(`the agents' icons everywhere, ${theme}`, async () => {
@@ -41,18 +43,18 @@ for (const theme of ['light', 'dark'] as const)
 
       await page.getByTestId('sidebar-apps').click()
       const onPage = page.getByTestId('apps-page')
-      await expect(onPage.locator('.appsp-agent img.uapp-icon')).toHaveCount(6)
-      await expect.poll(() => drawn(onPage.locator('img.uapp-icon'))).toBe(6)
+      await expect(onPage.locator('section[aria-label="Agent store"] img.uapp-icon')).toHaveCount(OFFERED.length)
+      await expect.poll(() => drawn(onPage.locator('img.uapp-icon'))).toBe(OFFERED.length)
       await shot('1-apps-page')
-      await onPage.locator('[data-app="research"] .appsp-open').click()
+      await onPage.locator('[data-app="follow-ups"] .appsp-open').click()
       await expect(onPage.locator('.appsp-head img.uapp-icon')).toBeVisible()
-      await shot('2-about-research')
+      await shot('2-about-follow-ups')
 
       const made = (await page.evaluate(() => window.cove.userApps.make('A freezer list page:one')))!.id
       const ids: Record<string, string> = {}
-      for (const c of SIX) ids[c] = (await page.evaluate((c) => window.cove.userApps.addOurs(c), c))!.id
+      for (const c of OURS) ids[c] = (await page.evaluate((c) => window.cove.userApps.addOurs(c), c))!.id
       const open = ids['release-notes']
-      await expect.poll(() => inApp(app, open, 'document.readyState'), { timeout: 20_000 }).toBe('complete')
+      await openPage(app, page, open)
       await inApp(app, open, `(()=>{for(const [k,v] of Object.entries(${JSON.stringify((DATA as Record<string, object>)['release-notes'])}))superagent.data.set(k,v)})()`)
       await page.waitForTimeout(900)
       await page.evaluate((id) => window.cove.userApps.reload(id), open)
@@ -61,7 +63,8 @@ for (const theme of ['light', 'dark'] as const)
       await expect(page.locator('.workspace-view:visible img.uapp-icon:visible').first()).toBeVisible()
       await shot('3-open-app', open)
       await page.getByTestId('sidebar-apps').click()
-      await expect(onPage.locator('img.uapp-icon')).toHaveCount(6)
+      // What the person has, and beside it the shop.
+      await expect(onPage.locator('img.uapp-icon')).toHaveCount(OURS.length + OFFERED.length)
       await expect((await onAppsPage(page, made)).locator('.uapp-tile')).toBeVisible()
       await shot('4-apps-page-in-use')
 
@@ -69,7 +72,7 @@ for (const theme of ['light', 'dark'] as const)
       const row = page.locator(`.sidebar [data-chat-id="${chat}"], .sidebar [data-root-chat-id="${chat}"]`).first()
       await row.click()
       const bar = page.locator('[data-strip-app]:visible')
-      await expect(bar.locator('img.uapp-icon')).toHaveCount(6)
+      await expect(bar.locator('img.uapp-icon')).toHaveCount(OURS.length)
       await expect(bar.locator('.uapp-tile')).toHaveCount(1)
       await page.locator(`[data-strip-app="${ids['follow-ups']}"]:visible`).click()
       await expect(page.locator('.strip-app-surface:visible')).toBeVisible()

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bug triage</title>
+<!-- Many reports, few bugs. The one to fix first is the biggest thing here; every dot is a report that means the same. -->
+<style>
+/* shared.css */
+:root { color-scheme: light dark; --bg: #eef3e2; --ink: #16210a; --dim: #55633f; --card: #fff; --line: #16210a24; --act: #35680b; --on: #fff; --now: #b72a12; --soon: #8a5a00; --later: #55633f; --hot: #ff5b3a; --warm: #ffbe3d; --cool: #9fb87a; --bad: #b72a12 }
+@media (prefers-color-scheme: dark) { :root { --bg: #11170a; --ink: #f0f6e4; --dim: #a9b991; --card: #1f2814; --line: #f0f6e42b; --act: #a6dc6b; --on: #11170a; --now: #ff9780; --soon: #ffcb66; --later: #a9b991; --bad: #ff9780 } }
+body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace }
+main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 90px } @media (min-width: 740px) { main { padding: 34px 36px 60px } }
+h1 { margin: 0; font-size: clamp(36px, 10vw, 62px); line-height: 1; font-weight: 810; letter-spacing: -.045em; text-wrap: balance } .sum { margin: 8px 0 22px; font-size: 17px; color: var(--dim) }
+.now { --c: var(--hot); --t: var(--now) } .soon { --c: var(--warm); --t: var(--soon) } .later { --c: var(--cool); --t: var(--later) }
+.dots { display: flex; flex-wrap: wrap; gap: 5px } .dots i { width: 17px; height: 17px; border-radius: 50%; background: var(--c) }
+.top { background: var(--card); border-radius: 22px; padding: 20px; box-shadow: 0 22px 44px -34px #16210a } @media (min-width: 740px) { .top { padding: 30px 34px } }
+.top .dots { margin-bottom: 16px } .top .dots i { width: 26px; height: 26px } .kind { font-weight: 720; font-size: 14.5px; color: var(--t) }
+.top h2 { margin: 3px 0 0; font-size: clamp(25px, 6.6vw, 38px); line-height: 1.1; font-weight: 770; letter-spacing: -.03em; text-wrap: balance } .why { margin: 12px 0 0; font-size: 17.5px; line-height: 1.5; max-width: 40em }
+.guess { margin: 16px 0 0; padding: 12px 15px; border-radius: 12px; background: var(--bg) } .guess b { font-weight: 720 } .guess code { font: 600 13.5px/1.5 var(--mono) }
+.said { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px 26px } @media (min-width: 740px) { .said { grid-template-columns: 1fr 1fr } } .said li { padding-left: 13px; border-left: 3px solid var(--c); min-width: 0 } .said q { quotes: "“" "”"; font-size: 15.5px } .said small { display: block; color: var(--dim); font-size: 13px }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 22px }
+h3 { margin: 32px 0 8px; font-size: 20px; font-weight: 760; letter-spacing: -.02em }
+.rank { list-style: none; margin: 0; padding: 0 } .rank button { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px 22px; align-items: center; width: 100%; text-align: left; padding: 14px 16px; margin-bottom: 6px; border-radius: 14px; background: color-mix(in srgb, var(--card), #0000 45%) } .rank button:hover { background: var(--card) } @media (min-width: 640px) { .rank button { grid-template-columns: 170px minmax(0, 1fr) } } .rank b { display: block; font-size: 16.5px; line-height: 1.3; font-weight: 700 } .rank small { color: var(--t); font-weight: 650; font-size: 13.5px }
+.funnel { display: block; width: min(100%, 460px); margin: 4px 0 22px } .how { margin: 0 0 20px; font-size: 18px; color: var(--dim); max-width: 33em } .foot { margin-top: 22px }
+</style>
+</head>
+<body>
+<main><div id="came"></div><h1 id="title"></h1><p class="sum" id="sum"></p><div id="page"></div></main>
+<script>
+// places: { id, name, where }, bugs: { id, title, why, weight, guess, fixed: a day, the person's, fixedWith: the reports there were then }, reports: { id, bug, quote, who, where, date }
+const LISTS = {
+  places: { agent: { name: 'line', where: 'line' }, needs: ['name', 'where'] },
+  bugs: { agent: { title: 'line', why: 'text', weight: ['now', 'soon', 'later'], guess: 'text' }, needs: ['title', 'weight'] },
+  reports: { agent: { bug: 'line', quote: 'line', who: 'line', where: 'line', date: 'day or none' }, needs: ['bug', 'quote'], ok: (r) => (DB.bugs.some((b) => b.id === r.bug) ? '' : 'there is no such bug') }
+}
+/* shared.js */
+const WEIGHT = { now: 'Fix now', soon: 'Fix soon', later: 'Can wait' }, ORDER = Object.keys(WEIGHT)
+let shown = null, over = false, whole = false
+const said = (b) => DB.reports.filter((r) => r.bug === b.id)
+// Fixed counts for the reports there were: one that comes in after says it goes wrong again.
+for (const b of DB.bugs) if (b.fixed && !b.fixedWith) b.fixedWith = said(b).map((r) => r.id)
+const since = (b) => (b.fixed ? said(b).filter((r) => !b.fixedWith?.includes(r.id)) : [])
+const isFixed = (b) => !!b.fixed && !since(b).length
+const ranked = () => DB.bugs.filter((b) => !isFixed(b)).sort((a, b) => ORDER.indexOf(a.weight) - ORDER.indexOf(b.weight) || said(b).length - said(a).length)
+const dots = (n) => { const d = el('div', 'dots', ...Array.from({ length: Math.min(n, 40) }, () => el('i'))); d.setAttribute('role', 'img'); d.setAttribute('aria-label', plural(n, 'report')); return d }
+const change = (b) => edit('bugs', 'Bug', b, [['title', 'What is wrong', 'line', true], ['weight', 'When', WEIGHT], ['why', 'Why', 'text'], ['guess', 'Where it may be', 'text']], { reports: 'bug' })
+const hand = handAdd('Name a place by hand', 'places', 'Folder, file or address with the reports', (t) => ({ name: nameOf(t), where: t }))
+function fix(b) { const was = [b.fixed, b.fixedWith]; b.fixed = today(); b.fixedWith = said(b).map((r) => r.id); shown = null; save('bugs'); redraw(); toast('Fixed: ' + b.title, () => { [b.fixed, b.fixedWith] = was; save('bugs'); redraw() }) }
+
+function card(b, first) {
+  const back = since(b), all = [...back, ...said(b).filter((r) => !back.includes(r))], few = whole ? all : all.slice(0, 4), e = el('article', 'top ' + b.weight, dots(all.length), el('span', 'kind', `${WEIGHT[b.weight]} · ${plural(all.length, 'report')}`), el('h2', '', b.title))
+  if (back.length) e.append(el('p', 'guess', el('b', '', 'It is back: '), `you marked this fixed ${low(b.fixed)}, and ${plural(back.length, 'report')} came in since.`))
+  if (b.why) e.append(el('p', 'why', b.why))
+  if (b.guess) e.append(el('p', 'guess', el('b', '', 'Where it may be: '), b.guess))
+  if (all.length) e.append(el('ul', 'said', ...few.map((r) => el('li', '', el('q', '', r.quote.replace(/^["“”„]+|["“”]+$/g, '')), el('small', '', [r.who, r.where, r.date && show(r.date)].filter(Boolean).join(' · '))))))
+  if (all.length > 4) e.append(el('p', '', button('link', whole ? 'Show fewer' : `All ${all.length} reports`, '', () => { whole = !whole; redraw() })))
+  e.append(el('div', 'acts', button('link', 'Change', 'Change ' + b.title, () => change(b)), button('btn', 'It’s fixed', 'Fixed: ' + b.title, () => fix(b))))
+  return e
+}
+const FUNNEL = '<svg class="funnel" viewBox="0 0 460 170" aria-hidden="true"><g fill="var(--cool)"><circle cx="26" cy="30" r="11"/><circle cx="70" cy="62" r="11"/><circle cx="30" cy="98" r="11"/><circle cx="82" cy="132" r="11"/><circle cx="122" cy="26" r="11"/></g><g fill="var(--warm)"><circle cx="118" cy="92" r="11"/><circle cx="160" cy="56" r="11"/><circle cx="160" cy="140" r="11"/></g><g fill="var(--hot)"><circle cx="196" cy="98" r="11"/><circle cx="204" cy="28" r="11"/></g><path d="M234 85h52m-15-14 15 14-15 14" fill="none" stroke="var(--dim)" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round"/><rect x="316" y="16" width="138" height="56" rx="13" fill="var(--hot)"/><rect x="316" y="82" width="98" height="38" rx="11" fill="var(--warm)"/><rect x="316" y="130" width="56" height="26" rx="9" fill="var(--cool)"/></svg>'
+
+function draw() {
+  const box = $('page'), list = ranked(), b = list.find((x) => x.id === shown) || list[0], done = DB.bugs.filter(isFixed), n = list.reduce((t, x) => t + said(x).length, 0)
+  $('came').replaceChildren(came(redraw)); box.replaceChildren()
+  const from = reads('places', 'Reports come from', 'Where the reports are', [['name', 'Name', 'line', true], ['where', 'Folder, file or address', 'line', true]])
+  if (!DB.bugs.length) {
+    $('title').textContent = 'Forty reports. Which three bugs?'; $('sum').textContent = 'Paste them, attach them, or say where they are.'
+    box.innerHTML = FUNNEL; hand.open ||= !AGENT
+    box.append(el('p', 'how', AGENT ? 'Paste the reports above, or say where they are. Those that mean the same come together, with what to fix first and why.' : 'Reports that mean the same, together, with what to fix first on top.'), '', el('div', 'foot', from), hand); return
+  }
+  $('title').textContent = !list.length ? 'Nothing left to fix' : b === list[0] ? 'Fix this first' : 'Number ' + (list.indexOf(b) + 1)
+  $('sum').textContent = list.length ? `${plural(n, 'report')}, ${plural(list.length, 'bug')}.` : plural(done.length, 'bug') + ' fixed.'
+  if (b) box.append(card(b, b === list[0]))
+  if (list.length > 1) box.append(el('h3', '', b === list[0] ? 'Then' : 'The others'), el('ol', 'rank', ...list.filter((x) => x !== b).map((x) => { const y = button(x.weight, '', '', () => { shown = x.id; whole = false; redraw(); scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }) }); y.append(dots(said(x).length), el('span', '', el('b', '', x.title), el('small', '', `${WEIGHT[x.weight]} · ${plural(said(x).length, 'report')}`))); y.dataset.key = 'b' + x.id; return el('li', '', y) })))
+  if (done.length) box.append(el('p', '', button('link', over ? 'Hide fixed' : done.length + ' fixed', '', () => { over = !over; redraw() })), over ? el('ol', 'rank', ...done.map((x) => { const y = button('later', '', 'Not fixed after all: ' + x.title, () => { delete x.fixed; delete x.fixedWith; save('bugs'); redraw() }); y.append(el('small', '', 'Fixed ' + show(x.fixed)), el('b', '', x.title)); return el('li', '', y) })) : '')
+  box.append(el('div', 'foot', from), hand)
+}
+const redraw = again(draw)
+redraw(); eachDay(redraw)
+</script>
+</body>
+</html>

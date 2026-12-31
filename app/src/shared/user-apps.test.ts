@@ -50,7 +50,7 @@ describe('names, icons, ids', () => {
   it('takes a first name from the sentence', () => {
     expect(nameFromWords('Make me an app that tracks my freezer')).toBe('Tracks my freezer')
     expect(nameFromWords('a reading list, with notes')).toBe('Reading list')
-    expect(nameFromWords('!!!')).toBe('New app')
+    expect(nameFromWords('!!!')).toBe('New agent')
   })
   it('keeps a name to one plain line', () => {
     expect(cleanAppName(' A\n\u202eB\u0000  C ')).toBe('A B C')

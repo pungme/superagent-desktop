@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig, shoot, toolsOf } from './_user-apps'
+import { inApp, openPage, rig, shoot, toolsOf } from './_user-apps'
 
 /**
  * Our work apps used by hand: every press and key goes in as an input event at the place on screen,
@@ -45,10 +45,7 @@ async function use(catalogId: string, work: (h: Hands) => Promise<void>): Promis
   const thrown: string[] = []
   try {
     const id = (await page.evaluate((c) => window.cove.userApps.addOurs(c), catalogId))!.id
-    await expect(async () => {
-      if ((await inApp(app, id, '1')) === '(not open)') await page.evaluate((id) => window.cove.userApps.open(id), id)
-      await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 5000 }).toBe('complete')
-    }).toPass({ timeout: 40_000 })
+    await openPage(app, page, id)
     const tool = await toolsOf(r, run, id)
     // What macOS does with the keyboard, for this hidden window only (see pane-key-guard.spec.ts).
     await app.evaluate(async ({ BrowserWindow, webContents }, own) => {
@@ -178,6 +175,7 @@ const LETTER = "document.querySelector('.draft').value"
 
 test('Follow-ups by hand: add, write, the chat and back, Undo, Sent', async () => {
   await use('follow-ups', async (h) => {
+    await h.press(one('details.byhand summary'))
     await h.press(one('.add input'))
     await h.type('Ana Ruiz, Kontor 9, offer sent, tomorrow')
     await h.press(named('Add'))
@@ -205,7 +203,7 @@ test('Follow-ups by hand: add, write, the chat and back, Undo, Sent', async () =
     expect(await h.page.locator('textarea:visible').last().inputValue()).toBe('make it shorter')
     expect(await h.see(LETTER)).toBe('Friendlier')
     // Sent from the chat, a new one is there at once.
-    expect(await h.hand('shorter', { people: [{ id: ana, draft: 'Shorter' }] })).toContain('It is in the person’s app.')
+    expect(await h.hand('shorter', { people: [{ id: ana, draft: 'Shorter' }] })).toContain('It is on the agent’s page.')
     expect(await h.see(LETTER)).toBe('Shorter')
     await h.press(named('Take out: shorter'))
     expect(await h.see(LETTER)).toBe('Friendlier')
@@ -236,6 +234,7 @@ test('Follow-ups by hand: add, write, the chat and back, Undo, Sent', async () =
 
 test('Follow-ups by hand: Sent while a draft waits, and the rest of the buttons', async () => {
   await use('follow-ups', async (h) => {
+    await h.press(one('details.byhand summary'))
     await h.press(one('.add input'))
     await h.type('Ana Ruiz\n')
     await expect.poll(() => h.kept('people')).toHaveLength(1)
@@ -284,6 +283,7 @@ test('Follow-ups by hand: Sent while a draft waits, and the rest of the buttons'
 test('Weekly report by hand: notes, a headline written over while a report comes in', async () => {
   await use('weekly-report', async (h) => {
     const head = "document.querySelector('.story h2').textContent"
+    await h.press(one('details.byhand summary'))
     await h.press(one('#new'))
     await h.type('Checkout is live\n')
     await h.type('Errors are down\n')
@@ -326,28 +326,29 @@ test('Weekly report by hand: notes, a headline written over while a report comes
   })
 })
 
+// New notes and new questions go in the box above the app, which starts the agent (app-start.spec.ts): here they come from it.
 test('Meetings by hand: notes, marking words, ticking off, entries coming in while typing', async () => {
   await use('meetings', async (h) => {
-    await h.press(one('textarea.new'))
-    await h.type('Budget call\nHanna wants two parts\nTom sends the quote')
-    await h.press(named('Keep notes'))
+    await h.hand('your notes', { meetings: [{ title: 'Budget call', notes: 'Hanna wants two parts\nTom sends the quote' }] })
     await expect.poll(() => h.kept('meetings')).toMatchObject([{ title: 'Budget call', notes: 'Hanna wants two parts\nTom sends the quote' }])
     const meeting = String(h.kept('meetings')[0].id)
     await h.drag(one('.notes'), 'Hanna wants two parts')
     await h.press(named('Decision', '.pens button'))
     await expect.poll(() => h.kept('items')).toMatchObject([{ kind: 'decision', text: 'Hanna wants two parts' }])
-    await h.press(one('textarea.new'))
+    await h.press(one('details.byhand summary'))
+    await h.press(one('.add input'))
     await h.type('Half a tho')
     await h.hand('sorted', { items: [{ meeting, kind: 'todo', text: 'Send the quote', who: 'Tom', quote: 'Tom sends the quote' }] })
     await h.type('ught')
-    expect(await h.see("document.querySelector('textarea.new').value")).toBe('Half a thought')
-    await h.press(named('Done: Send the quote'))
-    await expect.poll(() => h.kept('items').at(-1)!.done).toBe(true)
-    await h.press(`document.querySelector('#toast button')`)
-    await expect.poll(() => h.kept('items').at(-1)!.done).toBe(false)
-    await h.press(one('.add input'))
+    expect(await h.see("document.querySelector('.add input').value")).toBe('Half a thought')
+    for (let i = 0; i < 14; i++) await h.key('Backspace')
     await h.type('Book the room tomorrow\n')
     await expect.poll(() => h.kept('items').at(-1)!.text).toBe('Book the room')
+    const quote = (): Entry => h.kept('items').find((i) => i.text === 'Send the quote')!
+    await h.press(named('Done: Send the quote'))
+    await expect.poll(() => quote().done).toBe(true)
+    await h.press(`document.querySelector('#toast button')`)
+    await expect.poll(() => quote().done).toBe(false)
     await h.press(one('#came button'))
     await expect.poll(() => h.kept('items').map((i) => i.text)).toEqual(['Hanna wants two parts', 'Book the room'])
     await h.press(`${named('Book the room', '.t b')}`)
@@ -359,10 +360,10 @@ test('Meetings by hand: notes, marking words, ticking off, entries coming in whi
 
 test('Research by hand: a question, sources, an answer with numbers to press', async () => {
   await use('research', async (h) => {
-    await h.press(one('.big textarea'))
-    await h.type('Own warehouse next year\n')
+    await h.hand('your question', { topics: [{ question: 'Own warehouse next year' }] })
     await expect.poll(() => h.kept('topics')).toHaveLength(1)
     const topic = String(h.kept('topics')[0].id)
+    await h.press(one('details.byhand summary'))
     await h.press(one('.add input'))
     await h.type('Parcel costs\n')
     await h.type('Half a sour')
@@ -375,10 +376,7 @@ test('Research by hand: a question, sources, an answer with numbers to press', a
     await h.press(named('For it', 'dialog button'))
     await h.press(named('Done', 'dialog button'))
     await expect.poll(() => h.kept('sources').find((s) => s.id === 's1')!.side).toBe('for')
-    await h.press(named('+ New question'))
-    await h.press(named('Not now'))
-    await h.press(named('+ New question'))
-    await h.type('Which country first\n')
+    await h.hand('another', { topics: [{ question: 'Which country first' }] })
     await expect.poll(() => h.kept('topics')).toHaveLength(2)
     await h.press(named('Own warehouse next year', '.tabs button'))
     expect(await h.see("document.querySelector('h1').innerText")).toContain('Own warehouse')
@@ -387,6 +385,7 @@ test('Research by hand: a question, sources, an answer with numbers to press', a
 
 test('Bills by hand: a line without a currency, Paid, Edit, Remove', async () => {
   await use('bills', async (h) => {
+    await h.press(one('details.byhand summary'))
     await h.press(one('#new'))
     await h.type('Figma 45 monthly')
     expect(await h.text()).toContain('In which currency?')

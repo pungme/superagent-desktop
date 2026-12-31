@@ -8784,7 +8784,7 @@ export const EasyChat = memo(function EasyChat({
   }, [items, liveTokens])
   const sessionTokens = sessionUsage.added || sessionUsage.processed
   const modeLabel = receivedApp
-    ? 'Only this app'
+    ? 'Only this agent'
     : (MODE_OPTIONS.find((m) => m.value === permissionMode)?.label ?? 'Full')
   const conductorSettings = useConductorSettings(workspaceId, chatId, conductorMain)
   const browserSetting = useBrowserSetting(
@@ -9064,7 +9064,7 @@ export const EasyChat = memo(function EasyChat({
                 {asks
                   ? typeof asks === 'string'
                     ? `${agentName} does the work here: ${asks[0].toLowerCase()}${asks.slice(1)}. Tell it what to start with.`
-                    : `Ask ${agentName} to do the work here, in the app’s words or your own.`
+                    : `Ask ${agentName} to do the work here, in the words on its page or your own.`
                   : `Tell ${agentName} what you’d like to build or change.`}
               </p>
             </div>
@@ -9439,7 +9439,7 @@ export const EasyChat = memo(function EasyChat({
           <p className="easy-guard-why">
             {myGuardrailAsk.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
-              : 'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
+              : 'This turn read web, email or an agent’s page that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
           <CommandPreview

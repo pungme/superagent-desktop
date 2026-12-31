@@ -641,7 +641,7 @@ export async function handleRpc(
         // Somebody else's app stays with Claude: nothing is stopped for a switch that cannot be.
         if (receivedChatScope(p.data.chatId)) {
           if (p.data.provider !== 'claude')
-            return fail('unavailable', 'Somebody else made this app, so its agent is always Claude.')
+            return fail('unavailable', 'Somebody else made this agent, so it always runs on Claude.')
           setChatProvider(p.data.chatId, 'claude')
           return { ok: true }
         }
