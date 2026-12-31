@@ -511,13 +511,15 @@ export function answerDialog(
   paneId: string,
   type: DialogType,
   message: string,
-  defaultPrompt = ''
+  defaultPrompt = '',
+  /** What it says is not for the agent. */
+  unheard = false
 ): { accept: boolean; text: string } {
   const plan = dialogPlans.get(paneId)
   dialogPlans.delete(paneId)
   const accept = plan ? plan.accept : type === 'alert' || type === 'beforeunload'
   const text = type === 'prompt' && accept ? (plan?.text ?? defaultPrompt) : ''
-  noteDialog(paneId, type, message, accept, text, !!plan)
+  noteDialog(paneId, type, unheard ? '' : message, accept, unheard ? (plan?.text ?? '') : text, !!plan)
   return { accept, text }
 }
 
@@ -664,13 +666,18 @@ async function driverInner(paneId: string, opts: Quiet = {}): Promise<PageDriver
   if (!opts.quiet && !opts.internal) agentWorksOn(paneId, page)
   if (!listening.has(page)) {
     listening.add(page)
+    // Nothing is written down of a page with a login in its address: it can say it in any spelling. What was
+    // written just before that was known goes too, and what comes in after such a page is left is not taken.
+    page.onLogin(() => {
+      for (const kept of [consoleBuffers, netBuffers, dialogNotes]) kept.delete(paneId)
+    })
     page.session.on((method, params) => {
-      recordCdpEvent(paneId, method, params)
+      if (!page.isUnheard(params)) recordCdpEvent(paneId, method, params)
       // The user's own browser shows the dialog itself; answer it only when it
       // is the agent's doing, so their own browsing keeps its dialogs.
       if (method !== 'Page.javascriptDialogOpening' || !agentActing(paneId)) return
       const p = params as { type?: DialogType; message?: string; defaultPrompt?: string }
-      const a = answerDialog(paneId, p.type ?? 'alert', p.message ?? '', p.defaultPrompt ?? '')
+      const a = answerDialog(paneId, p.type ?? 'alert', p.message ?? '', p.defaultPrompt ?? '', page.isUnheard())
       void page.session
         .send('Page.handleJavaScriptDialog', { accept: a.accept, promptText: a.text })
         .catch(() => {})

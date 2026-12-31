@@ -18,6 +18,11 @@ function tab(ours = true) {
   const conn = {
     ours: new Set(ours ? ['t'] : []),
     withLogin: new Set<string>(),
+    onLogin: new Set<(id: string) => void>(),
+    cameWithLogin(id: string): void {
+      this.withLogin.add(id)
+      this.onLogin.forEach((f) => f(id))
+    },
     tabs: new Map([['t', { title: '', url: '' }]])
   }
   const arrive = (loaderId: string): void => {
@@ -58,6 +63,36 @@ it('waits for the page it opened, not for one before it that says it has loaded'
   t.arrive('l1')
   await loading
   expect(done).toBe(true)
+})
+
+it.each([
+  ['before it is done', []],
+  ['when it is done', ['l1']]
+])('goes on with the page this one moves on to by script, %s', async (_when, done) => {
+  const t = tab()
+  t.page.arrive = false
+  const loading = t.p.loadURL('http://a.test/skip')
+  await new Promise((r) => setTimeout(r, 5))
+  t.say('Page.frameNavigated', { frame: { loaderId: 'l1' } })
+  for (const id of done) t.arrive(id)
+  t.arrive('l2')
+  await loading
+})
+
+it('writes down nothing of a page with a login in its address, nor what comes in for it later', () => {
+  const t = tab()
+  const at = (loaderId: string, url: string): void => t.say('Page.frameNavigated', { frame: { loaderId, url } })
+  let told = 0
+  t.p.onLogin(() => told++)
+  at('l1', 'http://a.test/')
+  expect(t.p.isUnheard({ loaderId: 'l1' })).toBe(false)
+  at('l2', 'http://joe:hunter2@a.test/')
+  expect([told, t.p.isUnheard(), t.p.isUnheard({ loaderId: 'l2' })]).toEqual([1, true, true])
+  // A frame in it asks for something of its own; then the tab is cleared.
+  t.say('Network.requestWillBeSent', { loaderId: 'l3', documentURL: 'http://b.test/' })
+  t.conn.withLogin.clear()
+  at('l4', 'http://a.test/')
+  expect(['l2', 'l3', 'l4'].map((loaderId) => t.p.isUnheard({ loaderId }))).toEqual([true, true, false])
 })
 
 it('says nothing of a page whose address has a login in it, also when it came there meanwhile', async () => {

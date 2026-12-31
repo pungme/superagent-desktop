@@ -339,6 +339,13 @@ export class BrowserConnection {
   readonly ours = new Set<string>()
   /** Tabs that had an address with a login in them since they were last cleared. No agent reads anything there. */
   readonly withLogin = new Set<string>()
+  /** Told when a tab comes to such an address: what was written down of it can have the login in it. */
+  readonly onLogin = new Set<(targetId: string) => void>()
+  cameWithLogin(targetId: string): void {
+    if (this.withLogin.has(targetId)) return
+    this.withLogin.add(targetId)
+    for (const f of [...this.onLogin]) f(targetId)
+  }
   /** A tab has been open at some point: with none left, the user closed the last window. */
   hadTabs = false
   /** Superagent closed the last tab itself (closeExternalTab): empty is then expected. */
@@ -875,7 +882,7 @@ function watchTabs(id: BrowserId, conn: BrowserConnection): void {
       watchEmbeddedCheck(id, conn, info.parentFrameId)
     if (!info?.targetId || info.type !== 'page') return
     const url = info.url ?? ''
-    if (hasLogin(url)) conn.withLogin.add(info.targetId)
+    if (hasLogin(url)) conn.cameWithLogin(info.targetId)
     // The browser's own pages (DevTools, extension pages) aren't tabs to offer.
     if (/^(devtools|chrome-extension):/.test(url)) conn.tabs.delete(info.targetId)
     else {
@@ -1268,10 +1275,36 @@ export class ExternalPage {
     private conn: BrowserConnection
   ) {
     session.on((method, params) => {
-      if (method !== 'Network.requestWillBeSent' || params.type !== 'Document') return
-      if (params.frameId === targetId)
+      if (method === 'Page.frameNavigated') {
+        const frame = params.frame as { id?: string; parentId?: string; url?: string; loaderId?: string }
+        if (frame.parentId) return
+        // Sooner than the browser's own word on the tab, and before anything the page says.
+        this.loader = frame.loaderId ?? ''
+        if (hasLogin(frame.url ?? '')) conn.cameWithLogin(targetId)
+        if (this.hasLogin) this.unheard.add(this.loader)
+      }
+      if (method !== 'Network.requestWillBeSent') return
+      if (this.hasLogin || hasLogin(String(params.documentURL ?? ''))) this.unheard.add(String(params.loaderId))
+      if (params.type === 'Document' && params.frameId === targetId)
         this.posted = (params.request as { method?: string }).method === 'POST'
     })
+    this.onLogin(() => this.unheard.add(this.loader))
+  }
+  private loader = ''
+  /** Pages with a login in their address, by load: an answer to one of their requests can come after they are left. */
+  private readonly unheard = new Set<string>()
+
+  /** What this tab says now (console, network, dialogs) is a page's that agents get nothing of. */
+  isUnheard(params: Record<string, unknown> = {}): boolean {
+    return this.hasLogin || this.unheard.has(String(params.loaderId))
+  }
+  /** Called when this tab comes to an address with a login in it. */
+  onLogin(f: () => void): void {
+    const told = (id: string): void => {
+      if (this.session.closed) this.conn.onLogin.delete(told)
+      else if (id === this.targetId) f()
+    }
+    this.conn.onLogin.add(told)
   }
   /** The page is the answer to a form: loaded again, it would be another page, or the form would be sent twice. */
   private posted = false
@@ -1387,18 +1420,23 @@ export class ExternalPage {
   }
 
   private async go(url: string): Promise<void> {
-    // This load's own end. The page before it can still say it has loaded, and an agent would read that one.
-    let arrived = ''
-    let ended = ''
+    // This load's own end, or that of a page it moves on to by script before it is done. The page before it can
+    // still say it has loaded, and an agent would read that one.
+    const arrived: string[] = []
+    const ended: string[] = []
     let mine: string | undefined
     let resolve = (): void => {}
     const loaded = new Promise<void>((r) => (resolve = r))
     const off = this.session.on((method, params) => {
       const frame = params.frame as { parentId?: string; loaderId?: string } | undefined
-      if (method === 'Page.frameNavigated' && frame && !frame.parentId) arrived = frame.loaderId ?? ''
-      else if (method === 'Page.loadEventFired') ended = arrived
-      if (mine && ended === mine) resolve()
+      if (method === 'Page.frameNavigated' && frame && !frame.parentId) arrived.push(frame.loaderId ?? '')
+      else if (method === 'Page.loadEventFired') ended.push(arrived.at(-1) ?? '')
+      if (over()) resolve()
     })
+    const over = (): boolean => {
+      const from = mine ? arrived.indexOf(mine) : -1
+      return from >= 0 && ended.some((id) => arrived.lastIndexOf(id) >= from)
+    }
     const timer = setTimeout(resolve, 20000)
     try {
       const res = await this.session.send<{ errorText?: string; loaderId?: string }>('Page.navigate', {
@@ -1408,7 +1446,7 @@ export class ExternalPage {
       // None: a move inside the page that is there.
       if (!res.loaderId) return
       mine = res.loaderId
-      if (ended !== mine) await loaded
+      if (!over()) await loaded
     } finally {
       clearTimeout(timer)
       off()
@@ -1538,7 +1576,7 @@ async function attach(
   const past = await session
     .send<{ entries?: { url: string }[] }>('Page.getNavigationHistory')
     .catch(() => null)
-  for (const e of past?.entries ?? []) if (hasLogin(e.url)) conn.withLogin.add(targetId)
+  for (const e of past?.entries ?? []) if (hasLogin(e.url)) conn.cameWithLogin(targetId)
   pages.set(paneId, page)
   for (const l of pageListeners) l(paneId, page)
   return page
@@ -1573,17 +1611,27 @@ export async function externalPage(paneId: string, id: BrowserId): Promise<Exter
  * in a tab of ours, and theirs stays as it is.
  */
 const copying = new Map<string, Promise<ExternalPage>>()
+/** The copies made, by the person's tab they are of, and the address it had: chosen again, the agent goes back to it. */
+const copies = new WeakMap<BrowserConnection, Map<string, { targetId: string; at: string }>>()
 function ownCopy(paneId: string, theirs: ExternalPage): Promise<ExternalPage> {
-  const now = copying.get(paneId)
+  const key = `${paneId} ${theirs.targetId}`
+  const now = copying.get(key)
   if (now) return now
   const at = theirs.fullURL
   const making = (async () => {
+    const conn = await ensureRunning(theirs.browser)
+    const made = copies.get(conn) ?? new Map<string, { targetId: string; at: string }>()
+    copies.set(conn, made)
+    const old = made.get(key)
+    if (old?.at === at && conn.tabs.has(old.targetId) && ![...pages.values()].some((p) => p.targetId === old.targetId && !p.session.closed))
+      return switchExternalTab(paneId, theirs.browser, old.targetId)
     const page = await openExternalTab(paneId, theirs.browser)
     // One that does not open shows the browser's own page saying so, as theirs does.
+    made.set(key, { targetId: page.targetId, at })
     if (/^https?:/.test(at)) await page.loadURL(at).catch(() => undefined)
     return page
-  })().finally(() => copying.delete(paneId))
-  copying.set(paneId, making)
+  })().finally(() => copying.delete(key))
+  copying.set(key, making)
   return making
 }
 
@@ -1625,7 +1673,8 @@ export async function externalTabs(paneId: string, id: BrowserId): Promise<Exter
   return order.map((targetId) => ({
     targetId,
     // Chromium reports the name and password an address was typed with, and any chat may ask for this list.
-    title: bareText(live.get(targetId)!.title),
+    // A page with a login in its address can put it in its title in any spelling, so that title is not given.
+    title: hasLogin(live.get(targetId)!.url) || conn.withLogin.has(targetId) ? '' : bareText(live.get(targetId)!.title),
     url: bareAddress(live.get(targetId)!.url),
     mine: targetId === mine,
     taken: others.has(targetId)

@@ -2304,7 +2304,7 @@ function buildServer(
           const page = await switchExternalTab(browserPane(), external, tab.targetId)
           if (page.targetId !== tab.targetId)
             return said(
-              `Tab ${index} has had an address with a name and password in it, which you may not see. The same page, ${tab.url}, is open in a new tab that is yours now; the user's own tab is as they left it.`
+              `Tab ${index} has had an address with a name and password in it, which you may not see. The page has a tab of its own for you, which is yours now: ${await page.getURL().catch(() => tab.url)}. The user's own tab is as they left it.`
             )
           return said(`Switched to tab ${index}: ${tab.title || tab.url}. It is yours now.`)
         }

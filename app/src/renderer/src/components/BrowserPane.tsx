@@ -1162,7 +1162,7 @@ export function BrowserPane({
     setZoom(await window.cove.browserZoom(paneId, action))
   }
 
-  /** A search not made, because its words may hold a login (lib/omnibox.ts). */
+  /** Typed and gone nowhere, because it may hold a login (lib/omnibox.ts). */
   const [held, setHeld] = useState<string | null>(null)
 
   const go = (target: string): void => {
@@ -1255,7 +1255,7 @@ export function BrowserPane({
       else {
         const to = interpretOmnibox(e.currentTarget.value)
         setShowSuggest(false)
-        setHeld(to?.kind === 'held' ? to.target : null)
+        setHeld(to?.kind === 'held' ? e.currentTarget.value : null)
       }
     } else if (e.key === 'Escape') {
       // Claim it, so dismissing the omnibox does not also close a panel behind.
@@ -1546,7 +1546,7 @@ export function BrowserPane({
           )}
         </div>
       )}
-      {held && <HeldSearch onSearch={() => go(held)} onClose={() => setHeld(null)} />}
+      {held && <HeldSearch typed={held} onGo={go} onClose={() => setHeld(null)} />}
       <BrowserBars paneId={paneId} visible={!!visible} />
       <div
         ref={hostRef}

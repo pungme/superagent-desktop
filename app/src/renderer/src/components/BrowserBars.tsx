@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PermissionAnswer, PermissionCard } from '../../../main/site-permissions'
 import type { DownloadAct } from '../../../main/page-downloads'
 import { downloadLine, type DownloadRow } from '../../../shared/page-downloads'
+import { loginIn } from '../../../shared/bare-address'
+import { interpretOmnibox, SEARCH } from '../lib/omnibox'
 import './browser-bars.css'
 
 /**
@@ -25,22 +27,32 @@ export function BrowserBars({
   )
 }
 
-/** What was typed may be a name and password: it went nowhere, and goes to a search only when the person says so. */
+/**
+ * What was typed may be a name and password: it went nowhere, and the person says what it is. Never told to type
+ * it another way: `http://joe:12345/pw@host` is an address with the password in its path, saved and shown to agents.
+ */
 export function HeldSearch({
-  onSearch,
+  typed,
+  onGo,
   onClose
 }: {
-  onSearch: () => void
+  typed: string
+  onGo: (address: string) => void
   onClose: () => void
-}): React.JSX.Element {
+}): React.JSX.Element | null {
+  const to = interpretOmnibox(typed)
+  if (!to) return null
+  const login = loginIn(typed)
+  const search = to.target.startsWith(SEARCH)
   return (
     <div className="browser-bar ask" role="alert" data-agent-off>
       <div className="browser-bar-words">
-        <strong>Not searched: this looks like a name and password</strong>
-        <span>To sign in, type http:// or https:// before it.</span>
+        <strong>Not {search ? 'searched' : 'opened'}: this looks like a name and password</strong>
+        <span>{login ? `Sign In uses them on ${new URL(login).host} and doesn’t save them.` : 'It wasn’t sent anywhere.'}</span>
       </div>
       <div className="browser-bar-acts">
-        <button onClick={onSearch}>Search Google Anyway</button>
+        {login && <button onClick={() => onGo(login)}>Sign In</button>}
+        <button onClick={() => onGo(to.target)}>{search ? 'Search Google Anyway' : 'Open Anyway'}</button>
         <Close label="Close" onClick={onClose} />
       </div>
     </div>

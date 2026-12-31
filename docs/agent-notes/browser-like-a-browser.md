@@ -65,14 +65,25 @@ After the second review (same day):
   not loaded again: the agent is told, and goes on with browser_navigate.
 - There is **no list of passwords seen**, to be hidden from answers. There was one (`seen-logins.ts`): it hid ordinary
   words in every chat, a page could choose which, and the gaps told a guesser the password.
-- **A load ends with its own page** (`ExternalPage.go` compares the `loaderId`). It used to end with any page's load
+- **A load ends with its own page, or the one that page moves on to by script** (`ExternalPage.go`, by `loaderId`). It used to end with any page's load
   event, so the empty page before could end it, and the agent read that.
 - **`name:password@host` without http://** is an address (`typedLogin`). Other words with a : and an @ or %40 anywhere
-  after it (`maybeLogin`) are not searched for by themselves: the bar says "Not searched" and has a button that does.
-  That also stops `npm:react@18` and `error: cannot import @scope/name`; `site:`, `mailto:`, a time and a web address do
-  not count. `error:foo@bar.com` is still opened as an address: nothing tells it from a login. "Search Google for" in the
-  page menu leaves the login out (`bareSearch`), and searches saved before are cleaned so (`bareSearched`). Not cleaned:
-  a saved search with a space in the password.
+  after it (`maybeLogin`) go nowhere by themselves: the bar says so and offers Search Google Anyway, and **Sign In**
+  where the site is certain (`loginIn`: name and password encoded, so no part of them can end up in the path). **It never
+  tells the person to type http:// before it**: `http://joe:12345/pw@host` is an address of the site `joe`, saved and
+  shown to agents. Every form is a row in `src/test/held-forms.ts`, and the spec presses what the notice offers for each.
+  An address with a port and a later @ (`joe.smith:12345/pw@host`, `a.test:5000/img@sha`) is held too, with Open Anyway.
+  That also stops `npm:react@18` and `error: cannot import @scope/name`; `site:x.com`, `mailto:`, a time and a web address
+  do not count. "Search Google for" in the page menu and saved searches lose the login (`bareTitle`, `bareSearched`).
+  What stays: `error:foo@bar.com` and `nginx:1.25@sha256.test` open as addresses, and `http://joe:12345/pw@host` typed
+  whole opens as the address it is: nothing tells them from the other thing. Not cleaned: a saved search whose address
+  has a space in the password.
+- **Console, network list and dialogs** of such a page are not written down either (`ExternalPage.isUnheard`), since it
+  can say its own address in any spelling. When a tab comes to one, all that was kept for the pane goes, because a line can
+  come in before the browser names the address; an answer to such a page's request that comes in after it was left is
+  known by its `loaderId`. Its title is not in the tab list. What stays: a page that sends the browser on to
+  `/next?from=<its own address>` has put the login in the next page's ordinary address, which agents may read.
+- The copy of a person's tab is used again when the agent picks that tab again (`copies`).
 - The page's address comes from its first `did-start-navigation`, as the browser spells it (`|` is `%7C`).
 - `e2e/address-passwords.spec.ts` blocks every outside address (`OFFLINE`) and puts a stand-in in place of all three
   browsers. Keep both: a probe without them sent a made-up login to Google.

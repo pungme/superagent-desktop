@@ -2,11 +2,17 @@ import { maybeLogin, typedLogin } from '../../../shared/bare-address'
 
 /** How the omnibar interprets a typed string: navigate to a URL, or web-search it. */
 export interface Omnibox {
-  /** 'held': the words may hold a login, so they are searched for only when the person says so. */
+  /** 'held': the words may hold a login, so they go nowhere until the person says which it is (HeldSearch). */
   kind: 'url' | 'search' | 'held'
   /** The full URL to load (a real page, or a Google search results URL). */
   target: string
 }
+
+/** `joe.smith:12345/pw@host` looks like an address with a port: not when an @ comes later that no / stands before. */
+const PORT_OR_LOGIN = /^[^\s/:@]+:\d{1,5}\/.*[^\s/](?:@|%40)/
+
+/** Where words go that are no address. */
+export const SEARCH = 'https://www.google.com/search?q='
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i
@@ -20,10 +26,10 @@ export function interpretOmnibox(raw: string): Omnibox | null {
   if (LOCAL.test(s)) return { kind: 'url', target: `http://${s}` }
   const login = typedLogin(s)
   if (login) return { kind: 'url', target: login }
-  if (DOMAIN.test(s)) return { kind: 'url', target: `https://${s}` }
+  if (DOMAIN.test(s)) return { kind: PORT_OR_LOGIN.test(s) ? 'held' : 'url', target: `https://${s}` }
   return {
     kind: maybeLogin(s) ? 'held' : 'search',
-    target: `https://www.google.com/search?q=${encodeURIComponent(s)}`
+    target: SEARCH + encodeURIComponent(s)
   }
 }
 

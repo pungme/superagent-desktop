@@ -55,7 +55,7 @@ import {
 } from './site-permissions'
 import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
 import { loadAddress } from './typed-login'
-import { bareAddress, bareLog, bareSearch, bareText, loggedAddress } from '../shared/bare-address'
+import { bareAddress, bareLog, bareText, bareTitle, loggedAddress } from '../shared/bare-address'
 import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
@@ -628,14 +628,13 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
       )
     } else if (params.selectionText) {
       sep()
-      const query = bareSearch(params.selectionText.trim()).slice(0, 60)
-      template.push(
-        { label: 'Copy', click: () => wc.copy() },
-        {
+      const query = bareTitle(params.selectionText.trim()).trim().slice(0, 60)
+      template.push({ label: 'Copy', click: () => wc.copy() })
+      if (query)
+        template.push({
           label: `Search Google for “${query}”`,
           click: () => wc.loadURL(`https://www.google.com/search?q=${encodeURIComponent(query)}`)
-        }
-      )
+        })
     }
 
     if (!template.length) {
