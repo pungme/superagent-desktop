@@ -460,6 +460,9 @@ import {
   startCompanion,
   stopCompanion
 } from './index'
+import { RelayClient } from './relay-client'
+import { openWork, WorkActivity } from './work-activity'
+import { workActivityLeaving } from './work-activity-live'
 import { BulkAsks } from '../conductor-bulk-asks'
 import type { BulkItem } from '../../shared/conductor-bulk-delete'
 import { createBulkFlow } from '../conductor-bulk-flow'
@@ -836,6 +839,35 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       error: { code: 'not-found' }
     })
     phone.ws.close()
+  })
+
+  it('a Live Activity: registered over the sealed link, its update leaves sealed with its own key', async () => {
+    const push = vi.spyOn(RelayClient.prototype, 'push').mockReturnValue(true)
+    // This harness has no database for the Conductor to count in.
+    const count = vi.spyOn(WorkActivity.prototype, 'facts')
+    count.mockReturnValue({ needsYou: 0, working: 2, ready: 0, at: Date.now(), until: Date.now() + 1000 })
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { workActivity: 1 } })
+    const ask = async (method: string, params: unknown): Promise<ServerFrame> => {
+      phone.send({ t: 'req', id: method, method, params })
+      return phone.until((x) => x.t === 'res' && x.id === method)
+    }
+    expect(await ask('activity.facts', {})).toMatchObject({ ok: true, result: { working: 2 } })
+    expect(await ask('activity.register', { token: 'zz', env: 'production', key: 'AA==' })).toMatchObject({ ok: false })
+    const key = Buffer.alloc(32, 5)
+    const card = { token: 'cd'.repeat(40), env: 'production', key: key.toString('base64') }
+    expect(await ask('activity.register', card)).toMatchObject({ ok: true })
+    expect(push).toHaveBeenCalledTimes(1)
+    workActivityLeaving()
+    expect(push).toHaveBeenCalledTimes(2)
+    const sent = push.mock.calls[1][0] as { payload: { aps: { 'content-state': { sealed: string } } } }
+    expect(sent).toMatchObject({ token: card.token, pushType: 'liveactivity' })
+    expect(openWork(key, sent.payload.aps['content-state'].sealed)).toMatchObject({ away: true, working: 2 })
+    expect(await ask('activity.forget', {})).toMatchObject({ ok: true })
+    push.mockRestore()
+    count.mockRestore()
   })
 
   it('the prompt library: read, added to and edited from the phone; an older app hears nothing of it', async () => {
