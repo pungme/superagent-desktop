@@ -3651,6 +3651,8 @@ export const EasyChat = memo(function EasyChat({
   const interruptedRef = useRef(false)
   /** The run this window interrupted last: nothing it still says is a failure (fromCutRun). */
   const cutIdRef = useRef<string | null>(null)
+  /** How often Stop was pressed: a carry-on that was on its way before it is not sent. */
+  const stopsRef = useRef(0)
   /** An interrupt that carries a message is ending: the chat still counts as working. */
   const takingOverRef = useRef(false)
   const thinkingIdRef = useRef<string | null>(null)
@@ -7008,20 +7010,32 @@ export const EasyChat = memo(function EasyChat({
     ): Promise<void> => {
       const id = agentIdRef.current
       const cutId = cutIdRef.current
+      const waited = !takingOver && restartingRef.current && pendingSendsRef.current.length > 0
+      if (!takingOver) {
+        stopsRef.current++
+        // Between two runs the next one would start with this: "carry on", mostly.
+        if (restartingRef.current) pendingSendsRef.current = []
+      }
       if (cutId !== null && fromCutRun(cutId, id)) {
         // A second one while this one ends: its message joins, or Stop takes back what waits.
         if (!takingOver) pendingSendsRef.current = []
         takingOverRef.current = takingOver
         setThinking(takingOver)
         setGenerating(takingOver)
-        const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend, { why })
+        const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend, { why, chatId })
         if (!thenSend || how?.took || how?.stopped) return
         const up = agentIdRef.current
         if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images, undefined, undefined, undefined, thenSend.msgId)
         else pendingSendsRef.current.push(thenSend)
         return
       }
-      if (!id) return
+      if (!id) {
+        if (!waited) return
+        void window.cove.agentHardInterrupt?.('', false, undefined, { why, chatId })
+        setThinking(false)
+        setGenerating(false)
+        return
+      }
       cutIdRef.current = id
       const cutStep = stepRef.current
       const cutCommand = cutStep && (shellCallsRef.current.get(cutStep.id)?.command ?? `${cutStep.name} ${cutStep.detail}`)
@@ -7038,6 +7052,8 @@ export const EasyChat = memo(function EasyChat({
       setBgTasks([])
       const how = await window.cove.agentHardInterrupt?.(id, takingOver, thenSend, {
         why,
+        // The run may be gone already (an account or model switch): main marks the chat then.
+        chatId,
         ...(conductorMainRef.current && takingOver && cutCommand ? { step: cutCommand } : {})
       })
       if (how?.stopped) pendingSendsRef.current = []
@@ -7073,7 +7089,7 @@ export const EasyChat = memo(function EasyChat({
         setGenerating(false)
       }
     },
-    [wake]
+    [wake, chatId]
   )
 
   /** The step that cannot give way to a message without ending background work (StepWaiting says so). */
@@ -8178,7 +8194,9 @@ export const EasyChat = memo(function EasyChat({
     fallbackText?: string,
     carryOn?: { text: string; quiet: boolean } | null,
     /** Main already put the chat on its account (a refused sign-in): only restart and send. */
-    placed = false
+    placed = false,
+    /** Stopped since the switch was decided: it restarts, and nothing carries on. */
+    stopped = false
   ): void => {
     pendingSwitchBackRef.current = null
     limitPendingRef.current = false
@@ -8187,7 +8205,7 @@ export const EasyChat = memo(function EasyChat({
     // `limitCarryOn`), never the whole brief again. Without a session to resume, what was
     // typed here, else what main says the turn was given (a message from the phone or the
     // Conductor never went through this window's in-flight slot).
-    const again = carryOn?.quiet && awaitsPersonNow()
+    const again = stopped || (carryOn?.quiet && awaitsPersonNow())
       ? null
       : carryOn?.quiet && resumeIdRef.current
         ? { text: carryOn.text, images: [], replyTo: undefined }
@@ -8236,9 +8254,10 @@ export const EasyChat = memo(function EasyChat({
       ])
       // Let the failed result pass quietly first; then the same resend as a
       // switch of account, minus the pin.
+      const stops = stopsRef.current
       setTimeout(() => {
         limitPendingRef.current = false
-        const again = modelLimitResend({
+        const again = stopsRef.current === stops && modelLimitResend({
           midTurn,
           resumable: !!resumeIdRef.current,
           awaitsPerson: awaitsPersonNow(),
@@ -8326,9 +8345,10 @@ export const EasyChat = memo(function EasyChat({
           }
         ])
         // The failed result may still be on its way; let it pass quietly.
+        const stops = stopsRef.current
         setTimeout(() => {
           accountHandoffRef.current = false
-          switchAccountRef.current(to.id, n.again, n.carryOn)
+          switchAccountRef.current(to.id, n.again, n.carryOn, false, stopsRef.current !== stops)
         }, 300)
         return
       }
@@ -8414,7 +8434,8 @@ export const EasyChat = memo(function EasyChat({
       }
       if (!n.byWindow) return
       const to = n.switchedTo?.id ?? n.account.id
-      setTimeout(() => switchAccountRef.current(to, undefined, n.carryOn, true), 300)
+      const stops = stopsRef.current
+      setTimeout(() => switchAccountRef.current(to, undefined, n.carryOn, true, stopsRef.current !== stops), 300)
     })
     const offWait = window.cove.onAuthWait?.((n) => {
       if (n.chatId === chatId) setAuthWait(n.wait)

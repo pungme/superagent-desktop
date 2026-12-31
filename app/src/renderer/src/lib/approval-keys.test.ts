@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { approvalKeyAction, hintOf, tipOf } from './approval-keys'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { approvalKeyAction, fieldSaysStop, hintOf, tipOf } from './approval-keys'
 
 type Mods = Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey', boolean>>
 const k = (
@@ -22,6 +22,7 @@ const k = (
 const idle = { typing: false, onStrip: false, several: false }
 
 describe('approval strip keys', () => {
+  afterEach(() => void vi.unstubAllGlobals())
   it('⌘↩ approves, ⌘⌫ denies, ⌘I inspects', () => {
     expect(approvalKeyAction(k('Enter', { metaKey: true }), idle)).toBe('approve')
     expect(approvalKeyAction(k('Backspace', { metaKey: true }), idle)).toBe('deny')
@@ -36,6 +37,31 @@ describe('approval strip keys', () => {
     expect(approvalKeyAction(k('Enter'), typing)).toBeNull()
     expect(approvalKeyAction(k('Enter', { shiftKey: true }), typing)).toBeNull()
     expect(approvalKeyAction(k('Enter', { metaKey: true, shiftKey: true }), typing)).toBeNull()
+  })
+
+  it('⌘↩ over a field that only says stop allows nothing, whatever card is open', () => {
+    class Area { constructor(readonly value: string) {} }
+    vi.stubGlobal('HTMLTextAreaElement', Area)
+    vi.stubGlobal('HTMLInputElement', class {})
+    const field = (value: string): Element => new Area(value) as unknown as Element
+    for (const text of ['stop', 'STOP!!', 'i sad stop', 'หยุด', ' stop \n']) {
+      expect(fieldSaysStop(field(text))).toBe(true)
+      for (const several of [false, true]) for (const onStrip of [false, true])
+        expect(approvalKeyAction(k('Enter', { metaKey: true }), { typing: true, onStrip, several, saysStop: true })).toBeNull()
+    }
+    // Every other text: as before.
+    for (const text of ['', 'yes', 'stop #720', "don't stop", 'stop the deploy', 'looks good']) expect(fieldSaysStop(field(text))).toBe(false)
+    expect(fieldSaysStop(null)).toBe(false)
+    expect(approvalKeyAction(k('Enter', { metaKey: true }), { ...idle, typing: true, saysStop: false })).toBe('approve')
+  })
+  it('a field that says stop makes no other key do more', () => {
+    for (const key of ['Enter', 'Backspace', 'i', 'Escape', 'ArrowUp', 'ArrowDown'])
+      for (const mods of [{}, { metaKey: true }, { metaKey: true, shiftKey: true }, { shiftKey: true }, { altKey: true, metaKey: true }]) {
+        const o = { typing: true, onStrip: false, several: true }
+        const was = approvalKeyAction(k(key, mods), o)
+        const is = approvalKeyAction(k(key, mods), { ...o, saysStop: true })
+        expect(is === was || is === null).toBe(true)
+      }
   })
 
   it('a field with text keeps its other keys: ⌘⌫ deletes, ⌘I is the field\'s', () => {

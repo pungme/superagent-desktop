@@ -1217,6 +1217,116 @@ describe('a quick reply beside a Conductor’s turn', () => {
       expect(run.got.at(-1)).toMatch(/the person stopped your work, and that stands/)
       expect(run.got.at(-1)).not.toMatch(GO_ON)
     })
+    // Re-check of 13fa36a4, 1 (N1, N1b): a notice about an agent is not the person's word.
+    const NOTICE = { from: 'ios', source: 'superagent' } as const
+    it.each(['after the stop', 'while the stop is ending', 'after a typed stop was answered'])('a turn that only read a notice does not forget the stop (%s)', async (when) => {
+      state.side = 'ORDER'
+      const first = await inStep(window_)
+      const run = (): (typeof state.procs)[number] => state.procs.at(-1)!
+      const over = (text: string): void => {
+        run().host.event({ type: 'assistant', message: { id: text, content: [{ type: 'text', text }] } })
+        run().host.event({ type: 'result', subtype: 'success', is_error: false })
+      }
+      const ask = (): void => run().host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+      let id = first
+      if (when === 'after a typed stop was answered') {
+        sendToAgent(first, 'stop')
+        await vi.advanceTimersByTimeAsync(3000)
+        over('Stopped.')
+      } else {
+        void hardInterruptAgent(first, { window: true, why: 'stop' })
+        if (when === 'while the stop is ending') sendToAgent(first, '[Superagent] Agent #720 finished.', [], NOTICE)
+        await vi.advanceTimersByTimeAsync(3000)
+        id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      }
+      if (when !== 'while the stop is ending') sendToAgent(id, '[Superagent] Agent #720 finished.', [], NOTICE)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(run().got.at(-1)).toContain('Agent #720 finished')
+      const before = state.ended
+      over('Noted.')
+      sendToAgent(id, 'why did you do that?')
+      await vi.advanceTimersByTimeAsync(1500)
+      ask()
+      sendToAgent(id, 'hello?')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(state.ended).toBe(before + 1)
+      expect(run().got.at(-1)).toMatch(/the person stopped your work, and that stands/)
+      expect(run().got.at(-1)).not.toMatch(GO_ON)
+      // Their question is answered: now it is over.
+      over('Because.')
+      sendToAgent(id, 'Draw the bar')
+      await vi.advanceTimersByTimeAsync(1500)
+      ask()
+      sendToAgent(id, 'in blue')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(run().got.at(-1)).toMatch(/Nobody stopped your work/)
+    })
+    // 2 (N5): the window still names the run that an account or model switch ended.
+    it.each(['no run yet', 'the new run works already'])('Stop on the Mac while the run restarts is heard (%s)', async (now) => {
+      state.side = 'ORDER'
+      const heard: unknown[] = []
+      const on = (p: { typed?: boolean }): void => void heard.push(p)
+      const old = await inStep(window_)
+      stopAgent(old, 'account changed')
+      await vi.advanceTimersByTimeAsync(100)
+      let id = ''
+      if (now !== 'no run yet') {
+        id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+        sendToAgent(id, 'Carry on where you stopped.', [], { from: 'desktop', silent: true })
+        await vi.advanceTimersByTimeAsync(1500)
+      }
+      agentBus.on('interrupted', on)
+      void hardInterruptAgent(old, { window: true, why: 'stop', chatId: 'c1' })
+      await vi.advanceTimersByTimeAsync(3000)
+      agentBus.off('interrupted', on)
+      expect(heard).toEqual([expect.objectContaining({ chatId: 'c1', takingOver: false })])
+      if (id) expect(state.procs.at(-1)!.alive).toBe(false)
+      id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      const run = state.procs.at(-1)!
+      sendToAgent(id, 'why did you do that?')
+      await vi.advanceTimersByTimeAsync(1500)
+      run.host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+      sendToAgent(id, 'hello?')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(run.got.at(-1)).toMatch(/the person stopped your work, and that stands/)
+      expect(run.got.at(-1)).not.toMatch(GO_ON)
+    })
+    it('a message that takes over while the run restarts is no stop', async () => {
+      const heard: unknown[] = []
+      const on = (p: unknown): void => void heard.push(p)
+      const old = await inStep(window_)
+      stopAgent(old, 'account changed')
+      agentBus.on('interrupted', on)
+      void hardInterruptAgent(old, { window: true, takingOver: true, why: 'cmd-enter', chatId: 'c1' })
+      await vi.advanceTimersByTimeAsync(1000)
+      agentBus.off('interrupted', on)
+      expect(heard).toEqual([])
+    })
+    // 4 (B4) and 5 (B5).
+    it.each([['its end is reported during the cut', 'Bash', true], ['a skill is open beside it', 'Skill', false], ['a file is read beside it', 'Read', false]] as const)('whose card it was: %s', async (_n, other, background) => {
+      let open = true
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      sendToAgent(id, 'Long work')
+      await vi.advanceTimersByTimeAsync(3000)
+      const { host } = state.procs[0]
+      const tasks = (n: object[]): void => host.event({ type: 'system', subtype: 'background_tasks_changed', tasks: n })
+      if (background) tasks([{ task_id: 'g' }])
+      const calls = [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'npm run deploy' } }]
+      host.event({ type: 'assistant', message: { id: 'm', content: background ? calls : [...calls, { type: 'tool_use', id: 'o1', name: other, input: { skill: 'review' } }] } })
+      const close = (p: { closed?: string[] }): void => {
+        open = false
+        p.closed?.push('Bash')
+        // Reported between the stop and the end of the turn.
+        if (background) queueMicrotask(() => tasks([]))
+      }
+      setApprovalOpenProbe(() => open)
+      agentBus.on('interrupted', close)
+      sendToAgent(id, 'stop')
+      await vi.advanceTimersByTimeAsync(3000)
+      agentBus.off('interrupted', close)
+      setApprovalOpenProbe(() => false)
+      expect(last()).toMatch(other === 'Read' ? /Never started: npm run deploy/ : /that is not known: npm run deploy/)
+    })
     // B (Q8): a sub-agent's card names the same chat and the same tool.
     it.each(['background', 'in the turn'])('a sub-agent waited for the yes (%s): the command that ran is not called "never started"', async (where) => {
       let open = true

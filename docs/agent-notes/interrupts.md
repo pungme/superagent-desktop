@@ -307,12 +307,19 @@ ends with a terminal failure too; not rerun in the targeted-tests-only review fo
   surely ended). It emits `interrupted` with `typed`, so loops, "Until done", open questions and the phone's queue
   (`keepPastAnswer`) hear it like the Stop button. Every way to stop marks the chat (`stopStands`): the words (`stopTurn`; `holdForNextRun` while the run restarts; ⌘↩ with only
   "stop" goes the same way) and every Stop button (`takeBackSends`: Mac, phone, dot, `app_stop_chat`, also between two runs).
-  A new way to stop has to as well. It stands until the turn after it has ended: a re-ask before that says so (`silentAfterStop`) and
+  A new way to stop has to as well. Stop on the Mac sends the chat's id too: while an account or model switch restarts the
+  run there is no run to stop, so main marks the chat by that id and the waiting carry-on is dropped (`stopsRef` in EasyChat,
+  `carryOnAfterLimit`). It stands until a turn that read a message the person wrote AFTER the stop has ended without an error
+  (`turnRead`; `SendOrigin.nth` and the stop are numbered from one counter, never compared by clock). A turn that read only
+  a notice of Superagent does not end it. Until then a re-ask says so (`silentAfterStop`) and
   nothing passed on says "go on" (`withoutGoOn`). A stop, typed or pressed, closes the chat's open permission cards
   (`closeGates` in hooks.ts, from index.ts), so a later Allow finds nothing; the call that waited is told as "never started",
-  or as unknown when a sub-agent's card may have been the one.
+  or as unknown when a sub-agent's card may have been the one: helpers at work at the moment of the stop, or another open
+  call that can run tools of its own (all but `runsNoTools`, e.g. Skill). ⌘↩ over a box that says only "stop" never allows
+  an open card (`fieldSaysStop`, approval-keys.ts): the box takes it as a stop.
   A key box stays open, and the note says so. A stop or a re-ask is never the person's yes. Quick replies and the watch
   are Claude on this Mac only: a Codex Conductor gets the typed stop, nothing else of this. The person's words go in before Superagent's notices that wait
   (`aheadOfNews`, `personFirst`, `holdPart`). `goes_on` on the cut turn's result keeps the window at work. A message passed on
   after a cut is not "THE PERSON IS ASKING THIS AGAIN" (conductor-tools.ts). Tests: `agent-interrupt.test.ts` ("several
-  messages wait"), `main/stop-closes-cards.test.ts`, `e2e/conductor-answers.spec.ts` (ANSWERS_SHOTS).
+  messages wait"), `main/stop-closes-cards.test.ts`, `e2e/conductor-answers.spec.ts` (ANSWERS_SHOTS),
+  real data `e2e/conductor-stop-real.spec.ts` (COVE_PERF_DATA, STOP_SHOTS).

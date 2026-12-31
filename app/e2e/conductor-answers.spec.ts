@@ -1,4 +1,4 @@
-import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -111,7 +111,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
-async function conductor(run: (c: { page: Page; say: (t: string) => Promise<void>; read: () => string[] }) => Promise<void>): Promise<void> {
+async function conductor(run: (c: { app: ElectronApplication; page: Page; say: (t: string) => Promise<void>; read: () => string[] }) => Promise<void>): Promise<void> {
   const tmp = mkdtempSync(join(tmpdir(), 'cove-answers-'))
   const [data, proj, home] = ['data', 'lantern', 'home'].map((d) => join(tmp, d))
   for (const d of [data, proj, join(home, '.claude')]) mkdirSync(d, { recursive: true })
@@ -152,6 +152,7 @@ async function conductor(run: (c: { page: Page; say: (t: string) => Promise<void
     await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     const input = page.locator('textarea.easy-input:visible').first()
     await run({
+      app,
       page,
       say: async (t) => {
         await input.fill(t)
@@ -280,5 +281,47 @@ test('"stop" while a card waits for a yes: the card goes and the step never star
     expect(said[1]).toMatch(/Never started: npm run deploy[\s\S]*It was taken back, and they did not say yes/)
     expect(read().filter((t) => t.startsWith('CARD ')).join()).not.toContain('"allow"')
     await shoot(page, '8-card-gone')
+  })
+})
+
+// Re-check of 13fa36a4, 2: the run restarts on another account and its carry-on waits; the window still names the old run.
+test('Stop while the run restarts: nothing carries on, and the stop stands', async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ app, page, say, read }) => {
+    await say('Run the film test')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run film-test', { timeout: 30_000 })
+    // Stop, as the menu and ⌘. send it, in the moment the restart begins.
+    const chatId = await page.evaluate(async () => {
+      const ws = (await window.cove.storeTree()).flatMap((g) => g.workspaces).find((w) => w.path.endsWith('/lantern'))!
+      window.cove.onAccountsResume(() => setTimeout(() => window.dispatchEvent(new Event('cove:command-stop-agent')), 0))
+      return (await window.cove.conductorOverview()).find((c) => c.workspaceId === ws.id)!.mainChatId
+    })
+    await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('accounts:resume', { chatId: id, text: 'CARRY ON with it', quiet: true }), chatId)
+    await page.waitForTimeout(6000)
+    expect(read().join()).not.toContain('CARRY ON')
+    await say('Make the timeline taller')
+    await expect.poll(() => read().length, { timeout: 15_000 }).toBe(2)
+    await say('hello?')
+    await expect.poll(() => read().length, { timeout: 40_000 }).toBe(3)
+    expect(read()[2]).toMatch(/the person stopped your work, and that stands/)
+    expect(read()[2]).not.toMatch(/Nobody stopped|go on with/)
+  })
+})
+
+// 3: ⌘↩ allows the open card over any other text; over "stop" it must not.
+test('"stop" with ⌘↩ while a card waits: nothing is allowed, and it is a stop', async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ page, say, read }) => {
+    await say('Please deploy it')
+    const allow = page.getByRole('button', { name: /^Allow/ }).filter({ visible: true })
+    await expect(allow.first()).toBeVisible({ timeout: 30_000 })
+    const box = page.locator('textarea.easy-input:visible').first()
+    await box.click()
+    await page.keyboard.type('stop', { delay: 40 })
+    await box.press('Meta+Enter')
+    await expect(allow).toHaveCount(0, { timeout: 5000 })
+    await expect(msg(page, 'Stopped. No agent is running')).toHaveCount(1, { timeout: 10_000 })
+    expect(read().filter((t) => t.startsWith('CARD ')).join()).not.toContain('"allow"')
+    expect(read().filter((t) => !t.startsWith('CARD '))[1]).toMatch(/Never started: npm run deploy/)
   })
 })

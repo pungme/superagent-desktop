@@ -1094,7 +1094,7 @@ export interface CoveApi {
     takingOver?: boolean,
     message?: { text: string; images: { mediaType: string; data: string }[] },
     /** `why`: for agents.log. `step`: a Conductor's step that ends with it, to be started again. */
-    about?: { why?: CutWhy; step?: string }
+    about?: { why?: CutWhy; step?: string; chatId?: string }
   ) => Promise<{ stopped: boolean; took: boolean }>
   /** Move the running step to the background, so what waits is read now. False: it cannot move. */
   agentPhase: (chatId: string) => Promise<import('../shared/turn-phase').PhaseInfo | null>

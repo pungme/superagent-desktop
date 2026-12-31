@@ -238,6 +238,8 @@ interface AgentSession {
   /** When its last turn ended, when the person last wrote, and when anybody else did. */
   turnEndAt?: number
   personAt?: number
+  /** What it was given of the person's and no ended turn has read yet (`personOrder`). */
+  given?: number[]
   newsAt?: number
   /** Superagent's own /compact, from the moment it is sent to its result; `ending`: asked to end for a message. */
   tidying?: 'runs' | 'ending'
@@ -746,8 +748,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         session.phase.event(event, session.calls.list().length)
         if (event.type === 'result' && !event.parent_tool_use_id) {
           session.quicks = []
-          // The turn that answered the stop is over; one we ended ourselves, or one with the stop still unread, is not that.
-          if (session.chatId && !own && !session.handing && !cutRuns.has(id) && !stopWaits(session)) stopStands.delete(session.chatId)
+          // Not our own /compact, and not a turn we ended ourselves.
+          if (!own && !session.handing && !cutRuns.has(id)) turnRead(session, event.is_error === true)
         }
         noteRoom(session, event)
       }
@@ -1444,9 +1446,11 @@ function carryOnAfterLimit(
   agentBus.emit('carry-on', { chatId, text: `↻ ${said}` })
   // After the failed result has gone by, as the window waits before it switches.
   const release = phoneQueue.hold(chatId)
+  const stopsBefore = personOrder
   setTimeout(() => {
     stopAgent(id, 'out of allowance: carrying on')
-    resendCarryOn(chatId, carry)
+    // Stopped in this very moment: nothing carries on.
+    if ((stopStands.get(chatId) ?? 0) <= stopsBefore) resendCarryOn(chatId, carry)
     release()
   }, 300)
 }
@@ -1805,6 +1809,8 @@ export function sendToAgent(
     quick?: string
     /** That reply said it is taken up next: a restart must not lose it (promisedOf). */
     promised?: boolean
+    /** Its place among what the person wrote and stopped (`personOrder`). */
+    nth?: number
   } = { from: 'desktop' }
 ): boolean {
   const live = sessions.get(id)
@@ -1824,6 +1830,8 @@ export function sendToAgent(
     const ws = getChat(session.chatId)?.workspaceId
     if (ws && isProjectArchived(ws)) archiveProject(ws, false)
   }
+  // A message that waited keeps the place it had.
+  if (!origin.nth && !origin.source && !origin.via && !origin.silent && !origin.announced && !origin.notifyOwner) origin = { ...origin, nth: ++personOrder }
   if (cut) return holdForNextRun(cut, text, images, origin)
   // What waited for this run was sent before this message: it is read first, or an old request
   // would land after the correction that replaced it.
@@ -2028,7 +2036,10 @@ export function sendToAgent(
   if (action === 'write-now') {
     flushHeld(id)
     const took = writeTo(session, { text, images, paths, sent }, turnRunning)
-    if (took && sent) session.unanswered.add(sent, { opens: !turnRunning && !held })
+    if (took && sent) {
+      session.unanswered.add(sent, { opens: !turnRunning && !held })
+      noteGiven(session, sent)
+    }
     if (took && sent && personTyped) {
       if (turnRunning) void aheadOfNews(session, sent)
       if (!(turnRunning && stopTurn(session, sent))) startQuick(session, sent, turnRunning)
@@ -2450,7 +2461,7 @@ async function silenceOver(session: AgentSession): Promise<void> {
         const nth = (session.reasks ?? 0) + 1
         session.reasks = nth
         // Said once, it holds until its answer is there: "go on" would undo it (re-check of 30259a54, R1).
-        if (stopWaits(session)) stopStands.add(chatId)
+        if (stopWaits(session) && !stopStands.has(chatId)) personStopped(chatId)
         const stopped = stopStands.has(chatId)
         const after = stopped ? silentAfterStop : silentNote
         if ((await endStep(id, { why: 'silent-request', background: 1, note: after(quiet), stopped })) !== 'ended') return
@@ -2470,8 +2481,29 @@ async function silenceOver(session: AgentSession): Promise<void> {
   }
 }
 
-/** Chats whose person stopped the work, in words or with a Stop button, until the turn after it has ended. */
-const stopStands = new Set<string>()
+/** Messages of the person and stops, in the order they came: a clock can give two of them the same time. */
+let personOrder = 0
+/**
+ * Chats whose person stopped the work, in words or with a Stop button, and its place in `personOrder`. It holds until
+ * a turn has ended that read something the person wrote after it: a notice about an agent has a turn of its own, and
+ * forgetting the stop there told Claude "Nobody stopped your work" a moment later (2026-12-31).
+ */
+const stopStands = new Map<string, number>()
+const personStopped = (chatId: string): void => void stopStands.set(chatId, ++personOrder)
+const nthsOpen = (session: AgentSession): Set<number | undefined> => new Set(session.unanswered.open().map(({ item }) => item.origin.nth))
+/** The run has this message of the person now. */
+function noteGiven(session: AgentSession, sent: NextSend | null): void {
+  if (sent?.origin.nth) (session.given ??= []).push(sent.origin.nth)
+}
+/** A turn ended by itself: what it had read of the person's is over, and with it a stop from before that. */
+function turnRead(session: AgentSession, failed: boolean): void {
+  const { chatId } = session
+  const open = nthsOpen(session)
+  const read = (session.given ?? []).filter((n) => !open.has(n))
+  session.given = session.given?.filter((n) => open.has(n))
+  const stop = chatId ? stopStands.get(chatId) : undefined
+  if (stop !== undefined && !failed && read.some((n) => n > stop)) stopStands.delete(chatId!)
+}
 /** A bare "stop" the agent has not answered. */
 const stopWaits = (session: AgentSession): boolean =>
   session.unanswered.open().some(({ item }) => !isNews(item) && saysStop(stripInterjection(item.text)))
@@ -2482,13 +2514,16 @@ const STOP_WAITS_MS = 3000
 /** Changes nothing: whether it still finishes does not matter. */
 const LOOKS_ONLY = /^(Read|Grep|Glob|LS|ToolSearch|WebSearch|WebFetch|TodoWrite)$/
 
+/** Any other call (Agent, Task, Skill, whatever comes next) may run tools of its own, and ask for them. */
+const runsNoTools = (name: string): boolean => LOOKS_ONLY.test(name) || isShell(name) || /^(Edit|MultiEdit|Write|NotebookEdit|mcp__.+)$/.test(name)
+
 /** What became of the calls that were open at a stop. Only a command of its own surely ends with the turn. */
-function stoppedCalls(session: AgentSession, open: PhaseCall[], closed: string[]): StoppedCall[] {
+function stoppedCalls(session: AgentSession, open: PhaseCall[], closed: string[], helpers: boolean): StoppedCall[] {
   return open.map((c, i) => {
     // A card for this tool was closed: the call that waited for it never started. But a sub-agent's card names the
     // same chat, and of two calls only one may have waited: then it is not known which.
     if (closed.includes(c.name)) {
-      const its = !session.background && !open.some((o) => o.id !== c.id && (o.name === c.name || /^(Agent|Task)$/.test(o.name)))
+      const its = !helpers && !open.some((o) => o.id !== c.id && (o.name === c.name || !runsNoTools(o.name)))
       return its ? { what: c.what, ran: 'never' } : { what: c.what, ran: 'unknown', may: i === 0 && !LOOKS_ONLY.test(c.name) }
     }
     if (isActingStep(c.name)) {
@@ -2513,14 +2548,16 @@ function stopTurn(session: AgentSession, sent: NextSend): boolean {
   const mine = origin.localId ?? ''
   const tool = session.calls.running()?.name
   const asked = approvalOpen(chatId, tool)
-  stopStands.add(chatId)
+  personStopped(chatId)
+  // Now: a helper's end can be reported while the turn is being ended.
+  const helpers = !!session.background
   // Whoever closes the questions says which tools they were for.
   const closed: string[] = []
   agentBus.emit('interrupted', { chatId, takingOver: false, typed: true, closed })
   const question = !asked ? undefined : approvalOpen(chatId, tool) ? 'open' : 'closed'
   let line = stoppedLine([])
   const tell = (open: PhaseCall[]): void => {
-    const calls = stoppedCalls(session, open, closed)
+    const calls = stoppedCalls(session, open, closed, helpers)
     line = stoppedLine(calls)
     origin.quick = stopNote(calls, question)
   }
@@ -2614,6 +2651,7 @@ export function phaseOf(chatId: string): PhaseInfo | null {
 function holdPart(session: AgentSession, part: FoldPart, notice: boolean, sent: NextSend | null): void {
   const { id } = session
   if (sent) session.unanswered.add({ ...sent, part }, { held: true })
+  noteGiven(session, sent)
   const cur = heldSends.get(id)
   // The person's words stand before Superagent's notices that wait here too.
   const news = isNews(sent)
@@ -2720,7 +2758,7 @@ function holdForNextRun(
   if (!chatId || (origin.silent && origin.from === 'desktop') || isNudgeSend({ text, origin })) return false
   announceSend(session, text, images, origin)
   agentLog('held-for-next', session.id, `chat=${chatId}`)
-  if (origin.source !== 'superagent' && saysStop(stripInterjection(text))) stopStands.add(chatId)
+  if (origin.source !== 'superagent' && saysStop(stripInterjection(text))) personStopped(chatId)
   forNextRun.set(chatId, [...(forNextRun.get(chatId) ?? []), { text, images, origin }])
   if (cutRuns.get(session.id)?.over) passOn(chatId, sessionOfChat(chatId) ? 0 : WINDOW_RESTART_MS)
   return true
@@ -2771,8 +2809,9 @@ function leaveForNextRun(
 
 /** Stopped: what the person sent for the next run is taken back. True when something was. */
 export function takeBackSends(chatId: string): boolean {
-  // Every Stop button comes through here, also with no run up at that moment.
-  stopStands.add(chatId)
+  // The Stop buttons end here: the phone's and the dot's also between two runs, the Mac's through hardInterruptAgent,
+  // which knows the chat when the window still names a run that is gone.
+  personStopped(chatId)
   const waiting = forNextRun.get(chatId) ?? []
   const keep = waiting.filter((w) => w.origin.source === 'superagent')
   if (keep.length) forNextRun.set(chatId, keep)
@@ -2866,6 +2905,7 @@ function deliver(next: AgentSession, w: NextSend): boolean {
   if (next.inTurn && !heldSends.has(next.id)) {
     if (!writeTo(next, { ...w.part, sent: null }, true)) return false
     next.unanswered.add({ ...w, part: undefined }, {})
+    noteGiven(next, w)
   } else holdPart(next, w.part, false, w)
   next.inTurn = true
   announceSend(next, w.text, w.images, origin)
@@ -2961,6 +3001,8 @@ export function interruptAgent(id: string): void {
 }
 
 interface CutBy {
+  /** The chat it is about, for a run that is gone already. */
+  chatId?: string
   window?: boolean
   takingOver?: boolean
   /** Who or what asked, for agents.log. */
@@ -3025,6 +3067,7 @@ export async function endStep(
   flushHeld(id)
   // Read now: the failed result of the cut turn counts as an answer to them.
   const open = session.unanswered.open()
+  const unread = nthsOpen(session)
   // Before the step ends: the cut answers every open call.
   const lost = cutCallsOf(session, about.step)
   const calls = session.calls.list()
@@ -3035,6 +3078,8 @@ export async function endStep(
   if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'
   if (ended) {
     session.unanswered.take()
+    // These are given again; what the turn took up already stays with it.
+    session.given = session.given?.filter((n) => !unread.has(n))
     // The state block in front of them went with them.
     agentBus.emit('unread', { chatId })
     session.stepsEnded = (session.stepsEnded ?? 0) + 1
@@ -3060,7 +3105,15 @@ export function hardInterruptAgent(
 ): Promise<boolean> {
   const running = cutRuns.get(id)
   const session = running?.session ?? sessions.get(id)
-  if (!session) return Promise.resolve(true)
+  if (!session) {
+    // An account or model switch ended that run and the window has not heard of the next one yet.
+    if (by.takingOver || !by.chatId) return Promise.resolve(true)
+    const next = sessionOfChat(by.chatId)
+    if (next?.inTurn) return hardInterruptAgent(next.id, by)
+    takeBackSends(by.chatId)
+    agentBus.emit('interrupted', { chatId: by.chatId, takingOver: false })
+    return Promise.resolve(true)
+  }
   if (!by.takingOver && session.chatId) takeBackSends(session.chatId)
   if (running?.done) {
     // The cut under way was "stop, and do this instead"; this one is a plain Stop.
@@ -3289,7 +3342,7 @@ export function registerAgentIpc(): void {
       id: string,
       takingOver?: boolean,
       message?: { text: string; images: AgentImage[] },
-      about?: { why?: CutWhy; step?: string }
+      about?: { why?: CutWhy; step?: string; chatId?: string }
     ) => {
       const ending = hardInterruptAgent(id, { ...about, window: true, takingOver: !!takingOver })
       // Straight into the one queue for the next run, behind what was sent before it.
