@@ -136,6 +136,24 @@
   cursor: pointer;
 }
 
+/* The system's tick box is solid white on a dark bar: draw it in the app's colours. */
+.code-view .cm-panel.cm-search input[type='checkbox'] {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-content);
+}
+.code-view .cm-panel.cm-search input[type='checkbox']:checked {
+  background: var(--accent) linear-gradient(var(--accent), var(--accent));
+  box-shadow: inset 0 0 0 2px var(--bg-content);
+}
+.code-view .cm-panel.cm-search input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--syn-number);
+}
+
 /* Syntax. */
 .code-view .cv-keyword {
   color: var(--syn-keyword);

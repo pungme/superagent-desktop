@@ -221,7 +221,10 @@ export function startCompanion(): void {
     }, 250)
   })
   watchStatuses()
-  startWorkActivity((p) => relay.push({ ...p }))
+  startWorkActivity(
+    (p) => relay.push({ ...p }),
+    (linked) => relay.on('state', ({ state }) => state === 'connected' && linked())
+  )
   startReaper()
   // A phone, after its Face ID, let an agent use this Mac: say so here.
   onPhoneAllowedMac(() => {
@@ -889,12 +892,15 @@ function noteTurnEnd(
 ): void {
   try {
     const role = chatRole(chatId)
-    if (role === 'worker') return
     const rows = tailChatEvents(chatId, 80)
     const { reply, after } = afterLastReply(rows)
     if (after === 'a new message') return
     const turn = turnMoment({ role, reply, quiet, notice })
-    if (!turn) return
+    if (!turn) {
+      // A worker its Conductor answered went on without the question: it is no longer open.
+      if (role === 'worker' && !quiet) pushDigest.answered(chatId)
+      return
+    }
     // The question's own time rides with its buttons (the Mac refuses a button once the person
     // wrote after it): the last reply's row.
     const askAt = turn.ask ? [...rows].reverse().find((r) => r.kind === 'assistant')?.ts : undefined
@@ -905,7 +911,7 @@ function noteTurnEnd(
       : turn
     // A phone open right now saw the report live; only a question stays until it is answered.
     if (m.kind === 'report' && [...conns.values()].some((c) => c.presenceActive)) return
-    const title = role === 'solo' ? getChat(chatId)?.title?.trim() : undefined
+    const title = role !== 'conductor' ? getChat(chatId)?.title?.trim() : undefined
     pushDigest.note(workspaceId, { ...m, chatId, about: title || undefined, at: Date.now() })
   } catch {
     // a push is a nudge: a chat that cannot be read sends none

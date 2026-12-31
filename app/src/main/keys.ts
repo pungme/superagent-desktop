@@ -1,7 +1,7 @@
 import { app, clipboard, ipcMain, shell } from 'electron'
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -11,7 +11,8 @@ import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
-import { sameStamp, stampOf, standingFor, type Stamp } from './key-always'
+import { replaceable } from './key-place'
+import { sameStamp, stampOf, standingFor, wideHash, type Stamp } from './key-always'
 import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
@@ -38,6 +39,7 @@ import {
   templateProblem,
   tidyValue,
   useNote,
+  shortUse,
   usePreview,
   valueProblem,
   visible,
@@ -179,7 +181,11 @@ function announce(a: KeyAsk, again = false): void {
 }
 
 function close(a: KeyAsk, outcome: Outcome | null): void {
-  broadcastToWindows('guardrail:resolved', { requestId: a.id })
+  broadcastToWindows('guardrail:resolved', {
+    requestId: a.id,
+    // Taken away with its chat: nobody answered.
+    ...(outcome ? { outcome: outcome.saved.length ? 'approved' : 'denied', by: 'desktop' } : {})
+  })
   hookBus.emit('approval-end', {
     requestId: a.id,
     outcome: outcome?.saved.length ? 'approved' : 'denied',
@@ -647,44 +653,59 @@ export function registerKeyTools(
       const preview = usePreview(uses, found, cwd)
       // Taken now, as the card shows it: code that changes while it is up is not what "Always" is for.
       const standsFor = (): ReturnType<typeof standingFor> =>
-        vault().guarded()
-          ? standingFor(
-              hash,
-              found,
-              cwd,
-              agentDirs,
-              (n) => findProgram(n, path, folder),
-              uses.map((use) => ({
-                use,
-                value: vault().find(ctx.workspaceId, use.key)?.value ?? ''
-              }))
-            )
-          : { no: 'It can’t be always allowed: Superagent can’t reach the Keychain on this Mac.' }
+        standingFor(
+          hash,
+          found,
+          cwd,
+          agentDirs,
+          (n) => findProgram(n, path, folder),
+          uses.map((use) => ({
+            use,
+            value: vault().find(ctx.workspaceId, use.key)?.value ?? ''
+          }))
+        )
       const standing = standsFor()
       const codeAsShown = (): boolean => {
         const now = standsFor()
         return 'no' in standing || (!('no' in now) && now.hash === standing.hash)
       }
+      const loose = found.some((c) => replaceable(c.path))
+      // The kind this card offers: pinned wherever that can be told, and never both.
+      const wide = 'no' in standing
+      const mark = wide ? wideHash(found, uses, cwd) : standing.hash
+      const kind = wide ? 'wide' : standing.script ? 'script' : 'program'
+      const offered = vault().guarded()
       const card = {
-        note: useNote(uses, script || !!cwd || files),
+        note: useNote(uses, script || !!cwd || files, loose),
         says,
-        ...('no' in standing ? { noAlways: standing.no } : { always: alwaysNote(standing.script) })
+        ...(offered
+          ? { always: alwaysNote(kind) }
+          : {
+              noAlways:
+                'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
+            }),
+        short: shortUse(uses, found, cwd, {
+          home: homedir(),
+          project: getWorkspacePath(ctx.workspaceId) ?? '',
+          code: script || !!cwd || files,
+          loose,
+          ...(offered ? { always: kind } : {})
+        })
       }
       const always = (): boolean => {
-        if ('no' in standing) return false
         const what = createHash('sha256').update(preview).digest('hex')
         try {
           // Settings shows all of it, as the card did: two commands that differ at the end look different.
-          vault().allow(ids, standing.hash, what, preview.split('\n').slice(1).join('\n'))
+          vault().allow(ids, mark, what, preview.split('\n').slice(1).join('\n'), wide)
         } catch {
           // Not written: it was for this once.
         }
         changed()
-        const kept = vault().isAllowed(ids, standing.hash)
+        const kept = vault().isAllowed(ids, mark, wide)
         audit(
           ctx.chatId,
           kept
-            ? `🔑 The key ${names}: from now on ${short} runs without asking`
+            ? `🔑 The key ${names}: from now on ${short} runs without asking${wide ? ', also when its code or files change' : ''}`
             : `🔑 The key ${names}: “Always allow” for ${short} could not be saved, so it asks again next time`
         )
         return kept
@@ -700,7 +721,9 @@ export function registerKeyTools(
           return false // the program is gone
         }
       }
-      const before = !('no' in standing) && vault().isAllowed(ids, standing.hash)
+      // A wide yes still counts once the command can be pinned. A pinned one never stands in for a wide one.
+      const widely = vault().isAllowed(ids, wideHash(found, uses, cwd), true)
+      const before = widely || (!wide && vault().isAllowed(ids, mark))
       const answer = before
         ? ('always' as const)
         : await askSecure(
@@ -736,7 +759,7 @@ export function registerKeyTools(
         )
       }
       // Which files run, for a yes nobody is there to give: compared again after each command.
-      const pinned = answer === 'always' && !('no' in standing) ? standing : null
+      const pinned = answer === 'always' && !widely && !('no' in standing) ? standing : null
       const stamp = (): Stamp | null => pinned && stampOf(found, cwd, pinned)
       const stamped = stamp()
       // What they said yes to is what runs: a program swapped while the card was open is another program.
@@ -745,7 +768,7 @@ export function registerKeyTools(
           'Not run: the program changed while the question was open, or a file the command names or the key did. Call again.'
         )
       if (extra.signal.aborted) return text('Not run: the call was cancelled.')
-      if (pinned && !before) always()
+      if (answer === 'always' && !before) always()
       const values = ids.map((id, i) => {
         const r = vault().find(ctx.workspaceId, uses[i].key)
         return r?.id === id ? r.value : null

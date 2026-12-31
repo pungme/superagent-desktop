@@ -65,7 +65,7 @@
   -webkit-mask-image: none;
   mask-image: none;
 }
-/* A mail of Inbox's: all of it without scrolling, unless it is long. */
+/* A mail of Inbox's or a held request: all of it without scrolling, unless it is long. */
 .apx-cmd-wrap.whole .apx-cmd {
   max-height: min(48vh, 520px);
 }

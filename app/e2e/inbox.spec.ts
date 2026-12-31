@@ -68,6 +68,13 @@ const saysApp = (at: Locator): Promise<string[]> =>
   at.evaluate((el) =>
     [(el as HTMLElement).innerText, ...[...el.querySelectorAll('*')].flatMap((e) => ['aria-label', 'title', 'placeholder'].map((n) => e.getAttribute(n) ?? ''))].join('\n').split('\n').filter((t) => /\bapps?\b/i.test(t))
   )
+/** An agent that may work Superagent's own window is refused all of Inbox: the window itself says so (lib/agent-guard.ts). */
+const isAgentOff = (at: Locator): Promise<boolean> =>
+  at.evaluate((el) => {
+    const { regions } = (window as unknown as { __agentGuard: () => { regions: { x: number; y: number; w: number; h: number }[] } }).__agentGuard()
+    const r = el.getBoundingClientRect()
+    return regions.some((g) => g.x <= r.left && g.y <= r.top && g.x + g.w >= r.right && g.y + g.h >= r.bottom)
+  })
 /** The way a person gets it: on the Agents page like the other ready ones, Get, Open, its own start. */
 async function fromStore(page: Page, theme: string): Promise<void> {
   await page.getByTestId('sidebar-apps').click()
@@ -83,12 +90,14 @@ async function fromStore(page: Page, theme: string): Promise<void> {
   await shot2(page, '02-agents-page-got', theme)
   await open.click()
   await expect(page.getByTestId('inbox-start')).toBeVisible()
+  expect(await isAgentOff(page.getByRole('button', { name: 'Read my inbox' })), 'an agent may press it').toBe(true)
   await expect(page.getByTestId('app-first').filter({ visible: true })).toHaveCount(0)
 }
 const shot = async (page: Page, name: string, theme: string): Promise<void> => {
   // No sideways scroll and nothing cut, in every state that is looked at.
   expect(await page.getByTestId('inbox').evaluate((e) => e.scrollWidth - e.clientWidth), name).toBeLessThanOrEqual(0)
   expect(await saysApp(page.getByTestId('inbox')), name).toEqual([])
+  expect(await isAgentOff(page.getByTestId('inbox')), name).toBe(true)
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
   await page.waitForTimeout(450)
@@ -308,6 +317,20 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(whole).toContainText('please put it on Lamp Studio.')
       expect(await whole.evaluate((e) => e.scrollHeight - e.clientHeight), 'the whole mail is open').toBeLessThanOrEqual(1)
       await shot(page, '21-send-asks', theme)
+      // The same question on Today: whole there too, and nothing to fold it or to widen the yes.
+      await page.locator('.sidebar-dash-row', { hasText: 'Today' }).click()
+      const row = page.getByTestId('today-ask')
+      await expect(row).toContainText('Inbox wants to send an email to anna.berg@gmail.example', { timeout: 10_000 })
+      await expect(row).toContainText('You pressed Send in Inbox')
+      await expect(row.getByRole('button', { name: 'Allow' })).toBeVisible()
+      await expect(row.getByRole('button', { name: /turn|Show|Hide/ })).toHaveCount(0)
+      const mail = row.getByTestId('approval-command')
+      await expect(mail).toContainText('please put it on Lamp Studio.')
+      expect(await mail.evaluate((e) => e.scrollHeight - e.clientHeight), 'the whole mail is open on Today').toBeLessThanOrEqual(1)
+      await shot2(page, '21b-send-asks-today', theme)
+      // Open leads back to it, where it still waits.
+      await row.getByRole('button', { name: 'Open' }).click()
+      await expect(ask).toContainText('You pressed Send in Inbox', { timeout: 10_000 })
       await ask.getByRole('button', { name: /^Deny/ }).click()
       await expect(page.getByText('Not sent. The draft is still here.')).toBeVisible()
       // Only the person changes it, and then the question says that instead.

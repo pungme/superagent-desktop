@@ -57,7 +57,7 @@ import { PENDING_CONDUCTOR_KEY } from './lib/start-surface'
 import { RemoveConductorLayer } from './components/RemoveConductor'
 import { askRemoveConductor } from './lib/remove-conductor'
 import { ShortcutSheet } from './components/ShortcutSheet'
-import { useAppShortcuts } from './lib/app-shortcuts'
+import { OPEN_SEARCH, useAppShortcuts } from './lib/app-shortcuts'
 import { UpdateBanner } from './components/UpdateBanner'
 import { WhatsNew } from './components/WhatsNew'
 import { markAllSeen } from './lib/whats-new'
@@ -568,6 +568,12 @@ function App(): React.JSX.Element {
   const ownTimeApp = useUserApps((s) => s.ownTime)
   useEffect(() => startUserApps(), [])
   useEffect(() => startMeetings(), [])
+  // A search icon anywhere opens what ⌘K opens.
+  useEffect(() => {
+    const open = (): void => setPaletteOpen(true)
+    window.addEventListener(OPEN_SEARCH, open)
+    return () => window.removeEventListener(OPEN_SEARCH, open)
+  }, [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
   useAppShortcuts({

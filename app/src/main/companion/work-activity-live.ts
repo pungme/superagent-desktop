@@ -33,7 +33,7 @@ let work: WorkActivity | null = null
  * (a project's own chat, the Conductor itself). An incognito chat is never spoken of.
  */
 export function countWork(
-  tools: Pick<ConductorTools, 'conductorOverview' | 'conductorStateFor'>
+  tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork'>
 ): WorkCount {
   const c: WorkCount = { needsYou: 0, working: 0, ready: 0 }
   let needs: { chat: string; request?: string } | undefined
@@ -44,11 +44,11 @@ export function countWork(
     c.working += p.working
     c.ready += p.ready ?? 0
     if (!p.needsYou && !p.working) continue
-    for (const s of tools.conductorStateFor(p.workspaceId)?.sessions ?? []) {
-      if (s.status === 'needs-you') needs ??= { chat: s.chatId, request: s.approval?.requestId }
-      if (s.status !== 'working') continue
-      busy ??= { chat: s.chatId }
-      const { done, total } = (s.progress ?? {}) as { done?: number; total?: number }
+    for (const a of tools.agentsAtWork(p.workspaceId)) {
+      if (a.state === 'needs-you') needs ??= { chat: a.chatId, request: a.request }
+      if (a.state !== 'working') continue
+      busy ??= { chat: a.chatId }
+      const { done, total } = a
       if (total && done !== undefined && done >= 0 && done <= total) steps ??= { done, total }
     }
   }
@@ -80,7 +80,10 @@ function saved(): WorkRegistration[] {
   }
 }
 
-export function startWorkActivity(push: (p: WorkPush) => boolean): void {
+export function startWorkActivity(
+  push: (p: WorkPush) => boolean,
+  onLink: (f: () => void) => void = () => undefined
+): void {
   if (work) return
   kvDel(OLD_KEY)
   conductor = import('../conductor-tools')
@@ -125,7 +128,18 @@ export function startWorkActivity(push: (p: WorkPush) => boolean): void {
   hookBus.on('approval', () => (dirty = true))
   setInterval(look, LOOK_MS).unref?.()
   powerMonitor.on('suspend', () => workActivityLeaving())
-  powerMonitor.on('resume', () => w.back())
+  powerMonitor.on('resume', () => {
+    dirty = true
+    try {
+      dirty = w.back()
+    } catch {
+      // the next look says it
+    }
+  })
+  onLink(() => {
+    w.linked()
+    dirty = true
+  })
   watchForSuspend(() => w.jumped())
 }
 
@@ -141,7 +155,8 @@ export function workActivityLeaving(): void {
 const registerParams = z.object({
   token: z.string().regex(/^[0-9a-fA-F]{32,512}$/),
   env: z.enum(['production', 'sandbox']),
-  key: z.string().refine((k) => Buffer.from(k, 'base64').length === 32)
+  key: z.string().refine((k) => Buffer.from(k, 'base64').length === 32),
+  startedAt: z.number().positive().optional()
 })
 
 /** `activity.*` (workActivity: 1 in WireMachine): the phone's Live Activity. */

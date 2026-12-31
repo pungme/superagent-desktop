@@ -75,7 +75,14 @@ describe('buildToday', () => {
 })
 
 describe('attentionLine', () => {
-  it('prefers the question, then the permission, then the sign-in', () => {
+  it('names the permission before the question, as the card its Decide opens does', () => {
+    const both = s(1, 'needs-you', {
+      ask: { question: 'Ship it?', options: [] },
+      approval: { requestId: 'r', preview: 'Paste a key', line: 'Needs a key from you' }
+    })
+    expect(attentionLine(both)).toBe('Needs a key from you')
+  })
+  it('says the question, the permission or the sign-in it waits for', () => {
     expect(attentionLine(s(1, 'needs-you', { ask: { question: 'Ship it?', options: [] } }))).toBe(
       'Ship it?'
     )

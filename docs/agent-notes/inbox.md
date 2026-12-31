@@ -22,6 +22,13 @@ never move the reading into a chat, never give the app's chat the mails, never l
   script). "Nothing" without a word on `owed` is no answer. Do not add words instead; `alarmOf` is only a
   net under the reader and says who is read first. "Paid" cancels a bill only with the reader's `owed: false`. A learned sign-off comes from `ownPart` alone, with the account's own name.
 - **Work**: `main/inbox/engine.ts` (a round: 60 mails of people, then 60 automatic ones; what is left is said, in the morning summary too: `notRead`; Stop, carry on, learning, look-up in chosen projects with `lookup.ts`).
+- **Shared by window and main**: `shared/inbox.ts`: the cards, the calls, and every sentence both say (`headline`, `notRead`, `replyNote`,
+  `unprovenNote`: also when the sender's address has letters that may only look like plain ones).
+- **Deleted**: `closeInbox` before the folder moves: reading, rewrite and look-up stop, an open send question closes, nothing is saved or
+  sent any more. The engine stays until the move is over; when it fails, `reopen` goes on with everything it had. `delete.test.ts`
+  does it through the real `deleteUserApp` in every busy state: add a state there when Inbox can be busy in a new way.
+- **Computer use**: all of Inbox's view is `data-agent-off`: an agent working Superagent's window cannot press, fill or list anything in
+  it. A screenshot it was allowed to take still shows what is on the screen.
 - **Kept**: `apps/<id>/inbox/cards.sealed`, sealed with the logins' cipher (never in the open; without a key, only in memory).
   A file that cannot be opened is said on the page and never written over (`cards-file.ts`). It is tried again at every look: when
   only the key was away, `back` puts the old cards and the new together. Else it is moved aside at the next save, and goes after 45 days.

@@ -212,6 +212,15 @@ export function readTranscriptTail(id: string, max = TAIL_ITEMS): string | null 
 }
 const TAIL_ITEMS = 40
 
+/** When a conversation's first message was sent (its id says so), read at once like the tail. Null: not known. */
+export function firstMessageAt(id: string): number | null {
+  const row = reader
+    ?.prepare('SELECT substr(data, 1, 120) AS head FROM transcript_items WHERE chatId=? AND position=0')
+    .get(id) as { head: string } | undefined
+  const ms = /^\{"kind":"\w+","msg":\{"id":"u-(1\d{12})\b/.exec(row?.head ?? '')?.[1]
+  return ms ? Number(ms) : null
+}
+
 export function resetTranscripts(): Promise<void> {
   return worker ? transcriptRequest('reset') : Promise.resolve()
 }

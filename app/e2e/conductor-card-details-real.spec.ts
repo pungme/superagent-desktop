@@ -11,6 +11,7 @@ import {
 } from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
+import { OWN_HOOK_JS } from '../src/test/own-app'
 
 /**
  * An agent card's summary and its expanded details on a COPY of the user's real stores
@@ -36,7 +37,7 @@ const CONDUCTOR_SENT = 'More from the user:'
 
 /** A stand-in `claude`: HEAVY-<tag> asks the app's real gate for a build slot and holds it. */
 const FAKE = `#!${process.execPath}
-const fs = require('fs')
+${OWN_HOOK_JS}const fs = require('fs')
 const path = require('path')
 const args = process.argv.slice(2)
 const [cmd, sub] = args
@@ -51,7 +52,7 @@ async function heavy(tag) {
   const id = 'tu-' + tag
   out({ type: 'assistant', message: { id: 't' + tag, role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Changes are in; running the full unit suite before pushing.' }] } })
   out({ type: 'assistant', message: { id: 'h' + tag, role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npx vitest run' } }] } })
-  await fetch(process.env.COVE_HOOK_URL + '/PreToolUse', {
+  await fetch(ownHook() + '/PreToolUse', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-cove-workspace': process.env.COVE_WORKSPACE_ID || '' },
     body: JSON.stringify({ session_id: sid, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npx vitest run' }, tool_use_id: id })

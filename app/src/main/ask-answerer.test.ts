@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { ChoiceSpec } from '../shared/ask-block'
 import { askRef, settledLine } from '../shared/ask-link'
+import { IN_DECISION_CARD } from '../shared/decisions'
 import { createAskLedger, type LedgerData } from './ask-ledger'
 import { SELF_OFF, createAnswerer, type AnswerDeps } from './ask-answerer'
 
@@ -210,6 +211,17 @@ describe('relay: the person answered in words', () => {
     expect(r.ok).toBe(false)
     expect((r as { refused: string }).refused).toContain('already answered')
     expect(delivered).toHaveLength(1)
+  })
+
+  it('an unclear answer is never taken as a pick, and the question is not asked a second time', async () => {
+    for (const quote of ['maybe', 'yes but not now', "I don't know"]) {
+      person(quote)
+      const r = await answerer.relay({ mainChatId: MAIN, agent: AGENT, quote })
+      expect(r.ok, quote).toBe(false)
+      expect((r as { refused: string }).refused).toContain(IN_DECISION_CARD)
+    }
+    expect(delivered).toEqual([])
+    expect(viewNow().state).toBe('open')
   })
 
   it('no longer open: the agent has no question, or asked a newer one', async () => {

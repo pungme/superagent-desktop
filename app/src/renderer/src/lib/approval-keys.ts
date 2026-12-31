@@ -2,7 +2,7 @@ import { cmdKey, ctrlKey } from './platform'
 import { saysStop } from '../../../shared/quick-reply'
 /**
  * The keys of the Conductor's approval strip (the agents' permission requests above Main's
- * message box, ConductorEscalations.tsx). One place for what each key does, what the buttons show
+ * message box, DecisionCard.tsx). One place for what each key does, what the buttons show
  * and what the cheat sheet lists.
  *
  * Rules (2026-12-01, "also include the keyboard shortcut"):

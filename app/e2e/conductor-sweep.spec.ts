@@ -2,6 +2,7 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { join } from 'path'
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
+import { decide } from './decide'
 
 /**
  * The Conductor view, used for real: a small project and a 17-agent one. Open and back from an
@@ -179,13 +180,13 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
       input: { file_path: '/p/e2e/conductor.spec.ts' }
     })
     ask.catch(() => undefined)
-    await expect(page.getByTestId('conductor-approval')).toContainText(
-      'Wants to edit /p/e2e/conductor.spec.ts'
+    await expect(page.getByTestId('conductor-decide')).toContainText(
+      'conductor.spec.ts'
     )
     await shot(page, 'small-approval')
-    await page.getByTestId('conductor-approve').click()
+    await decide(page, 'approve')
     expect(await ask).toContain('allow')
-    await expect(page.getByTestId('conductor-approval')).toHaveCount(0)
+    await expect(page.getByTestId('conductor-decide')).toHaveCount(0)
     await expect(panel).toContainText('Conductor agents 3')
   } finally {
     await t.app.close()

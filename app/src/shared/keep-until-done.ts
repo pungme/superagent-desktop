@@ -22,6 +22,7 @@
 import { NO_SELF_ANSWER, openRequestIn } from './awaits-person'
 import { doneVerdict, DONE_BY_TOOL, statusLine } from './conductor-state'
 import { DENIED_WHY, onlyAsksToGoOn, personsReason, RISKY } from './persons-turn'
+import { IN_DECISION_CARD } from './decisions'
 import { LIMIT_GRACE_MS } from './conductor-stall'
 import { isNetworkFailure, networkRetryMs } from './network-failure'
 
@@ -239,9 +240,9 @@ const NEXT =
 export function mainContinueMessage(why: string, open: number): string {
   return (
     `[Superagent] Until done is on in this chat: ${why}${open ? `, and ${open} ${open === 1 ? 'agent has' : 'agents have'} stopped with work left` : ''}. ` +
-    `Look at where they stand and take the next step yourself: read check results, send on what a finished dependency unblocks, get failed checks fixed. ` +
+    `Look at where they stand and take the next step now: read check results, send on what a finished dependency unblocks, get failed checks fixed. ` +
     `Where the person already gave a go for exactly this step, act on it and do not ask for it again. This message is not a go: ` +
-    `a release, deploy, merge, delete, mail, ticket or payment they have not allowed, a permission and any question an agent asks them stay theirs (relay it once, as an ask block). ` +
+    `a release, deploy, merge, delete, mail, ticket or payment they have not allowed, a permission and any question an agent asks them stay theirs. An agent's ask block ${IN_DECISION_CARD}. ` +
     `When nothing is left for you to do now, end with DONE, or WAITING ON <what>. ${NO_SELF_ANSWER}`
   )
 }

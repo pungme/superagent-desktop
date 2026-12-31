@@ -1,5 +1,6 @@
 // Before everything: what the released app will not be started with.
 import { noAgentNear } from './login-hand'
+import { watchMainEdits } from './main-edits'
 import { setHandOverAsk } from './external-browser'
 import { requestApprovalOutcome } from './hooks'
 import { restoreKeyboard } from './keyboard-owner'
@@ -150,6 +151,9 @@ import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
   killAllAgents,
+  backgroundRuns,
+  endedOnLimit,
+  phaseOf,
   runsSomething,
   agentBus,
   findSessionByChat,
@@ -192,6 +196,7 @@ import {
   setConfirmCloseProbe,
   setBulkDeleteProbe,
   setReclaimInfo,
+  askAboutQuietRun,
   hasOpenApprovalFor,
   agentWaitsOnLoad,
   setLiveAgentProbe,
@@ -272,7 +277,8 @@ import {
   shutDownSimulatorsOnQuit,
   stopAllSimInput,
   attachSimOwners,
-  onSimulatorReleased
+  onSimulatorReleased,
+  onSimulatorUnused
 } from './simulator'
 import { chatHoldingSimulator, knownDeviceNames } from './simulator'
 import { setSimOwnerProbe } from './conductor-load'
@@ -788,6 +794,7 @@ app.whenReady().then(async () => {
   )
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
+  watchMainEdits(agentBus)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
   agentBus.on(
     'compacted',
@@ -812,7 +819,6 @@ app.whenReady().then(async () => {
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()
   // Key boxes left open when the app stopped are open again (main/keys.ts).
-  restoreKeyAsks()
   setSimOwnerProbe((udid) => {
     const chatId = chatHoldingSimulator(udid)
     if (!chatId) return null
@@ -894,6 +900,8 @@ app.whenReady().then(async () => {
   setLiveAgentProbe((id) => findSessionByChat(id) !== undefined)
   setLiveModelProbe((id, model) => setLiveModel(id, model))
   watchConductor(logBus, hookBus)
+  // Only now: the Conductor's card has what the watcher heard (a box left open stood in its chat alone).
+  restoreKeyAsks()
   // A sleeping Mac runs no timers: on wake the Conductor's watcher catches up at once, and agents
   // that stopped on the network are tried again (2026-12-11: a send died overnight, nobody looked).
   powerMonitor.on('resume', () => void catchUpAfterWake())
@@ -1088,18 +1096,26 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, waitsForSim, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
+    const { startSimHandoff, simHoldLines, waitsForSim, freeSimulatorOf, joinTests, endJoinedTests, simulatorUnused, registerSimFloatIpc, startSimLine, afterRelease } =
       await import('./sim-handoff')
     startSimHandoff(agentBus)
     // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
     startSimLine({
       load: () => kvGet('sim.line') ?? undefined,
       save: (json) => kvSet('sim.line', json),
+      loadRuns: () => kvGet('sim.joined') ?? undefined,
+      saveRuns: (json) => kvSet('sim.joined', json),
       tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
       stopped: stoppedRecently,
+      stoppedAt: stoppedAtOf,
+      limited: endedOnLimit,
+      turnAt: (chatId) => phaseOf(chatId)?.turnAt ?? 0,
+      background: backgroundRuns,
+      askAbout: askAboutQuietRun,
       runs: runsSomething
     })
     onSimulatorReleased(afterRelease)
+    onSimulatorUnused(simulatorUnused)
     registerSimFloatIpc()
     const reclaim = startReclaim(agentBus, {
       generating: chatIsGenerating,
@@ -1120,6 +1136,8 @@ app.whenReady().then(async () => {
       simHoldLines,
       waitsForSim,
       freeSim: freeSimulatorOf,
+      joinTests,
+      endJoinedTests,
       processes: processesFor,
       stop: (list, pids) => stopListed(list, pids),
       stopOthers

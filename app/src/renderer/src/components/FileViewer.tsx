@@ -1,5 +1,5 @@
 import { cmdKey } from '../lib/platform'
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { languageFor } from '../lib/code-language'
 import { isHeavy } from '../lib/code-document'
@@ -40,37 +40,79 @@ const extOf = (p: string): string => p.slice(p.lastIndexOf('.') + 1).toLowerCase
 const isMarkdown = (p: string): boolean => extOf(p) === 'md' || extOf(p) === 'markdown'
 
 /**
+ * Words typed and not yet on disk, by file, for as long as the window lives: the viewer goes away
+ * whenever another file is opened, also while a save cannot happen (the file changed under you, or
+ * the write failed). `base` is what the file said when those words were typed over it.
+ */
+const unsaved = new Map<string, { draft: string; base: string }>()
+
+/**
  * In-app viewer/editor for a text file. Markdown renders formatted (View); any
  * text file can be edited in place (Edit → Save). Sits in the content pane where
  * the browser preview would go — so binary previews (PDF/images) still use the
  * native pane, but text no longer shows as Chromium's raw text/plain.
  */
-export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): React.JSX.Element {
+export function FileViewer(props: FileViewerProps): React.JSX.Element {
+  const [first] = useState(props.path)
+  // One document per path: a draft, its save and its choice never reach another file.
+  return <FileDocument key={props.path} {...props} switched={props.path !== first} />
+}
+
+function FileDocument({
+  path,
+  cwd,
+  onClose,
+  embedded,
+  switched
+}: FileViewerProps & { switched: boolean }): React.JSX.Element {
   // Where the file sits inside the project — the folders above it, so the header
   // shows more than a bare name (a folder full of similarly-named files is common).
   const rel = cwd && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path
   const relDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''
-  // null = still loading; false = unreadable (too large / binary → offer the OS).
+  // null = still loading; false = unreadable (too large / not text → offer the OS).
   const [content, setContent] = useState<string | null | false>(null)
-  const [draft, setDraft] = useState('')
+  const [draft, setDraftState] = useState('')
   const [editing, setEditing] = useState(false)
   const md = isMarkdown(path)
   // Markdown edits as the formatted page; Source is the plain text, for when you want the marks.
   const [source, setSource] = useState(false)
   const [saving, setSaving] = useState(false)
-  // The last saved text, so we know whether the draft has unsaved changes.
+  // Nothing is ever written to a file that was not read.
+  const loadedRef = useRef(false)
+  // The draft as of this instant, and the last saved text (so we know what is unsaved).
+  const draftRef = useRef('')
   const savedRef = useRef('')
+  const setDraft = useCallback((text: string): void => {
+    draftRef.current = text
+    setDraftState(text)
+  }, [])
   /**
    * The file changed on disk while you had unsaved edits in it: what it says
    * now. You choose: take that version, or keep yours (Save then writes yours).
    */
-  const [conflict, setConflict] = useState<string | null>(null)
+  const [conflict, setConflictState] = useState<string | null>(null)
+  const conflictRef = useRef<string | null>(null)
+  const setConflict = useCallback((text: string | null): void => {
+    conflictRef.current = text
+    setConflictState(text)
+  }, [])
+  // The text a write failed on; not tried again by itself until it changes.
+  const [failed, setFailed] = useState<string | null>(null)
+  // Close was pressed while the choice was open.
+  const [held, setHeld] = useState(false)
+  const running = useRef<Promise<boolean> | null>(null)
+
+  /** The file says `text` and so do we. */
+  const settled = (text: string): void => {
+    savedRef.current = text
+    setContent(text)
+    setFailed(null)
+    setHeld(false)
+    if (unsaved.get(path)?.draft === text) unsaved.delete(path)
+  }
 
   useEffect(() => {
     let alive = true
-    setContent(null)
-    setEditing(false)
-    setConflict(null)
     // Optional-chained so a stale preload (mid hot-reload) can't crash the app.
     const read = window.cove.fileRead?.(path)
     if (!read) {
@@ -85,61 +127,73 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
         setContent(false)
         return
       }
-      setContent(text)
-      setDraft(text)
-      savedRef.current = text
+      loadedRef.current = true
+      const kept = unsaved.get(path)
+      // This document has them from here on; leaving with them still unsaved keeps them again.
+      unsaved.delete(path)
+      if (!kept || kept.draft === text) {
+        setContent(text)
+        setDraft(text)
+        savedRef.current = text
+        return
+      }
+      // Your words from last time, as text you can see; the file's own change is a choice.
+      savedRef.current = kept.base
+      setContent(kept.base)
+      setDraft(kept.draft)
+      setSource(true)
+      setEditing(true)
+      if (text !== kept.base) setConflict(text)
     })
     return () => {
       alive = false
     }
-  }, [path])
-
-  // The draft as of now, for the listeners below (they outlive a render).
-  const draftRef = useRef(draft)
-  useEffect(() => {
-    draftRef.current = draft
-  }, [draft])
+  }, [path, setDraft, setConflict])
 
   // Re-read the file when an agent finishes a turn (and when you come back to
   // the window), so a file the agent just edited shows its new text, in View
   // and in Edit alike. Unsaved edits of yours are never replaced: then the
   // viewer says the file changed and lets you choose.
+  const check = (): void => {
+    window.cove.fileRead?.(path)?.then((text) => {
+      // Not while a save runs: what it is writing would look like someone else's change.
+      if (!loadedRef.current || running.current) return
+      if (typeof text !== 'string' || text === savedRef.current) return
+      if (draftRef.current === savedRef.current) {
+        // Nothing of yours to lose: show the new text.
+        setDraft(text)
+        settled(text)
+        setConflict(null)
+      } else if (text !== draftRef.current) setConflict(text)
+      else {
+        // It now says exactly what you typed: nothing left unsaved.
+        settled(text)
+        setConflict(null)
+      }
+    })
+  }
+  const checkRef = useRef(check)
   useEffect(() => {
-    let alive = true
-    const check = (): void => {
-      window.cove.fileRead?.(path)?.then((text) => {
-        if (!alive || typeof text !== 'string' || text === savedRef.current) return
-        if (draftRef.current === savedRef.current) {
-          // Nothing of yours to lose: show the new text.
-          setContent(text)
-          setDraft(text)
-          savedRef.current = text
-          setConflict(null)
-        } else if (text !== draftRef.current) setConflict(text)
-        else {
-          // It now says exactly what you typed: nothing left unsaved.
-          savedRef.current = text
-          setContent(text)
-          setConflict(null)
-        }
-      })
-    }
-    window.addEventListener('cove:workspace-idle', check)
-    window.addEventListener('focus', check)
+    checkRef.current = check
+  })
+  useEffect(() => {
+    const again = (): void => checkRef.current()
+    window.addEventListener('cove:workspace-idle', again)
+    window.addEventListener('focus', again)
     return () => {
-      alive = false
-      window.removeEventListener('cove:workspace-idle', check)
-      window.removeEventListener('focus', check)
+      window.removeEventListener('cove:workspace-idle', again)
+      window.removeEventListener('focus', again)
     }
-  }, [path])
+  }, [])
 
   const dirty = draft !== savedRef.current
+  const couldNotSave = failed !== null && dirty && conflict === null
 
   const takeTheirs = (): void => {
     if (conflict === null) return
-    setContent(conflict)
+    unsaved.delete(path)
     setDraft(conflict)
-    savedRef.current = conflict
+    settled(conflict)
     setConflict(null)
   }
   const keepMine = (): void => {
@@ -148,39 +202,51 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
     savedRef.current = conflict
     setContent(conflict)
     setConflict(null)
+    setHeld(false)
+  }
+  const discard = (): void => {
+    unsaved.delete(path)
+    setDraft(savedRef.current)
+    setFailed(null)
   }
 
+  const writeOut = async (text: string): Promise<boolean> => {
+    try {
+      const onDisk = await window.cove.fileRead?.(path)
+      // Gone, or no longer readable as text: writing over it is not ours to decide.
+      if (typeof onDisk === 'string') {
+        if (onDisk !== savedRef.current && onDisk !== text) {
+          setConflict(onDisk)
+          return false
+        }
+        if (await window.cove.fileWrite?.(path, text)) {
+          settled(text)
+          return true
+        }
+      }
+    } catch {
+      /* said below */
+    }
+    setFailed(text)
+    return false
+  }
   /**
    * Write what you typed to disk. It runs by itself (below), so the file the
    * agent reads is always what you see; ⌘S just does it now. Never over a
    * change someone else (an agent) made since: that shows the choice instead.
+   * False = your words are not on disk.
    */
-  const savingRef = useRef(false)
-  const conflictRef = useRef<string | null>(null)
-  useEffect(() => {
-    conflictRef.current = conflict
-  }, [conflict])
-  const save = async (): Promise<void> => {
-    if (savingRef.current || conflictRef.current !== null) return
-    const text = draftRef.current
-    if (text === savedRef.current) return
-    savingRef.current = true
+  const save = (): Promise<boolean> => {
+    // After the one that is running, whatever was typed meanwhile.
+    if (running.current) return running.current.then(() => saveRef.current())
+    if (!loadedRef.current || draftRef.current === savedRef.current) return Promise.resolve(true)
+    if (conflictRef.current !== null) return Promise.resolve(false)
     setSaving(true)
-    try {
-      const onDisk = await window.cove.fileRead?.(path)
-      if (typeof onDisk === 'string' && onDisk !== savedRef.current && onDisk !== text) {
-        setConflict(onDisk)
-        return
-      }
-      const ok = await window.cove.fileWrite?.(path, text)
-      if (ok) {
-        savedRef.current = text
-        setContent(text)
-      }
-    } finally {
-      savingRef.current = false
+    running.current = writeOut(draftRef.current).finally(() => {
+      running.current = null
       setSaving(false)
-    }
+    })
+    return running.current
   }
   const saveRef = useRef(save)
   useEffect(() => {
@@ -190,10 +256,10 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
   // Autosave: shortly after you stop typing, and at once whenever you leave
   // the editor, switch to View, close it, or send the agent a message.
   useEffect(() => {
-    if (!dirty || conflict !== null) return
+    if (!dirty || conflict !== null || failed === draft) return
     const t = setTimeout(() => void saveRef.current(), 600)
     return () => clearTimeout(t)
-  }, [draft, dirty, conflict, saving])
+  }, [draft, dirty, conflict, saving, failed])
   useEffect(() => {
     const flush = (): void => void saveRef.current()
     window.addEventListener('cove:flush-edits', flush)
@@ -201,12 +267,21 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
     return () => {
       window.removeEventListener('cove:flush-edits', flush)
       window.removeEventListener('blur', flush)
-      // Closed with something unsaved (the window around it went away): still write it.
+      // Taken away with something unsaved (another file, the window around it): keep the words
+      // until they are on disk, and write them now if nothing stands in the way.
+      if (!loadedRef.current || draftRef.current === savedRef.current) return
+      unsaved.set(path, { draft: draftRef.current, base: savedRef.current })
       void saveRef.current()
     }
   }, [path])
+  // Closes only once everything typed is on disk; otherwise the bar above the text says why.
   const close = (): void => {
-    void save().finally(onClose)
+    void (async () => {
+      while (await saveRef.current()) {
+        if (!loadedRef.current || draftRef.current === savedRef.current) return onClose()
+      }
+      setHeld(true)
+    })()
   }
   // Escape saves and closes; not while the choice above is open.
   useEscapeClose(close, conflict === null)
@@ -216,7 +291,6 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
   // Too big (or one enormous line) to colour and wrap without stalling the window.
   const heavy = useMemo(() => typeof content === 'string' && isHeavy(content), [content])
   const [wrapChoice, setWrapChoice] = useState<boolean | null>(null)
-  useEffect(() => setWrapChoice(null), [path])
   const wrap = !heavy && (wrapChoice ?? storedWrap(prose))
   const toggleWrap = (): void => {
     localStorage.setItem(wrapKey(prose), wrap ? '0' : '1')
@@ -252,7 +326,7 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
   )
 
   return (
-    <div className="file-viewer" ref={root} onKeyDown={onKeyDown}>
+    <div className={`file-viewer ${switched ? 'switched' : ''}`} ref={root} onKeyDown={onKeyDown}>
       <div className="file-viewer-bar">
         {!embedded && (
           <span className="file-viewer-title" title={path}>
@@ -260,7 +334,9 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
             {relDir && <span className="file-viewer-path">{relDir}</span>}
           </span>
         )}
-        {conflict !== null && <span className="file-viewer-dot" title="Not saved" />}
+        {(conflict !== null || couldNotSave) && (
+          <span className="file-viewer-dot" title="Not saved" />
+        )}
         <div className="file-viewer-spacer" />
         {code && !heavy && (
           <button
@@ -315,7 +391,9 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
       </div>
       {conflict !== null && (
         <div className="file-viewer-conflict" role="alert">
-          <span className="file-viewer-conflict-text">Changed while you were editing.</span>
+          <span className="file-viewer-conflict-text">
+            Changed while you were editing.{held && ' Choose one to close.'}
+          </span>
           <span className="file-viewer-spacer" />
           <button onClick={takeTheirs}>Use New Version</button>
           <button className="primary" onClick={keepMine}>
@@ -323,11 +401,23 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
           </button>
         </div>
       )}
+      {couldNotSave && (
+        <div className="file-viewer-conflict" role="alert">
+          <span className="file-viewer-conflict-text">
+            Could not save. Your text is still here.
+          </span>
+          <span className="file-viewer-spacer" />
+          <button onClick={discard}>Discard Changes</button>
+          <button className="primary" onClick={() => void save()}>
+            Try Again
+          </button>
+        </div>
+      )}
       <div className="file-viewer-body">
         {content === null && <div className="file-viewer-msg">Loading…</div>}
         {content === false && (
           <div className="file-viewer-msg">
-            <p>This file can’t be shown here (too large or not text).</p>
+            <p>This file can’t be shown here (too large, or not UTF-8 text).</p>
             <button onClick={() => window.cove.filesOpenExternal(path)}>Open in default app</button>
           </div>
         )}
@@ -373,7 +463,13 @@ export function FileViewer({ path, cwd, onClose, embedded }: FileViewerProps): R
           {editing && <span>{lines.toLocaleString()} lines</span>}
           {editing && (
             <span className={dirty ? 'file-viewer-foot-edited' : ''}>
-              {conflict !== null ? 'Not saved' : saving || dirty ? 'Saving…' : 'Saved'}
+              {conflict !== null
+                ? 'Not saved'
+                : couldNotSave
+                  ? 'Could not save'
+                  : saving || dirty
+                    ? 'Saving…'
+                    : 'Saved'}
             </span>
           )}
         </div>

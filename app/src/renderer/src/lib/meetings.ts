@@ -57,8 +57,9 @@ const api = (): typeof window.cove.meetings => window.cove.meetings
 let asked = 0
 export async function loadMeetings(app: string): Promise<void> {
   const n = ++asked
-  const st = await api().state(app)
-  if (n === asked) set({ app, st })
+  // On its way to the Trash it answers nothing; if it comes back, it says so.
+  const st = await api().state(app).catch(() => null)
+  if (st && n === asked) set({ app, st })
 }
 async function loadDoc(): Promise<void> {
   const { app, open } = get()

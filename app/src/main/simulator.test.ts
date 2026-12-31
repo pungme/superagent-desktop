@@ -5,7 +5,10 @@ import {
   baguetteCandidates,
   escapeForAppleScript,
   navigationReplacesPage,
+  onSimulatorUnused,
+  simOwners,
   simulatorScreenPoint,
+  touchSimulator,
   usesPersistentSimSession,
   orientationFrom,
   parseScreens,
@@ -147,5 +150,25 @@ describe('folding a foldable', () => {
     expect(postureAngle(-1)).toBeNull()
     expect(postureAngle('sideways')).toBeNull()
     expect(postureAngle('')).toBeNull()
+  })
+})
+
+describe('touchSimulator', () => {
+  const U = 'AAAAAAAA-6FB3-4DB1-A42D-1D79A3CB7D8B'
+  const at = (): number => simOwners.entries().find(([u]) => u === U)![1].at
+  it('writes the first use of a device that was only just given, and otherwise not at every tap', () => {
+    let unused = true
+    onSimulatorUnused?.(() => unused)
+    const given = Date.now() - 3_000
+    simOwners.claim('woken', U, given)
+    touchSimulator('woken')
+    const first = at()
+    expect(first).toBeGreaterThan(given)
+    unused = false
+    simOwners.claim('woken', U, given)
+    touchSimulator('woken')
+    expect(at()).toBe(given)
+    simOwners.forgetDevice(U)
+    onSimulatorUnused?.(() => false)
   })
 })

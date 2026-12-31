@@ -18,7 +18,9 @@ import { defaultChat } from './lib/default-chat'
 import type { TreeGroup, Routine, Chat, GuardrailAsk, SpacesState, Workspace } from '../../preload'
 import { clashWords, keepErrorText } from '../../shared/keep-words'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
-import { announceAnswered, onAnswered } from './lib/permission-answered'
+import { announceAnswered, announceUnanswered, onAnswered, onUnanswered } from './lib/permission-answered'
+import { endedAsks } from './lib/ended-asks'
+import { withWaiting } from './lib/guard-asks'
 import { inWorktree, worktreeProject } from '../../shared/worktree-path'
 
 export type WorkspaceStatus = 'idle' | 'working' | 'needs-you'
@@ -374,6 +376,9 @@ interface CoveState {
    */
   pageUrl: Record<string, string>
   setPageUrl: (workspaceId: string, url: string) => void
+  /** Projects whose pane on screen has a sign-in question over its page. */
+  pageAsks: Record<string, boolean>
+  setPageAsks: (workspaceId: string, asks: boolean) => void
   /** Projects with the simulator pane open, so the sidebar can say so. */
   simOpen: Record<string, boolean>
   setSimOpen: (workspaceId: string, open: boolean) => void
@@ -395,8 +400,14 @@ interface CoveState {
   // A pending guardrail/permission ask, per requestId — a chat renders its own
   // inline, prominently, instead of one global modal blocking every other chat.
   guardrailAsks: GuardrailAsk[]
+  /** Main was asked for all that waits, and answered. */
+  guardrailAsksKnown: boolean
+  /** Ask main again what waits: for a request this window has no card of. */
+  refreshGuardrailAsks: () => void
   startGuardrailListener: () => void
   resolveGuardrailAsk: (requestId: string, approve: boolean, trustRest: boolean) => void
+  /** The person's answer to the use of a key, from any copy of its card. */
+  answerKeyUse: (ask: GuardrailAsk, yes: boolean, always: boolean) => void
   // Claude's current task list from TodoWrite (live in the chat), keyed by chat
   // id — each conversation keeps its own list, so two chats in one project don't
   // overwrite each other's checklist.
@@ -1178,6 +1189,9 @@ export const useStore = create<CoveState>((set, get) => ({
     set((s) =>
       s.pageUrl[workspaceId] === url ? s : { pageUrl: { ...s.pageUrl, [workspaceId]: url } }
     ),
+  pageAsks: {},
+  setPageAsks: (workspaceId, asks) =>
+    set((s) => ({ pageAsks: { ...s.pageAsks, [workspaceId]: asks } })),
   simOpen: {},
   setSimOpen: (workspaceId, open) =>
     set((s) => ({ simOpen: { ...s.simOpen, [workspaceId]: open } })),
@@ -1192,6 +1206,16 @@ export const useStore = create<CoveState>((set, get) => ({
   openRoutineRunId: null,
   statuses: {},
   guardrailAsks: [],
+  guardrailAsksKnown: false,
+  refreshGuardrailAsks: () => {
+    const add = (open: GuardrailAsk[]): void =>
+      set((s) => ({ guardrailAsks: withWaiting(s.guardrailAsks, open, endedAsks, Date.now()) }))
+    const ask = (f?: () => Promise<GuardrailAsk[]>): Promise<void> =>
+      (f?.() ?? Promise.resolve([])).then(add).catch(() => undefined)
+    void Promise.all([ask(window.cove.keysPending), ask(window.cove.guardrailPending)]).then(() =>
+      set({ guardrailAsksKnown: true })
+    )
+  },
   startGuardrailListener: () => {
     window.cove.onGuardrailAsk((a) =>
       set((s) =>
@@ -1200,36 +1224,48 @@ export const useStore = create<CoveState>((set, get) => ({
           : { guardrailAsks: [...s.guardrailAsks, a] }
       )
     )
-    // Key boxes stay open over a reload and a restart (main/keys.ts).
-    void window.cove
-      .keysPending?.()
-      .then((open) =>
-        set((s) => ({
-          guardrailAsks: [
-            ...s.guardrailAsks,
-            ...open.filter((a) => !s.guardrailAsks.some((x) => x.requestId === a.requestId))
-          ]
-        }))
-      )
-      .catch(() => undefined)
+    // What waited before this window was loaded: key boxes, keys, sign-ins, permissions.
+    get().refreshGuardrailAsks()
     // Someone/something else settled it (e.g. the main-side timeout) — drop it.
     // Answered on the Conductor's strip or the agent's card: the chat's own card goes at once.
-    onAnswered(({ requestId }) =>
+    onUnanswered((id) => endedAsks.delete(id))
+    onAnswered(({ requestId }) => {
+      endedAsks.add(requestId)
       set((s) =>
         s.guardrailAsks.some((a) => a.requestId === requestId)
           ? { guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }
           : {}
       )
-    )
-    window.cove.onGuardrailResolved((requestId) =>
+    })
+    window.cove.onGuardrailResolved((requestId) => {
+      endedAsks.add(requestId)
       set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
-    )
+    })
   },
   resolveGuardrailAsk: (requestId, approve, trustRest) => {
     // The same request may show on the Conductor's strip and the agent's card: settle them too.
-    announceAnswered(requestId, approve)
+    const login = useStore.getState().guardrailAsks.find((a) => a.requestId === requestId)?.kind === 'login'
+    announceAnswered(requestId, approve, trustRest ? (login ? 'always' : 'turn') : undefined)
     window.cove.guardrailResolve(requestId, approve, trustRest)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
+  },
+  answerKeyUse: (ask, yes, always) => {
+    const id = ask.requestId
+    announceAnswered(id, yes, always ? 'always' : undefined)
+    set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
+    void window.cove
+      .keyUseAnswer(id, ask.preview, yes, always)
+      .catch(() => 'no' as const)
+      .then((r) => {
+        if (r !== 'no') return
+        // Not taken, and it still waits: every copy shows it again.
+        announceUnanswered(id)
+        set((s) =>
+          s.guardrailAsks.some((a) => a.requestId === id)
+            ? s
+            : { guardrailAsks: [...s.guardrailAsks, ask] }
+        )
+      })
   },
   todos: {},
   setTodos: (chatId, todos) => set((s) => ({ todos: { ...s.todos, [chatId]: todos } })),

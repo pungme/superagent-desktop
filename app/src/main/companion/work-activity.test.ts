@@ -31,7 +31,7 @@ vi.mock('./log', () => ({
 }))
 vi.mock('../conductor-tools', () => ({
   conductorOverview: () => [],
-  conductorStateFor: () => null
+  agentsAtWork: () => []
 }))
 vi.mock('./devices', () => ({ listDevices: () => [{ id: 'p1' }] }))
 vi.mock('./identity', () => ({ protect: (b: Buffer) => b, unprotect: (b: Buffer) => b }))
@@ -217,6 +217,137 @@ describe('Live Activity from the Mac', () => {
     expect(s.kept).toEqual([])
   })
 
+  it('answered after a long wait: a look between the answer and the next turn ends nothing', () => {
+    const { s, w, aps, last } = setup()
+    w.register(phone)
+    s.now += MIN
+    s.count = { needsYou: 1, working: 0, ready: 0, chat: 'c1', request: 'r1' }
+    for (let i = 0; i < 30; i++) {
+      w.look()
+      s.now += MIN
+    }
+    s.count = { needsYou: 0, working: 0, ready: 0 }
+    const answered = s.now
+    expect(w.look()).toBe(true)
+    expect(last().needsYou).toBe(1)
+    s.now += 5_000
+    s.count = { needsYou: 0, working: 1, ready: 0, chat: 'c1' }
+    w.look()
+    s.now += WORK.moveGapMs
+    w.look()
+    expect(w.active).toBe(true)
+    expect(last()).toMatchObject({ needsYou: 0, working: 1 })
+    expect(s.sent.every((p) => (p.payload.aps as { event: string }).event === 'update')).toBe(true)
+    // The wait really was the end: "Finished" is when it was answered, and the card stays its ten minutes.
+    const t = (s.now += MIN)
+    s.count = { needsYou: 1, working: 0, ready: 0, chat: 'c1', request: 'r2' }
+    w.look()
+    s.now = t + 30 * MIN
+    s.count = { needsYou: 0, working: 0, ready: 0 }
+    w.look()
+    s.now += WORK.settleMs
+    w.look()
+    expect(aps().event).toBe('update')
+    expect(last().finishedAt).toBe(t + 30 * MIN)
+    expect(answered).toBeLessThan(t)
+    s.now = t + 30 * MIN + WORK.keepFinishedMs
+    w.look()
+    expect(aps().event).toBe('end')
+  })
+
+  it.each([
+    ['work', { needsYou: 0, working: 2, ready: 0, chat: 'c1' }],
+    ['a question', { needsYou: 1, working: 0, ready: 0, chat: 'c1', request: 'r1' }]
+  ])(
+    '%s for more than eight hours: the last word is "Last seen", said before iOS ends the card',
+    (_, count) => {
+      const { s, w, aps, last } = setup()
+      s.count = count
+      const started = s.now
+      s.now += 20 * MIN // the Mac heard of the card later than it began
+      w.register({ ...phone, startedAt: started })
+      while (w.active && s.now < started + 9 * 60 * MIN) {
+        s.now += MIN
+        w.look()
+      }
+      expect(aps().event).toBe('end')
+      expect(s.now).toBeLessThan(started + 8 * 60 * MIN)
+      expect(s.now).toBeGreaterThan(started + 7.75 * 60 * MIN)
+      // Over on any clock, also a phone's that is a little behind.
+      expect(last()).toMatchObject({ working: count.working, at: s.now, until: 0 })
+      expect(aps()['stale-date']).toBe(Math.floor(s.now / 1000))
+      expect(s.kept).toEqual([])
+    }
+  )
+
+  it('no link at that moment: the end is tried again', () => {
+    const { s, w, aps } = setup()
+    w.register({ ...phone, startedAt: s.now })
+    s.now += WORK.endMs
+    s.up = false
+    expect(w.look()).toBe(true)
+    expect(w.active).toBe(true)
+    s.up = true
+    s.now += MIN
+    w.look()
+    expect(aps().event).toBe('end')
+  })
+
+  it('all done just before the eight hours: it says finished, not "Last seen"', () => {
+    const { s, w, aps, last } = setup()
+    w.register({ ...phone, startedAt: s.now })
+    const done = (s.now += WORK.endMs - MIN)
+    s.count = { needsYou: 0, working: 0, ready: 1 }
+    w.look()
+    s.now += MIN
+    w.look()
+    expect(aps().event).toBe('end')
+    expect(last()).toMatchObject({ finishedAt: done, until: s.now + WORK.freshMs })
+  })
+
+  it('a start in the future counts from now; one kept from before has none', () => {
+    const { s, w } = setup()
+    w.register({ ...phone, startedAt: s.now + 60 * MIN })
+    expect(s.kept[0].startedAt).toBe(s.now)
+    const old = setup([{ ...phone, at: s.now }])
+    old.s.now += WORK.endMs
+    old.w.look()
+    expect(old.aps().event).toBe('end')
+  })
+
+  it('a new relay link: what went out just before it may be lost, so it is said again, once', () => {
+    const { s, w, last } = setup()
+    w.register(phone)
+    s.now += MIN
+    w.leaving()
+    s.now += 60 * MIN
+    w.back() // into a socket that died in the sleep
+    expect(s.sent).toHaveLength(3)
+    s.now += 4_000
+    w.linked()
+    w.look()
+    expect(s.sent).toHaveLength(4)
+    expect(s.sent[3].priority).toBe(10)
+    expect(last().away).toBeUndefined()
+    s.now += 5_000
+    w.linked() // a link that comes and goes does not use up pushes
+    w.look()
+    expect(s.sent).toHaveLength(4)
+    // Long before the link broke: that one arrived.
+    s.now += 3 * MIN
+    w.linked()
+    w.look()
+    expect(s.sent).toHaveLength(4)
+  })
+
+  it('awake, but nothing can leave yet: it asks to look again', () => {
+    const { s, w } = setup()
+    w.register(phone)
+    w.leaving()
+    s.up = false
+    expect(w.back()).toBe(true)
+  })
+
   it('a short pause keeps "since"; a real one starts it anew', () => {
     const { s, w } = setup()
     const t0 = s.now
@@ -312,10 +443,10 @@ describe('what counts as working', () => {
     h.secret.clear()
     h.workers.clear()
   })
-  const tools = (sessions: object[], o = {}): never =>
+  const tools = (agents: object[], o = {}): never =>
     ({
       conductorOverview: () => [{ workspaceId: 'w', needsYou: 0, working: 0, ready: 0, ...o }],
-      conductorStateFor: () => ({ sessions })
+      agentsAtWork: () => agents
     }) as never
 
   it('agents, the Conductor itself and ordinary chats; agents once; never an incognito chat', () => {
@@ -328,7 +459,7 @@ describe('what counts as working', () => {
     h.workers.add('agent')
     h.secret.add('hidden')
     const c = countWork(
-      tools([{ chatId: 'agent', status: 'working', progress: { done: 3, total: 7 } }], {
+      tools([{ chatId: 'agent', state: 'working', done: 3, total: 7 }], {
         working: 1,
         ready: 2
       })
@@ -337,7 +468,7 @@ describe('what counts as working', () => {
   })
   it('steps only for the one agent that works', () => {
     const c = countWork(
-      tools([{ chatId: 'agent', status: 'working', progress: { done: 3, total: 7 } }], {
+      tools([{ chatId: 'agent', state: 'working', done: 3, total: 7 }], {
         working: 1
       })
     )
@@ -352,8 +483,8 @@ describe('what counts as working', () => {
     const c = countWork(
       tools(
         [
-          { chatId: 'a', status: 'working' },
-          { chatId: 'b', status: 'needs-you', approval: { requestId: 'r' } }
+          { chatId: 'a', state: 'working' },
+          { chatId: 'b', state: 'needs-you', request: 'r' }
         ],
         { working: 1, needsYou: 1 }
       )
@@ -376,8 +507,11 @@ describe('on this Mac', () => {
     startWorkActivity(() => true)
     expect(h.kv.has(OLD)).toBe(false)
     const { token, env, key: k } = phone
-    await workActivityRpc('activity.register', { token, env, key: k }, 'p1')
+    const startedAt = Date.now() - MIN
+    await workActivityRpc('activity.register', { token, env, key: k, startedAt }, 'p1')
     expect([...h.kv.keys()]).toEqual(['companion.workActivity'])
+    const kept = Buffer.from(h.kv.get('companion.workActivity')!, 'base64').toString('utf8')
+    expect(JSON.parse(kept)[0].startedAt).toBe(startedAt)
     // The window drops its copies of these and cannot write them back (main.tsx, store.ts kv:set).
     expect(isMainOwnedKey('companion.workActivity')).toBe(true)
     expect(isMainOwnedKey(OLD)).toBe(true)

@@ -14,6 +14,8 @@
  * themselves, and the version bump is what releases.
  */
 
+import { agentsIn, agentsOf, goOf, type Answered } from './answered-by'
+
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
   what: string
@@ -240,6 +242,8 @@ export interface PersonMessage {
   source?: string
   /** The message this one answers (a quoted reply, or the question of the ask tapped). */
   replyTo?: { role?: string; text?: string }
+  /** A pick or a bare go: whose question it answers (shared/answered-by.ts). */
+  answers?: Answered
 }
 
 /**
@@ -342,4 +346,93 @@ export function guardBrief(
     return { ok: true }
   }
   return { ok: false, why: refusalText(m, cmp), match: m }
+}
+
+/** "after #819 is in", "not #819's work", "wait for #819": spoken of, but not what the step is for. */
+const BESIDE = /\b(?:after|once|until|when|before|wait(?:ing)? for|unlike|like|as with|not|than|besides|without|except)\s+(?:the\s+)?$/i
+const ALREADY = /^(?:'s)?[^.;\n]{0,40}\b(?:is|are|was|were|has been|already|just)\b[^.;\n]{0,30}\b(?:in|on (?:origin\/)?main|merged|landed|done|finished)\b/i
+/** The step is aimed at the reader's own work, or at a branch or PR of its own name. */
+const OWN_WORK = /\byour\s+(?:own\s+)?(?:\w+\s+)?(?:branch|work|changes?|commits?|fix(?:es)?|build|pr|mr)\b/i
+const NAMED_WORK = /\bmerge\s+(?:(?:pr|mr|branch)\s+\S+|!\d+)/i
+
+/**
+ * A step another agent was given the go for, carried out by this one (a release or deploy agent does it
+ * for the agent that asked): the brief names that agent as a whole ("#108", never inside "#1081"), and the
+ * step it asks for is that agent's. Naming it beside a step of the reader's own ("#819 is on main. Merge
+ * your branch into main") widens nothing. `granted`: every agent the person gave a go.
+ */
+function doesStepOf(text: string, go: { agents: string[]; words: string }, granted: Set<string>): boolean {
+  const theirs = (s: string): boolean => agentsIn(s).some((x) => go.agents.includes(x))
+  if (!theirs(text)) return false
+  const asking = askingPart(text).split(/(?<=[.!?;])\s+|\n+/).filter((s) => s.trim())
+  let merges = false
+  let placed = false
+  for (const [i, s] of asking.entries()) {
+    const step = stateChangeMatch(s)
+    if (!step) continue
+    merges ||= step.what === MERGE
+    const named = agentsIn(s)
+    if (theirs(s)) {
+      // "Merge #819 and #796 into main": the go is not #796's.
+      if (named.some((x) => x.startsWith('#') && !granted.has(x)) || OWN_WORK.test(s)) return false
+      if (named.some((x) => go.agents.includes(x) && !spokenBeside(s, x))) placed = true
+      continue
+    }
+    if (named.length || OWN_WORK.test(s) || NAMED_WORK.test(s)) return false
+    // "Your branch passed. Merge it into main."
+    const prev = asking[i - 1] ?? ''
+    if (OWN_WORK.test(prev) && !theirs(prev)) return false
+  }
+  if (placed) return true
+  // The go itself quoted, or the agent named as the one the work is for.
+  const said = go.words.toLowerCase().replace(/\s+/g, ' ').trim()
+  if (said.length >= 8 && text.toLowerCase().replace(/\s+/g, ' ').includes(said)) return true
+  return go.agents.some((x) => mentions(text, x).some((m) => !BESIDE.test(m.before) && !(merges && ALREADY.test(m.after))))
+}
+const mentions = (text: string, agent: string): { before: string; after: string }[] =>
+  [...text.matchAll(new RegExp(String.raw`(?<![\w-])${agent}(?![\w-]*\d)`, 'g'))].map((m) => ({
+    before: text.slice(Math.max(0, m.index - 30), m.index),
+    after: text.slice(m.index + agent.length, m.index + agent.length + 90)
+  }))
+const spokenBeside = (s: string, agent: string): boolean => mentions(s, agent).every((m) => BESIDE.test(m.before))
+
+/**
+ * `guardBrief` over the person's last messages, for a send to one agent (`ref`: "#796 WD-231"; none for a
+ * new one). A pick or a bare go is a go for the agent whose question it answered and no other
+ * (2026-12-31: "Merge into main" on #720's question would have let a brief tell #796 to merge), unless the
+ * brief has this agent do that very step for it (`doesStepOf`); one that could answer several agents'
+ * questions is nobody's. An order in the person's own words counts for every send, as before. Only ever stricter than `guardBrief`: what
+ * that refuses stays refused. `counted`: the words that count for this agent.
+ */
+export function guardSend(
+  text: string,
+  events: PersonMessage[],
+  ref?: string
+): { verdict: ReturnType<typeof guardBrief>; counted: string[] } {
+  const last = events.flatMap((e) => {
+    const words = personWordsOf(e)
+    return words ? [{ words, e }] : []
+  }).slice(-6)
+  const all = last.map((x) => x.words)
+  const granted = new Set(last.flatMap(({ e }) => (e.answers?.binds ? agentsOf(e.answers) : [])))
+  const elsewhere = last.filter(({ e }) => {
+    if (!e.answers) return false
+    const whose = goOf(e.answers, ref)
+    if (whose === 'nobody') return true
+    return whose === 'another' && !!e.answers.binds && !doesStepOf(text, { agents: agentsOf(e.answers), words: e.text }, granted)
+  })
+  const counted = last.filter((x) => !elsewhere.includes(x)).map((x) => x.words)
+  const before = guardBrief(text, all.join('\n'), all)
+  if (!before.ok || !elsewhere.length) return { verdict: before, counted }
+  const verdict = guardBrief(text, counted.join('\n'), counted)
+  if (verdict.ok) return { verdict, counted }
+  // Only the go of another agent covered it: say whose it was.
+  const whose = elsewhere
+    .map(({ e }) => {
+      if (e.answers!.unclear) return `"${clip(e.text, 60)}" could answer more than one agent's question, so ask the person which one they mean`
+      const them = agentsOf(e.answers!).join(' and ')
+      return `"${clip(e.text, 60)}" answered ${them}'s question and is a go for ${them} only (if this agent does that very step for ${them}, say so in the brief)`
+    })
+    .join('; ')
+  return { verdict: { ...verdict, why: refusalText(verdict.match, all, `and the person has given no go for that here: ${whose}`) }, counted }
 }

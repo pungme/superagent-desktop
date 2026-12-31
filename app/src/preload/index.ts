@@ -12,7 +12,7 @@ import { INBOX_CALLS, INBOX_EVENT, type InboxApi } from '../shared/inbox'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
-import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
+import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta, ShortUse } from '../shared/keys'
 import type { RemoteEnv, ProbeResult as RemoteProbe } from '../shared/remote-env'
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { TermTab } from '../shared/terminal'
@@ -145,6 +145,18 @@ export interface BrowserState {
   canGoForward: boolean
   loading: boolean
   favicon?: string // data: URI of the current page's favicon, if loaded
+  /** Agents are shut out: a site opened with a browser sign-in, or a page that came from one. `url` is that site. */
+  closed?: 'site' | 'page'
+  /** It shuts agents out: signed in to, or asking for it. Loaded again, it would ask again (BrowserTabs). */
+  asks?: boolean
+  /** The site it asks for, while there is no page of it yet. */
+  asksAt?: string
+  /** Where a closed page really is, or the site that asks for a sign-in, for the address bar only: never saved. */
+  bar?: string
+  /** The same for the tab, when `url` is another site: shown, never saved or told to agents. */
+  tabName?: string
+  /** A sign-in question is on the page: which one, so that another is told apart. */
+  asking?: number
   /** The page is a PDF, which has a zoom of its own: our buttons reach it ('zoom') or not ('plain'). */
   pdf?: 'zoom' | 'plain'
 }
@@ -416,9 +428,11 @@ export interface GuardrailAsk {
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
-  card?: { note: string; says: string; always?: string; noAlways?: string; once?: string }
+  card?: { note: string; says: string; always?: string; noAlways?: string; short?: ShortUse; once?: string }
   /** Why the guard card asks, when it is not that the turn read web content; then it asks each time. */
   why?: string
+  /** After this nobody can answer it. */
+  expiresAt?: number
 }
 
 export interface BoardCard {
@@ -450,6 +464,13 @@ export interface CalendarEvent {
   color: string | null
   createdAt: number
   updatedAt: number
+}
+
+/** How a held request ended; none of it for one whose time ran out. */
+export interface GuardrailEnd {
+  outcome?: 'approved' | 'denied'
+  by?: 'desktop' | 'ios'
+  how?: 'always' | 'turn' | 'auto'
 }
 
 export interface ConductorState {
@@ -577,6 +598,8 @@ export interface CoveApi {
   onAppFocus: (cb: (focused: boolean) => void) => () => void
   /** Close one tab's page, and only that one. */
   browserDestroy: (id: string) => void
+  /** The pane was closed with its ✕: pages that keep agents out go too, in every tab of the chat (`base`). */
+  browserPaneClosed: (base: string) => void
   /** Free ALL panes of a workspace, or of one chat ("<workspace>::<chat>") with all its tabs. */
   browserDestroyWorkspace: (workspaceId: string) => void
   browserZoom: (id: string, action: 'in' | 'out' | 'reset') => Promise<number>
@@ -2071,6 +2094,8 @@ export interface CoveApi {
   buildsGet: (workspaceId: string) => Promise<BuildsPage | null>
   onBuildsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>
+  /** What waits for the person in this Conductor, for the one card (shared/decisions.ts). */
+  conductorDecisions: (workspaceId: string) => Promise<import('../shared/decisions').DecisionFeed | null>
   /** The person's Conductor rules (shared/conductor-rules.ts): global + a project's, or all with none. */
   conductorRules: (
     workspaceId?: string
@@ -2434,9 +2459,18 @@ export interface CoveApi {
   /** A tool is gated pending the user's approval (browse-then-execute guard). */
   onGuardrailAsk: (cb: (a: GuardrailAsk) => void) => () => void
   /** A pending gate was resolved elsewhere (e.g. timed out) — dismiss its prompt. */
-  onGuardrailResolved: (cb: (requestId: string) => void) => () => void
+  /** Every request that waits now, whole: for a window that was loaded anew. */
+  guardrailPending: () => Promise<GuardrailAsk[]>
+  onGuardrailResolved: (cb: (requestId: string, end?: GuardrailEnd) => void) => () => void
   /** Answer a gate: approve/deny, and whether to trust the rest of this turn. */
   guardrailResolve: (requestId: string, approve: boolean, trustRest: boolean) => void
+  /** Answer the use of a key: `shown` is the card's own text, and a yes counts for nothing else. */
+  keyUseAnswer: (
+    requestId: string,
+    shown: string,
+    yes: boolean,
+    always: boolean
+  ) => Promise<'ok' | 'gone' | 'no'>
   onFocusWorkspace: (cb: (workspaceId: string) => void) => () => void
   /** Superagent's own version (package.json / bundle), not Claude Code's. */
   appVersion: () => Promise<string>
@@ -2701,6 +2735,7 @@ const cove: CoveApi = {
   killPort: (port) => ipcRenderer.invoke('net:killPort', port),
   onBrowserZoom: (id, cb) => subscribe(`browser:zoom:${id}`, (f) => cb(f as number)),
   browserDestroy: (id) => ipcRenderer.send('browser:destroy', id),
+  browserPaneClosed: (base) => ipcRenderer.send('browser:pane-closed', base),
   browserDestroyWorkspace: (workspaceId) =>
     ipcRenderer.send('browser:destroy-workspace', workspaceId),
   onBrowserState: (id, cb) => subscribe(`browser:state:${id}`, (s) => cb(s as BrowserState)),
@@ -3341,6 +3376,7 @@ const cove: CoveApi = {
   buildsGet: (ws) => ipcRenderer.invoke('builds:get', ws),
   onBuildsChanged: (cb) => subscribe('builds:changed', (p) => cb(p as { workspaceId: string })),
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
+  conductorDecisions: (ws) => ipcRenderer.invoke('conductor:decisions', ws),
   conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
   conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),
   conductorSelfAnswerGet: (ws) => ipcRenderer.invoke('conductor:self-answer-get', ws),
@@ -3493,10 +3529,13 @@ const cove: CoveApi = {
   companionSetKeepAwake: (always) => ipcRenderer.send('companion:set-keep-awake', always),
   companionSetDirect: (on) => ipcRenderer.send('companion:set-direct', on),
   onGuardrailAsk: (cb) => subscribe('guardrail:ask', (a) => cb(a as GuardrailAsk)),
+  guardrailPending: () => ipcRenderer.invoke('guardrail:pending'),
   onGuardrailResolved: (cb) =>
-    subscribe('guardrail:resolved', (r) => cb((r as { requestId: string }).requestId)),
+    subscribe('guardrail:resolved', (r) => cb((r as { requestId: string }).requestId, r as GuardrailEnd)),
   guardrailResolve: (requestId, approve, trustRest) =>
     ipcRenderer.send('guardrail:resolve', requestId, approve, trustRest),
+  keyUseAnswer: (requestId, shown, yes, always) =>
+    ipcRenderer.invoke('keys:use-answer', requestId, shown, yes, always),
   onFocusWorkspace: (cb) => subscribe('hook:focus-workspace', (id) => cb(id as string)),
   appVersion: () => ipcRenderer.invoke('app:version'),
   updateCheck: () => ipcRenderer.invoke('update:check'),

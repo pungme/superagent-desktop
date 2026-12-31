@@ -21,7 +21,7 @@ import {
 import { broadcastToWindows } from './util'
 import { logBus } from './companion/log'
 import { askFromDot, stopFromDot } from './companion/rpc'
-import { resolveGate } from './hooks'
+import { answerFromDot } from './hooks'
 import { dotProjects } from './dot-projects'
 import { computerUseEnabled, glanceForDot } from './computer-use'
 import { dotAvailableFor } from '../shared/dot-gate'
@@ -836,7 +836,7 @@ export function registerDot(): void {
   })
   ipcMain.handle('dot:stop', (_e, chatId: string) => stopFromDot(String(chatId)))
   ipcMain.handle('dot:answer', (_e, id: string, approve: boolean) =>
-    resolveGate(String(id), !!approve, false, 'desktop')
+    answerFromDot(String(id), approve === true)
   )
   /** "Open in Superagent": bring the main window up on that conversation. */
   ipcMain.on('dot:open', (_e, chatId: string) => {

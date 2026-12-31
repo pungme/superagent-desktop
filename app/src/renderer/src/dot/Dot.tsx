@@ -886,12 +886,21 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
                       >
                         Not now
                       </button>
-                      <button
-                        className="dot-btn primary"
-                        onClick={() => void window.cove.dotAnswer(task.approval!.id, true)}
-                      >
-                        Allow
-                      </button>
+                      {task.approval.inApp ? (
+                        <button
+                          className="dot-btn primary"
+                          onClick={() => window.cove.dotOpen(task.chatId)}
+                        >
+                          Open in Superagent
+                        </button>
+                      ) : (
+                        <button
+                          className="dot-btn primary"
+                          onClick={() => void window.cove.dotAnswer(task.approval!.id, true)}
+                        >
+                          Allow
+                        </button>
+                      )}
                     </div>
                   )}
                 </>

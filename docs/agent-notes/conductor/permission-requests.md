@@ -1,5 +1,7 @@
 # Conductor (experimental, 2.1.3-beta.47): Permission requests
 
+(Since 2026-12-30 the strip is the decision card, and the cards and agents' chats only point to it: decisions-one-by-one.md. The words, buttons and keys below still hold there.)
+
 - **Permission requests: one request, one look, everywhere** (2026-12-01). Agents' permission
   requests sit in a strip right above Main's message box (`ConductorEscalations.tsx`, own
   `approval-strip.css`), in the chat's layout so the transcript gives up the room and stays pinned

@@ -1,0 +1,597 @@
+/* The one place where the person decides: DecisionCard.tsx above the Conductor's message box, and the quiet
+   pointer to it in an agent's chat and on its card (DecisionPointer.tsx). In the chat's column layout, so the
+   conversation above gives up its room and the last message is never covered. */
+.dec {
+  --dec-ink: #8f5a10;
+  --dec-ok: #1f9d4b;
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0 12px 8px;
+  border: 1px solid rgba(224, 145, 47, 0.5);
+  border-radius: 12px;
+  background: rgba(224, 145, 47, 0.1);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+  animation: dec-in 140ms ease-out;
+}
+[data-theme='dark'] .dec,
+[data-theme='dark'] .dec-pointer {
+  --dec-ink: #f0b45a;
+  --dec-ok: #4fd08a;
+}
+.dec.calm {
+  border-color: var(--border-strong);
+  background: var(--bg-panel);
+}
+.dec.flash {
+  animation: dec-flash 1.8s ease-out;
+}
+@keyframes dec-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes dec-flash {
+  0%,
+  35% {
+    box-shadow: 0 0 0 3px rgba(224, 145, 47, 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 3px rgba(224, 145, 47, 0);
+  }
+}
+
+/* One line while several wait. */
+.dec-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 7px 8px 7px 12px;
+}
+.dec-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f0a840;
+  box-shadow: 0 0 0 3px rgba(240, 168, 64, 0.18);
+}
+.dec-bar-w {
+  flex: 1;
+  min-width: 0;
+}
+.dec-bar-w b {
+  font-weight: 600;
+  margin-right: 6px;
+}
+.dec-bar-w span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.dec-go {
+  flex: none;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--text-primary);
+  color: var(--bg-content);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The line on top: which one of how many, and the ways on. */
+.dec-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px 7px 12px;
+  border-bottom: 1px solid rgba(224, 145, 47, 0.24);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.calm .dec-top {
+  border-color: var(--border);
+}
+.dec-n {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: -2px -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--dec-ink);
+  font: inherit;
+  font-weight: 600;
+}
+button.dec-n {
+  cursor: pointer;
+}
+button.dec-n:hover,
+.dec-q:hover {
+  background: rgba(127, 127, 127, 0.13);
+}
+.dec-segs {
+  display: flex;
+  gap: 3px;
+  flex: 0 1 150px;
+  min-width: 0;
+}
+.dec-segs i {
+  flex: 1;
+  max-width: 26px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(127, 127, 127, 0.26);
+}
+.dec-segs i.d {
+  background: #3ecf8e;
+}
+.dec-segs i.c {
+  background: #e0912f;
+}
+.dec-segs i.l {
+  background: none;
+  box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.55);
+}
+.dec-new {
+  color: var(--dec-ink);
+  font-weight: 600;
+  animation: dec-in 0.25s ease-out;
+}
+.dec-sp {
+  flex: 1;
+}
+.dec-q {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dec-q:hover {
+  color: var(--text-primary);
+}
+.dec-chev {
+  flex: none;
+}
+.dec-check {
+  flex: none;
+  color: var(--dec-ok);
+}
+
+/* All of them, one line each. */
+.dec-list {
+  flex: none;
+  list-style: none;
+  margin: 0;
+  padding: 5px 6px;
+  max-height: min(236px, 34vh);
+  overflow: auto;
+  border-bottom: 1px solid rgba(224, 145, 47, 0.24);
+}
+.dec-list button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.dec-list button:hover {
+  background: var(--hover);
+}
+.dec-list button.on {
+  background: rgba(224, 145, 47, 0.17);
+}
+.dec-list .dec-w,
+.dec-list .dec-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dec-list .dec-name {
+  font-weight: 400;
+}
+.dec-k {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+/* The decision itself. */
+.dec-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 12px 11px;
+  overflow-y: auto;
+  animation: dec-next 0.26s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+@keyframes dec-next {
+  from {
+    opacity: 0;
+    transform: translateX(26px);
+  }
+}
+.dec-who {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.dec-x {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dec-name {
+  font-weight: 600;
+}
+.dec-soft,
+.dec-say {
+  color: var(--text-secondary);
+}
+.dec-x .apx-careful {
+  margin-left: 6px;
+}
+.dec-open {
+  margin: 0 -4px 0 auto;
+  line-height: 14px;
+}
+.dec-cmd {
+  margin-top: 8px;
+  min-width: 0;
+}
+.dec-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+}
+.dec-click {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.dec .easy-guard-actions button,
+.dec .easy-choice,
+.dec .easy-choices-send,
+.dec .perm-btns button {
+  transition: opacity 0.18s;
+}
+
+/* The moment a new card takes no answer: paler, and a thin line that runs out. */
+.dec.wait .easy-guard-actions button,
+.dec.wait .easy-choice,
+.dec.wait .easy-choices-send,
+.dec.wait .perm-btns button {
+  opacity: 0.5 !important;
+}
+.dec-run {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 12px 12px 0 0;
+}
+.dec-run::after {
+  content: '';
+  display: block;
+  height: 100%;
+  background: #e0912f;
+  transform-origin: left;
+  animation: dec-run 0.7s linear both;
+}
+@keyframes dec-run {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* A question. */
+.dec-ask .easy-choices {
+  margin: 7px 0 0;
+}
+.dec-ask .easy-choices-q {
+  margin-bottom: 3px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.dec-ask .easy-choice {
+  font-size: 12.5px;
+}
+.dec-ask .easy-choice-hint {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.dec-was {
+  margin: 7px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.dec-next {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* What was answered. */
+.dec-sent {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding-top: 10px;
+}
+.dec-sent b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.dec-sent .dec-soft {
+  flex: none;
+  font-size: 12px;
+}
+
+/* "That's all." */
+.dec-end {
+  padding: 10px 10px 10px 12px;
+}
+.dec-end-h,
+.dec-end-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.dec-end-h b {
+  flex: none;
+  font-weight: 600;
+}
+.dec-end-h span {
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.dec-end-h .dec-q,
+.dec-end-row .dec-q {
+  margin-left: auto;
+}
+.dec-end-row {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.dec-end-row .dec-w {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dec-end-row .dec-name {
+  font-weight: 500;
+}
+.dec-end-row .dec-soft {
+  flex: none;
+}
+.dec-end-row .dec-q {
+  color: var(--text-primary);
+}
+
+.dec-back {
+  flex: none;
+  display: flex;
+  margin: 0 12px 6px;
+}
+.dec-back button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px 10px 4px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* The requests drawn by their own parts (KeyUseCard, LoginAsk, BrowserAsk): this card is their box. */
+.dec .easy-guard.inside {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+  color: inherit;
+}
+.dec .key-card.inside .easy-guard-head,
+.dec .easy-login-ask.inside .easy-guard-head {
+  font-size: 13px;
+  line-height: 20px;
+}
+.dec .aps-ref {
+  font-weight: 400;
+}
+
+/* The quiet pointer, wherever the card is not. */
+.dec-pointer {
+  --dec-ink: #8f5a10;
+  --dec-ok: #1f9d4b;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 10px 8px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+.dec-pointer-w {
+  flex: 1;
+  min-width: 0;
+}
+.dec-pointer-w b {
+  display: block;
+  font-weight: 600;
+}
+.dec-pointer-w span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.dec-pointer button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-content);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.dec-pointer button:hover {
+  background: var(--hover);
+}
+/* In a message: the question went to the card. */
+.dec-inline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 6px 0 2px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.dec-inline .dec-check {
+  color: #1f9d4b;
+}
+.dec-inline .dec-q {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 0 4px;
+}
+.dec-inline span {
+  min-width: 0;
+}
+.cr-decide {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.cr-decide span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-decide u {
+  flex: none;
+  color: var(--text-primary);
+  text-underline-offset: 2px;
+}
+/* "Auto-allow all": a quiet word at the end of the row, never beside Allow. */
+.dec .aa-strip {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.dec .aa-strip:hover {
+  color: var(--text-primary);
+}
+/* The key card scrolls: nothing may stand out of it. */
+.key-use .dec-open {
+  margin-right: 0;
+}
+/* On an agent's card in the list: in line with the card's own text. */
+.cd-list .cd-tree.cards:not(.compact) .cr-decide {
+  width: calc(100% - 2 * var(--cr-x));
+  margin: -2px var(--cr-x) 9px;
+}
+.cd-tree.cards.compact .cr-decide {
+  width: calc(100% - 20px);
+  margin: -2px 9px 8px 11px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-decide + .cr-failed {
+  margin: -5px var(--cr-x) 9px;
+}
+.cd-tree.cards.compact .cr-decide + .cr-failed {
+  margin: -4px 9px 8px 11px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dec,
+  .dec-pane,
+  .dec-new {
+    animation: none;
+  }
+}

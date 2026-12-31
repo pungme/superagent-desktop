@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -191,5 +192,26 @@ describe('Pull', () => {
     h.working.add(elsewhere)
     expect(await pull()).toEqual({ ok: true, result: {} })
     expect(git(proj, 'log', '-1', '--format=%s').trim()).toBe('two')
+  })
+})
+
+describe('what waits for the person, on the phone (level 18)', () => {
+  it('is all of it, the Conductor’s own request too, and only for a phone that asks for it', async () => {
+    const { hookBus } = await import('../hooks')
+    tools.watchConductor(new EventEmitter(), hookBus)
+    const main = tools.conductorChatOf(ws)!
+    const get = async (p: object = {}): Promise<{ decisions?: { v: number; open: { id: string; chatId: string; main?: true }[] } }> =>
+      ((await handleRpc('conductor.get', { workspaceId: ws, ...p }, 'no-key')) as { result: object }).result
+    expect(await get()).not.toHaveProperty('decisions')
+    expect((await get({ decisions: 1 })).decisions).toEqual({ v: 1, open: [] })
+    for (const requestId of ['gate-a', 'gate-b'])
+      hookBus.emit('approval', { requestId, sessionId: main, preview: 'ls', toolName: 'Bash', workspaceId: ws, kind: 'permission' })
+    expect((await get({ decisions: 1 })).decisions!.open.map((x) => [x.id, x.chatId, x.main])).toEqual([
+      ['a:gate-a', main, true],
+      ['a:gate-b', main, true]
+    ])
+    expect(await get()).not.toHaveProperty('decisions')
+    hookBus.emit('approval-end', { requestId: 'gate-a', sessionId: main, outcome: 'denied', by: 'desktop' })
+    expect((await get({ decisions: 1 })).decisions!.open.map((x) => x.id)).toEqual(['a:gate-b'])
   })
 })
