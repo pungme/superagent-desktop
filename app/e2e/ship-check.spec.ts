@@ -58,7 +58,7 @@ const c = Object.assign(document.createElement('canvas'), { width: 128, height: 
     // Every hand-in is taken, or the test says what was wrong with it.
     use: async (n, a) => {
       const said = await tool(n, a)
-      if (n === 'apps_hand_in') expect(said, said).toMatch(/It is in the person/)
+      if (n === 'apps_hand_in') expect(said, said).toMatch(/It is on the agent’s page/)
       return said
     },
     snap: async (what, app = true) => {

@@ -108,7 +108,7 @@ for (const real of [false, true])
           await page.getByRole('region', { name: 'Your agents' }).getByText('Ship check', { exact: true }).click()
           await expect(page.getByTestId('app-first')).toBeVisible()
           await page.waitForTimeout(800)
-          const CHECKED = [/an? app that is online/i, /^Opening a page can already change something if your app is built that way/, /errors the app hides/, /your app runs its own start command/i, /^Opens your app like a new user/]
+          const CHECKED = [/an? app that is online/i, /^Opening a page can already change something if your app is built that way/, /errors the app hides/, /your app runs its own start command/i, /^Opens your app like a new user/, /opens your app’s screens like a new user/]
           expect((await saysApp(page.locator('body'))).filter((l) => !CHECKED.some((ok) => ok.test(l)))).toEqual([])
           await shot('ship-check')
         }
