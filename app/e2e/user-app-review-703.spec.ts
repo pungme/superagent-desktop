@@ -318,7 +318,7 @@ test('a file whose name is not text says so in words, and adds nothing', async (
     await page.getByTestId('sidebar-apps').click()
     const before = await page.locator('.appsp-mine').count()
     await page.getByRole('button', { name: 'Add from a file…' }).click()
-    await expect(page.getByText('This app’s file is damaged: its name is not text.')).toBeVisible()
+    await expect(page.getByText('This agent’s file is damaged: its name is not text.')).toBeVisible()
     if (SHOTS) await shoot(app, page, null, join(SHOTS, 'damaged-file-light.png'))
     expect(await page.locator('.appsp-mine').count()).toBe(before)
   } finally {

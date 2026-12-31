@@ -51,7 +51,7 @@ test('the guard card says that a Watch message started it, and asks each time', 
       BrowserWindow.getAllWindows()[0].webContents.send('guardrail:resolved', { requestId: 'g1' })
     )
     await ask('g2', { preview: 'git push origin main' })
-    await expect(card).toContainText('web, email or app content')
+    await expect(card).toContainText('web, email or an agent’s page')
     await expect(page.getByTestId('guard-allow-turn')).toHaveCount(1)
   } finally {
     await app.close()

@@ -127,7 +127,8 @@ test('an app can look up no name, and has no WebRTC, in its page or any frame it
       await w.webContents.executeJavaScript(code, true).catch(() => undefined)
       w.destroy()
     }, tries('ctl'))
-    expect(await inApp(app, m.id, tries('app'))).toBe('ran')
+    // Its own waits take five seconds: the look-ups need them.
+    expect(await inApp(app, m.id, tries('app'), 10_000)).toBe('ran')
     expect.soft(await inApp(app, m.id, 'window.first')).toMatch(/^undefinedundefined,(undefinedundefined|closed)$/)
     left = String(await inApp(app, m.id, LEFT))
     expect(await inApp(app, m.id, `[alert('a'), confirm('b')].join()`), 'a dialog does not hold it').toBe(',false')
