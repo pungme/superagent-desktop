@@ -635,41 +635,91 @@ test('real data: an agent marked by hand keeps its question in the card; Decide 
   }
 })
 
-test('real data: the end of a long command is reached with the wheel, whatever else stands above the message box', async () => {
-  test.setTimeout(120_000)
-  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT, quiet: true })
-  const { page, agents, tool, shoot } = d
-  try {
-    await d.keep(agents[0], 'openrouter-dev', 'made-up-key-0011223344')
-    await d.show(d.main)
-    const card = page.locator('[data-testid="conductor-escalations"]:visible')
-    const once = card.getByTestId('key-use-once')
-    for (const h of [900, 640]) {
+for (const h of [900, 640])
+  test(`real data: ${h} px high: the clean-up card makes room for a decision and comes back as it was; the end of a long command is reached with the wheel, and has to be in view`, async () => {
+    test.setTimeout(120_000)
+    const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT, quiet: true })
+    const { app, page, agents, tool, shoot } = d
+    try {
+      await d.keep(agents[0], 'openrouter-dev', 'made-up-key-0011223344')
+      await d.show(d.main)
       await d.size(1440, h)
+      // Made-up things to clean up.
+      const items = ['one', 'two', 'three'].map((n, i) => ({ id: `made-up-${n}`, kind: 'folder', title: `Made-up cache ${n}`, what: 'A folder that is not there, for this test.', detail: `a cache of test ${n}, changed today`, bytes: (3 - i) * 1e9 }))
+      await app.evaluate(({ BrowserWindow }, list) => BrowserWindow.getAllWindows()[0].webContents.send('cleanup:changed', { mode: 'ask', running: false, card: { type: 'question', items: list } }), items)
+      const clean = page.locator('[data-testid="cleanup-card"]:visible')
+      const ticks = (): Promise<boolean[]> => clean.locator('input').evaluateAll((l) => l.map((x) => (x as HTMLInputElement).checked))
+      await clean.locator('input').nth(1).check()
+      await shoot(`40-clean-up-before-${h}`)
+
+      const card = page.locator('[data-testid="conductor-escalations"]:visible')
+      const once = card.getByTestId('key-use-once')
       const words = Array.from({ length: 70 }, (_, i) => `--round-${i}=${'x'.repeat(8)}`)
-      const long = tool(agents[0], 'run_with_key', { what_for: 'One long test.', keys: [{ key: 'openrouter-dev', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }], commands: [[process.execPath, d.chatScript, `h${h}`, ...words, '--last=evil']] })
+      const long = (n: string): Promise<string> =>
+        tool(agents[0], 'run_with_key', { what_for: 'One long test.', keys: [{ key: 'openrouter-dev', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }], commands: [[process.execPath, d.chatScript, n, ...words, '--last=evil']] })
+      const first = long('first')
       await expect(once).toBeVisible({ timeout: 30_000 })
+      await expect(clean).toHaveCount(0)
       await page.waitForTimeout(900)
       await card.getByTestId('key-use-more').click()
       await expect(card.getByTestId('key-use-what')).toContainText('--last=evil')
       await page.waitForTimeout(900)
       await expect(once).toBeDisabled()
-      // Over the part of the text that shows: in a low window that can be one line.
-      const [text, pane] = [(await card.locator('.key-use-body').boundingBox())!, (await card.locator('.dec-pane').boundingBox())!]
-      const [top, end] = [Math.max(text.y, pane.y), Math.min(text.y + text.height, pane.y + pane.height)]
-      await page.mouse.move(text.x + text.width / 2, (top + end) / 2)
-      for (let i = 0; i < 40 && !(await once.isEnabled()); i++) {
-        await page.mouse.wheel(0, 100)
-        await page.waitForTimeout(250)
+      await shoot(`41-long-start-${h}`)
+      /** The part of the text on screen, and whether all of the command's last line stands in it. */
+      const look = (): Promise<{ shows: number; last: boolean }> =>
+        card.getByTestId('key-use').evaluate((k) => {
+          const cut = ['.key-use-body', '.key-scroll'].map((x) => k.querySelector(x)!).concat(k.closest('.dec-pane')!).map((x) => x.getBoundingClientRect())
+          const [top, end] = [Math.max(...cut.map((r) => r.top)), Math.min(...cut.map((r) => r.bottom), innerHeight)]
+          const at = k.querySelector('[data-key-end]')!.getBoundingClientRect().bottom
+          return { shows: Math.round(end - top), last: at <= end + 2 && at - 17 >= top - 2 }
+        })
+      const over = async (): Promise<void> => {
+        const [text, pane] = [(await card.locator('.key-use-body').boundingBox())!, (await card.locator('.dec-pane').boundingBox())!]
+        const [top, end] = [Math.max(text.y, pane.y), Math.min(text.y + text.height, pane.y + pane.height)]
+        await page.mouse.move(text.x + text.width / 2, (top + end) / 2)
       }
-      await shoot(`33-long-end-${h}`)
+      const start = await look()
+      console.log(`${h} px: ${start.shows} px of the command show`)
+      expect(start.shows).toBeGreaterThan(50)
+      // One fling to the very bottom: the last line has gone by, or stands in view. Only then is there a yes.
+      await over()
+      await page.mouse.wheel(0, 5000)
+      await page.waitForTimeout(900)
+      const flung = { ...(await look()), yes: await once.isEnabled() }
+      console.log(`${h} px: after a fling`, JSON.stringify(flung))
+      expect(flung.yes).toBe(flung.last)
+      for (let i = 0; i < 80 && !(await once.isEnabled()); i++) {
+        await page.mouse.wheel(0, -40)
+        await page.waitForTimeout(150)
+      }
+      expect(await look()).toMatchObject({ last: true })
       await expect(once).toBeEnabled()
+      await shoot(`42-long-end-${h}`)
       await once.scrollIntoViewIfNeeded()
       await page.waitForTimeout(900) // a card that just moved takes no yes
       await once.click()
-      expect(await long).toContain(`talked h${h}`)
+      expect(await first).toContain('talked first')
+
+      // Answered: it is back, ticked as it was. The same after Later, with the request still waiting.
+      await expect(clean).toBeVisible({ timeout: 15_000 })
+      expect(await ticks()).toEqual([false, true, false])
+      const second = long('second')
+      await expect(once).toBeVisible({ timeout: 30_000 })
+      await expect(clean).toHaveCount(0)
+      await card.getByTestId('decision-later').click()
+      await expect(clean).toBeVisible({ timeout: 15_000 })
+      // A second press, meant for what stood there, answers nothing.
+      await clean.getByRole('button', { name: 'Keep all' }).click()
+      await page.waitForTimeout(500)
+      expect(await ticks()).toEqual([false, true, false])
+      await shoot(`43-clean-up-back-${h}`)
+      await page.locator('[data-testid="decision-start"]:visible').click()
+      await expect(clean).toHaveCount(0)
+      await page.waitForTimeout(900)
+      await card.getByTestId('key-use-deny').click()
+      expect(await second).toContain('the person said no')
+    } finally {
+      await d.close()
     }
-  } finally {
-    await d.close()
-  }
-})
+  })

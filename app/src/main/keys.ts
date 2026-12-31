@@ -711,12 +711,19 @@ export function registerKeyTools(
       // The words of the command and nothing of its code, as a wide Always, but for this conversation.
       const hourOf = { chatId: ctx.chatId, keys: ids, mark: wideHash(found, uses, cwd) }
       // At the press, and only for the code its card was drawn for: what changes after that is the hour's to cover.
+      const missed = (button: string, what = 'its program, code or files, or the key,'): void =>
+        audit(
+          ctx.chatId,
+          `🔑 The key ${names}: “${button}” did not count for ${short}: ${what} changed while the card was open`
+        )
+      const once = (): boolean => {
+        const still = same()
+        if (!still) missed('Allow once')
+        return still
+      }
       const hour = (): boolean => {
         if (!same()) {
-          audit(
-            ctx.chatId,
-            `🔑 The key ${names}: “Allow for 1 hour” did not count for ${short}: its program, code or files, or the key, changed while the card was open`
-          )
+          missed('Allow for 1 hour')
           return false
         }
         giveHour({
@@ -734,10 +741,7 @@ export function registerKeyTools(
       // it for its keys. Kept or not, everyone is told what happened.
       const always = (late: boolean): 'always' | 'once' | 'changed' => {
         if (late ? !sameKeys() : !same()) {
-          audit(
-            ctx.chatId,
-            `🔑 The key ${names}: “Always allow” did not count for ${short}: ${late ? 'the key' : 'its program, code or files, or the key,'} changed while the card was open`
-          )
+          missed('Always allow', late ? 'the key' : undefined)
           return 'changed'
         }
         const what = createHash('sha256').update(preview).digest('hex')
@@ -791,6 +795,7 @@ export function registerKeyTools(
               open: (signal, life) =>
                 requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, {
                   ...life,
+                  onOnce: once,
                   onHour: hour,
                   onAlways: () => always(!!life.late?.())
                 }),

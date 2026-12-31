@@ -3423,6 +3423,12 @@ export const EasyChat = memo(function EasyChat({
     [conductorMain, decision.agent, workspaceId]
   )
   const decisionsOpen = useDecisionStore((s) => conductorMain && !!s.of[workspaceId]?.walk.round.length)
+  // One is on screen to be read and answered, there or here: the clean-up card gives up its room meanwhile. It stays
+  // mounted, so what was ticked in it stays, and comes back once that is answered, put off or folded.
+  const decisionUp =
+    useDecisionStore((s) => conductorMain && s.of[workspaceId]?.walk.mode === 'card') ||
+    !!guardHere ||
+    (myKeyAsks.length > 0 && !inCard(myKeyAsks[0].requestId))
   const approvalWaits = !!myGuardrailAsk || (myKeyAsks.length > 0 && isKeyBoxStep(step?.name))
   // "Save this login?" after the person signed in by hand in this chat's browser (main/logins.ts).
   const [loginOffer, setLoginOffer] = useState<LoginOffer | null>(null)
@@ -9751,7 +9757,7 @@ export const EasyChat = memo(function EasyChat({
           onImage={openDecisionImage}
         />
       )}
-      <CleanupCard active={focused} />
+      <CleanupCard active={focused && !decisionUp} />
       <ConductorIconOffer workspaceId={workspaceId} active={conductorMain && !decisionsOpen} />
       <div className="easy-input-row">
         {mentionMatches.length > 0 && (

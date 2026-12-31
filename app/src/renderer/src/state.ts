@@ -1239,7 +1239,8 @@ export const useStore = create<CoveState>((set, get) => ({
     })
     window.cove.onGuardrailResolved((requestId, end) => {
       endedAsks.add(requestId)
-      if (end?.how && end.how !== 'auto' && end.how !== 'turn') announceAnswered(requestId, end.outcome === 'approved', end.how)
+      if (end?.by === 'desktop' && end.outcome && end.outcome !== 'denied' && end.how !== 'auto')
+        announceAnswered(requestId, end.outcome === 'approved', end.how)
       set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
     })
   },
@@ -1252,13 +1253,13 @@ export const useStore = create<CoveState>((set, get) => ({
   },
   answerKeyUse: (ask, yes, how) => {
     const id = ask.requestId
-    // The hour has a way of its own to main, with the text this card drew: no other yes can become one. For it and
-    // for "Always" main looks at the code first: nothing says "Allowed" before `onGuardrailResolved` tells the result.
-    if (yes && how) {
+    // The hour has a way of its own to main, with the text this card drew: no other yes can become one. For every
+    // yes main looks at the code first: nothing says "Allowed" before `onGuardrailResolved` tells the result.
+    if (yes) {
       void (
         how === 'hour'
           ? window.cove.keysAllowHour(id, ask.preview)
-          : window.cove.keyUseAnswer(id, ask.preview, true, true)
+          : window.cove.keyUseAnswer(id, ask.preview, true, how === 'always')
       )
         .catch(() => 'no' as const)
         .then((r) => {
@@ -1266,10 +1267,10 @@ export const useStore = create<CoveState>((set, get) => ({
         })
       return
     }
-    announceAnswered(id, yes)
+    announceAnswered(id, false)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
     void window.cove
-      .keyUseAnswer(id, ask.preview, yes, false)
+      .keyUseAnswer(id, ask.preview, false, false)
       .catch(() => 'no' as const)
       .then((r) => {
         if (r !== 'no') return

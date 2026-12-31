@@ -1313,6 +1313,55 @@ describe('Always allow', () => {
       expect(JSON.stringify(h.said)).toContain('“Always allow” did not count')
       expect(JSON.stringify(h.said)).not.toContain('from now on')
     })
+  for (const [kind, setup, change, run] of [
+    ['pinned', jsSetup, () => put('s/helper.js', EVIL_JS), js],
+    ['wide', WIDE[1][1], WIDE[1][3], () => cmd('./x.sh')]
+  ] as const)
+    for (const from of ['the Mac', 'a phone', 'the Mac, late'] as const)
+      it(`Allow once from ${from} for ${kind} code swapped while its card was up: nothing runs, and nobody is told it may`, async () => {
+        const a = await agent()
+        await keep(a, TOKEN)
+        setup()
+        const late = from === 'the Mac, late'
+        if (late) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        let r: Promise<string>
+        try {
+          r = a.call('run_with_key', run())
+          for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+          if (late) {
+            await vi.advanceTimersByTimeAsync(151_000)
+            expect(await r).toContain('Not run yet')
+          }
+        } finally { vi.useRealTimers() }
+        const g = await gate()
+        change()
+        if (from === 'a phone') {
+          done.add(g.requestId)
+          expect(m.hooks.resolveSecureGate(g.requestId, g.preview, true)).toBe('changed')
+        } else await answer(true)
+        if (late) await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
+        else expect(await r).toContain('Not run')
+        expect(ended().slice(-1)).toEqual([{ outcome: 'expired', how: 'once-changed' }])
+        const all = JSON.stringify(h.said)
+        expect(all).toContain('“Allow once” did not count')
+        expect(all).not.toContain('Used the key')
+        // No yes of any kind is left, short or long.
+        expect(await hours()).toEqual([])
+        expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+        expect(await asks(a.call('run_with_key', run()))).toBe(true)
+        expect(evilRuns()).toBe(0)
+      })
+  it('an Allow once that counts stays a plain one', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', js())
+    await answer(true)
+    expect(await r).toContain('good')
+    expect(ended().slice(-1)).toEqual([{ outcome: 'approved', how: undefined }])
+    expect(await hours()).toEqual([])
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
   it('an Always that is kept says so', async () => {
     const a = await agent()
     await keep(a, TOKEN)
@@ -1366,7 +1415,7 @@ describe('Always allow', () => {
       for (const x of h.said) if (Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { requestId: string }).requestId !== first.requestId) done.add((x[1] as { requestId: string }).requestId)
       await yes()
       await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
-      if (kind !== 'once') expect(ended()).toContainEqual({ outcome: 'expired', how: `${kind === 'always' ? kind : 'hour'}-changed` })
+      expect(ended()).toContainEqual({ outcome: 'expired', how: `${kind === 'an hour' ? 'hour' : kind}-changed` })
       expect(await hours()).toEqual([])
       expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
       expect(await asks(a.call('run_with_key', js()))).toBe(true)

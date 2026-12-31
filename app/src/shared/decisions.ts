@@ -60,11 +60,16 @@ export function decisionId(s: DecisionSource): string | null {
 export const isKeyTool = (tool = ''): boolean => /__(run_with_key|ask_for_key|sign_in)$/.test(tool)
 
 /**
- * How a yes was pressed. '…-changed': "Always allow" or "Allow for 1 hour" for a command whose code or key was no
+ * How a yes was pressed. '…-changed': the yes was for a command whose code or key was no
  * longer what the card showed: it allowed nothing. 'auto': Auto-allow, no answer of the person's.
  */
-export type AnswerHow = 'always' | 'hour' | 'always-changed' | 'hour-changed' | 'turn' | 'auto'
-export const didNotCount = (how?: AnswerHow): boolean => how === 'always-changed' || how === 'hour-changed'
+export type AnswerHow = 'always' | 'hour' | 'once-changed' | 'always-changed' | 'hour-changed' | 'turn' | 'auto'
+const CHANGED: Partial<Record<AnswerHow, string>> = {
+  'once-changed': 'Allow once',
+  'always-changed': 'Always allow',
+  'hour-changed': 'Allow for 1 hour'
+}
+export const didNotCount = (how?: AnswerHow): boolean => !!how && how in CHANGED
 
 /** What the answer to a prompt is called, on the card and in the chats. */
 export function answerWords(
@@ -73,8 +78,7 @@ export function answerWords(
   how?: AnswerHow,
   kind?: 'handoff' | 'browser'
 ): string {
-  if (didNotCount(how))
-    return `“${how === 'hour-changed' ? 'Allow for 1 hour' : 'Always allow'}” did not count: the code or the key had changed`
+  if (how && didNotCount(how)) return `“${CHANGED[how]}” did not count: the code or the key had changed`
   if (how === 'auto') return 'Allowed by Auto-allow'
   if (kind === 'handoff') return allow ? 'Done' : 'Skipped'
   if (kind === 'browser') return allow ? `Use ${tool}` : 'Stay here'

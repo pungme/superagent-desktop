@@ -422,11 +422,13 @@ export function KeyUseCard({
     const look = (): void => {
       const pre = body.current?.querySelector('[data-key-end]')?.getBoundingClientRect()
       if (!pre?.height) return
-      const [out, box] = [
-        body.current!,
-        body.current!.querySelector('.key-scroll') ?? body.current!
-      ].map((x) => x.getBoundingClientRect())
-      const there = pre.bottom <= Math.min(out.bottom, box.bottom, window.innerHeight) + 2
+      // Every box that cuts it off, the decision card's own too. The whole last line (17 px) stands in all of them:
+      // one that was only scrolled past, or is still under an edge, was not seen.
+      const cut = [body.current!, body.current!.querySelector('.key-scroll'), body.current!.closest('.dec-pane')]
+        .flatMap((x) => (x ? [x.getBoundingClientRect()] : []))
+      const there =
+        pre.bottom <= Math.min(...cut.map((r) => r.bottom), window.innerHeight) + 2 &&
+        pre.bottom - 17 >= Math.max(...cut.map((r) => r.top), 0) - 2
       setBelow(!there)
       if (there) setSeen(true)
     }
