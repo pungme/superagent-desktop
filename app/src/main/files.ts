@@ -1,4 +1,5 @@
 import { linkPath } from './platform-shell'
+import { isUtf8 } from 'node:buffer'
 import { markAgentHolder } from './agent-folders'
 import { app, ipcMain, shell, nativeImage, BrowserWindow } from 'electron'
 import { cleanable, isHomeBranch } from '../shared/other-branches'
@@ -491,6 +492,8 @@ export function readTextFile(path: string, maxBytes = MAX_TEXT_BYTES): string | 
     const buf = readFileSync(path)
     // A NUL byte in the first chunk is a reliable "this is binary" signal.
     if (buf.subarray(0, 8000).includes(0)) return null
+    // Latin-1 and the like would come back with "�" for every accent, and be saved that way.
+    if (!isUtf8(buf)) return null
     return buf.toString('utf8')
   } catch {
     return null

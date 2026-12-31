@@ -5,7 +5,7 @@ import {
   type ElectronApplication,
   type Page
 } from '@playwright/test'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -56,6 +56,16 @@ test.beforeAll(async () => {
   })
   window = await app.firstWindow()
   await window.waitForLoadState('domcontentloaded')
+  // The editor draws only the lines on screen: zoomed out, the whole short file is drawn.
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(0.5)
+  )
+  // The seeded project has no conversation, and Files sits on a chat's desk.
+  await window.evaluate(async () => {
+    const tree = await window.cove.storeTree()
+    const ws = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
+    await window.cove.chatCreate(ws.id)
+  })
 })
 
 test.afterAll(async () => {
@@ -69,15 +79,28 @@ const editorText = (): Promise<string> =>
     [...document.querySelectorAll('.cm-content .cm-line')].map((l) => l.textContent).join('\n')
   )
 
-test('the Markdown editor colours, continues lists and saves', async () => {
-  await window.evaluate(() => localStorage.setItem('cove.onboarded', '1'))
-  await window.reload()
-  await window.waitForSelector('.sidebar', { timeout: 20_000 })
-  await window.click('.sidebar-item:has-text("e2e-project")')
-  await window.waitForSelector('.workspace-toolbar', { timeout: 10_000 })
-  await window.click('.toolbar-btn:has-text("Files")')
+/** The project on screen with Files open and vision.md in the viewer; each test starts here. */
+async function openDoc(): Promise<void> {
+  if (!(await window.locator('.file-tree').count())) {
+    await window.evaluate(() => {
+      localStorage.setItem('cove.onboarded', '1')
+      // A new install's desk has no tools yet: give it Files, as the Agents page would.
+      localStorage.setItem('cove.stripApps.v1', '{"builtins":["files"],"removed":[]}')
+    })
+    await window.reload()
+    await window.waitForSelector('.sidebar', { timeout: 20_000 })
+    await window.click('.sidebar-item:has-text("e2e-project")')
+    await window.waitForSelector('.workspace-toolbar', { timeout: 10_000 })
+    await window.click('.toolbar-btn[data-tab="files"]:visible')
+  }
+  const close = window.locator('.file-viewer-close')
+  if (await close.count()) await close.click()
   await window.click('.file-tree :text("vision.md")')
   await window.waitForSelector('.file-viewer-md', { timeout: 10_000 })
+}
+
+test('the Markdown editor colours, continues lists and saves', async () => {
+  await openDoc()
   if (process.env.SHOT) await window.screenshot({ path: process.env.SHOT + '/file-view.png' })
 
   await window.click('.file-viewer-tab:has-text("Source")')
@@ -161,9 +184,7 @@ test('Markdown edits as the page (WYSIWYG) and keeps the file Markdown', async (
   const file = join(projectDir, 'vision.md')
   writeFileSync(file, DOC)
   // Reopen so it loads the fresh file.
-  await window.click('.file-viewer-close')
-  await window.click('.file-tree :text("vision.md")')
-  await window.waitForSelector('.file-viewer-md', { timeout: 10_000 })
+  await openDoc()
   await window.click('.file-viewer-tab:has-text("Edit")')
   const doc = window.locator('.fv-wysiwyg-doc')
   await expect(doc).toBeVisible()
@@ -196,4 +217,38 @@ test('Markdown edits as the page (WYSIWYG) and keeps the file Markdown', async (
   writeFileSync(file, saved.replace('Everything has changed', 'Everything changed again'))
   await window.evaluate(() => window.dispatchEvent(new Event('cove:workspace-idle')))
   await expect(doc.locator('h2').first()).toContainText('Everything changed again')
+})
+
+test('a save that fails says so and keeps the words and the file open', async () => {
+  const file = join(projectDir, 'vision.md')
+  const doc = '# Shopping list\n\n- apples\n- bread\n- coffee\n'
+  writeFileSync(file, doc)
+  await openDoc()
+  // Normal size here, so the pictures can be read.
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1)
+  )
+  await window.click('.file-viewer-tab:has-text("Source")')
+  const ta = window.locator('.cm-content')
+  await ta.waitFor()
+  chmodSync(file, 0o444)
+  await ta.locator('.cm-line').first().click()
+  await ta.pressSequentially('KEPT ')
+  const bar = window.locator('.file-viewer-conflict')
+  await expect(bar).toContainText('Could not save')
+  await expect(window.locator('.file-viewer-foot')).toContainText('Could not save')
+  if (process.env.SHOT)
+    for (const theme of ['light', 'dark']) {
+      await window.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+      await window.waitForTimeout(400)
+      await window.screenshot({ path: `${process.env.SHOT}/could-not-save-${theme}.png` })
+    }
+  await window.click('.file-viewer-close')
+  await expect(window.locator('.file-viewer')).toBeVisible()
+  expect(await editorText()).toContain('KEPT ')
+  expect(readFileSync(file, 'utf8')).toBe(doc)
+  chmodSync(file, 0o644)
+  await bar.locator('button:has-text("Try Again")').click()
+  await expect.poll(() => readFileSync(file, 'utf8')).toContain('KEPT ')
+  await expect(bar).toHaveCount(0)
 })

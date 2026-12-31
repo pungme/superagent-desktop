@@ -55,6 +55,8 @@ export interface ReviewCheck {
   authorLanded?: string
   /** Several repositories: the version that was reviewed in each one a check was recorded for. `reviewed` is null then. */
   reviewedIn?: Record<string, string>
+  /** Only minor points were found, and one run is missing: checking the points off settles nothing, only a new review does. */
+  runMissing?: true
 }
 
 const LEVELS = ['blocker', 'major', 'minor'] as const
@@ -248,8 +250,9 @@ export function checkTotals(c: ReviewCheck): CheckTotals {
     openSevere,
     openMinor: open.length - openSevere,
     // A fail that lists only minor points: all of them have to be settled.
-    resolved: answered > 0 && (severe ? openSevere === 0 : open.length === 0),
-    settled: answered > 0 && open.length === 0
+    // With a run still missing nothing is, whatever is checked off.
+    resolved: !c.runMissing && answered > 0 && (severe ? openSevere === 0 : open.length === 0),
+    settled: !c.runMissing && answered > 0 && open.length === 0
   }
 }
 
@@ -275,6 +278,13 @@ export function checkLine(c: ReviewCheck): string | undefined {
     .filter(Boolean)
     .join(' · ')
     .replace(/^fixed/, 'Fixed')
+}
+
+/** What a review that lacks a run found: its minor points and where they stand, else no problem. */
+export function besideMissingRun(report: string, check?: ReviewCheck | null): string {
+  if (check?.checks.length) return checkLine(check)!
+  const n = readFindings(report).findings.length
+  return n ? `${n} minor point${n === 1 ? '' : 's'} open` : 'No problem found'
 }
 
 /** The same code whatever its indentation and line breaks. */

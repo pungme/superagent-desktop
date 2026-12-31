@@ -99,6 +99,7 @@ const STATE_CARDS: { title: string; report: string; fixed?: number; label: RegEx
   { title: 'Ticket prices', report: listed(F.a, F.b, F.c), label: /problems found/i },
   { title: 'Door list', report: listed(F.a, F.b, F.c), fixed: 1, label: /1 of 3 still open/i },
   { title: 'Reminder mail', report: listed(F.a, F.b), fixed: 2, label: /resolved/i },
+  { title: 'Coat check', report: `VERDICT: not tested\nSUMMARY: All else is fine.\nNOT VERIFIED: ${RUN}\nFINDINGS:\n${F.c}`, label: /Not tested yet: iPhone run.*1 minor point open/ },
   { title: 'Venue map', report: 'VERDICT: pass\nSUMMARY: All of it works.\nNOT VERIFIED: none\nFINDINGS: none', label: /passed/i }
 ]
 
@@ -152,6 +153,12 @@ test('every state of a review card, made up', async () => {
       const r = seen.find((x) => x.id === `review-${i}`)
       expect(r?.text, c.title).toMatch(c.label)
       expect(r!.red, c.title).toBe(i === 1 || i === 2)
+      // The author's waiting card says it once, and its pill is whole.
+      if (/^Not tested/.test(c.label.source)) {
+        const card = page.locator(`[data-testid=conductor-session][data-chat="author-${i}"]:visible`)
+        expect((await card.innerText()).match(/not tested yet/gi), c.title).toHaveLength(1)
+        expect(await card.getByTestId('conductor-pill').evaluate((el) => el.scrollWidth - el.clientWidth), c.title).toBeLessThanOrEqual(0)
+      }
     }
   } finally {
     await app.close().catch(() => undefined)
