@@ -137,6 +137,9 @@ button.dec-n:hover,
 .dec-segs i.d {
   background: #3ecf8e;
 }
+.dec-segs i.n {
+  background: rgba(127, 127, 127, 0.6);
+}
 .dec-segs i.c {
   background: #e0912f;
 }
@@ -178,6 +181,9 @@ button.dec-n:hover,
 .dec-check {
   flex: none;
   color: var(--dec-ok);
+}
+.dec-check.none {
+  color: var(--text-secondary);
 }
 
 /* All of them, one line each. */

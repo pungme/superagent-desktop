@@ -36,7 +36,8 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   its end, and looked at again before each one of a batch. Its answer is a channel of its own (`keys:allow-hour` -> `resolveKeyHour`, the
   app's own window, with the text the card drew), never the `trustRest` flag. Agents are not told of it by `keys_list`. It is given AT the
   press, and only when the program, code, files and keys are still those of the card (`same`); else nothing is allowed, not even once, and the
-  chats say so (`how: 'changed'`), also for a press after the call had ended. For a wide command only what `commandHash` reads can be compared.
+  chats say so, with no tick (`didNotCount`), also for a press after the call had ended. For a wide command only what `commandHash` reads can be compared.
+  "Always allow" is kept at the press as well (`CardLife.onAlways`), by its own rules as before, so its line is what happened too.
 - **Three gaps closed after the review of the wide Always** (2026-12-31): inline code is also refused behind `--import` / `--require` / `-r`,
   as `--eval=…` and as a `data:` address (`inlineCode`); an Always taken back while a batch runs stops the commands that have not started
   (`stands`; a yes for this once runs to its end); one Always for two keys, removed at either, goes from both (`disallow` = `drop`).

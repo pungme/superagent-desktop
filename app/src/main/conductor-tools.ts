@@ -4355,7 +4355,7 @@ export function watchConductor(
   }) as never)
   hookBus.on('approval-end', (({ requestId, outcome, by, how }: ApprovalEnd) => {
     const card = approvals.get(requestId)
-    if (card && (outcome === 'approved' || outcome === 'denied' || how === 'changed'))
+    if (card && (outcome === 'approved' || outcome === 'denied' || didNotCount(how)))
       noteAnswer(card, outcome === 'approved', by, how)
     const tool = card?.toolName ?? ''
     const step = `${tool} ${card?.preview ?? ''}`
@@ -4373,8 +4373,7 @@ type ApprovalEnd = {
   requestId: string
   outcome?: string
   by?: 'desktop' | 'ios'
-  /** 'always', 'hour' and 'turn' as the person pressed; 'changed': an hour that allowed nothing; 'auto': Auto-allow. */
-  how?: 'always' | 'hour' | 'changed' | 'turn' | 'auto'
+  how?: AnswerHow
 }
 
 /**
@@ -4392,7 +4391,7 @@ function noteAnswer(
     const words = answerWords(allow, card.toolName, how, card.kind)
     if (conductorOfMain(getDb(), card.chatId)) {
       if (isKeyTool(card.toolName)) return
-      const text = answerLine({ text: words, phone: by === 'ios' })
+      const text = answerLine({ text: words, phone: by === 'ios', none: didNotCount(how) })
       broadcastToWindows('chat:notice', { chatId: card.chatId, text })
       void import('./companion/log').then(({ record }) => record(card.chatId, { kind: 'notice', text })).catch(() => undefined)
       return
@@ -4402,6 +4401,7 @@ function noteAnswer(
     const row = listSessions(getDb(), main.workspaceId).find((r) => r.chatId === card.chatId)
     const text = answerLine({
       text: words,
+      none: didNotCount(how),
       phone: by === 'ios',
       ticket: row?.ticket,
       title: row?.title
@@ -9752,7 +9752,7 @@ import { jobFollowUps, staleTitleLines, taskKey, TASK_FOLLOWUPS_KEY, TITLE_ACK_K
 import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
-import { answerLine, answerWords, decisionFeed, isKeyTool, phoneFeed, type DecisionFeed, type PhoneDecisions } from '../shared/decisions'
+import { answerLine, answerWords, decisionFeed, didNotCount, type AnswerHow, isKeyTool, phoneFeed, type DecisionFeed, type PhoneDecisions } from '../shared/decisions'
 import { asksQuickReview, FULL_REVIEW_HINT, QUICK_SWITCH_TEXT, quickReviewNote } from '../shared/quick-review'
 import { PASSED_ON } from '../shared/quick-reply'
 import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'

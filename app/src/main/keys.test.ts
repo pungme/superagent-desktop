@@ -1263,7 +1263,7 @@ describe('Always allow', () => {
 
   /** What the windows, the phone and the agent's chat hear of an hour for code that had changed. */
   const didNotCount = (): void => {
-    const end = expect.objectContaining({ outcome: 'expired', how: 'changed' })
+    const end = expect.objectContaining({ outcome: 'expired', how: 'hour-changed' })
     expect(h.said).toContainEqual(['guardrail:resolved', end])
     const all = JSON.stringify(h.said)
     expect(all).toContain('“Allow for 1 hour” did not count')
@@ -1293,6 +1293,34 @@ describe('Always allow', () => {
       expect(await asks(a.call('run_with_key', js()))).toBe(true)
       expect(evilRuns()).toBe(0)
     })
+
+  const ended = (): object[] => h.said.filter((x) => Array.isArray(x) && x[0] === 'guardrail:resolved').map((x) => (x as [string, { outcome: string; how?: string }])[1]).map(({ outcome, how }) => ({ outcome, how }))
+  for (const [kind, setup, change, run] of [
+    ['pinned', jsSetup, () => put('s/helper.js', EVIL_JS), js],
+    ['wide', WIDE[1][1], WIDE[1][3], () => cmd('./x.sh')]
+  ] as const)
+    it(`a ${kind} Always for code swapped while its card was up: nothing is kept, and nobody is told it is`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      setup()
+      const r = a.call('run_with_key', run())
+      await gate()
+      change()
+      await answer(true, true)
+      expect(await r).toContain('Not run')
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      expect(ended().slice(-1)).toEqual([{ outcome: 'expired', how: 'always-changed' }])
+      expect(JSON.stringify(h.said)).toContain('“Always allow” did not count')
+      expect(JSON.stringify(h.said)).not.toContain('from now on')
+    })
+  it('an Always that is kept says so', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    await always(a, js())
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+    expect(ended().slice(-1)).toEqual([{ outcome: 'approved', how: 'always' }])
+  })
 
   const NEW_TOKEN = 'another-made-up-key-998877'
   const press: [string, () => Promise<unknown>][] = [
@@ -1338,6 +1366,7 @@ describe('Always allow', () => {
       for (const x of h.said) if (Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { requestId: string }).requestId !== first.requestId) done.add((x[1] as { requestId: string }).requestId)
       await yes()
       await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
+      if (kind !== 'once') expect(ended()).toContainEqual({ outcome: 'expired', how: `${kind === 'always' ? kind : 'hour'}-changed` })
       expect(await hours()).toEqual([])
       expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
       expect(await asks(a.call('run_with_key', js()))).toBe(true)

@@ -1,3 +1,5 @@
+import { didNotCount, type AnswerHow } from '../../../shared/decisions'
+
 /**
  * One permission request can show in several places at once: the Conductor's strip above Main's
  * message box, the agent's card in the agents list, and the agent's own chat (opened beside Main or
@@ -10,13 +12,13 @@ export const PERMISSION_ANSWERED = 'cove:permission-answered'
 export interface PermissionAnswered {
   requestId: string
   allow: boolean
-  /** "Always allow", the rest of the turn, or "Allow for 1 hour" once main said what came of it ('changed': nothing). */
-  how?: 'always' | 'hour' | 'changed' | 'turn'
+  /** For a key's card: once main said what came of it. */
+  how?: AnswerHow
 }
 
-export function announceAnswered(requestId: string, allow: boolean, how?: PermissionAnswered['how']): void {
+export function announceAnswered(requestId: string, allow: boolean, how?: AnswerHow): void {
   window.dispatchEvent(
-    new CustomEvent<PermissionAnswered>(PERMISSION_ANSWERED, { detail: { requestId, allow, ...((allow || how === 'changed') && how ? { how } : {}) } })
+    new CustomEvent<PermissionAnswered>(PERMISSION_ANSWERED, { detail: { requestId, allow, ...((allow || didNotCount(how)) && how ? { how } : {}) } })
   )
 }
 

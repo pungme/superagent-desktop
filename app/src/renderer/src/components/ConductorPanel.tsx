@@ -1,3 +1,4 @@
+import { didNotCount } from '../../../shared/decisions'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
 import { useBottomFade } from '../lib/list-fade'
@@ -510,7 +511,7 @@ export function ConductorPanel({
         if (!s || !key) return
         const at = Date.now()
         setAnswerNow(at)
-        setAnswers((a) => ({ ...a, [s.chatId]: { key, text: allow ? 'Allowed' : how === 'changed' ? 'Did not count' : 'Denied', at } }))
+        setAnswers((a) => ({ ...a, [s.chatId]: { key, text: allow ? 'Allowed' : didNotCount(how) ? 'Did not count' : 'Denied', at } }))
       }),
     []
   )

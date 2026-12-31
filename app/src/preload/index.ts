@@ -1,4 +1,5 @@
 import type { BuildsPage } from '../shared/builds'
+import type { AnswerHow } from '../shared/decisions'
 import type { PermissionAnswer, PermissionCard } from '../main/site-permissions'
 import type { DownloadAct } from '../main/page-downloads'
 import type { DownloadRow } from '../shared/page-downloads'
@@ -476,8 +477,7 @@ export interface CalendarEvent {
 export interface GuardrailEnd {
   outcome?: 'approved' | 'denied' | 'expired'
   by?: 'desktop' | 'ios'
-  /** 'changed': "Allow for 1 hour" for code that was no longer there; it allowed nothing. */
-  how?: 'always' | 'hour' | 'changed' | 'turn' | 'auto'
+  how?: AnswerHow
 }
 
 export interface ConductorState {

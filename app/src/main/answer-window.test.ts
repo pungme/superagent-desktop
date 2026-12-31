@@ -134,8 +134,8 @@ it('the Conductor’s chat says what became of an hour: given, or not for code t
   const shown = 'Use the key “Made up” in:\nnode x.js'
   const card = { hour: 'for an hour' } as unknown as Parameters<typeof hooks.requestKeyUseApproval>[3]
   for (const [same, answer, line] of [
-    [true, 'hour', 'You: Allowed for 1 hour'],
-    [false, 'changed', 'You: “Allow for 1 hour” did not count: the code or the key had changed']
+    [true, 'hour', '✓ You: Allowed for 1 hour'],
+    [false, 'changed', '– You: “Allow for 1 hour” did not count: the code or the key had changed']
   ] as const) {
     h.notices.length = 0
     const p = hooks.requestKeyUseApproval(ws, agent, shown, card, new AbortController().signal, { onHour: () => same })

@@ -730,7 +730,16 @@ export function registerKeyTools(
         )
         return true
       }
-      const always = (): boolean => {
+      // At the press too, by the rules of a yes: with the call still waiting for the code its card was drawn for, after
+      // it for its keys. Kept or not, everyone is told what happened.
+      const always = (late: boolean): 'always' | 'once' | 'changed' => {
+        if (late ? !sameKeys() : !same()) {
+          audit(
+            ctx.chatId,
+            `🔑 The key ${names}: “Always allow” did not count for ${short}: ${late ? 'the key' : 'its program, code or files, or the key,'} changed while the card was open`
+          )
+          return 'changed'
+        }
         const what = createHash('sha256').update(preview).digest('hex')
         try {
           // Settings shows all of it, as the card did: two commands that differ at the end look different.
@@ -746,7 +755,7 @@ export function registerKeyTools(
             ? `🔑 The key ${names}: from now on ${short} runs without asking${wide ? ', also when its code or files change' : ''}`
             : `🔑 The key ${names}: “Always allow” for ${short} could not be saved, so it asks again next time`
         )
-        return kept
+        return kept ? 'always' : 'once'
       }
       // The keys the card was drawn for: one pasted over since is another key, under the same id.
       const sameKeys = (): boolean =>
@@ -780,11 +789,14 @@ export function registerKeyTools(
               mark: `key ${'no' in standing ? hash : standing.hash} ${ids.map((id, i) => `${id}@${saved[i]}`).join(',')} ${preview}`,
               refs: ids,
               open: (signal, life) =>
-                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, { ...life, onHour: hour }),
+                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, {
+                  ...life,
+                  onHour: hour,
+                  onAlways: () => always(!!life.late?.())
+                }),
               about: `the use of ${names} in ${short}`,
               thenCall: 'Call run_with_key again with exactly the same keys and commands.',
               signed: true,
-              onAlways: always,
               still: same,
               void: () => !sameKeys()
             },
@@ -814,8 +826,8 @@ export function registerKeyTools(
       // What they said yes to is what runs: a program swapped while the card was open is another program.
       if (!same()) return text(swapped)
       if (extra.signal.aborted) return text('Not run: the call was cancelled.')
-      // One that could not be kept is a yes for this once, and those run to their end.
-      const byAlways = before || (answer === 'always' && always())
+      // One that could not be kept came back as a yes for this once, and those run to their end.
+      const byAlways = answer === 'always'
       const values = ids.map((id, i) => {
         const r = vault().find(ctx.workspaceId, uses[i].key)
         return r?.id === id ? r.value : null

@@ -59,14 +59,22 @@ export function decisionId(s: DecisionSource): string | null {
 /** About a key or a saved login: answered by a click only, and the agent's chat has its own line for it. */
 export const isKeyTool = (tool = ''): boolean => /__(run_with_key|ask_for_key|sign_in)$/.test(tool)
 
+/**
+ * How a yes was pressed. '…-changed': "Always allow" or "Allow for 1 hour" for a command whose code or key was no
+ * longer what the card showed: it allowed nothing. 'auto': Auto-allow, no answer of the person's.
+ */
+export type AnswerHow = 'always' | 'hour' | 'always-changed' | 'hour-changed' | 'turn' | 'auto'
+export const didNotCount = (how?: AnswerHow): boolean => how === 'always-changed' || how === 'hour-changed'
+
 /** What the answer to a prompt is called, on the card and in the chats. */
 export function answerWords(
   allow: boolean,
   tool = '',
-  how?: 'always' | 'hour' | 'changed' | 'turn' | 'auto',
+  how?: AnswerHow,
   kind?: 'handoff' | 'browser'
 ): string {
-  if (how === 'changed') return '“Allow for 1 hour” did not count: the code or the key had changed'
+  if (didNotCount(how))
+    return `“${how === 'hour-changed' ? 'Allow for 1 hour' : 'Always allow'}” did not count: the code or the key had changed`
   if (how === 'auto') return 'Allowed by Auto-allow'
   if (kind === 'handoff') return allow ? 'Done' : 'Skipped'
   if (kind === 'browser') return allow ? `Use ${tool}` : 'Stay here'
@@ -78,10 +86,10 @@ export function answerWords(
   return isKeyTool(tool) ? 'Allowed once' : 'Allowed'
 }
 
-/** The one line an answer leaves in the Conductor's chat. */
-export function answerLine(a: { text: string; phone?: boolean; ticket?: number | null; title?: string }): string {
+/** The one line an answer leaves in the Conductor's chat. `none`: it allowed nothing, so no tick. */
+export function answerLine(a: { text: string; none?: boolean; phone?: boolean; ticket?: number | null; title?: string }): string {
   const who = [a.ticket != null ? `#${a.ticket}` : '', a.title ?? ''].filter(Boolean).join(' ')
-  return `✓ You${a.phone ? ', on your phone' : ''}: ${a.text}${who ? ` · ${who}` : ''}`
+  return `${a.none ? '–' : '✓'} You${a.phone ? ', on your phone' : ''}: ${a.text}${who ? ` · ${who}` : ''}`
 }
 
 export function toDecision(s: DecisionSource): Decision | null {
@@ -193,6 +201,8 @@ export interface Settled {
   text: string
   by: 'here' | 'phone' | 'auto' | 'gone'
   at: number
+  /** It allowed nothing (`didNotCount`): no tick. */
+  none?: boolean
 }
 
 export interface Walk {

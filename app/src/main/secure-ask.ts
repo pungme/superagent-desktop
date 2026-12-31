@@ -30,7 +30,7 @@ export interface Question {
   about: string
   /** What the agent does with a late yes. */
   thenCall: string
-  /** "Always", chosen on the Mac after the call had ended: keeps it, and says whether it is kept. */
+  /** "Always", chosen on the Mac after the call had ended: keeps it, and says whether it is kept. A key's is kept at the press (`CardLife.onAlways`). */
   onAlways?: () => boolean
   /** What it uses (key ids): an unused yes goes when one of them is replaced, deleted or taken back. */
   refs?: string[]
@@ -69,7 +69,7 @@ function raise(q: Question): Open {
   // A question answered another way since is not one to bring back.
   for (const [id, l] of lapsed) if (keyOf(l.q) === key || l.until < Date.now()) lapsed.delete(id)
   void q
-    .open(o.ctl.signal, { waitMs: QUESTION_MS, outlives: true, onOpen: (id) => (o.requestId = id) })
+    .open(o.ctl.signal, { waitMs: QUESTION_MS, outlives: true, onOpen: (id) => (o.requestId = id), late: () => !o.waiter })
     .then((a) => {
       if (open.get(key) === o) open.delete(key)
       if (o.ctl.signal.aborted) return o.waiter?.('cancelled')
@@ -84,9 +84,8 @@ function raise(q: Question): Open {
         void tell(q.chatId, `[Superagent] ${late}`).catch(() => undefined)
         return
       }
-      // Given at the press already (`resolveKeyHour`).
       const hour = a === 'hour'
-      const kept = hour || (a === 'always' && !!q.onAlways?.())
+      const kept = hour || (a === 'always' && (q.onAlways?.() ?? true))
       // A kept Always answers the next call by itself. A spare yes beside it would outlive taking it back.
       if (a !== 'deny' && !kept)
         grants.set(key, {

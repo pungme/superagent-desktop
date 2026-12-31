@@ -15,6 +15,8 @@ import {
   waitingIds,
   type Decision,
   type DecisionFeed,
+  didNotCount,
+  type AnswerHow,
   type Settled,
   type Walk
 } from '../../../shared/decisions'
@@ -213,7 +215,7 @@ export function watchDecisions(ws: string): () => void {
     const soon = (): void => {
       timer ??= setTimeout(() => void load(), 30)
     }
-    const words = (id: string, allow: boolean, how?: 'always' | 'hour' | 'changed' | 'turn' | 'auto'): string => {
+    const words = (id: string, allow: boolean, how?: AnswerHow): string => {
       const a = get(ws).walk.items[`a:${id}`]?.approval
       return answerWords(allow, a?.toolName, how, a?.kind)
     }
@@ -221,7 +223,7 @@ export function watchDecisions(ws: string): () => void {
       window.cove.onConductorChanged((p) => p.workspaceId === ws && soon()),
       window.cove.onAsksChanged(soon),
       onAnswered((a) =>
-        settled(ws, `a:${a.requestId}`, { text: words(a.requestId, a.allow, a.how), by: 'here' })
+        settled(ws, `a:${a.requestId}`, { text: words(a.requestId, a.allow, a.how), by: 'here', none: didNotCount(a.how) })
       ),
       onUnanswered((id) => {
         clearTimeout(timers.get(ws))
@@ -231,6 +233,7 @@ export function watchDecisions(ws: string): () => void {
         if (!end?.outcome) return soon()
         settled(ws, `a:${id}`, {
           text: words(id, end.outcome === 'approved', end.how),
+          none: didNotCount(end.how),
           by: end.how === 'auto' ? 'auto' : end.by === 'ios' ? 'phone' : 'here'
         })
         soon()

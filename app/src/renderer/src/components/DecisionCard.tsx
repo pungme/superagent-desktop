@@ -191,7 +191,7 @@ export function DecisionCard({
         <div ref={box} className="dec calm" role="status" tabIndex={-1} data-testid="conductor-escalations">
           <div className="dec-end" data-testid="decision-end">
             <div className="dec-end-h">
-              {n > 0 && <Check />}
+              {n > 0 && (Object.values(walk.done).some((d) => d.by !== 'gone' && !d.none) ? <Check /> : <Dash />)}
               <b>{n > 0 ? 'That’s all.' : 'Nothing answered.'}</b>
               <span>
                 {n === 1 ? 'Your answer is above.' : n > 1 ? `Your ${n} answers are above.` : ''}
@@ -265,7 +265,7 @@ export function DecisionCard({
               {walk.round.map((id) => (
                 <i
                   key={id}
-                  className={id === cur.id ? 'c' : walk.done[id] ? 'd' : walk.later.includes(id) ? 'l' : ''}
+                  className={id === cur.id ? 'c' : walk.done[id] ? (walk.done[id].none ? 'n' : 'd') : walk.later.includes(id) ? 'l' : ''}
                 />
               ))}
             </span>
@@ -309,7 +309,7 @@ export function DecisionCard({
               return (
                 <li key={id}>
                   <button className={id === cur.id ? 'on' : ''} onClick={() => decisions.show(workspaceId, id)}>
-                    {s ? <Check /> : <AgentIcon topic={d.main ? 'chat' : agentTopic(asSession(d))} size={16} />}
+                    {s ? s.none ? <Dash /> : <Check /> : <AgentIcon topic={d.main ? 'chat' : agentTopic(asSession(d))} size={16} />}
                     <Who d={d} bare />
                     <span className="dec-k">{s ? s.text : walk.later.includes(id) ? 'Later' : kindWord(d)}</span>
                   </button>
@@ -535,7 +535,7 @@ function Answered({ s, more, onNext }: { s: Settled; more: boolean; onNext: () =
   const by = s.by === 'phone' ? 'On your phone, ' : s.by === 'here' ? 'You, ' : ''
   return (
     <div className="dec-sent" role="status" data-testid="decision-answered">
-      {s.by !== 'gone' && <Check />}
+      {s.by !== 'gone' && (s.none ? <Dash /> : <Check />)}
       <b>{s.text}</b>
       <span className="dec-soft">
         {by}
@@ -621,6 +621,15 @@ export function Chevron({ to }: { to: 'left' | 'right' | 'down' }): React.JSX.El
   return (
     <svg className="dec-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden>
       <path d={d} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** In the tick's place, for an answer that allowed nothing. */
+function Dash(): React.JSX.Element {
+  return (
+    <svg className="dec-check none" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden data-testid="decision-none">
+      <path d="M4 8h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   )
 }
