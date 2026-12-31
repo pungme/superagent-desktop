@@ -21,6 +21,13 @@ export interface OwnKey {
 
 const MAGIC = 'superagent-own-keys'
 
+/** One broken entry would make `hidden` throw on every tool answer. */
+const isKey = (k: OwnKey | null): boolean =>
+  typeof k?.id === 'string' &&
+  typeof k.keyId === 'string' &&
+  typeof k.value === 'string' &&
+  Array.isArray(k.workspaceIds)
+
 const without = (own: OwnKey[], workspaceId: string): OwnKey[] =>
   own
     .map((k) => ({ ...k, workspaceIds: k.workspaceIds.filter((w) => w !== workspaceId) }))
@@ -45,7 +52,8 @@ export class OwnKeyVault {
     try {
       const text = c.open(readFileSync(this.path))
       const p = text ? (JSON.parse(text) as { magic?: string; keys?: OwnKey[] }) : null
-      if (p?.magic === MAGIC && Array.isArray(p.keys)) return (this.keys = p.keys)
+      if (p?.magic === MAGIC && Array.isArray(p.keys) && p.keys.every(isKey))
+        return (this.keys = p.keys)
     } catch {
       // damaged, or another key: below
     }

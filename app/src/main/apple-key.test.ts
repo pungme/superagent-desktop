@@ -225,6 +225,30 @@ describe('who has it', () => {
     expect(JSON.stringify(Object.keys((older as unknown as { data: object }).data))).not.toContain('own')
     nowhere()
   })
+  /** Re-check, 2026-12-31: hidden only once something had opened the file, a look at Builds for one. */
+  it('is hidden in agents’ tool answers from the start, though nobody looks at Builds or Settings', async () => {
+    await connect()
+    await start()
+    ;(await import('./keys')).restoreKeyAsks()
+    expect(logins.scrubForAgent(`-- ${SECRET} --`)).toBe('-- [hidden by Superagent] --')
+    nowhere()
+  })
+  it.each(['no file', 'damaged', 'an entry that is none', 'not readable'])('an own vault with %s: the start goes on and the agents’ keys stay hidden', async (how) => {
+    const { KeyVault } = await import('./key-vault')
+    new KeyVault(join(h.dir, 'keys.vault'), logins.cipher, Date.now, logins.keyGens()).put('w1', 'Theirs', 'made-up-agents-key-123')
+    const own = join(h.dir, 'own-keys.vault')
+    if (how === 'damaged') writeFileSync(own, 'no vault at all')
+    if (how === 'an entry that is none') writeFileSync(own, logins.cipher()!.seal(JSON.stringify({ magic: 'superagent-own-keys', keys: [null, { id: 'x' }] })))
+    if (how === 'not readable') mkdirSync(own)
+    await start()
+    const keys = await import('./keys')
+    expect(() => keys.restoreKeyAsks()).not.toThrow()
+    expect(logins.scrubForAgent('-- made-up-agents-key-123 --')).toBe('-- [hidden by Superagent] --')
+    expect(keys.ownKeys()!.ownList()).toEqual([])
+    // Connecting works again, and hides the new one.
+    expect(await connect()).toEqual({ ok: true })
+    expect(logins.scrubForAgent(SECRET)).not.toContain(SECRET)
+  })
   it('a save that failed changed nothing', async () => {
     await connect()
     mkdirSync(join(h.dir, 'own-keys.vault.tmp'))

@@ -948,5 +948,11 @@ function openAsks(): KeyAsk[] {
 
 /** After a start: boxes left open are open again (what was typed in them is not: it was never kept). */
 export function restoreKeyAsks(): void {
+  // The scrub knows only what was opened, and nothing else may open this one before an agent's first tool answer.
+  try {
+    ownVault().ready()
+  } catch {
+    // The agents' keys are hidden all the same.
+  }
   if (vault().ready()) for (const a of openAsks()) announce(a, true)
 }
