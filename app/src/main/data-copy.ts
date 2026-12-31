@@ -35,7 +35,8 @@ export interface DataCopy {
 
 interface Manifest {
   companionStripped?: 1
-  incognitoStripped?: 1
+  /** 2: rewritten as well, so that no scrap of a chat deleted long ago is in it. */
+  incognitoStripped?: 2
   takenAt: number
   /** The chats that asked for this copy (the cleanup of store copies removes it once all are closed). */
   owners?: string[]
@@ -148,7 +149,7 @@ async function takeCopy(
     const folder = join(root, name)
     const m = await readManifest(folder)
     const age = m ? now() - m.takenAt : Infinity
-    if (!reuse && !fresh && m && m.companionStripped === 1 && m.incognitoStripped === 1 && age < REUSE_MS && untouched(folder, m)) {
+    if (!reuse && !fresh && m && m.companionStripped === 1 && m.incognitoStripped === 2 && age < REUSE_MS && untouched(folder, m)) {
       reuse = { folder, files: Object.keys(m.files), takenAt: m.takenAt, reused: true }
       continue
     }
@@ -161,7 +162,7 @@ async function takeCopy(
   let folder = join(root, stamp(takenAt))
   for (let i = 2; existsSync(folder); i++) folder = join(root, `${stamp(takenAt)}-${i}`)
   await mkdir(folder, { recursive: true })
-  const manifest: Manifest = { takenAt, companionStripped: 1, incognitoStripped: 1, files: {} }
+  const manifest: Manifest = { takenAt, companionStripped: 1, incognitoStripped: 2, files: {} }
   const secret = new Set<string>()
   try {
     for (const file of COPIED_STORES) {
@@ -252,7 +253,8 @@ export async function stripCopiedIncognito(file: string, chats: string[]): Promi
   } finally {
     db.close()
   }
-  await foldWal(file, chats.length > 0)
+  // Always: a restart forgets that there ever was one, and the scraps in the live file are copied with it.
+  await foldWal(file, true)
 }
 
 /** What the agent is told. */

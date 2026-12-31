@@ -63,7 +63,7 @@ test('an incognito chat takes nothing of the ordinary ones with it, on real data
     join(data, 'cove.db'),
     `update chats set provider='claude', cwd=case when cwd is null then null else '${proj}' end;
      update workspaces set path='${proj}';
-     delete from conductor_watches; delete from routines; delete from queued_sends;`
+     delete from kv where key = 'restartResume.running'; delete from conductor_watches; delete from routines; delete from queued_sends;`
   )
   const entry = join(process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'), 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)

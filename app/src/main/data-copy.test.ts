@@ -148,6 +148,28 @@ describe.skipIf(!existsSync(SQLITE))('a copy of the live stores, taken by the ap
     }
   })
 
+  it('has no scrap of an incognito chat deleted in an earlier run, which nobody knows of any more', async () => {
+    tr.exec('CREATE TABLE transcript_items (chatId TEXT, position INTEGER, data TEXT, PRIMARY KEY (chatId, position)) WITHOUT ROWID')
+    const put = tr.prepare('INSERT INTO transcript_items VALUES (?, ?, ?)')
+    for (let i = 0; i < 300; i++) {
+      put.run('a-plain', i, 'plain '.repeat(1 + (i % 40)))
+      put.run('b-gone', i, 'gravnockity '.repeat(1 + ((i * 7) % 40)))
+      put.run('c-plain', i, 'plain '.repeat(1 + (i % 30)))
+    }
+    tr.prepare("DELETE FROM transcript_items WHERE chatId = 'b-gone'").run()
+    tr.pragma('wal_checkpoint(TRUNCATE)')
+    const scraps = (f: string): boolean => readFileSync(f).includes('gravnockity')
+    expect(scraps(join(live, 'transcripts.sqlite'))).toBe(true)
+    const copy = await copyStores(live, root)
+    expect(scraps(join(copy.folder, 'transcripts.sqlite'))).toBe(false)
+    const t = new Database(join(copy.folder, 'transcripts.sqlite'), { readonly: true })
+    const all = 'SELECT * FROM transcript_items ORDER BY 1, 2'
+    expect(t.prepare(all).all()).toEqual(tr.prepare(all).all())
+    t.close()
+    // The live file is not rewritten.
+    expect(scraps(join(live, 'transcripts.sqlite'))).toBe(true)
+  })
+
   it('shares one copy between callers and for an hour, unless it was written to or fresh is asked', async () => {
     let t = Date.parse('2026-12-01T10:00:00Z')
     const now = (): number => t

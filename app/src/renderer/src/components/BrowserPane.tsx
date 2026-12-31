@@ -1,3 +1,4 @@
+import { namesIncognito } from '../lib/incognito-storage'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserBars } from './BrowserBars'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
@@ -217,9 +218,10 @@ export function BrowserPane({
   // The user's own browser, for the way out when Google refuses this one.
   const [yours, setYours] = useState<{ id: string; name: string } | null>(null)
   const [continueError, setContinueError] = useState<string | null>(null)
+  const incognito = namesIncognito(paneId)
   useEffect(() => {
-    void window.cove.browsersYours?.().then(setYours)
-  }, [])
+    if (!incognito) void window.cove.browsersYours?.().then(setYours)
+  }, [incognito])
   const [handsOff, setHandsOff] = useState<{ on: boolean; refused: boolean }>({
     on: false,
     refused: false
@@ -1518,7 +1520,9 @@ export function BrowserPane({
                 Google still won’t sign in here, even with the agent paused.{' '}
                 {yours
                   ? `Carry on in ${yours.name} instead: you sign in there once, and this chat uses it from then on.`
-                  : 'Install Brave, Chrome or Edge to sign in to Google from Superagent.'}
+                  : incognito
+                    ? 'An incognito chat only uses its own browser: sign in to Google from an ordinary chat.'
+                    : 'Install Brave, Chrome or Edge to sign in to Google from Superagent.'}
                 {continueError ? ` ${continueError}` : ''}
               </span>
               {yours && (

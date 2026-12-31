@@ -1,3 +1,4 @@
+import { namesIncognito } from '../lib/incognito-storage'
 import { useEffect, useState } from 'react'
 import type { BrowserChoice } from '../../../preload'
 import { UNTIL_DONE_OFF, type UntilDoneState } from '../../../shared/keep-until-done'
@@ -116,7 +117,8 @@ export function useBrowserSetting(
   useEffect(() => {
     if (offered) void window.cove.browsersList?.().then(setOptions)
   }, [offered])
-  const shown = offered && options.length > 1 ? options : []
+  // An incognito chat has its own browser and no other (main refuses it too).
+  const shown = offered && options.length > 1 && !namesIncognito(chatId) ? options : []
   return {
     current,
     options: shown,
