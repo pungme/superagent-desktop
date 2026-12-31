@@ -33,7 +33,7 @@ const waiting = (page: Page, n: number): Promise<unknown> =>
 
 test('real data: keys, a question and a merge, one after another in one card', async () => {
   test.setTimeout(300_000)
-  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
+  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT, quiet: true })
   const { page, agents, tool, shoot } = d
   const [one, two, three, four, five] = agents
   const key = (id: string, program: string[], what = 'See which pods run.'): Promise<string> =>
@@ -242,7 +242,7 @@ async function fits(card: Locator): Promise<void> {
 
 test('real data: the Conductor’s own requests are in the same card; a reload keeps them answerable; it fits a small window', async () => {
   test.setTimeout(300_000)
-  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
+  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT, quiet: true })
   const { page, agents, tool, shoot, size } = d
   const [one, two] = agents
   const site = createServer((req, res) => {
@@ -260,7 +260,7 @@ test('real data: the Conductor’s own requests are in the same card; a reload k
     const no = (): Promise<void> =>
       d.app.evaluate(({ ipcMain }, r) => void ipcMain.emit('guardrail:resolve', { sender: null }, r, false, false), id)
     await no().catch((e) => {
-      if (!/promise was garbage collected/.test(String(e))) throw e
+      if (!/promise was garbage collected|connection is busy/.test(String(e))) throw e
       return no()
     })
   }
@@ -423,7 +423,7 @@ test('real data: the Conductor’s own requests are in the same card; a reload k
 
 test('real data: a request after web content says why it waits; a login card that comes late waits like a new one', async () => {
   test.setTimeout(240_000)
-  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
+  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT, quiet: true })
   const { page, agents, tool, hook, shoot } = d
   const [one, two] = agents
   const site = createServer((_req, res) => {

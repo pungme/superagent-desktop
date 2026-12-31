@@ -81,7 +81,7 @@ export async function startDecisions(o: { data: string; shots?: string; project?
   const main = sql(`SELECT conductorChatId FROM workspaces WHERE id = '${ws}'`)
   const agents = sql(`SELECT id FROM chats WHERE conductorParentId = '${main}' ORDER BY ticketNumber DESC LIMIT ${o.agents ?? 5}`).split('\n')
   sql(`UPDATE chats SET conductorClosedAt = COALESCE(conductorClosedAt, 1) WHERE conductorParentId = '${main}'`)
-  sql(`UPDATE chats SET conductorClosedAt = NULL, conductorState = 'waiting' WHERE id IN (${agents.map((a) => `'${a}'`).join(',')})`)
+  sql(`UPDATE chats SET conductorClosedAt = NULL, conductorState = 'waiting', provider = 'claude', model = NULL WHERE id IN (${agents.map((a) => `'${a}'`).join(',')})`)
   sql(`UPDATE kv SET value = (SELECT COALESCE(spaceId, 'default') FROM workspaces WHERE id = '${ws}') WHERE key = 'space.active'`)
   if (o.quiet) {
     const has = (t: string): boolean => sql(`SELECT count(*) FROM sqlite_master WHERE name = '${t}'`) === '1'
@@ -190,14 +190,20 @@ export async function startDecisions(o: { data: string; shots?: string; project?
     const tool = async (id: string, name: string, args: object, again = 3): Promise<string> => {
       const at = projectOf(id)
       try {
-        const k = await app.evaluate(
-          (_e, [w, c, p]) => {
-            const g = globalThis as unknown as { __mcpToken: (w: string, c: string) => string; __loginTestCaller: (c: string, p: number) => void }
-            g.__loginTestCaller(c as string, p as number)
-            return g.__mcpToken(w as string, c as string)
-          },
-          [at, id, process.pid]
-        )
+        // Playwright now and then loses its own answer for good: ask again, before anything is sent.
+        const token = (): Promise<string> =>
+          app.evaluate(
+            (_e, [w, c, p]) => {
+              const g = globalThis as unknown as { __mcpToken: (w: string, c: string) => string; __loginTestCaller: (c: string, p: number) => void }
+              g.__loginTestCaller(c as string, p as number)
+              return g.__mcpToken(w as string, c as string)
+            },
+            [at, id, process.pid]
+          )
+        const lost = (): Promise<null> => new Promise((r) => setTimeout(() => r(null), 5000))
+        let k: string | null = null
+        for (let i = 0; !k && i < 4; i++) k = await Promise.race([token().catch(() => null), lost()])
+        if (!k) return 'CALL NEVER SENT: no token from the app'
         const res = await fetch(`${readFileSync(urlFile, 'utf8')}?ws=${at}&chat=${id}&k=${k}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Connection: 'close' },
