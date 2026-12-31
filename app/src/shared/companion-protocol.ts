@@ -11,7 +11,7 @@
  */
 
 import type { WireMacAsk } from './mac-asks'
-import type { BulkSettled } from './conductor-bulk-delete'
+import type { BulkSettled, FolderStays } from './conductor-bulk-delete'
 import type { TriageItem } from './conductor-triage'
 import type { Contact, FieldDef } from './contacts'
 
@@ -164,6 +164,9 @@ export type WireEventData =
       line?: string
       /** Why it needs a careful look ("force push", "deletes recursively"), when it does. */
       risk?: string
+      /** Why the Mac asks here at all (an Apple Watch message started the work): shown on the card, and
+       *  a yes is then for this one alone, so the phone offers no "Allow for this turn". */
+      why?: string
       /** 'browser': the agent asks to use the user's own browser (toolName is
        *  its name, preview the reason). Phones that don't know it show the
        *  plain yes/no card, which answers it correctly. */
@@ -425,6 +428,8 @@ export interface WirePackages {
   macSettings?: number
   /** The Builds page (`builds.*`). */
   builds?: number
+  /** The person's own apps (`apps.*`). */
+  apps?: number
 }
 
 export interface WireMachine {
@@ -446,6 +451,8 @@ export interface WireMachine {
    * `prompts.examples`. A phone with the hello cap 'prompts' hears `{t:'prompts', rev}` on a change.
    */
   promptLibrary?: number
+  /** 1: `activity.facts`, `activity.register`, `activity.forget` (main/companion/work-activity.ts). */
+  workActivity?: number
   /**
    * What this Mac answers of each phone work package (main/companion/<name>-rpc.ts), each with a
    * level of its own. A package at 0, or a Mac from before, is absent: the phone shows nothing of it.
@@ -533,6 +540,11 @@ export interface WireMachine {
    * frame (hello cap 'mac-asks', all that are open), `macAsk.open {kind: 'close' | 'delete', workspaceId,
    * chatId}` answering `{ask?, text?}` (neither: done), `macAsk.answer {id, button, ids?}` the same.
    * `conductor.session` with 'close' stays as it was: an agent that holds work is refused.
+   * 18 = `conductor.get {workspaceId, decisions: 1}` adds `decisions: {v: 1, open: [...]}` (2026-12-30,
+   * shared/decisions.ts phoneFeed): everything that waits for the person in that project, in order, each with a
+   * stable `id`: every open request of an agent (a session carries only its newest) and the Conductor's own
+   * (`main: true`). Answered by the same routes as before: `approval.answer`, `approval.secure`, `asks.answer`.
+   * A phone that finds no `decisions`, or a `v` it does not know, goes by the sessions.
    */
   conductor?: number
 }
@@ -552,6 +564,10 @@ export interface WireBulkAsk {
     closedAt: number | null
     outcome: 'go' | 'tick' | 'refuse'
     flag?: string
+    /** Its folder goes too. Left out by a Mac before 2026-12-31: not known, so say nothing of folders. */
+    hasFolder?: boolean
+    /** Said to stay, and why; the check's items (`sorted`) can carry it too. */
+    folderStays?: FolderStays
   }[]
   missing: number[]
   projectEdits?: { count: number; files: string[]; beforeAgents: boolean }
@@ -586,6 +602,8 @@ export type WireBulkEvent =
       removed: number
       kept: number
       label?: string
+      /** Folders that are still there, in words; shown after the result. */
+      note?: string
     }
 
 // --- Frames: what travels over the (encrypted) socket -----------------------
@@ -1058,6 +1076,14 @@ export interface WireUpdate {
   routines?: number
   /** Incognito chats, deleted when Superagent quits. A number only. */
   incognito?: number
+  /** Where the update stands (`packages.macSettings` 2, as are the three below and `mac.updateCheck`). `idle`: not looked yet. */
+  state?: 'idle' | 'checking' | 'downloading' | 'ready' | 'upToDate' | 'failed'
+  /** The version being downloaded. */
+  next?: string
+  /** Of the download, 0–100. */
+  percent?: number
+  /** Why the check or the download failed, in plain words. */
+  problem?: string
 }
 
 /** `mac.skillPrepare`: read and checked, nothing written yet. */
@@ -1111,6 +1137,8 @@ export type MacSettingsMethod =
   | 'mac.limits'
   /** → `WireUpdate`. */
   | 'mac.update'
+  /** Look for a new version now → `WireUpdate`, at once; `mac.update` says how it goes. */
+  | 'mac.updateCheck'
   /** `{version}`, the one the person was shown: quits and restarts Superagent on it. */
   | 'mac.updateInstall'
   /** `{days}` → what Settings → Statistics shows (main/store-reads.ts getDashboard). */
@@ -1137,7 +1165,60 @@ export interface WireBuildsProjects {
   looking: boolean
 }
 
+/** The person's own apps, opened on the phone. Answered by main/companion/apps-rpc.ts. */
+export type AppsMethod =
+  /** → `WireAppList` */
+  | 'apps.list'
+  /** `{id, files: hashes held, data?: rev held}` → `WireAppOpen` */
+  | 'apps.open'
+  /** `{id}` → `WireAppState`: asked now and then while an app is open. */
+  | 'apps.state'
+  /** `{id, path?, hash, offset}` → `{body, size}` or `{changed: true}`. Without a path: what the app keeps. */
+  | 'apps.piece'
+  /** `{id, save, part, of, text}` → `WireAppSaved`. The parts together: `[key, value | null, hash it started from | null][]` */
+  | 'apps.save'
+
+export interface WireAppList {
+  apps: { id: string; name: string; icon: string; color: string; spaceId: string | null }[]
+  /** How many more there are that somebody else made: they open on the Mac only, and are not named. */
+  others: number
+}
+export interface WireAppFile {
+  path: string
+  type: string
+  size: number
+  hash: string
+  /** base64, when the phone lacks it and it fitted. */
+  body?: string
+}
+export interface WireAppOpen {
+  page: string
+  files: WireAppFile[]
+  /** What the app keeps, as JSON text (key → JSON text), when the phone lacks it and it fitted. */
+  data: { rev: string; bytes: number; text?: string }
+}
+export interface WireAppState {
+  page: string
+  data: string
+  /** The Mac has it, but could not write it to its disk yet. */
+  unsaved: boolean
+}
+export type WireAppSaved =
+  /** On the Mac's disk. `was`: its rev just before, so the phone sees whether anything else changed too. */
+  | { saved: true; data: string; was: string }
+  /** The Mac holds it and could not write it: not saved yet, send it again. */
+  | { unsaved: true }
+  /** Changed on the Mac since the phone read them. Nothing was written. */
+  | { conflict: string[] }
+  | { full: true }
+  /** The app's page on the Mac did not answer. Nothing was written. */
+  | { busy: true }
+  | { more: true }
+  /** A part is missing: from the start. */
+  | { again: true }
+
 export type RpcMethod =
+  | AppsMethod
   | BuildsMethod
   | AgentsMethod
   | HistoryMethod
@@ -1146,6 +1227,8 @@ export type RpcMethod =
   | MacSettingsMethod
   | 'tree.list'
   | 'chat.list'
+  | 'watch.status'
+  | 'watch.message'
   | 'chat.send'
   | 'chat.interrupt'
   | 'chat.loop'

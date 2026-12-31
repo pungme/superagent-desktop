@@ -15,6 +15,8 @@ export interface HandIn {
   id: string
   say: string
   put: Put
+  /** What the person typed themselves: it comes in without a note that their agent did it. */
+  mine?: true
 }
 const ONE = 1024 * 1024
 const ALL = 2 * ONE
@@ -57,21 +59,21 @@ export function setAside(p: AppPaths, id?: string): number {
 
 export function handIn(
   p: AppPaths,
-  o: { say: string; put: Put }
+  o: { say: string; put: Put; mine?: true }
 ): { ok: true; id: string } | { ok: false; why: string } {
-  const b: HandIn = { id: randomBytes(6).toString('hex'), say: o.say, put: o.put }
+  const b: HandIn = { id: randomBytes(6).toString('hex'), say: o.say, put: o.put, ...(o.mine ? { mine: true } : {}) }
   if (Buffer.byteLength(JSON.stringify(b)) > ONE)
     return { ok: false, why: 'That is too much at once (1 MB): hand it in in parts.' }
   const text = JSON.stringify([...waiting(p), b])
   if (Buffer.byteLength(text) > ALL)
     return {
       ok: false,
-      why: 'Too much is waiting already: the person has to open the app first, so that it takes in what came before.'
+      why: 'Too much is waiting already: the person has to open the agent’s page first, so that it takes in what came before.'
     }
   // Written beside the app's files, then put in place: the page never reads half of it.
   const tmp = join(p.dir, `.${FROM_AGENT}.tmp`)
   try {
-    if (!existsSync(p.files)) return { ok: false, why: 'That app is gone.' }
+    if (!existsSync(p.files)) return { ok: false, why: 'That agent is gone.' }
     writeFileSync(tmp, text, { mode: 0o600 })
     renameSync(tmp, join(p.files, FROM_AGENT))
   } catch {

@@ -231,8 +231,13 @@ export class CodexClient extends EventEmitter {
     return threadIdOf(res)
   }
 
-  async turnStart(threadId: string, input: unknown[]): Promise<string> {
-    const res = await this.request('turn/start', { threadId, input })
+  /** `approvalPolicy`: for this turn and the ones after it. */
+  async turnStart(
+    threadId: string,
+    input: unknown[],
+    approvalPolicy?: CodexThreadOptions['approvalPolicy']
+  ): Promise<string> {
+    const res = await this.request('turn/start', { threadId, input, ...(approvalPolicy ? { approvalPolicy } : {}) })
     const turn = res.turn as { id?: string } | undefined
     return turn?.id ?? ''
   }

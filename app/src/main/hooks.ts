@@ -3,6 +3,7 @@ import { UPLOAD_TOOL, forgetUpload, uploadCard } from './upload-approval'
 import { riskAfterRead } from '../shared/injection-risk'
 import { fixerBeforeShell, fixerBeforeWrite } from './pr-autofix'
 import { installBeforeShell } from './agent-folders'
+import { mainEditNote } from './main-edits'
 import { gate, heavyBeforeTool } from './governor'
 import { app, BrowserWindow, Notification, ipcMain } from 'electron'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
@@ -26,6 +27,7 @@ import {
   tailChatEvents
 } from './store'
 import { doneLine } from '../shared/done-line'
+import type { ShortUse } from '../shared/keys'
 import { describeApproval } from '../shared/approval-words'
 import { copyBeforeWrite } from './copy-on-write'
 import {
@@ -45,6 +47,7 @@ import { simulatorBeforeShell } from './sim-guard'
 import { aboutToStart } from './sim-gate'
 import { simulatorsBootedBy } from '../shared/agent-leftovers'
 import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
+import { screenBeforeShell } from './screen-guard'
 import { dataCopyText, liveDataBeforeShell } from './live-data'
 import { userAppBeforeTool } from './user-app-guard'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL } from '../shared/agent-provider'
@@ -59,6 +62,7 @@ import {
   toolPreview,
   cardText
 } from './guardrail'
+import { WATCH_CARD_LINE, WATCH_DENY_REASON, isWatchTurn, watchActOf, watchToolAct, watchWhy } from './watch-turn'
 import {
   agyDecision,
   agyToolCall,
@@ -112,9 +116,24 @@ hookBus.setMaxListeners(50)
 // --- Prompt-injection gate: held approvals -------------------------------
 // When a tainted turn tries to run a machine-acting tool, the PreToolUse hook
 // blocks on the app while a human decides. One entry per outstanding prompt.
+export interface ShownCard {
+  requestId: string
+  workspaceId: string
+  /** The chat it shows in. */
+  sessionId: string
+  toolName: string
+  preview: string
+  kind: ApprovalKind
+  card?: ApprovalCard
+  /** Why the guard card asks, when it is not that the turn read web content; then it asks each time. */
+  why?: string
+  expiresAt: number
+}
 interface PendingGate {
   sessionId: string
   resolve: (approved: boolean) => void
+  /** Taken away: nobody answered, and it does not come back. */
+  close: () => void
   /** A saved login's ask: its second yes ("Always for this project") is not "trust this turn". */
   login?: (rest: boolean) => void
   timer: ReturnType<typeof setTimeout>
@@ -127,6 +146,12 @@ interface PendingGate {
   cli: boolean
   kind: ApprovalKind
   expiresAt: number
+  /** Asked each time: no "for this turn". */
+  eachTime?: boolean
+  /** What the window was sent, whole: a window loaded anew asks for it (`openCards`). */
+  shown: ShownCard
+  /** A yes is for this one thing, never for the turn (ApprovalCard.once). */
+  once?: true
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -148,13 +173,29 @@ export function onPhoneAllowedMac(fn: () => void): void {
   phoneAllowedMac = fn
 }
 
-/** Whether this waiting request can only be allowed at the Mac. */
+/**
+ * Every request that waits now, exactly as the window was sent it (its id, its whole text, its time): for a
+ * window that was loaded anew. To look at only: an answer still goes through its own way in, which checks it.
+ */
+export function openCards(now = Date.now()): ShownCard[] {
+  return [...pendingGates.values()].filter((g) => g.expiresAt > now).map((g) => g.shown)
+}
+
 /** Any approval of this chat's agent still waits for an answer (the sleeper never stops one then). */
 export function hasPendingGate(chatId: string): boolean {
   for (const g of pendingGates.values())
     if (g.sessionId === chatId || getChatIdBySession(g.sessionId) === chatId) return true
   return false
 }
+
+/** The person stopped this chat's agent: what it asked goes unanswered, and a later Allow finds nothing. */
+export function closeGates(chatId: string): void {
+  for (const g of [...pendingGates.values()])
+    if (g.sessionId === chatId || getChatIdBySession(g.sessionId) === chatId) g.close()
+}
+/** The tools of the cards that wait for a yes in this chat. */
+export const gateTools = (chatId: string): string[] =>
+  [...pendingGates.values()].filter((g) => g.sessionId === chatId || getChatIdBySession(g.sessionId) === chatId).map((g) => g.toolName)
 
 /**
  * Auto-allow (shared/auto-allow.ts): handed in by conductor-tools (an import would be a cycle).
@@ -193,7 +234,7 @@ export function autoAllowOpenGates(): number {
       macOnly: g.macOnly,
       login: !!g.login
     }
-    if (autoAllowProbe(q) && resolveGate(id, true, false, 'desktop')) n++
+    if (autoAllowProbe(q) && resolveGate(id, true, false, 'desktop', false, true)) n++
   }
   return n
 }
@@ -201,6 +242,34 @@ export function autoAllowOpenGates(): number {
 export function gateIsMacOnly(requestId: string): boolean {
   return pendingGates.get(requestId)?.macOnly ?? false
 }
+
+/**
+ * The person's answer to a key's card in the app's own window (keys:use-answer): in the agent's chat, on
+ * its Conductor card or in Main's strip. `shown` is the text that copy of the card drew: a yes counts
+ * only for exactly what waits here under this id, once, and not after its time. 'gone': there is nothing
+ * left to answer; 'no': it still waits.
+ */
+export function answerKeyUse(
+  requestId: string,
+  shown: string,
+  approve: boolean,
+  always: boolean
+): 'ok' | 'gone' | 'no' {
+  const p = pendingGates.get(requestId)
+  if (!p) return 'gone'
+  if (!isKeyUse(p.toolName) || p.preview !== shown) return 'no'
+  return resolveGate(requestId, approve, approve && always, 'desktop') ? 'ok' : 'no'
+}
+/**
+ * An answer from the dot's window (dot:answer), which shows neither the agent's quote nor the warning of a
+ * key's card and says not what it showed: a No counts, a Yes to the use of a key does not (Open instead).
+ */
+export function answerFromDot(requestId: string, approve: boolean): boolean {
+  const gate = pendingGates.get(requestId)
+  if (approve && (gate?.login || isKeyUse(gate?.toolName ?? ''))) return false
+  return resolveGate(requestId, approve, false, 'desktop')
+}
+const isKeyUse = (toolName: string): boolean => /__run_with_key$/.test(toolName)
 
 /** Use of a key or a saved login: answered at the Mac, or by a phone through resolveSecureGate only. */
 export function gateIsLogin(requestId: string): boolean {
@@ -231,6 +300,13 @@ export interface ApprovalCard {
   always?: string
   /** Why it is not. */
   noAlways?: string
+  /** The same in a few lines (shared/keys.ts `shortUse`); the preview and the note stay the whole of it. */
+  short?: ShortUse
+  /**
+   * Superagent's own app asks, by this name, after the person's press (Inbox): all of the text is open from the
+   * start, and there is no "for this turn", which a yes to one thing of a chat's agent would otherwise give.
+   */
+  once?: string
 }
 
 /** How long a card waits when it is not what its kind says, and whether it outlives its call (secure-ask.ts). */
@@ -240,6 +316,8 @@ export interface CardLife {
   outlives?: boolean
   /** Its id, the moment it is up. */
   onOpen?: (requestId: string) => void
+  /** The guard card's own reason, when it is not that the turn read web content. Never for the whole turn. */
+  why?: string
 }
 
 /**
@@ -441,8 +519,9 @@ export function requestApprovalOutcome(
       )
       .catch(() => undefined)
   return new Promise<'yes' | 'no' | 'expired'>((settle) => {
+    const close = (): void => expire(true)
     const finish = (outcome: 'yes' | 'no' | 'expired'): void => {
-      signal?.removeEventListener('abort', expire)
+      signal?.removeEventListener('abort', close)
       settle(outcome)
     }
     const resolve = (yes: boolean): void => finish(yes ? 'yes' : 'no')
@@ -465,7 +544,7 @@ export function requestApprovalOutcome(
     const timeoutMs =
       life?.waitMs ?? (insideToolCall(toolName, kind, cli) ? Math.min(base, TOOL_WAIT_MS) : base)
     const expiresAt = Date.now() + timeoutMs
-    const expire = (): void => {
+    const expire = (gone = false): void => {
       if (!pendingGates.delete(requestId)) return
       clearTimeout(timer)
       broadcastToWindows('guardrail:resolved', { requestId })
@@ -474,15 +553,28 @@ export function requestApprovalOutcome(
         outcome: 'expired',
         by: 'desktop',
         // Its time ran out, and it was not taken away: the phone may put it up again.
-        ...(life?.outlives && !signal?.aborted ? { again: true } : {})
+        ...(life?.outlives && !gone && !signal?.aborted ? { again: true } : {})
       })
       finish('expired')
     }
-    const timer = setTimeout(expire, timeoutMs)
+    const timer = setTimeout(() => expire(), timeoutMs)
     const macOnly = MAC_ONLY_TOOLS.has(toolName)
+    const shown: ShownCard = {
+      requestId,
+      workspaceId,
+      sessionId: displaySessionId,
+      toolName,
+      preview,
+      kind,
+      ...(card ? { card } : {}),
+      ...(life?.why ? { why: life.why } : {}),
+      expiresAt
+    }
     pendingGates.set(requestId, {
+      shown,
       sessionId,
       resolve,
+      close,
       timer,
       macOnly,
       workspaceId,
@@ -491,19 +583,13 @@ export function requestApprovalOutcome(
       cli: cli && kind === 'permission',
       kind,
       expiresAt,
+      ...(life?.why ? { eachTime: true } : {}),
+      ...(card?.once ? { once: true as const } : {}),
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
-    signal?.addEventListener('abort', expire, { once: true })
+    signal?.addEventListener('abort', close, { once: true })
     life?.onOpen?.(requestId)
-    broadcastToWindows('guardrail:ask', {
-      requestId,
-      workspaceId,
-      sessionId: displaySessionId,
-      toolName,
-      preview,
-      kind,
-      ...(card ? { card } : {})
-    })
+    broadcastToWindows('guardrail:ask', shown)
     hookBus.emit('approval', {
       requestId,
       workspaceId,
@@ -513,8 +599,10 @@ export function requestApprovalOutcome(
       kind,
       // The phone shows it, and can say no, but the yes is the Mac's to give.
       ...(macOnly ? { macOnly: true } : {}),
-      ...(card ? { card } : {}),
+      // A phone knows a card's extra words only for a key or a login.
+      ...(card && !card.once ? { card } : {}),
       ...(life?.outlives ? { outlives: true } : {}),
+      ...(life?.why ? { why: life.why } : {}),
       expiresAt
     })
   })
@@ -590,7 +678,9 @@ export function resolveGate(
   trustRest: boolean,
   by: 'desktop' | 'ios',
   /** The phone checked its owner (Face ID or passcode) for this very request. */
-  phoneVerified = false
+  phoneVerified = false,
+  /** Auto-allow answered it, not the person. */
+  auto = false
 ): boolean {
   const p = pendingGates.get(requestId)
   if (!p) return false
@@ -601,6 +691,7 @@ export function resolveGate(
   if (p.login && by !== 'desktop') return false
   // "For this turn" is the injection check's answer; from a phone it covers nothing else.
   if (by !== 'desktop' && (p.macOnly || p.kind !== 'guardrail')) trustRest = false
+  if (p.eachTime || p.once) trustRest = false
   // Its time is up, though a sleeping Mac's timer has not fired yet: no.
   if (approve && Date.now() >= p.expiresAt) return false
   pendingGates.delete(requestId)
@@ -609,8 +700,10 @@ export function resolveGate(
   else if (approve && trustRest) trustTurn(p.sessionId)
   p.resolve(!!approve)
   // Whoever didn't answer sees it settle.
-  broadcastToWindows('guardrail:resolved', { requestId })
-  hookBus.emit('approval-end', { requestId, outcome: approve ? 'approved' : 'denied', by })
+  const outcome = approve ? 'approved' : 'denied'
+  const how = auto ? 'auto' : approve && trustRest ? (p.login ? 'always' : 'turn') : undefined
+  broadcastToWindows('guardrail:resolved', { requestId, outcome, by, how })
+  hookBus.emit('approval-end', { requestId, outcome, by, ...(how ? { how } : {}) })
   if (p.macOnly && approve && by !== 'desktop') phoneAllowedMac()
   return true
 }
@@ -628,8 +721,9 @@ export function resolveSecureGate(requestId: string, preview: string, approve: b
   clearTimeout(p.timer)
   p.login(false)
   p.resolve(approve)
-  broadcastToWindows('guardrail:resolved', { requestId })
-  hookBus.emit('approval-end', { requestId, outcome: approve ? 'approved' : 'denied', by: 'ios' })
+  const outcome = approve ? 'approved' : 'denied'
+  broadcastToWindows('guardrail:resolved', { requestId, outcome, by: 'ios' })
+  hookBus.emit('approval-end', { requestId, outcome, by: 'ios' })
   return true
 }
 
@@ -713,7 +807,7 @@ async function judgePreTool(
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
   const useId = typeof body.tool_use_id === 'string' ? body.tool_use_id : ''
-  const askHeld = async (what: string): Promise<boolean> => {
+  const askHeld = async (what: string, why?: string): Promise<boolean> => {
     if (useId) heldByHook.add(useId)
     const yes = await requestApproval(
       workspaceId,
@@ -723,7 +817,7 @@ async function judgePreTool(
       'guardrail',
       undefined,
       false,
-      life
+      why ? { ...life, why } : life
     )
     // A no stays on the list a while: the hook may be about to ask what became of it.
     if (yes) heldByHook.delete(useId)
@@ -778,12 +872,23 @@ async function judgePreTool(
   // Nor is it a second way to the mouse, the keyboard or the screen (computer-guard.ts).
   const hands = computerBeforeShell(toolName, body.tool_input)
   if (hands) return DENY_JSON(hands)
+  // The person is using this screen: the headless way instead (screen-guard.ts).
+  const front = screenBeforeShell(toolName, body.tool_input)
+  if (front) return DENY_JSON(front)
   // A script that would do the same, about to be written: the user decides.
   const script = computerBeforeWrite(toolName, body.tool_input)
   if (script && !(await askHeld(script)))
     return DENY_JSON(
       'Blocked by Superagent: the user did not allow writing code that works the mouse, the keyboard or the screen outside the computer_* tools. Do not write it another way; say what you wanted to do.'
     )
+
+  // An Apple Watch message started this turn: a release, deploy, merge, push to a main branch or
+  // deletion is asked about, once, whatever the turn read (watch-turn.ts).
+  const act = watchAct(chatId, toolName, body.tool_input, body.cwd)
+  if (act) {
+    const yes = await askHeld(WATCH_CARD_LINE + toolPreview(toolName, body.tool_input), watchWhy(act))
+    return yes ? '' : DENY_JSON(WATCH_DENY_REASON)
+  }
 
   const cls = classifyTool(toolName)
   if (cls === 'taint') {
@@ -818,8 +923,23 @@ async function judgePreTool(
   return DENY_JSON(GATE_DENY_REASON)
 }
 
+/** What this tool call would do that the Watch message behind the turn does not allow, or null. */
+function watchAct(
+  chatId: string | null | undefined,
+  toolName: string,
+  input: unknown,
+  cwd: unknown
+): ReturnType<typeof watchActOf> {
+  if (!chatId || !isWatchTurn(chatId)) return null
+  if (toolName !== 'Bash' && toolName !== 'Monitor') return watchToolAct(toolName)
+  const i = (input ?? {}) as { command?: unknown; cwd?: unknown; Cwd?: unknown }
+  if (typeof i.command !== 'string') return null
+  const at = [cwd, i.cwd, i.Cwd].find((d): d is string => typeof d === 'string' && !!d)
+  return watchActOf(chatId, i.command, at ?? getChat(chatId)?.cwd ?? undefined)
+}
+
 const GATE_DENY_REASON =
-  'Blocked by Superagent: this turn read untrusted content (web, email or an app), and the user did not ' +
+  'Blocked by Superagent: this turn read untrusted content (web, email or an agent’s page), and the user did not ' +
   'approve this action. Do not retry it. Tell the user plainly what you were about to do ' +
   'and let them decide.'
 
@@ -871,11 +991,30 @@ async function decideAntigravityTool(
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)
   if (hands) return agyDecision('deny', hands)
+  const front = screenBeforeShell(call.name, call.input)
+  if (front) return agyDecision('deny', front)
+
+  // As for Claude above. The person sees this exact call, so nothing below asks about it again; what
+  // the chat's mode forbids stays forbidden.
+  const act = watchAct(chatId, call.name, call.input, undefined)
+  if (act) {
+    const yes = await requestApproval(
+      workspaceId,
+      key,
+      call.name,
+      WATCH_CARD_LINE + preview,
+      'guardrail',
+      undefined,
+      false,
+      { why: watchWhy(act) }
+    )
+    if (!yes) return agyDecision('deny', WATCH_DENY_REASON)
+  }
 
   if (key) {
     const cls = classifyTool(call.name)
     if (cls === 'taint') markTainted(key)
-    else if (cls === 'gate' && gateDecision(key, call.name) === 'ask') {
+    else if (!act && cls === 'gate' && gateDecision(key, call.name) === 'ask') {
       const approved = await requestApproval(workspaceId, key, call.name, preview)
       if (approved) upload?.allowed()
       // A person just looked at this exact call; the mode has nothing to add.
@@ -889,6 +1028,7 @@ async function decideAntigravityTool(
     return agyDecision('allow')
   }
   if (verdict === 'deny') return agyDecision('deny', PLAN_DENY_REASON)
+  if (act) return agyDecision('allow')
 
   // The turn is blocked on a person now — the beat Claude's Notification hook
   // reports, so the badge and the phone say so here too.
@@ -1063,7 +1203,8 @@ export function startHookServer(): Promise<string> {
           .end(heldByHook.has(toolUseId) ? DENY_JSON(GATE_DENY_REASON) : '')
         return
       }
-      const verdict = await decidePreTool(workspaceId, body, () => gone, life)
+      // Allowed: a Conductor that keeps editing files is reminded, in words only, that agents build.
+      const verdict = (await decidePreTool(workspaceId, body, () => gone, life)) || mainEditNote(body)
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
       return
     }
@@ -1131,7 +1272,7 @@ export function startHookServer(): Promise<string> {
     // A fresh user turn clears any untrusted-web-content taint from the last one.
     if (event === 'UserPromptSubmit') {
       const sid = typeof body.session_id === 'string' ? body.session_id : ''
-      if (sid) promptSubmitted(sid, body.prompt)
+      if (sid) promptSubmitted(sid, body.prompt, isWatchTurn(getChatIdBySession(sid)))
       if (sid) finishChecker().newTurn(sid)
     }
 
@@ -1282,6 +1423,9 @@ export function hookCommand(
 /** Marks an entry as ours, whichever OS wrote it. */
 const isCove = (e: unknown): boolean => /cove-hook\.(sh|ps1)/.test(JSON.stringify(e))
 
+/** Other programs' tools that merge, ship or delete by their name: looked at in a turn from the Watch. */
+const WATCHED_MCP = 'mcp__(?!cove-browser__).*([Mm]erge|[Dd]eploy|[Rr]elease|[Pp]ublish|[Pp]romote|[Rr]ollback|[Pp]ush|[Dd]elete|[Rr]emove|[Dd]rop|[Tt]runcate|[Dd]estroy).*|RemoteTrigger'
+
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop', 'SubagentStop']
 
 type HookSettings = { hooks?: Record<string, unknown[]> } & Record<string, unknown>
@@ -1318,7 +1462,7 @@ export function mergeCoveHooks(
   // otherwise pass over every repo it only links to (copy-on-write.ts).
   addEntry('PreToolUse', {
     matcher:
-      'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__mail_(accounts|search|read|draft|send)',
+      'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__mail_(accounts|search|read|draft|send)|' + WATCHED_MCP,
     hooks: [asking('PreToolUse')]
   })
   // Real tool approvals, for chats running in the "Ask" mode: Claude Code asks
@@ -1448,6 +1592,7 @@ export function hooksInstalled(): boolean {
       isCove(pre ?? '') &&
       JSON.stringify(pre ?? '').includes('mail_(accounts|search|read|draft|send)') &&
       JSON.stringify(pre ?? '').includes('|Grep|Glob|Monitor|') &&
+      JSON.stringify(pre ?? '').includes(WATCHED_MCP) &&
       isCove(perm ?? '')
     )
   } catch {
@@ -1513,7 +1658,9 @@ export function uninstallHooks(): void {
 }
 
 /** `trusted` (logins.ts): the message comes from the app's own window, its top frame. */
-export function registerHookIpc(trusted: (e: Electron.IpcMainEvent) => boolean): void {
+export function registerHookIpc(
+  trusted: (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => boolean
+): void {
   // Module scope must stay Electron-free (tests import this file): IPC wiring
   // belongs here, at registration time.
   ipcMain.on('notify:prefs', (_e, prefs: { done?: boolean; needsYou?: boolean }) => {
@@ -1524,10 +1671,17 @@ export function registerHookIpc(trusted: (e: Electron.IpcMainEvent) => boolean):
   // of this (tainted) turn so a legitimate browse-then-code flow isn't a tap per
   // command.
   ipcMain.on('guardrail:resolve', (e, requestId: string, approve: boolean, trustRest: boolean) => {
-    // "Always" for a key or a login lasts: only from the card itself, never from a page or the dot.
-    if (approve && trustRest && pendingGates.get(requestId)?.login && !trusted(e)) return
+    // Any yes to a login does: a page or the dot shows none of what it signs in to. A No counts from anywhere.
+    if (approve && pendingGates.get(requestId)?.login && !trusted(e)) return
+    // A yes to the use of a key says what it was for (below); without that it is none.
+    if (approve && isKeyUse(pendingGates.get(requestId)?.toolName ?? '')) return
     resolveGate(requestId, approve, trustRest, 'desktop')
   })
+  ipcMain.handle('keys:use-answer', (e, id: unknown, shown: unknown, yes: unknown, always: unknown) =>
+    trusted(e) ? answerKeyUse(String(id), String(shown), yes === true, always === true) : 'no'
+  )
+  // Only the app's own window: a page or the dot gets nothing.
+  ipcMain.handle('guardrail:pending', (e) => (trusted(e) ? openCards() : []))
   ipcMain.handle('hooks:status', () => hooksInstalled())
   ipcMain.handle('hooks:install', () => installHooks())
   ipcMain.handle('hooks:uninstall', () => {

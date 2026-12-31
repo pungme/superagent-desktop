@@ -17,10 +17,16 @@ export interface PendingApproval {
   held?: string
   /** The injection check: one yes can cover the rest of the agent's turn. */
   turnTrust?: boolean
+  /** The injection check held it: the card always says that this turn read web, email or app content. */
+  guard?: boolean
+  /** Why it asks, when it is not that the turn read web content. */
+  why?: string
   /** About a key (keys.ts): answered on its own card in the agent's chat, which shows all of it. */
   openOnly?: boolean
   /** It stays up after the agent's turn ends (secure-ask.ts). */
   outlives?: boolean
+  /** Not a command: a hand-off, or the person's own browser. */
+  kind?: 'handoff' | 'browser'
   /** The project it belongs to, so the card says so only while that project's switch is on. */
   workspaceId?: string
   at: number
@@ -35,7 +41,7 @@ export class PendingApprovals {
     preview: string,
     at = Date.now(),
     extra: Partial<
-      Pick<PendingApproval, 'toolName' | 'held' | 'workspaceId' | 'turnTrust' | 'openOnly' | 'outlives'>
+      Pick<PendingApproval, 'toolName' | 'held' | 'workspaceId' | 'turnTrust' | 'guard' | 'why' | 'openOnly' | 'outlives' | 'kind'>
     > = {}
   ): void {
     this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 21_000), at, ...extra })
@@ -71,6 +77,11 @@ export class PendingApprovals {
     let found: PendingApproval | undefined
     for (const a of this.byId.values()) if (a.chatId === chatId) found = a
     return found
+  }
+
+  /** Every open prompt of a chat, oldest first. */
+  allOf(chatId: string): PendingApproval[] {
+    return [...this.byId.values()].filter((a) => a.chatId === chatId)
   }
 
   get(requestId: string): PendingApproval | undefined {

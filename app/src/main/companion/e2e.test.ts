@@ -460,6 +460,9 @@ import {
   startCompanion,
   stopCompanion
 } from './index'
+import { RelayClient } from './relay-client'
+import { openWork, WorkActivity } from './work-activity'
+import { workActivityLeaving } from './work-activity-live'
 import { BulkAsks } from '../conductor-bulk-asks'
 import type { BulkItem } from '../../shared/conductor-bulk-delete'
 import { createBulkFlow } from '../conductor-bulk-flow'
@@ -690,6 +693,16 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     expect(await phone.next()).toMatchObject({
       event: { data: { kind: 'approval_end', id: 'gate-8', outcome: 'approved' } }
     })
+    // Work an Apple Watch message started: the phone gets the Mac's reason, which an ordinary card has not.
+    const watchCard = { workspaceId: 'w1', sessionId: 'c1', toolName: 'Bash', kind: 'guardrail', preview: 'git push origin main', expiresAt: Date.now() + 120000 }
+    for (const [requestId, why] of [['gate-w', 'A message from your Apple Watch started this work.'], ['gate-o', undefined]] as const) {
+      h.hookBus.emit('approval', { ...watchCard, requestId, ...(why ? { why } : {}) })
+      const data = ((await phone.next()) as { event: { data: Record<string, unknown> } }).event.data
+      expect(data).toMatchObject({ kind: 'approval', id: requestId, approvalKind: 'guardrail' })
+      expect(data.why).toBe(why)
+      h.hookBus.emit('approval-end', { requestId, outcome: 'denied', by: 'desktop' })
+      await phone.next()
+    }
     // Answering twice reports "gone".
     phone.send({
       t: 'req',
@@ -838,6 +851,39 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     phone.ws.close()
   })
 
+  it('a Live Activity: registered over the sealed link, its update leaves sealed with its own key', async () => {
+    const push = vi.spyOn(RelayClient.prototype, 'push').mockReturnValue(true)
+    // This harness has no database for the Conductor to count in.
+    const count = vi.spyOn(WorkActivity.prototype, 'facts')
+    count.mockReturnValue({ needsYou: 0, working: 2, ready: 0, at: Date.now(), until: Date.now() + 1000 })
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { workActivity: 1 } })
+    const ask = async (method: string, params: unknown): Promise<ServerFrame> => {
+      phone.send({ t: 'req', id: method, method, params })
+      return phone.until((x) => x.t === 'res' && x.id === method)
+    }
+    expect(await ask('activity.facts', {})).toMatchObject({ ok: true, result: { working: 2 } })
+    expect(await ask('activity.register', { token: 'zz', env: 'production', key: 'AA==' })).toMatchObject({ ok: false })
+    const key = Buffer.alloc(32, 5)
+    const card = { token: 'cd'.repeat(40), env: 'production', key: key.toString('base64') }
+    expect(await ask('activity.register', card)).toMatchObject({ ok: true })
+    expect(push).toHaveBeenCalledTimes(1)
+    workActivityLeaving()
+    expect(push).toHaveBeenCalledTimes(2)
+    const sent = push.mock.calls[1][0] as { payload: { aps: { 'content-state': { sealed: string } } } }
+    expect(sent).toMatchObject({ token: card.token, pushType: 'liveactivity' })
+    expect(openWork(key, sent.payload.aps['content-state'].sealed)).toMatchObject({ away: true, working: 2 })
+    // Removed on the phone: said last, and the socket goes right behind it.
+    expect(h.kv.get('companion.workActivity')).toBeTruthy()
+    phone.send({ t: 'req', id: 'bye', method: 'activity.forget', params: {} })
+    phone.ws.close()
+    await vi.waitFor(() => expect(h.kv.get('companion.workActivity')).toBe(''))
+    push.mockRestore()
+    count.mockRestore()
+  })
+
   it('the prompt library: read, added to and edited from the phone; an older app hears nothing of it', async () => {
     const hello = { t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' }
     const old = new FakePhone(secret)
@@ -933,7 +979,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const phone = new FakePhone(secret)
     await phone.connect()
     phone.send({ ...hello, caps: ['bulk-delete'] })
-    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 17 } })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 18 } })
     const event = async (type: string): Promise<Record<string, never>> => {
       const f = await phone.until((x) => x.t === 'bulkDelete' && x.event.type === type)
       return (f as unknown as { event: Record<string, never> }).event

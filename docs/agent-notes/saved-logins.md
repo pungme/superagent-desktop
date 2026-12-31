@@ -17,7 +17,8 @@ Superagent fills the page itself and answers only "Signed in" or why not.
 - **The person's go**: first use per login per project asks in the chat (`requestLoginApproval`, kind
   'login', Mac-only like computer use: Deny / Allow once / Always for this project). "Always" is bound to
   that sign-in PAGE (`allowedPages`, origin + path); another page of the site asks again with its path on
-  the card. A routine cannot ask. Every use leaves an audit line in the chat.
+  the card. A routine cannot ask. Every use leaves an audit line in the chat. In work an Apple Watch message started
+  (`isWatchTurn`) a kept "Always" does not count and none can be given: it asks each time and says why.
 - **The seal** (automation.ts `sealPane`): while filling, every browser tool on that chat's pane and its
   tabs is refused (checked again on every driver call), console/network entries recorded meanwhile are
   dropped, unload is always allowed, and EVERY `computer_*` tool holds (`holdWhileSigningIn` in
@@ -109,3 +110,10 @@ Superagent fills the page itself and answers only "Signed in" or why not.
   The person's offer: `shared/login-offer.test.ts`, `main/login-hold.test.ts`, `main/login-echo.test.ts`, `e2e/logins-hand.spec.ts` (planted
   frames, agents against the offer and the filled page; SHOTS), `e2e/logins-hand-real.spec.ts` (data copy and
   Apple's public page, nothing filled; COVE_PERF_DATA, HAND_SHOTS).
+
+- **HTTP browser authentication (2026-12-30)** is separate from saved-form logins. Its native
+  prompt cannot be filled with `sign_in` and does not offer a save; form-origin, target and
+  approval rules are unchanged. The browser tools' wrapper (mcp.ts) scrubs its
+  password for its own chat only, and its hold joins the computer-use seal. See
+  [Browser username/password challenges](links-and-the-agents-browser.md#browser-usernamepassword-challenges-2026-12-30)
+  for the boundary, checks, miniature preview behavior and remaining security-review limits.

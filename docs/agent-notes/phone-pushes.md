@@ -30,3 +30,5 @@ The person: "also can the option be right away in the push notification?" A push
 - Tests: desktop `push-digest.test.ts`, `push.test.ts` (sealed ask round trip, size), `ask-ledger.test.ts` (deliver once); iOS `AskActionsTests` (sealed vector from `sealPush`, buttons, limits, category set, launch keeps a question). Simulator shots: superagent-ios `.superagent/push-ask/`.
 
 Keys and logins (2026-12-27): the push says "asks to use a key / to sign in … Open to read it and answer." only to a phone that has given its signing key (`answersSecurely`); others keep "answer on your Mac". No Allow button on the push: the whole command does not fit there.
+
+A worker's question (2026-12-30): the Conductor no longer repeats an agent's ask block (it stands in the decision card), so `turnMoment` lets a worker's own question with choices push, with the agent's title in front and its buttons; its reports, READY TO CHECK and prose NEEDS YOU stay with the Conductor. The same words waiting from two chats are one line (`note` in push-digest.ts), and a worker whose next turn ends without a question clears its line.

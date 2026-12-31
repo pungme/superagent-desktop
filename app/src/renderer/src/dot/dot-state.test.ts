@@ -62,6 +62,10 @@ describe('what the dot shows for a request', () => {
         approvalKind: 'handoff'
       }).approval
     ).toMatchObject({ handoff: true })
+    // A key is allowed on its own card, in the app.
+    const key = { kind: 'approval', id: 'k1', toolName: 'mcp__cove-browser__run_with_key', preview: 'Use the key' }
+    expect(applyEvent(start(), 'c1', key).approval).toMatchObject({ inApp: true })
+    expect(t.approval?.inApp).toBeUndefined()
     // Someone else's approval ending is not ours.
     expect(applyEvent(t, 'c1', { kind: 'approval_end', id: 'other' }).status).toBe('needs')
     t = applyEvent(t, 'c1', { kind: 'approval_end', id: 'g1', outcome: 'approved' })

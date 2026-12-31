@@ -61,7 +61,7 @@ const MODE_WORDS: Record<ChatMode, string> = {
 export function notableSettings(s: ChatSettingsState): Notable[] {
   const out: Notable[] = [
     s.confined
-      ? { id: 'mode', text: 'Only this app', changed: true }
+      ? { id: 'mode', text: 'Only this agent', changed: true }
       : {
           id: 'mode',
           text: MODE_WORDS[s.mode] ?? MODE_WORDS.bypassPermissions,

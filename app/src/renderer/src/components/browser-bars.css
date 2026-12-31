@@ -165,8 +165,10 @@
 .browser-lock.open {
   color: var(--danger, #d93025);
 }
-.browser-toolbar.snug .browser-lock span,
-.browser-toolbar.tighter .browser-lock,
-.browser-toolbar.tiny .browser-lock {
+/* Narrow: only the lock, never gone. It is the one way to a site's permissions. */
+.browser-toolbar.snug .browser-lock span {
   display: none;
+}
+.browser-toolbar.tighter .browser-lock {
+  padding: 0 5px;
 }

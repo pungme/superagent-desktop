@@ -105,7 +105,7 @@ const window_ = { isDestroyed: () => false, send: () => undefined, on: () => und
 const LIMIT = { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.round(Date.now() / 1000) + 7200, overageStatus: 'rejected' } }
 const answer = (): void => {
   const { host } = state.procs[0]
-  host.event({ type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'Yes.' }], usage: { cache_read_input_tokens: 170_000 } } })
+  host.event({ type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'Yes.' }], usage: { cache_read_input_tokens: 180_000 } } })
   host.event({ type: 'result', subtype: 'success', is_error: false, result: 'Yes.', modelUsage: { a: { contextWindow: 1_000_000 } } })
 }
 /** The limit, as the CLI says it: the event, its own words, the failed result. */

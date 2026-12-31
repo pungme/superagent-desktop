@@ -5,7 +5,7 @@ import {
   type ElectronApplication,
   type Page
 } from '@playwright/test'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -56,6 +56,16 @@ test.beforeAll(async () => {
   })
   window = await app.firstWindow()
   await window.waitForLoadState('domcontentloaded')
+  // The editor draws only the lines on screen: zoomed out, the whole short file is drawn.
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(0.5)
+  )
+  // The seeded project has no conversation, and Files sits on a chat's desk.
+  await window.evaluate(async () => {
+    const tree = await window.cove.storeTree()
+    const ws = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
+    await window.cove.chatCreate(ws.id)
+  })
 })
 
 test.afterAll(async () => {
@@ -63,59 +73,68 @@ test.afterAll(async () => {
   for (const dir of [userDataDir, projectDir]) rmSync(dir, { recursive: true, force: true })
 })
 
-/** The coloured layer must show exactly what the textarea holds, or the caret drifts. */
-const layerMatches = (): Promise<boolean> =>
-  window.evaluate(() => {
-    const ta = document.querySelector<HTMLTextAreaElement>('.fv-editor-input')!
-    const layer = document.querySelector('.fv-editor-layer')!
-    return layer.textContent === `${ta.value}\n `
-  })
+/** The editor's text, line by line (the file is short, so every line is drawn). */
+const editorText = (): Promise<string> =>
+  window.evaluate(() =>
+    [...document.querySelectorAll('.cm-content .cm-line')].map((l) => l.textContent).join('\n')
+  )
 
-test('the Markdown editor colours, continues lists and saves', async () => {
-  await window.evaluate(() => localStorage.setItem('cove.onboarded', '1'))
-  await window.reload()
-  await window.waitForSelector('.sidebar', { timeout: 20_000 })
-  await window.click('.sidebar-item:has-text("e2e-project")')
-  await window.waitForSelector('.workspace-toolbar', { timeout: 10_000 })
-  await window.click('.toolbar-btn:has-text("Files")')
+/** The project on screen with Files open and vision.md in the viewer; each test starts here. */
+async function openDoc(): Promise<void> {
+  if (!(await window.locator('.file-tree').count())) {
+    await window.evaluate(() => {
+      localStorage.setItem('cove.onboarded', '1')
+      // A new install's desk has no tools yet: give it Files, as the Agents page would.
+      localStorage.setItem('cove.stripApps.v1', '{"builtins":["files"],"removed":[]}')
+    })
+    await window.reload()
+    await window.waitForSelector('.sidebar', { timeout: 20_000 })
+    await window.click('.sidebar-item:has-text("e2e-project")')
+    await window.waitForSelector('.workspace-toolbar', { timeout: 10_000 })
+    await window.click('.toolbar-btn[data-tab="files"]:visible')
+  }
+  const close = window.locator('.file-viewer-close')
+  if (await close.count()) await close.click()
   await window.click('.file-tree :text("vision.md")')
   await window.waitForSelector('.file-viewer-md', { timeout: 10_000 })
+}
+
+test('the Markdown editor colours, continues lists and saves', async () => {
+  await openDoc()
   if (process.env.SHOT) await window.screenshot({ path: process.env.SHOT + '/file-view.png' })
 
   await window.click('.file-viewer-tab:has-text("Source")')
-  await window.waitForSelector('.fv-editor-input')
-  await expect(window.locator('.fv-editor-layer .mde-h1')).toHaveCount(1)
-  await expect(window.locator('.fv-editor-layer .mde-strong').first()).toBeVisible()
-  expect(await layerMatches()).toBe(true)
+  const ta = window.locator('.cm-content')
+  await ta.waitFor()
+  await expect(ta.locator('.cv-heading').first()).toBeVisible()
+  await expect(ta.locator('.cv-strong').first()).toBeVisible()
+  expect(await editorText()).toBe(DOC)
   await expect(window.locator('.file-viewer-foot')).toContainText('Markdown')
   await expect(window.locator('.file-viewer-foot')).toContainText('Saved')
   if (process.env.SHOT) await window.screenshot({ path: process.env.SHOT + '/file-edit.png' })
   if (process.env.SHOT) {
-    await window.locator('.file-viewer-body').evaluate((el) => (el.scrollTop = el.scrollHeight))
-    await window.locator('.mde-row-head').scrollIntoViewIfNeeded()
+    await window.locator('.cm-scroller').evaluate((el) => (el.scrollTop = el.scrollHeight))
     await window.screenshot({ path: process.env.SHOT + '/file-edit-table.png' })
   }
 
   // Return at the end of a list item starts the next one; Return on an empty one ends the list.
-  const ta = window.locator('.fv-editor-input')
-  const at = DOC.indexOf('delivered') + 'delivered'.length
-  await ta.evaluate((el: HTMLTextAreaElement, pos) => el.setSelectionRange(pos, pos), at)
+  await ta.locator('.cm-line', { hasText: 'delivered' }).click()
+  await ta.press('Meta+ArrowRight')
   await ta.press('Enter')
   await ta.pressSequentially('the trust that we handle the money correctly')
   await ta.press('Enter')
   await ta.press('Enter')
-  const value = await ta.inputValue()
+  const value = await editorText()
   expect(value).toContain('delivered\n- the trust that we handle the money correctly\n\n')
-  expect(await layerMatches()).toBe(true)
   // Saved by itself, without ⌘S: what the agent reads is what you see.
   await expect.poll(() => readFileSync(join(projectDir, 'vision.md'), 'utf8')).toBe(value)
   await expect(window.locator('.file-viewer-save')).toHaveCount(0)
 
-  // ⌘Z undoes through the browser's own stack (our inserts go through execCommand).
+  // ⌘Z and ⌘⇧Z.
   await ta.press('Meta+z')
-  expect(await ta.inputValue()).not.toBe(value)
+  expect(await editorText()).not.toBe(value)
   await ta.press('Meta+Shift+z')
-  expect(await ta.inputValue()).toBe(value)
+  expect(await editorText()).toBe(value)
 
   await ta.press('Meta+s')
   await expect(window.locator('.file-viewer-foot')).toContainText('Saved')
@@ -126,15 +145,15 @@ test('the Markdown editor colours, continues lists and saves', async () => {
   const file = join(projectDir, 'vision.md')
   writeFileSync(file, value + '\nAdded by the agent.\n')
   await window.evaluate(() => window.dispatchEvent(new Event('cove:workspace-idle')))
-  await expect(ta).toHaveValue(value + '\nAdded by the agent.\n')
+  await expect.poll(editorText).toBe(value + '\nAdded by the agent.\n')
 
   // With unsaved edits of yours, it never replaces them: it asks, and Save does not write over it.
-  await ta.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0))
+  await ta.press('Meta+ArrowUp')
   await ta.pressSequentially('MINE ')
   writeFileSync(file, 'Agent rewrote everything.\n')
   await window.evaluate(() => window.dispatchEvent(new Event('cove:workspace-idle')))
   await expect(window.locator('.file-viewer-conflict')).toBeVisible()
-  expect(await ta.inputValue()).toContain('MINE ')
+  expect(await editorText()).toContain('MINE ')
   // Autosave stops at the choice: neither version is written over the other.
   await window.waitForTimeout(1000)
   expect(readFileSync(file, 'utf8')).toBe('Agent rewrote everything.\n')
@@ -158,16 +177,14 @@ test('the Markdown editor colours, continues lists and saves', async () => {
   await expect(window.locator('.file-viewer-conflict')).toBeVisible()
   expect(readFileSync(file, 'utf8')).toBe('Agent, mid-turn.\n')
   await window.click('.file-viewer-conflict button:has-text("Use New Version")')
-  await expect(ta).toHaveValue('Agent, mid-turn.\n')
+  await expect.poll(editorText).toBe('Agent, mid-turn.\n')
 })
 
 test('Markdown edits as the page (WYSIWYG) and keeps the file Markdown', async () => {
   const file = join(projectDir, 'vision.md')
   writeFileSync(file, DOC)
   // Reopen so it loads the fresh file.
-  await window.click('.file-viewer-close')
-  await window.click('.file-tree :text("vision.md")')
-  await window.waitForSelector('.file-viewer-md', { timeout: 10_000 })
+  await openDoc()
   await window.click('.file-viewer-tab:has-text("Edit")')
   const doc = window.locator('.fv-wysiwyg-doc')
   await expect(doc).toBeVisible()
@@ -200,4 +217,38 @@ test('Markdown edits as the page (WYSIWYG) and keeps the file Markdown', async (
   writeFileSync(file, saved.replace('Everything has changed', 'Everything changed again'))
   await window.evaluate(() => window.dispatchEvent(new Event('cove:workspace-idle')))
   await expect(doc.locator('h2').first()).toContainText('Everything changed again')
+})
+
+test('a save that fails says so and keeps the words and the file open', async () => {
+  const file = join(projectDir, 'vision.md')
+  const doc = '# Shopping list\n\n- apples\n- bread\n- coffee\n'
+  writeFileSync(file, doc)
+  await openDoc()
+  // Normal size here, so the pictures can be read.
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1)
+  )
+  await window.click('.file-viewer-tab:has-text("Source")')
+  const ta = window.locator('.cm-content')
+  await ta.waitFor()
+  chmodSync(file, 0o444)
+  await ta.locator('.cm-line').first().click()
+  await ta.pressSequentially('KEPT ')
+  const bar = window.locator('.file-viewer-conflict')
+  await expect(bar).toContainText('Could not save')
+  await expect(window.locator('.file-viewer-foot')).toContainText('Could not save')
+  if (process.env.SHOT)
+    for (const theme of ['light', 'dark']) {
+      await window.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+      await window.waitForTimeout(400)
+      await window.screenshot({ path: `${process.env.SHOT}/could-not-save-${theme}.png` })
+    }
+  await window.click('.file-viewer-close')
+  await expect(window.locator('.file-viewer')).toBeVisible()
+  expect(await editorText()).toContain('KEPT ')
+  expect(readFileSync(file, 'utf8')).toBe(doc)
+  chmodSync(file, 0o644)
+  await bar.locator('button:has-text("Try Again")').click()
+  await expect.poll(() => readFileSync(file, 'utf8')).toContain('KEPT ')
+  await expect(bar).toHaveCount(0)
 })

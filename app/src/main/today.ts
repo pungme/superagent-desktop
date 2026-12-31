@@ -13,6 +13,7 @@ import {
   DESKTOP_WORKSPACE_ID,
   ensureDesktopWorkspace,
   getCard,
+  getDb,
   getWorkspace,
   markPendingBranch,
   moveCard,
@@ -20,6 +21,7 @@ import {
   todayChatRefs,
   updateCard
 } from './store'
+import { conductorOfMain, conductorOfWorker } from './conductor-store'
 import { broadcastToWindows } from './util'
 
 /**
@@ -133,7 +135,10 @@ export function registerTodayIpc(): void {
   )
   ipcMain.handle('today:cards', () => openCards())
   ipcMain.handle('today:chat-refs', (_e, keys: string[]) =>
-    todayChatRefs(Array.isArray(keys) ? keys.map(String) : [])
+    todayChatRefs(Array.isArray(keys) ? keys.map(String) : []).map((r) => {
+      const c = conductorOfMain(getDb(), r.id) ?? conductorOfWorker(getDb(), r.id)
+      return c ? { ...r, conductor: c.chatId } : r
+    })
   )
   ipcMain.handle('today:ask', (_e, text: string) => todayAsk(String(text ?? '')))
   ipcMain.handle('today:hand', (_e, cardId: string) => handCard(String(cardId)))

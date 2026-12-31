@@ -35,6 +35,8 @@ let deps: PhoneQueueDeps | null = null
 const holds = new Map<string, number>()
 const due = new Set<string>()
 const parked = new Set<string>()
+/** Chats whose next turn end only answers a typed "stop". */
+const answers = new Set<string>()
 const notBefore = new Map<string, number>()
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const running = new Set<string>()
@@ -63,6 +65,7 @@ function schedule(chatId: string): void {
 /** No turn runs in this chat any more: what waits may go, once nobody holds it. */
 export function idle(chatId: string): void {
   if (parked.has(chatId)) return
+  if (answers.delete(chatId)) return
   due.add(chatId)
   schedule(chatId)
 }
@@ -111,6 +114,12 @@ export function carriedOn(chatId: string): void {
 /** A stop by the person: what waits stays queued for the turn after the next one. */
 export function keep(chatId: string): void {
   due.delete(chatId)
+}
+
+/** Stopped by a typed "stop": a turn of its own answers that, and its end sends nothing either. */
+export function keepPastAnswer(chatId: string): void {
+  keep(chatId)
+  answers.add(chatId)
 }
 
 /** The chat is between two agents, or the queue is going out now. */
@@ -191,5 +200,6 @@ export function _resetPhoneQueueForTests(): void {
   stopPhoneQueue()
   for (const m of [holds, notBefore, carried, waiting]) m.clear()
   parked.clear()
+  answers.clear()
   running.clear()
 }

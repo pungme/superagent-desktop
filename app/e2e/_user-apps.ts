@@ -20,6 +20,27 @@ const out = (o) => process.stdout.write(JSON.stringify({ session_id: sid, ...o }
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ start: true, pid: process.pid, cwd: process.cwd(), args }) + '\\n')
 out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [] })
 let buf = '', ms = 0
+const mcp = args.includes('--mcp-config') ? Object.values(JSON.parse(fs.readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers)[0].url : ''
+const wait = (n) => new Promise((r) => setTimeout(r, n))
+const speak = (content) => out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content: [content] } })
+async function work(plan) {
+  for (const [after, name, input] of plan.steps || []) {
+    await wait(after)
+    const id = 't' + Math.random()
+    speak({ type: 'tool_use', id, name, input })
+    let said = 'ok'
+    if (name.endsWith('__apps_hand_in')) said = await fetch(mcp, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apps_hand_in', arguments: input } }) }).then((r) => r.text(), String)
+    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ tool: name, said }) + '\\n')
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: said }] } })
+  }
+  // As long as the test itself plays the agent's tools.
+  while (plan.until && !fs.existsSync(plan.until)) await wait(100)
+  await wait(plan.last ?? 300)
+  if (plan.end === 'die') process.exit(1)
+  const bad = { auth: 'Not logged in · Please run /login', limit: "You've hit your weekly limit · resets 9pm (Europe/Berlin)", net: 'API Error: Connection error.' }[plan.end]
+  if (!bad) speak({ type: 'text', text: plan.say || 'Done.' })
+  out({ type: 'result', subtype: bad ? 'error_during_execution' : 'success', is_error: !!bad, result: bad || 'done', duration_api_ms: (ms += 900) })
+}
 process.on('SIGINT', () => process.exit(0))
 process.stdin.on('data', (c) => {
   buf += c
@@ -30,6 +51,11 @@ process.stdin.on('data', (c) => {
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text, pid: process.pid, cwd: process.cwd() }) + '\\n')
+    // FAKE_PLAN: [{ when, steps: [[ms, tool, input], …], say, end: 'auth' | 'limit' | 'die' }], read anew each time: an agent
+    // that works in steps. apps_hand_in is really called, at the address this chat was given.
+    let plan
+    try { plan = JSON.parse(fs.readFileSync(process.env.FAKE_PLAN, 'utf8')).find((k) => text.includes(k.when)) } catch {}
+    if (plan) { void work(plan); continue }
     // FAKE_MAP: [[words, page, answer], …] for a run whose words are looked at.
     const known = JSON.parse(process.env.FAKE_MAP || '[]').find((k) => text.includes(k[0]))
     const page = known ? known[1] : (/page:([a-z0-9]+)/.exec(text) || [])[1]
@@ -140,15 +166,40 @@ export async function openFromPage(page: Page, id: string): Promise<void> {
   await (await onAppsPage(page, id)).locator('.appsp-tile').click()
 }
 
-/** Runs a script in an app's own page (its main world, as its own code would run). */
-export const inApp = (app: ElectronApplication, id: string, code: string): Promise<unknown> =>
+/** A ready app's own page, also while it is empty: there its first screen shows, with a way to the page. */
+export async function openPage(app: ElectronApplication, page: Page, id: string): Promise<void> {
+  await expect(async () => {
+    if ((await inApp(app, id, '1')) === '(not open)') await page.evaluate((id) => window.cove.userApps.open(id), id)
+    const byHand = page.getByRole('button', { name: 'Fill it in by hand' }).filter({ visible: true })
+    await expect.poll(async () => (await byHand.count()) > 0 || (await inApp(app, id, '1')) !== '(not open)', { timeout: 5000 }).toBe(true)
+    if (await byHand.count()) await byHand.click()
+    await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 5000 }).toBe('complete')
+  }).toPass({ timeout: 40_000 }).catch(async (e: Error) => {
+    // What was there instead, for whoever reads the failure.
+    const seen = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="app"]')].map((x) => `${x.getAttribute('data-testid')} ${x.getAttribute('data-app-id') ?? ''} ${(x as HTMLElement).offsetWidth}: ${(x as HTMLElement).innerText.slice(0, 80)}`).join('\n'))
+    throw new Error(`${e.message}\n${id} did not open. On screen:\n${seen}`)
+  })
+}
+
+/** The same from its first screen with one press and one wait: a press that does nothing fails here. */
+export async function pressToPage(app: ElectronApplication, page: Page, id: string): Promise<void> {
+  await page.getByRole('button', { name: 'Fill it in by hand' }).filter({ visible: true }).click()
+  await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 30_000, message: `${id}: one press opens its page` }).toBe('complete')
+}
+
+/** Runs a script in an app's own page (its main world, as its own code would run). `limit`: how long it may take, for one that waits longer by itself. */
+export const inApp = (app: ElectronApplication, id: string, code: string, limit = 4000): Promise<unknown> =>
   app.evaluate(
-    async ({ webContents }, { id, code }) => {
+    async ({ webContents }, { id, code, limit }) => {
       const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(`sa-app://${id}/`))
       if (!wc) return '(not open)'
-      return wc.executeJavaScript(code, true).catch((e: Error) => `threw: ${e.message}`)
+      // Asked just as the page loads, it never answers: then the next look does.
+      return Promise.race([
+        wc.executeJavaScript(code, true).catch((e: Error) => `threw: ${e.message}`),
+        new Promise((r) => setTimeout(r, limit, '(no answer)'))
+      ])
     },
-    { id, code }
+    { id, code, limit }
   )
 
 /**

@@ -17,8 +17,10 @@ vi.mock('electron', () => ({
   dialog: {}
 }))
 vi.mock('./user-app-view', () => ({
+  hasAside: () => false,
   appUnsaved: () => false,
   onAppUnsaved: () => undefined,
+  onAppSaved: () => undefined,
   setUserAppsRoot: () => undefined,
   flushAllAppData: () => undefined,
   reloadApp: () => undefined
@@ -46,7 +48,7 @@ vi.mock('./store', () => ({
   DESKTOP_WORKSPACE_ID: 'desk'
 }))
 
-import { OFFERED } from '../shared/app-catalog'
+import { OFFERED, runsItself } from '../shared/app-catalog'
 import { buildAppendedPrompt, setUserAppProbe } from './prompts'
 import { addCatalogApp } from './user-app-catalog'
 import { appDesign } from './user-app-design'
@@ -78,8 +80,8 @@ afterEach(() => {
 
 describe('who is told how an app should look', () => {
   it('an app the person asks for, and one another chat’s agent asks for', async () => {
-    everyAgent((await makeUserApp({ brief: 'a habit tracker' })).app.chatId)
-    everyAgent((await makeUserApp({ brief: 'a habit tracker', from: { chatId: 'x', title: 'Other' } })).app.chatId)
+    everyAgent((await makeUserApp({ brief: 'compare the offers I paste' })).app.chatId)
+    everyAgent((await makeUserApp({ brief: 'compare the offers I paste', from: { chatId: 'x', title: 'Other' } })).app.chatId)
     expect(h.sent).toHaveLength(2)
   })
   it('an app that is there already, also when its chat was deleted and it gets a new one', () => {
@@ -92,10 +94,23 @@ describe('who is told how an app should look', () => {
   })
   it('each ready-made app of ours, and only for a change to its page', () => {
     for (const c of OFFERED) {
-      const { chatId } = userApp(addCatalogApp(c.id)!.id)!
+      const app = userApp(addCatalogApp(c.id)!.id)!
+      const { chatId } = app
+      // Drawn by Superagent itself, it has no page to change, and its chat is told so.
+      if (runsItself(app)) {
+        expect(userAppPrompt(chatId)).toContain('Superagent draws and runs itself')
+        for (const p of AGENTS) expect(briefing(chatId, p)).not.toContain(FULL)
+        continue
+      }
       everyAgent(chatId)
       expect(userAppPrompt(chatId)).toContain(`For such a change, and only then: ${FULL}`)
     }
+  })
+  it('the agent of a copy the person changed is told that it may lack today’s lists', () => {
+    const { id, chatId } = userApp(addCatalogApp('bills')!.id)!
+    expect(userAppPrompt(chatId)).not.toContain('stayed an older one')
+    setAppRow(h.db, id, { version: 1 })
+    expect(userAppPrompt(chatId)).toContain('read LISTS in index.html and use only what is there')
   })
   it('no other chat', () => {
     createUserApp({ name: 'Mine' })

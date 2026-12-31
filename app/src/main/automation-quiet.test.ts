@@ -17,13 +17,17 @@ const pane = {
   removeAllListeners: vi.fn(),
   executeJavaScript: vi.fn(async () => undefined),
   loadURL: vi.fn(async () => undefined),
-  getURL: () => 'https://example.com/'
+  getURL: () => 'https://example.com/',
+  isDestroyed: () => false,
+  isLoading: () => false
 }
 const sent: string[] = []
 const calls: string[] = []
 vi.mock('electron', () => ({ ipcMain: { on: vi.fn(), handle: vi.fn() } }))
 vi.mock('./browser', () => ({
   getPaneWebContents: () => pane,
+  pageFor: () => pane,
+  paneForOffer: () => null,
   ensureCompositing: (id: string) => calls.push('park:' + id),
   releaseCompositing: (id: string) => calls.push('release:' + id),
   paneLog: vi.fn(),

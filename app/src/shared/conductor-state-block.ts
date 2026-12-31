@@ -1,4 +1,4 @@
-import { agentChanges, lineChanges, unitsOf, type Units } from './state-changes'
+import { agentChanges, lineChanges, shortPromises, unitsOf, type Units } from './state-changes'
 import { STALE_TITLES_HEADER } from './stale-title'
 /**
  * The [Conductor state] block that goes in front of every message to Main, as a pure function so it
@@ -390,7 +390,7 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
   const macSame = units ? Object.keys(macLines).filter((k) => prev?.load?.[k] === macLines[k]) : []
   same.push(...macSame)
   parts.push(...Object.keys(macLines).filter((k) => !macSame.includes(k)).map((k) => macLines[k]))
-  const promises = units ? lineChanges(input.promises ?? '', units.promises, message, 'conductor_recall, kind "promise", has them', 'Promises no longer open') : input.promises
+  const promises = !units && input.changesOnly && input.promises ? shortPromises(input.promises, message) : units ? lineChanges(input.promises ?? '', units.promises, message, 'conductor_recall, kind "promise", has them', 'Promises no longer open') : input.promises
   if (promises) parts.push(promises)
   const watches = units ? lineChanges(input.watches ?? '', units.watches, message, 'Superagent checks them', 'Watches that are gone (fired, replaced or removed)') : input.watches
   if (watches) parts.push(watches)

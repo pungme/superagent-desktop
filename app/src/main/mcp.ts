@@ -1,3 +1,13 @@
+import {
+  anyAuthHeld,
+  authAsking,
+  authHeld,
+  authMessage,
+  computerMessage,
+  heldPages,
+  scrubHttpSecrets
+} from './http-auth-guard'
+import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
@@ -74,7 +84,7 @@ import { tmpdir } from 'os'
 import { app } from 'electron'
 import { existsSync, writeFileSync, mkdirSync } from 'fs'
 import { join, basename } from 'path'
-import { createRoutineForWorkspace, listRoutines, deleteRoutine } from './routines'
+import { registerRoutineTools } from './routine-tools'
 import {
   DESKTOP_WORKSPACE_ID,
   getWorkspacePath,
@@ -84,7 +94,8 @@ import {
   updateCard,
   moveCard,
   removeCard,
-  getChat
+  getChat,
+  getWorkspaceName
 } from './store'
 import { activeDesktopTab, describeDesktop, desktopState } from './desktop'
 import {
@@ -179,14 +190,28 @@ const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
   browser_open_tab: (a) => a.url,
   browser_upload_file: (a) => a.paths
 }
-function scrubOutputs(server: McpServer, chatId: string | null): void {
+function scrubOutputs(server: McpServer, chatId: string | null, paneId: string): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
   ) => {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
+    const name = String(args[0])
+    const scrub = (t: string): string => scrubHttpSecrets(scrubForAgent(t), paneId)
+    /** Why this tool may not run, or its answer not be given, now (http-auth-guard.ts). */
+    const authNo = (before: boolean): string | null => {
+      if (name.startsWith('computer_')) return anyAuthHeld() ? computerMessage(heldPages().map(whereIs)) : null
+      if (!name.startsWith('browser_') && name !== 'sign_in') return null
+      if (name === 'browser_ask_user' || !authHeld(paneId)) return null
+      // The ways out of a closed page. They say nothing about it, and what they lead to is asked again after.
+      const out = name === 'browser_close_tab' || (before && name === 'browser_navigate')
+      return out && !authAsking(paneId) ? null : authMessage(paneId)
+    }
+    const refused = (text: string): unknown => ({ isError: true, content: [{ type: 'text', text }] })
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      const closed = authNo(true)
+      if (closed) return refused(closed)
       const no =
         given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
@@ -196,16 +221,26 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
           noteActing(chatId, String(args[0]), h, () => handler(...h))
         )) as typeof out
       } catch (e) {
-        if (e instanceof Error) e.message = scrubForAgent(e.message)
+        if (e instanceof Error) e.message = scrub(e.message)
         throw e
       }
+      const shut = authNo(false)
+      if (shut) return refused(shut)
       if (out && Array.isArray(out.content))
         for (const c of out.content)
-          if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
+          if (c.type === 'text' && typeof c.text === 'string') c.text = scrub(c.text)
       return out
     }
     return register(...args.slice(0, -1), wrapped)
   }
+}
+
+/** A held page as the person would look for it: its site, chat and project. */
+function whereIs({ base, site }: { base: string; site: string }): string {
+  const [ws, chat] = base.split('::')
+  const title = chat && getChat(chat)?.title
+  const project = getWorkspaceName(ws)
+  return `${site || 'a page'}${title ? ` in the chat “${title}”` : ''}${project ? ` (project ${project})` : ''}`
 }
 
 /** The page an upload would go to, for the approval card: the one browser_upload_file acts on. */
@@ -225,7 +260,7 @@ function buildServer(
   const PANE_ID = paneId
   const CHAT_ID = chatId
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
-  scrubOutputs(server, CHAT_ID)
+  scrubOutputs(server, CHAT_ID, PANE_ID)
   registerCloudTools(server)
   macOnlyTools(server)
   registerMailTools(server, {
@@ -522,13 +557,18 @@ function buildServer(
       udid = choice.use.udid
       name = choice.use.name
     }
-    if (!('use' in choice) || choice.use.state !== 'Booted') {
+    await beforeSimAppUse(udid)
+    if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID)) return { error: TOOK_MEANWHILE }
+    // An app clean-up that never finished here ends only with a restart: done for the agent, on its own device.
+    const restart = !!simAppInstallNote(udid)
+    if (!('use' in choice) || choice.use.state !== 'Booted' || restart) {
       // Its own from here on: switched off, it was free to take while this agent waited for room.
       if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID))
         return { error: TOOK_MEANWHILE }
       try {
         // At most one booted across all agents: on a busy Mac this waits for room like an iOS build does.
         await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        if (restart) await simctl(['shutdown', udid]).catch(() => undefined)
         await starting(udid, () => simctl(['boot', udid])).catch((e) => {
           if (!String(e).includes('current state: Booted')) throw e
         })
@@ -544,6 +584,7 @@ function buildServer(
       udid
     })
     noteSimulatorOpen(CHAT_ID, udid)
+    reservationOver(CHAT_ID, udid)
     if (isMirroring(udid)) keepSimulatorHidden(udid)
     const guessed = 'use' in choice ? choice.guessedOver : undefined
     if (guessed)
@@ -666,6 +707,7 @@ function buildServer(
     },
     async ({ udid: asked, share }) => {
       let udid = asked
+      await beforeSimAppUse(asked)
       let swapped = ''
       if (share) allowSharedSimulator(CHAT_ID)
       else if (chatHoldingSimulator(asked, CHAT_ID) || !reserveSimulator(CHAT_ID, asked)) {
@@ -680,6 +722,8 @@ function buildServer(
       try {
         // One booted at a time (sim-idle.ts): an idle agent's simulator makes room first.
         crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        // As in ownSim: ends an app clean-up that never finished. Never under another agent that shares the device.
+        if (simAppInstallNote(udid) && !(share && chatHoldingSimulator(udid, CHAT_ID))) await simctl(['shutdown', udid]).catch(() => undefined)
         await starting(udid, () => simctl(['boot', udid])).catch((e) => {
           if (!String(e).includes('current state: Booted')) throw e
         })
@@ -716,6 +760,7 @@ function buildServer(
                   ? `Booted ${udid}. "${otherName}" is using this simulator too, as asked: installing or launching here replaces what it is running.`
                   : `Booted ${udid}. This conversation now drives that device; other conversations can use their own.`) +
               (crowded ? ` ${crowded}` : '') +
+              (simAppInstallNote(udid) ? ` Not restarted, so installs and tests here are still refused. ${simAppInstallNote(udid)}` : '') +
               ' When your turn ends it goes to the next agent, or is turned off by itself: do not shut it down.'
           }
         ]
@@ -816,6 +861,8 @@ function buildServer(
     async ({ appPath, bundleId }) => {
       const own = await ownSim(undefined, await appFamily(appPath))
       if ('error' in own) return { isError: true, content: [{ type: 'text', text: own.error }] }
+      const installNote = simAppInstallNote(own.udid)
+      if (installNote) return { isError: true, content: [{ type: 'text', text: installNote }] }
       await simctl(['install', simTarget(CHAT_ID), appPath])
       const out = await simctl(['launch', simTarget(CHAT_ID), bundleId])
       broadcastToWindows('app:open-simulator', {
@@ -1733,27 +1780,8 @@ function buildServer(
     async () => ({ content: [{ type: 'text', text: JSON.stringify(auto.network(browserPane())) }] })
   )
 
-  server.registerTool(
-    'create_routine',
-    {
-      description:
-        'Schedule a recurring task for this project (e.g. "check the homepage loads"). Store the user\'s own wording as the prompt, minus the recurrence phrase. Minimum interval is 60 minutes — if the user asks for less, tell them you are using 60 and continue. Routines only run while Superagent is open.',
-      inputSchema: {
-        prompt: z.string().describe("The task to run each time, in the user's own words"),
-        intervalMinutes: z.number().describe('How often to run, in minutes (min 60)')
-      }
-    },
-    async ({ prompt, intervalMinutes }) => {
-      // Strip the "::routine" suffix so routine-launched sessions map to the real workspace.
-      const res = createRoutineForWorkspace(
-        workspaceIdFromPane(PANE_ID),
-        prompt,
-        intervalMinutes,
-        CHAT_ID ?? null
-      )
-      return { content: [{ type: 'text', text: res.message }] }
-    }
-  )
+  // Strip the "::routine" suffix so routine-launched sessions map to the real workspace.
+  registerRoutineTools(server, { workspaceId: workspaceIdFromPane(PANE_ID), chatId: CHAT_ID ?? null })
 
   /**
    * Who did this. A card is far more useful if it can take you back to the
@@ -2147,54 +2175,6 @@ function buildServer(
     }
   )
 
-  server.registerTool(
-    'list_routines',
-    {
-      description:
-        "List this project's scheduled routines (id, prompt, how often it runs, whether it's enabled). Call this before create_routine to avoid making a duplicate, and to get the id to pass to delete_routine.",
-      inputSchema: {}
-    },
-    async () => {
-      const rs = listRoutines(workspaceIdFromPane(PANE_ID)).map((r) => ({
-        id: r.id,
-        prompt: r.prompt,
-        everyMinutes: Math.round(r.intervalMs / 60000),
-        enabled: r.enabled === 1,
-        lastRun: r.lastRunStatus ?? 'never'
-      }))
-      return {
-        content: [
-          {
-            type: 'text',
-            text: rs.length ? JSON.stringify(rs, null, 2) : 'No routines for this project yet.'
-          }
-        ]
-      }
-    }
-  )
-
-  server.registerTool(
-    'delete_routine',
-    {
-      description:
-        "Delete one of this project's routines by id (get ids from list_routines). Use this to remove a routine the user no longer wants, or to replace an old routine before creating a new one.",
-      inputSchema: {
-        id: z.string().describe('The routine id, as returned by list_routines')
-      }
-    },
-    async ({ id }) => {
-      // Scope safety: only delete a routine that belongs to THIS workspace, so an
-      // agent in one project can never remove another project's routines.
-      const owned = listRoutines(workspaceIdFromPane(PANE_ID)).some((r) => r.id === id)
-      if (!owned) {
-        return { content: [{ type: 'text', text: `No routine with id ${id} in this project.` }] }
-      }
-      deleteRoutine(id)
-      broadcastToWindows('routines:changed')
-      return { content: [{ type: 'text', text: `Deleted routine ${id}.` }] }
-    }
-  )
-
   // --- This chat's own browser tabs ----------------------------------------
   // Not for the desktop: its Browser is a whole application with its own tab
   // set (computer_browser_open, computer_state) that a project's chat has no
@@ -2301,7 +2281,11 @@ function buildServer(
           if (!tab) return said(`There is no tab ${index} — there are ${list.length}.`)
           if (tab.taken)
             return said(`Tab ${index} is another chat's: its agent is working in it. Pick another.`)
-          await switchExternalTab(browserPane(), external, tab.targetId)
+          const page = await switchExternalTab(browserPane(), external, tab.targetId)
+          if (page.targetId !== tab.targetId)
+            return said(
+              `Tab ${index} has had an address with a name and password in it, which you may not see. The page has a tab of its own for you, which is yours now: ${await page.getURL().catch(() => tab.url)}. The user's own tab is as they left it.`
+            )
           return said(`Switched to tab ${index}: ${tab.title || tab.url}. It is yours now.`)
         }
         const tab = tabByNumber(PANE_ID, index)

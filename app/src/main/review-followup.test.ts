@@ -484,7 +484,7 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
     beforeEach(() => void (told.length = 0))
 
     it('says what it could not check, and waits for its author', async () => {
-      expect([chip(), reviewNote(card().review)]).toEqual(['not fully checked', `The review could not check: ${LIVE}`])
+      expect([chip(), reviewNote(card().review)]).toEqual(['not tested yet', `No problem found. Still to test: ${LIVE}`])
       await look()
       expect(rv().reviewerChatId).toBe(review)
     })
@@ -535,7 +535,7 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       answer()
       await look()
       const out = await verdictOf(`VERDICT: pass with notes\nSUMMARY: Looks right.\nNOT VERIFIED: ${LIVE}\nFINDINGS: none`)
-      expect([chip(), reviewNote(card().review)]).toEqual(['not fully checked', `The review could not check: ${LIVE}`])
+      expect([chip(), reviewNote(card().review)]).toEqual(['not tested yet', `No problem found. Still to test: ${LIVE}`])
       expect(out[0]).toContain(`NOT settled: it could not check: ${LIVE}`)
       land()
       await sweepTwice(Date.now() + 48 * HOUR)
@@ -554,7 +554,7 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       expect(chip()).toBe('reviewing')
       const out = await verdictOf('I looked around again.')
       expect(out[0]).toContain('NOT verified')
-      expect([chip(), reviewNote(card().review), rv().reviewerChatId]).toEqual(['not fully checked', `The review could not check: ${LIVE}`, review])
+      expect([chip(), reviewNote(card().review), rv().reviewerChatId]).toEqual(['not tested yet', `No problem found. Still to test: ${LIVE}`, review])
     })
 
     it('one that finds something is a fail like any other: its findings are named and checked one by one', async () => {
@@ -593,7 +593,7 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
         expect(await hand()).toMatch(new RegExp(`^Review ${round} of .* started`))
         await verdictOf(NONE)
       }
-      expect(chip()).toBe('not fully checked')
+      expect(chip()).toBe('not tested yet')
     })
 
     it('silent reviewers are replaced once; then the card says so', async () => {
@@ -606,7 +606,7 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
         if (rv().reviewerChatId !== review) seen.add(rv().reviewerChatId)
       }
       expect(seen.size).toBe(2)
-      expect(reviewNote(card().review)).toBe(`Two new reviews ended without a word, so none starts by itself. The review could not check: ${LIVE}`)
+      expect(reviewNote(card().review)).toBe(`Two new reviews ended without a word, so none starts by itself. No problem found. Still to test: ${LIVE}`)
       expect(told).toEqual([])
     })
 
@@ -664,12 +664,12 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       expect(chip()).toBe('verified')
       later(bound)
       const [t] = await reply(pass(`NOT VERIFIED: ${LIVE}\n`))
-      expect([chip(), reviewNote(card().review)]).toEqual(['not fully checked', `The review could not check: ${LIVE}`])
+      expect([chip(), reviewNote(card().review)]).toEqual(['not tested yet', `No problem found. Still to test: ${LIVE}`])
       expect(t).toContain(`rereview_of: ${reviewNo}`)
       expect(await check({})).toMatch(/nobody's word settles it/)
       later(bound)
       await reply(pass('', `- **Unverified:** ${LIVE}\n\n`))
-      expect(chip()).toBe('not fully checked')
+      expect(chip()).toBe('not tested yet')
     })
 
     it('a missing or unreadable line is asked for once; still missing, the card says so', async () => {

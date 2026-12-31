@@ -44,6 +44,7 @@ import {
   type BulkPlan,
   type DirtyFile,
   type EditedPaths,
+  type FolderStays,
   type SharedSnapshot
 } from '../shared/conductor-bulk-delete'
 
@@ -958,6 +959,10 @@ function projectEditsOf(db: Db, picked: BulkCandidate[], ctx: BulkCtx): BulkPlan
   }
 }
 
+/** Git could not say what is in the folder, or whether it is on main (null facts: nothing was read). */
+const unread = (f: WorktreeFacts | null): boolean =>
+  !!f && f.running === false && !f.sharedWithOther && (f.dirty === null || f.merged === null)
+
 /** Deleting such an agent never takes a folder, ticked or not. */
 const CHAT_ONLY = new Set<RefuseReason>(['shared', 'project-folder', 'outside-worktrees', 'link'])
 
@@ -983,7 +988,19 @@ export async function planBulk(
   for (const c of picked) {
     const { verdict, files, facts } = await lookBulk(db, c, ctx, deps)
     // Not known who or what is in it: applyBulk leaves it, ticked or not.
-    const unsure = !verdict.safe && verdict.reason === 'unknown' && facts?.running === null
+    const unsure = !verdict.safe && (verdict.reason === 'unknown' || unread(facts))
+    const goes =
+      hasFolder(c) &&
+      !unsure &&
+      !sharesProjectFolder(c, ctx.projects) &&
+      (verdict.safe ? verdict.remove : !CHAT_ONLY.has(verdict.reason))
+    const folderStays: FolderStays | undefined = goes
+      ? undefined
+      : facts?.sharedWithOther
+        ? 'shared'
+        : unsure
+          ? 'unknown'
+          : 'other'
     items.push({
       chatId: c.chatId,
       workspaceId: c.workspaceId,
@@ -995,11 +1012,8 @@ export async function planBulk(
       flag: verdict.safe
         ? undefined
         : `${flagWords(verdict.reason, undefined, files)}${unsure ? ' (only the chat goes)' : ''}`,
-      hasFolder:
-        hasFolder(c) &&
-        !unsure &&
-        !sharesProjectFolder(c, ctx.projects) &&
-        (verdict.safe ? verdict.remove : !CHAT_ONLY.has(verdict.reason)),
+      hasFolder: goes,
+      ...(folderStays ? { folderStays } : {}),
       ...(files?.length ? { files } : {})
     })
   }
@@ -1013,23 +1027,26 @@ export async function planBulk(
 export interface BulkResult {
   removed: { chatId: string; workspaceId: string; title: string }[]
   kept: { chatId: string; workspaceId: string; title: string; reason: RefuseReason }[]
+  /** Of the removed: whose folder is still there. `refused`: git would not remove it, `gone`: but these repos of it went. */
+  stays?: { chatId: string; refused: boolean; gone?: string[] }[]
 }
 
-/** Folder, branch and a rescued .superagent go; then the history line. false: nothing was removed. */
+/** Folder, branch and a rescued .superagent go; then the history line. 'refused': git would not remove it. */
 async function removeFolderOf(
   db: Db,
   c: Candidate,
   merged: boolean | null,
   deps: Deps,
   now: number
-): Promise<boolean> {
-  if (!c.cwd || !stillFree(db, c)) return false
-  if (!rescueSuperagent(c.cwd, c.projectPath).ok) return false
+): Promise<'gone' | 'stays' | 'refused'> {
+  if (!c.cwd || !stillFree(db, c)) return 'stays'
+  if (!rescueSuperagent(c.cwd, c.projectPath).ok) return 'stays'
   writeHistory(db, c, merged, now)
   const ok = await deps.removeCopy(c.projectPath, c.cwd, { leaving: [c.chatId] })
-  if (!ok || existsSync(c.cwd)) return false
+  // Kept by removeCopy for a chat that came just now, or by git.
+  if (!ok || existsSync(c.cwd)) return stillFree(db, c) ? 'refused' : 'stays'
   deps.forgetGit?.(c.cwd)
-  return true
+  return 'gone'
 }
 
 /**
@@ -1045,7 +1062,10 @@ export async function applyBulk(
   ids: string[],
   force: ReadonlySet<string>,
   deps: Deps,
-  /** Only the chat goes for these: their folder and branch stay (the card's "Delete, Keep Branch"). */
+  /**
+   * Only the chat goes for these: their folder and branch stay (the card's "Delete, Keep Branch", and
+   * everyone whose folder was said to stay).
+   */
   keepFolder: ReadonlySet<string> = new Set()
 ): Promise<BulkResult> {
   const now = deps.now()
@@ -1075,7 +1095,7 @@ export async function applyBulk(
       // whether its folder goes too. A folder another chat uses, or one that could not be read,
       // stays where it is and only the chat goes.
       const v =
-        facts && !facts.sharedWithOther
+        facts && !facts.sharedWithOther && !unread(facts)
           ? judgeWorktree({ ...facts, dirty: false, merged: true, sharedWithOther: false })
           : null
       folder = !!v && v.safe && v.remove
@@ -1091,10 +1111,13 @@ export async function applyBulk(
       }
       folder = false
     }
+    let refused = false
+    const repos = (): string[] => (c.cwd && isRepoSet(c.cwd) ? setMembers(c.cwd).map((m) => m.name) : [])
+    const had = folder ? repos() : []
     if (folder) {
-      if (
-        !(await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now))
-      ) {
+      const went = await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now)
+      refused = went === 'refused'
+      if (went !== 'gone') {
         // The person said delete: the chat goes, the folder that would not go stays on disk. So does
         // one another chat came to work in meanwhile, ticked or not.
         if (!force.has(c.chatId) && ctx.use(c.cwd!, c.chatId).state !== 'used') {
@@ -1111,6 +1134,12 @@ export async function applyBulk(
       // no kv table (a bare test database)
     }
     out.removed.push({ chatId: c.chatId, workspaceId: c.workspaceId, title: c.title })
+    // A folder of its own that is still there: said to the person, who may have had no question at all.
+    if (hasFolder(c) && !sharesProjectFolder(c, ctx.projects) && allowed(c, deps)) {
+      const still = refused ? repos() : had
+      const gone = had.filter((r) => !still.includes(r))
+      ;(out.stays ??= []).push({ chatId: c.chatId, refused, ...(gone.length ? { gone } : {}) })
+    }
   }
   return out
 }

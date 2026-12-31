@@ -114,7 +114,7 @@ export function RoutinesOverview({ visible }: { visible: boolean }): React.JSX.E
       .map(([id, list]) => ({
         id,
         app: list[0].appId ?? null,
-        name: list[0].appId ? (apps.find((a) => a.id === list[0].appId)?.name ?? 'App') : (names.get(id) ?? 'Project'),
+        name: list[0].appId ? (apps.find((a) => a.id === list[0].appId)?.name ?? 'Agent') : (names.get(id) ?? 'Project'),
         routines: attentionOrder(list)
       }))
       .sort(

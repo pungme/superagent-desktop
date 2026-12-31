@@ -1,3 +1,4 @@
+import { bareAddress } from '../../../shared/bare-address'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DndContext, closestCenter, type Modifier } from '@dnd-kit/core'
 import {
@@ -10,7 +11,9 @@ import { CSS } from '@dnd-kit/utilities'
 import { useStore } from '../state'
 import { showLocalMenu } from '../lib/local-menu'
 import { SLIDE, still, useDragSensors } from '../lib/reorder'
-import { BrowserPane } from './BrowserPane'
+import { BrowserPane, openWaits } from './BrowserPane'
+import { savedTabs, saveTabs } from '../lib/chat-tabs'
+import { chatTab } from '../../../shared/chat-tabs'
 
 interface Tab {
   /**
@@ -23,12 +26,20 @@ interface Tab {
    */
   id: string
   initialUrl?: string
+  /** Saved while its page shut agents out: it is loaded again only when the person goes to the tab. */
+  asks?: boolean
 }
 
 /** What each tab's page last said about itself (title, favicon), kept for the
  *  session so a chat switch (which remounts this strip) doesn't drop every
  *  tab back to a bare hostname until its page next navigates. */
 const pageLook = new Map<string, { title?: string; favicon?: string }>()
+
+/** Pages that shut agents out now, or did when they were closed with the pane: the site, while it has no page yet. */
+const pageAsks = new Map<string, string>()
+/** Tabs whose page is, or asks for, another site than their address says: the name the person sees, and only they. */
+const shownNames = new Map<string, string>()
+const asking = (tabs: Tab[]): ReadonlySet<string> => new Set(tabs.filter((t) => t.asks).map((t) => t.id))
 
 /** Tabs closed in this run, per chat, newest last (⇧⌘T, or a tab's menu). */
 const closedTabs = new Map<string, { url: string; after?: string }[]>()
@@ -40,17 +51,8 @@ const newTabId = (basePaneId: string): string =>
   `${basePaneId}::t${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
 
 function load(basePaneId: string, initialUrl?: string): Tab[] {
-  try {
-    const raw = localStorage.getItem(`browserTabs:${basePaneId}`)
-    const saved = raw ? (JSON.parse(raw) as Tab[]) : []
-    // The base pane id must be among them even if storage somehow lost it
-    // (an older save, a manual edit) — restoring anything else would silently
-    // move the chat's one durable browser identity onto a throwaway id.
-    if (saved.some((t) => t.id === basePaneId)) return saved
-  } catch {
-    // fall through to a fresh single tab
-  }
-  return [{ id: basePaneId, initialUrl }]
+  const saved = savedTabs(basePaneId)
+  return saved.length ? saved : [{ id: basePaneId, initialUrl }]
 }
 
 /**
@@ -85,8 +87,20 @@ export function BrowserTabs({
   forceFill?: boolean
 }): React.JSX.Element {
   const [tabs, setTabs] = useState<Tab[]>(() => load(basePaneId, initialUrl))
-  const [chosenId, setChosenId] = useState<string | null>(null)
+  // Something was opened for this chat while its browser was not up: in front, in the tab that takes it.
+  const [chosenId, setChosenId] = useState<string | null>(() => (openWaits(basePaneId) ? chatTab(tabs, basePaneId) : null))
   const activeId = chosenId && tabs.some((t) => t.id === chosenId) ? chosenId : tabs[0].id
+  /** What is meant for the chat, not for one tab, happens here. */
+  const standId = chatTab(tabs.map((t) => ({ id: t.id, active: t.id === activeId })), basePaneId)
+  const setStandIn = useStore((s) => s.setStandIn)
+  useEffect(() => setStandIn(basePaneId, standId), [basePaneId, standId, setStandIn])
+  // An opened file or address: its tab comes to the front.
+  const openSeq = useStore((s) => s.previewSeq[basePaneId] ?? 0)
+  const [seenSeq, setSeenSeq] = useState(openSeq)
+  if (seenSeq !== openSeq) {
+    setSeenSeq(openSeq)
+    if (activeId !== standId) setChosenId(standId)
+  }
   const pageUrls = useStore((s) => s.pageUrl)
   // pageUrl is keyed by whatever BrowserPane's own workspaceId resolved to —
   // the real workspaceId for the base tab (so the sidebar's "has a page"
@@ -97,14 +111,32 @@ export function BrowserTabs({
     (t: Tab): string => (t.id === basePaneId && workspaceId ? workspaceId : t.id),
     [basePaneId, workspaceId]
   )
+  /**
+   * Tabs brought back that would ask for a sign-in: loaded behind the page the person looks at, one shut agents
+   * out of the browser, and computer use in every chat, with nothing on screen to say why.
+   */
+  const [waiting, setWaiting] = useState(() => asking(tabs))
+  const onScreen = visible ? activeId : null
+  useEffect(() => {
+    setWaiting((cur) => (onScreen && cur.has(onScreen) ? new Set([...cur].filter((id) => id !== onScreen)) : cur))
+  }, [onScreen])
   const urlOf = useCallback(
-    (t: Tab): string => pageUrls[pageUrlKey(t)] ?? '',
-    [pageUrls, pageUrlKey]
+    (t: Tab): string => pageUrls[pageUrlKey(t)] || pageAsks.get(t.id) || (waiting.has(t.id) ? (t.initialUrl ?? '') : ''),
+    [pageUrls, pageUrlKey, waiting]
   )
+
+  // The project's page (the file's chip, the sidebar's badge) is the first tab's; without one, its stand-in's.
+  const standUrl = standId === basePaneId ? null : (pageUrls[standId] ?? '')
+  const setPageUrl = useStore((s) => s.setPageUrl)
+  useEffect(() => {
+    if (standUrl === null || !workspaceId) return
+    setPageUrl(workspaceId, standUrl)
+    return () => setPageUrl(workspaceId, '')
+  }, [standUrl, workspaceId, setPageUrl])
 
   // Each tab's page title and favicon, straight from its pane's own state
   // events (the same ones BrowserPane's toolbar listens to).
-  const [, bumpLook] = useState(0)
+  const [looks, bumpLook] = useState(0)
   // Sorted: a reorder changes neither who is listened to nor where a page sits in the DOM.
   const tabIds = tabs
     .map((t) => t.id)
@@ -120,7 +152,13 @@ export function BrowserTabs({
               favicon: s.favicon ?? (s.loading ? prev?.favicon : undefined)
             }
           : {}
-        if (prev?.title === next.title && prev?.favicon === next.favicon) return
+        const asked = pageAsks.get(id)
+        const named = shownNames.get(id)
+        if (s.tabName) shownNames.set(id, s.tabName)
+        else shownNames.delete(id)
+        if (s.asks) pageAsks.set(id, s.asksAt ?? '')
+        else pageAsks.delete(id)
+        if (prev?.title === next.title && prev?.favicon === next.favicon && asked === pageAsks.get(id) && named === shownNames.get(id)) return
         pageLook.set(id, next)
         bumpLook((n) => n + 1)
       })
@@ -135,16 +173,28 @@ export function BrowserTabs({
   const [seededFor, setSeededFor] = useState(basePaneId)
   if (seededFor !== basePaneId) {
     setSeededFor(basePaneId)
-    setTabs(load(basePaneId, initialUrl))
-    setChosenId(null)
+    const saved = load(basePaneId, initialUrl)
+    setTabs(saved)
+    setWaiting(asking(saved))
+    setChosenId(openWaits(basePaneId) ? chatTab(saved, basePaneId) : null)
+    setSeenSeq(openSeq)
   }
 
   useEffect(() => {
-    localStorage.setItem(
-      `browserTabs:${basePaneId}`,
-      JSON.stringify(tabs.map((t) => ({ id: t.id, initialUrl: urlOf(t) || t.initialUrl })))
+    saveTabs(
+      basePaneId,
+      tabs.map((t) => ({
+        id: t.id,
+        initialUrl: urlOf(t) || (t.initialUrl && bareAddress(t.initialUrl)),
+        ...(waiting.has(t.id) || pageAsks.has(t.id) ? { asks: true } : {})
+      }))
     )
-  }, [basePaneId, tabs, urlOf])
+  }, [basePaneId, tabs, urlOf, waiting, looks])
+  const toggleBrowser = useStore((s) => s.toggleBrowser)
+  const closePane = (): void => {
+    window.cove.browserPaneClosed(basePaneId)
+    toggleBrowser(workspaceId ?? basePaneId.split('::')[0], true)
+  }
 
   // Mirror the tab set to main so browser_tabs and friends (which run in the
   // main process, not this window) can see and drive it.
@@ -244,6 +294,8 @@ export function BrowserTabs({
       if (id === activeId) setChosenId((from ?? next[Math.min(i, next.length - 1)] ?? next[0]).id)
       return next
     })
+    // The page itself too: left alive out of sight, it could go on starting downloads nobody can answer.
+    window.cove.browserDestroy(id)
   }
 
   // browser_open_tab / browser_switch_tab / browser_close_tab, from this
@@ -292,15 +344,19 @@ export function BrowserTabs({
           <SortableContext items={tabs.map((t) => t.id)} strategy={horizontalListSortingStrategy}>
             {tabs.map((t, i) => {
               const url = urlOf(t)
-              const look = url ? pageLook.get(t.id) : undefined
+              // One that is not loaded has its site's name, not what the page before said.
+              const look = url && !waiting.has(t.id) ? pageLook.get(t.id) : undefined
+              const name = waiting.has(t.id) ? undefined : shownNames.get(t.id)
+              const label = name ?? tabLabel(url, look?.title)
               const on = t.id === activeId
               return (
                 <TabButton
                   key={t.id}
                   id={t.id}
                   url={url}
-                  label={tabLabel(url, look?.title)}
-                  favicon={look?.favicon}
+                  label={label}
+                  tip={name || !url ? label : `${label}\n${url}`}
+                  favicon={name ? undefined : look?.favicon}
                   on={on}
                   // Safari's hairline between two quiet tabs; never beside the raised one.
                   sep={i > 0 && !on && tabs[i - 1].id !== activeId}
@@ -337,6 +393,7 @@ export function BrowserTabs({
         {/* In id order, not tab order: moving a tab never moves or reloads a page. */}
         {[...tabs]
           .sort((a, b) => a.id.localeCompare(b.id))
+          .filter((t) => t.id === onScreen || !waiting.has(t.id))
           .map((t) => (
             <div key={t.id} className={`cbt-pane ${t.id === activeId ? 'on' : ''}`}>
               <BrowserPane
@@ -357,11 +414,11 @@ export function BrowserTabs({
                 visible={visible && t.id === activeId}
                 mini={mini}
                 forceFill={forceFill}
-                // "Close this preview pane" (closable's own ✕) closes the whole
-                // browser surface for the chat — only the base tab should ever
-                // offer that. An extra tab's own ✕ lives in the tab strip above
-                // and just drops that one tab via closeTab.
                 closable={t.id === basePaneId && closable}
+                // "Close this preview pane" closes the whole browser surface for the chat, from any
+                // tab: the last one has no ✕ in the strip, and it need not be the first.
+                onClosePane={closable ? closePane : undefined}
+                standsFor={t.id === standId ? { basePaneId } : undefined}
               />
             </div>
           ))}
@@ -386,6 +443,7 @@ function TabButton({
   id,
   url,
   label,
+  tip,
   favicon,
   on,
   sep,
@@ -401,6 +459,8 @@ function TabButton({
   id: string
   url: string
   label: string
+  /** What the pointer over it says. */
+  tip: string
   favicon?: string
   on: boolean
   sep: boolean
@@ -462,7 +522,7 @@ function TabButton({
           onSelect(true)
         }
       }}
-      title={url ? `${label}\n${url}` : 'New tab'}
+      title={tip}
     >
       {favicon ? (
         <img className="cbt-tab-icon" src={favicon} alt="" draggable={false} />

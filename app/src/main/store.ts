@@ -1,3 +1,5 @@
+import { bareAddress, bareText } from '../shared/bare-address'
+import { stripStoredPasswords } from './bare-store'
 import { stripAppsStartup } from './strip-apps-startup'
 import {
   ensureChatSpaceColumn,
@@ -518,6 +520,14 @@ export function initStore(): void {
   // Apps made in Superagent (user-apps.ts).
   ensureUserApps(db)
 
+  try {
+    const n = stripStoredPasswords(db)
+    if (n) healthLog(`took the name and password out of ${n} saved addresses`)
+  } catch (e) {
+    // Tried again at the next start.
+    healthLog(`saved addresses not cleaned: ${(e as { code?: string }).code ?? 'error'}`)
+  }
+
   // E2E test hook: seed a deterministic workspace so tests don't need the native dialog.
   if (process.env.COVE_E2E_PROJECT) {
     const path = process.env.COVE_E2E_PROJECT
@@ -709,7 +719,7 @@ export function createBrowserWorkspace(groupId: string, name: string, url?: stri
     name,
     path,
     nextPosition('workspaces', ['groupId', groupId]),
-    url ?? null,
+    url ? bareAddress(url) : null,
     activeSpaceId()
   )
   return id
@@ -1195,6 +1205,8 @@ export interface ChatCut {
   key: string
 }
 const cutsKey = (chatId: string): string => `chatCuts:${chatId}`
+/** Emptied once: its first message no longer says when it began. */
+export const clearedKey = (chatId: string): string => `chatCleared:${chatId}`
 export function chatCuts(chatId: string): ChatCut[] {
   try {
     return JSON.parse(kvGet(cutsKey(chatId)) ?? '[]') as ChatCut[]
@@ -1611,6 +1623,7 @@ export function clearChat(chatId: string): void {
     ).run(now, chatId)
   })()
   kvDel(cutsKey(chatId))
+  kvSet(clearedKey(chatId), '1')
   tails.forget(chatId)
   tellCleared([chatId])
 }
@@ -1637,6 +1650,7 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
   for (const id of ids) {
     void transcriptRequest('clear', id).catch(console.error)
     kvDel(cutsKey(id))
+    kvSet(clearedKey(id), '1')
   }
   tails.forgetAll()
   tellCleared(ids)
@@ -1796,6 +1810,7 @@ export function deleteChat(chatId: string): void {
   kvDel(pendingKey(chatId))
   kvDel(nowKey(chatId))
   kvDel(cutsKey(chatId))
+  kvDel(clearedKey(chatId))
 }
 
 /**
@@ -2843,17 +2858,17 @@ function registerStoreIpcTail(): void {
    * The imports are dynamic to keep this out of the module graph at load time —
    * companion and files both import this file.
    */
-  ipcMain.handle('chat:delete', async (_e, id: string) => {
+  ipcMain.handle('chat:delete', async (_e, id: string, folderStays?: boolean) => {
     // The worktree deliberately outlives the chat. A branch row appears for it
     // (see 'worktree:menu' in index.ts) so the work can still be landed or
     // binned — "you could see the work but had no way to land it or bin it" is
     // the bug that row was added to fix. Removing it here would discard
     // uncommitted changes with --force, from a menu item that does not warn.
     // A copy that holds only links (it never changed a repo) has no work and no branch row, so
-    // nothing could ever bin it: it goes with the chat.
+    // nothing could ever bin it: it goes with the chat, unless its folder was said to stay.
     const cwd = getChat(id)?.cwd ?? null
     deleteChat(id)
-    if (cwd && folderUse(db, cwd).state === 'free') {
+    if (cwd && folderStays !== true && folderUse(db, cwd).state === 'free') {
       const { removeShellFolder } = await import('./leftover-folder')
       if (removeShellFolder(cwd)) broadcastToWindows('projects:changed', {})
     }
@@ -2958,7 +2973,7 @@ function registerStoreIpcTail(): void {
          visitCount = visitCount + 1,
          lastVisit = excluded.lastVisit,
          title = COALESCE(NULLIF(excluded.title, ''), title)`
-    ).run(url, title || '', at)
+    ).run(bareAddress(url), bareText(title || ''), at)
   })
   ipcMain.handle('history:search', (_e, query: string, limit = 6) => {
     const q = `%${query.trim()}%`
@@ -2980,7 +2995,9 @@ function registerStoreIpcTail(): void {
       db.prepare(
         'UPDATE workspaces SET browserUrl = ?, lastSessionId = ?, name = ? WHERE id = ?'
       ).run(
-        patch.browserUrl !== undefined ? patch.browserUrl : cur.browserUrl,
+        patch.browserUrl !== undefined
+          ? patch.browserUrl && bareAddress(patch.browserUrl)
+          : cur.browserUrl,
         patch.lastSessionId !== undefined ? patch.lastSessionId : cur.lastSessionId,
         patch.name ?? cur.name,
         id

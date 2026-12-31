@@ -204,6 +204,10 @@ describe("the agent's tools for using the Mac", () => {
     state.sealed = true
     await withClient(async (c) => {
       const { tools } = await c.listTools()
+      // From behind is the normal way; the front only when the person asked (2026-12-30).
+      const about = (n: string): string => tools.find((t) => t.name === n)?.description ?? ''
+      expect(about('computer_open_mac_app')).toContain('Pass background: true, the normal way')
+      expect(about('computer_do')).toContain('otherwise work from behind')
       expect(tools.length).toBeGreaterThan(10)
       // Each with arguments that would pass its schema.
       const fill = (sch: {

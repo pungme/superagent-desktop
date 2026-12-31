@@ -2,6 +2,7 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { join } from 'path'
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
+import { decide } from './decide'
 
 /**
  * The Conductor view, used for real: a small project and a 17-agent one. Open and back from an
@@ -111,7 +112,7 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     await expect(page.getByTestId('conductor-session')).toHaveCount(3)
     // Three agents: no search box. The header says Agents, and nothing says session or Main.
     await expect(page.locator('.cd-search')).toHaveCount(0)
-    await expect(panel).toContainText('Agents')
+    await expect(panel).toContainText('Conductor agents')
     for (const id of ['conductor-panel', 'conductor-mainhead', 'sidebar-conductor'])
       for (const word of [/\bSessions?\b/, /\bMain\b/])
         await expect(page.getByTestId(id)).not.toContainText(word)
@@ -164,14 +165,14 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     await page.getByRole('button', { name: 'Close', exact: true }).first().click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(2)
     await expect(page.getByTestId('conductor-filter-closed')).toContainText('1')
-    await expect(panel).toContainText('Agents 2')
+    await expect(panel).toContainText('Conductor agents 2')
     await page.getByTestId('conductor-filter-closed').click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(1)
     await page.getByTestId('conductor-session').first().hover()
     await page.getByRole('button', { name: 'Reopen' }).click()
     await expect(page.getByTestId('conductor-filter-closed')).toHaveText('Closed')
     await page.getByTestId('conductor-filter-active').click()
-    await expect(panel).toContainText('Agents 3')
+    await expect(panel).toContainText('Conductor agents 3')
 
     // A permission waiting: a short line, and Approve answers it.
     const ask = tool(t.mcp, t.ws, t.ids[0], 'permission_prompt', {
@@ -179,14 +180,14 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
       input: { file_path: '/p/e2e/conductor.spec.ts' }
     })
     ask.catch(() => undefined)
-    await expect(page.getByTestId('conductor-approval')).toContainText(
-      'Wants to edit /p/e2e/conductor.spec.ts'
+    await expect(page.getByTestId('conductor-decide')).toContainText(
+      'conductor.spec.ts'
     )
     await shot(page, 'small-approval')
-    await page.getByTestId('conductor-approve').click()
+    await decide(page, 'approve')
     expect(await ask).toContain('allow')
-    await expect(page.getByTestId('conductor-approval')).toHaveCount(0)
-    await expect(panel).toContainText('Agents 3')
+    await expect(page.getByTestId('conductor-decide')).toHaveCount(0)
+    await expect(panel).toContainText('Conductor agents 3')
   } finally {
     await t.app.close()
     t.cleanup()
@@ -236,7 +237,7 @@ test('17 agents: search, fold Closed, To-dos left with the list narrow, back aga
     await page.locator('.cd-search').fill('')
     await expect(page.getByTestId('conductor-session')).toHaveCount(14)
     // Closed folds and unfolds; the header count leaves closed ones out.
-    await expect(panel).toContainText('Agents 14')
+    await expect(panel).toContainText('Conductor agents 14')
     await page.getByTestId('conductor-filter-closed').click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(3)
     await page.getByTestId('conductor-filter-active').click()

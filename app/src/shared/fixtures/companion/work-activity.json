@@ -1,0 +1,15 @@
+{
+  "key": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+  "nonce": "AwMDAwMDAwMDAwMD",
+  "facts": {
+    "needsYou": 1,
+    "working": 3,
+    "ready": 4,
+    "at": 1900000000000,
+    "until": 1900000600000,
+    "since": 1899998000000,
+    "chat": "c1",
+    "request": "r1"
+  },
+  "sealed": "AwMDAwMDAwMDAwMDqraFFzDYGPW0141P3RTwhdaNqjjqm7cRzg/0axOHyMHENg64JCC8DHPy6XKzrMRssnqIpeDxfoB3Maxnd10Ri2mAPblQUrLi/BjDCiiShwhj9F+YWtLk1jlpNRZQ4x6yYoh+2rlsMe/edWDd098gEX6ZJtwJ17lClxuZkQDUWmN6BBWvncGsmJppX0j2eNmTVBHfL8UMSjapgyXRgMP/hAYC59AGH0iqhC2wQBZZAQosaO2C5hYhR8kb8LGGP/rIESIOzg8hXpSOouFHX+6ohZEofalKQtMJG8BHNLVcVeFRApQFK5S2l812gJsW6IYLFL/y8a7KmIRluWRbGhncPAOiEWzWtOUPgJJr+LOWEpg="
+}

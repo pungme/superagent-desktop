@@ -58,7 +58,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The script compares HEAD against origin/main, and checks the tag
           # for this version doesn't already exist.
@@ -82,7 +82,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # No token that can see drafts in the jobs that run the checks, so by number.
       - &draft-of-this-try
         name: Set up, the draft is of this try
@@ -94,7 +94,7 @@ jobs:
         env:
           MADE_IN: ${{ needs.draft.outputs.attempt }}
           THIS_TRY: ${{ github.run_attempt }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # Fails when package.json and the lockfile disagree. No install scripts: types do not need them.
@@ -111,7 +111,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - *draft-of-this-try
@@ -140,11 +140,11 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -164,7 +164,7 @@ jobs:
       - name: Set up, the cache key
         id: deps
         run: node scripts/deps-key.mjs >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.npm
           key: npm-downloads-${{ runner.os }}-${{ steps.deps.outputs.hash }}
@@ -208,7 +208,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up, the release is there
         run: node scripts/release.mjs check-draft or-public
         env:
@@ -251,7 +251,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Make the draft public
@@ -272,7 +272,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Mirror the Mac update feed
         run: node scripts/release.mjs mirror
         env:
@@ -311,7 +311,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Remove the draft
         run: node scripts/release.mjs discard
         env:

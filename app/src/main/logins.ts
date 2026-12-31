@@ -21,6 +21,7 @@ import { HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
 import { callerAllowed } from './peer-pid'
 import { findOnDisk } from './login-disk'
 import { requestLoginApproval, TOOL_WAIT_MS } from './hooks'
+import { isWatchTurn } from './watch-turn'
 import { askSecure } from './secure-ask'
 import { broadcastToWindows, workspaceIdFromPane } from './util'
 import {
@@ -35,6 +36,7 @@ import {
   type LoginInput,
   type LoginMeta
 } from '../shared/logins'
+import { watchSecretWhy } from '../shared/watch-message'
 
 /**
  * Saved logins: the vault, the agent's two tools (logins_list, sign_in), the
@@ -283,7 +285,7 @@ export function registerLoginTools(
             login: l.name,
             sites: l.origins,
             twoFactor: l.hasTotp,
-            here: l.allowedIn.includes(project)
+            here: !isWatchTurn(ctx.chatId) && l.allowedIn.includes(project)
               ? 'allowed on the sign-in page the person approved (another page asks again)'
               : 'asks the person first'
           })),
@@ -339,22 +341,32 @@ export function registerLoginTools(
           )
         let how: 'once' | 'always' | 'remembered' = 'remembered'
         const pageAt = pageKey(at)!
-        if (!vault().allowedAt(meta.id, project, pageAt)) {
+        // Work an Apple Watch message started: a kept yes does not count, and this one is not kept.
+        const watch = isWatchTurn(ctx.chatId)
+        if (watch || !vault().allowedAt(meta.id, project, pageAt)) {
           const asker = ctx.chatId ?? ctx.basePane
           const line = askLine(meta, origin!, pageAt)
           const answer = await askSecure(
             {
               chatId: asker,
               workspaceId: project,
-              mark: `login ${meta.id} ${meta.updatedAt} ${project} ${pageAt}`,
-              open: (signal, life) => requestLoginApproval(project, asker, line, signal, life),
+              mark: `${watch ? 'watch ' : ''}login ${meta.id} ${meta.updatedAt} ${project} ${pageAt}`,
+              open: (signal, life) =>
+                requestLoginApproval(project, asker, line, signal, {
+                  ...life,
+                  ...(watch ? { why: watchSecretWhy('login') } : {})
+                }),
               about: `this: ${line}`,
               thenCall: `Open ${pageAt} if it is not open any more, then call sign_in with “${meta.name}” again.`,
               signed: true,
-              onAlways: () => {
-                vault().allow(meta.id, project, pageAt)
-                return vault().allowedAt(meta.id, project, pageAt)
-              },
+              ...(watch
+                ? {}
+                : {
+                    onAlways: () => {
+                      vault().allow(meta.id, project, pageAt)
+                      return vault().allowedAt(meta.id, project, pageAt)
+                    }
+                  }),
               still: () => vault().list().some((l) => l.id === meta.id && l.updatedAt === meta.updatedAt)
             },
             extra.signal,
@@ -375,8 +387,8 @@ export function registerLoginTools(
               `Not signed in: the person said no to using “${meta.name}”. Don't ask again for this; carry on without it or ask them what to do.`
             )
           }
-          how = answer
-          if (answer === 'always') vault().allow(meta.id, project, pageAt)
+          how = watch ? 'once' : answer
+          if (how === 'always') vault().allow(meta.id, project, pageAt)
         }
         const record = vault().get(meta.id)
         if (!record) return text('Not signed in: that login was just removed.')

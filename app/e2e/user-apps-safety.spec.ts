@@ -1,6 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { SHOEBOX } from './_mac-apps'
 import { inApp, onAppsPage, openFromPage, rig, shoot, type Rig } from './_user-apps'
 
 /**
@@ -357,13 +358,13 @@ test('the message box beside an app keeps its words on one line, clear of the ic
   try {
     const { id } = await made(r, app, page)
     for (const [w, t, words] of [
-      [1440, 'light', 'Change this app…'],
-      [1200, 'light', /^(Change this app|Edit)…$/],
-      [1100, 'light', /^(Change this app|Edit)…$/],
+      [1440, 'light', 'Change this agent…'],
+      [1200, 'light', /^(Change this agent|Edit)…$/],
+      [1100, 'light', /^(Change this agent|Edit)…$/],
       // The narrowest with the chat beside the app, then with it under the app, as wide as the desk.
-      [1040, 'light', /^(Change this app|Edit)…$/],
-      [960, 'light', 'Change this app…'],
-      [960, 'dark', 'Change this app…']
+      [1040, 'light', /^(Change this agent|Edit)…$/],
+      [960, 'light', 'Change this agent…'],
+      [960, 'dark', 'Change this agent…']
     ] as const) {
       await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), w)
       await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), t)
@@ -475,6 +476,119 @@ test('an older page that is slow to go does not write over the newer one', async
       expect.soft(saved(), `${ms} ms`).toMatchObject({ 'd:both': '"new"', 'd:mine': `${ms + 1}` })
       expect.soft(await inApp(app, id, "superagent.data.get('mine')"), 'on the page too').toBe(ms + 1)
     }
+  } finally {
+    await app.close()
+  }
+})
+
+test('an app made only for light can be read in the dark', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  try {
+    const { id } = await made(r, app, page)
+    await app.evaluate(({ nativeTheme }) => (nativeTheme.themeSource = 'dark'))
+    await page.evaluate(() => localStorage.setItem('cove.theme', 'dark'))
+    await page.reload()
+    await openFromPage(page, id)
+    /** Behind its words: the lower right corner of its page, as red, green, blue and how solid it is. */
+    const ground = (): Promise<number[]> =>
+      app.evaluate(async ({ webContents }, id) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(`sa-app://${id}/`))!
+        wc.setBackgroundThrottling(false)
+        wc.invalidate()
+        await new Promise((r) => setTimeout(r, 400))
+        const p = (await wc.capturePage(undefined, { stayHidden: true })).toBitmap().subarray(-4)
+        return [p[2], p[1], p[0], p[3]]
+      }, id)
+    const show = async (n: number, html: string): Promise<void> => {
+      writeFileSync(join(r.data, 'apps', id, 'files', 'index.html'), `<!doctype html><title>${n}</title>${html}`)
+      await inApp(app, id, 'location.reload()')
+      await expect.poll(() => inApp(app, id, 'document.title + document.readyState')).toBe(`${n}complete`)
+    }
+    await show(1, '<h1>Words in no colour</h1>')
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true })
+      await shoot(app, page, id, join(SHOTS, 'mac-no-colours-dark.png'))
+    }
+    await expect.poll(ground).toEqual([255, 255, 255, 255])
+    // Made for both: as it was, with nothing white behind it.
+    const both = ['<meta name="color-scheme" content="light dark">', '<style>:root{color-scheme:light dark}</style>', '<style>:root{color-scheme:dark}</style>',
+      // Its dark look is only in a rule for it, here and in a file, or in the words themselves.
+      '<style>@media (prefers-color-scheme: dark){body{color:#ccc}}</style>', '<link rel="stylesheet" href="dark.css">', '<style>body{color:#ddd}</style>']
+    writeFileSync(join(r.data, 'apps', id, 'files', 'dark.css'), '@supports (color: red) { @media (prefers-color-scheme:dark) { h1 { color: #ccc } } }')
+    for (const [i, says] of both.entries()) {
+      await show(2 + i, `${says}<h1>Words</h1>`)
+      await expect.poll(async () => (await ground())[0], { message: says }).toBeLessThan(80)
+    }
+    // Before its page is written: Superagent's own outline, dark by a rule of its own.
+    rmSync(join(r.data, 'apps', id, 'files', 'index.html'))
+    await inApp(app, id, 'location.reload()')
+    await expect.poll(() => inApp(app, id, 'document.title + document.readyState')).toBe('Buildingcomplete')
+    await expect.poll(async () => (await ground()).every((c, i) => Math.abs(c - [30, 31, 36, 255][i]) < 6)).toBe(true)
+    // One with helpers has a stricter policy: its own ground stays, and one in no colour can be read too.
+    for (const [f, body] of Object.entries(SHOEBOX)) {
+      mkdirSync(dirname(join(r.data, 'apps', id, 'files', f)), { recursive: true })
+      writeFileSync(join(r.data, 'apps', id, 'files', f), body)
+    }
+    await inApp(app, id, 'location.reload()')
+    await expect.poll(() => inApp(app, id, 'document.title + document.readyState')).toBe('Shoeboxcomplete')
+    await expect.poll(async () => (await ground()).every((c, i) => Math.abs(c - [33, 30, 26, 255][i]) < 6)).toBe(true)
+    await show(19, '<h1>Words in no colour</h1>')
+    await expect.poll(ground).toEqual([255, 255, 255, 255])
+    // Its own ground is its own.
+    await show(20, '<style>body{background:#102030;color:#eee}</style><h1>Words</h1>')
+    // (Near enough: the picture is in the screen's own colours.)
+    await expect.poll(async () => (await ground()).every((c, i) => Math.abs(c - [16, 32, 48, 255][i]) < 6)).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('what the phone took the place of is offered, not lost', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  try {
+    const { id } = await made(r, app, page)
+    const older = page.getByRole('button', { name: 'Older entries' })
+    await expect(older).toHaveCount(0)
+    const file = join(r.data, 'apps', id, 'kept-aside.json')
+    writeFileSync(file, JSON.stringify({ entries: { 'd:list': ['["soup"]', '["soup","rice"]'] }, skipped: 3 }))
+    for (const t of ['light', 'dark'] as const) {
+      await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), t)
+      await page.evaluate((t) => localStorage.setItem('cove.theme', t), t)
+      await page.reload()
+      await openFromPage(page, id)
+      await expect(older).toBeVisible()
+      if (SHOTS) {
+        mkdirSync(SHOTS, { recursive: true })
+        await page.waitForTimeout(600)
+        await shoot(app, page, id, join(SHOTS, `mac-older-entries-${t}.png`))
+      }
+    }
+    const answer = (n: number): Promise<void> =>
+      app.evaluate(({ dialog, clipboard }, n) => {
+        const g = globalThis as unknown as { said: string[] }
+        g.said ??= []
+        clipboard.writeText = (t) => void g.said.push(t)
+        dialog.showMessageBox = (async (_w: unknown, o: Electron.MessageBoxOptions) => {
+          g.said.push(o.detail ?? '')
+          return { response: n, checkboxChecked: false }
+        }) as unknown as typeof dialog.showMessageBox
+      }, n)
+    const said = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { said: string[] }).said)
+    await answer(0)
+    await older.click()
+    await expect.poll(said).toHaveLength(2)
+    // It may have been a newer page on this Mac: the phone is not blamed.
+    expect((await said())[0]).toContain('changed somewhere else since')
+    expect((await said())[0] + (await older.getAttribute('title'))).not.toMatch(/phone/i)
+    expect((await said())[0]).toMatch(/list \(1 of 2\): \["soup"\]\nlist \(2 of 2\): \["soup","rice"\]\n\n3 more versions did not fit/)
+    expect((await said())[1]).toBe('list (1 of 2): ["soup"]\nlist (2 of 2): ["soup","rice"]')
+    await expect(older).toBeVisible()
+    await answer(1)
+    await older.click()
+    await expect(older).toHaveCount(0)
+    expect(existsSync(file)).toBe(false)
   } finally {
     await app.close()
   }

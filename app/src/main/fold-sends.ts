@@ -1,5 +1,6 @@
-import { INTERJECTION_OPENING } from '../shared/interjection'
 import { describeNotice, isSystemNotice, type NoticeKind } from '../shared/system-notice'
+
+export { stripInterjection } from '../shared/interjection'
 
 /**
  * Folding a quick burst of messages into one turn.
@@ -115,19 +116,6 @@ export function mergeParts(parts: FoldPart[]): FoldPart {
     images: parts.flatMap((p) => p.images),
     paths: parts.flatMap((p) => p.paths)
   }
-}
-
-
-/**
- * The window wraps a message sent while it believes a turn is running in a
- * "this is a course-correction" note. A message that main folds into a held
- * burst is not mid-turn — it is part of the turn about to start — so the note
- * would only mislead the agent. Takes it off; any other text is returned as is.
- */
-export function stripInterjection(text: string): string {
-  if (!text.startsWith(INTERJECTION_OPENING)) return text
-  const end = text.indexOf(']\n\n')
-  return end === -1 ? text : text.slice(end + 3)
 }
 
 /**

@@ -5,6 +5,8 @@
  * main/guardrail.ts): a shell script as is, `Edit <path>`, `Write <path>`, `<tool>: <arg>`, …
  */
 
+import { WATCH_CARD_LINE } from './watch-message'
+
 export interface ApprovalWords {
   /** One plain line, starting "Wants to": "Wants to run: git status", "Wants to edit app/src/Foo.tsx". */
   line: string
@@ -159,6 +161,42 @@ function words(cmd: string): string[] {
   return out
 }
 
+/** Off with the brackets around a group: `(set +x` → `set +x`. They hid what a command is from its name and its risk. */
+const ungroup = (cmd: string): string => cmd.replace(/^(?:\(\s*|\{\s+)+/, '')
+
+/** Inside brackets only these are passed over for the title: whatever else is there (`. some/file`) is named. */
+const GROUP_SETUP = /^(cd|set|shopt|unset|true|:)(\s|$)/
+/** Something runs, or is written, inside the word itself: `cd $(rm -rf x)`, `: > file`. */
+const DOES_MORE = /\$\(|`|[<>]/
+
+/** Without the closing brackets of `groups` opened earlier (`git push -f)`); its own pairs and quotes stay. */
+function closeGroups(cmd: string, groups: number): { cmd: string; left: number } {
+  let out = ''
+  let depth = 0
+  let q = ''
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i]
+    if (c === '\\' && q !== "'") {
+      out += c + (cmd[++i] ?? '')
+      continue
+    }
+    if (q) {
+      if (c === q) q = ''
+    } else if (c === '"' || c === "'") q = c
+    else if (c === '(') depth++
+    else if (c === ')') {
+      if (depth > 0) depth--
+      else if (groups > 0) {
+        groups--
+        out += ' '
+        continue
+      }
+    }
+    out += c
+  }
+  return { cmd: out.trim(), left: groups }
+}
+
 interface Script {
   /** The meaningful commands, in order (heredoc bodies left out, continuations joined). */
   commands: string[]
@@ -173,12 +211,20 @@ function parseScript(script: string): Script {
   const all: string[] = []
   const commands: string[] = []
   const inline = new Map<number, string>()
+  let groups = 0
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const doc = /<<-?\s*(['"]?)([A-Za-z_][\w]*)\1/.exec(line)
-    for (const cmd of splitCommands(line)) {
+    for (const raw of splitCommands(line)) {
+      const inner = ungroup(raw)
+      const opened = raw.slice(0, raw.length - inner.length)
+      groups += opened.split('(').length - 1
+      const closed = closeGroups(inner, groups)
+      groups = closed.left
+      const cmd = closed.cmd
+      if (!cmd || cmd === '}') continue
       all.push(cmd)
-      if (isSetup(cmd)) continue
+      if (opened ? GROUP_SETUP.test(cmd) && !DOES_MORE.test(cmd) : isSetup(cmd)) continue
       const c = core(cmd)
       const lang = interpreter(c, !!doc && cmd.includes('<<'))
       if (lang) inline.set(commands.length, lang)
@@ -388,6 +434,16 @@ function uploadPlace(said: string): string {
 /** The agent's tool for putting files on a web page (main/upload-approval.ts writes its preview). */
 export const UPLOAD_TOOL = 'mcp__cove-browser__browser_upload_file'
 
+type OwnAsk = (p: string) => { line: string; risk?: string } | null
+const lower: OwnAsk = (p) => ({ line: p[0].toLowerCase() + p.slice(1) })
+const OWN_ASKS: Record<string, OwnAsk> = {
+  create_routine: (p) => ({ line: `set up a routine, e${p.slice(1)}` }),
+  delete_routine: (p) => ({ ...lower(p)!, risk: 'deletes' }),
+  app_routine: (p) => ({ line: p.replace(/^Run now: /, 'run a routine now: ').replace(/^Turn on: /, 'turn on a routine: ') }),
+  app_routine_edit: lower,
+  conductor_merge_session: (p) => ({ ...lower(p)!, risk: p.startsWith('Merge') ? 'merges' : 'deletes' })
+}
+
 const SHELL_TOOL =
   /^(Bash|Run|shell|local_shell|exec|exec_command|run_command|run_shell_command|terminal)$/i
 
@@ -403,6 +459,11 @@ export function describeApproval(
   toolName: string | undefined,
   root?: string
 ): ApprovalWords {
+  // The line on every card of Watch work is about the card, not what it asks; `command` keeps it.
+  if (preview.startsWith(WATCH_CARD_LINE)) {
+    const words = describeApproval(preview.slice(WATCH_CARD_LINE.length), toolName, root)
+    return words.command ? { ...words, command: WATCH_CARD_LINE + words.command } : words
+  }
   const p = preview.trim()
   if (!p || p === '(shell command)') return { line: 'Wants to run a command' }
   if (!toolName) return describeShell(p, root)
@@ -434,6 +495,9 @@ export function describeApproval(
       command: p,
       risk: 'uses a key'
     }
+  // Superagent's own tools that ask in work a Watch message started (main/watch-ask.ts).
+  const say = own && Object.hasOwn(OWN_ASKS, own) ? OWN_ASKS[own](p) : null
+  if (say) return { line: clip(`Wants to ${say.line}`, 90), command: p, ...(say.risk ? { risk: say.risk } : {}) }
   const mail = own === 'mail_send' && /^Send email\b.*?\bto ([^\n]+)/.exec(p)
   if (mail)
     return {

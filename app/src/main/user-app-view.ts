@@ -1,5 +1,5 @@
 import { BrowserWindow, session, WebContentsView, type Session, type WebContents } from 'electron'
-import { watch, type FSWatcher } from 'node:fs'
+import { existsSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { toWindowPixels, withoutStealingFocus, type BrowserBounds } from './browser'
 import { hasKeyboard, watchPlace } from './keyboard-owner'
@@ -8,6 +8,8 @@ import { clampToContent } from './pane-guard'
 import { disown, takeOut } from './user-app-lock'
 import { pickForPage } from './user-app-pick'
 import { AppKeeper } from './user-app-keep'
+import { addAside, type Aside, dataRev, joinChanges, wellFormed, type PhoneChange } from './companion/apps-core'
+import type { WireAppSaved } from '../shared/companion-protocol'
 import { callHelper, exampleOf, strictPage } from './user-app-mac'
 import { teller } from './user-app-tell'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
@@ -18,6 +20,8 @@ import {
   applyData,
   listSource,
   readAppFile,
+  STYLE_ADDRESSES,
+  styleAddresses,
   readData,
   writeData,
   type AppData,
@@ -61,15 +65,30 @@ export function setUserAppsRoot(dir: string): void {
   rootDir = dir
 }
 const paths = (id: string): AppPaths => appPaths(rootDir, id)
+export const appFiles = (id: string): string => paths(id).files
 
 let tellUnsaved: () => void = () => undefined
 /** Called when an app's entries could not be saved, and when they were after all. */
 export function onAppUnsaved(cb: () => void): void {
   tellUnsaved = cb
 }
+let tellSaved: (id: string) => void = () => undefined
+/** Called when an open app's entries are on disk: what it holds may have changed. */
+export function onAppSaved(cb: (id: string) => void): void {
+  tellSaved = cb
+}
 const keep = new AppKeeper({
   read: (id) => readData(paths(id)),
-  write: (id, data) => writeData(paths(id), data),
+  write: (id, data) => {
+    writeData(paths(id), data)
+    setImmediate(() => {
+      try {
+        tellSaved(id)
+      } catch (e) {
+        console.error('[user-apps] could not tell what was saved', id, e)
+      }
+    })
+  },
   told: () => tellUnsaved()
 })
 export const appUnsaved = (id: string): boolean => keep.unsaved(id)
@@ -92,7 +111,7 @@ const BUILDING = page(
   `<title>Building</title><div class="b" style="width:220px;height:24px"></div><div class="b" style="width:340px;height:12px;margin-top:14px;max-width:100%"></div><div class="r"><div class="b" style="height:190px"></div><div class="b" style="height:190px"></div></div><div class="b" style="height:150px;margin-top:16px"></div>`
 )
 const TOO_BIG = page(
-  '<title>Too big</title><p>This app is too big to open: it can be 5 MB in all. Ask in the chat to make it smaller.</p>'
+  '<title>Too big</title><p>This agent’s page is too big to open: it can be 5 MB in all. Ask in the chat to make it smaller.</p>'
 )
 
 /** Apps served with the policy for apps that use the Mac: from the first such page on, until Superagent quits. */
@@ -173,8 +192,11 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
  * last entries as it goes. Kept per app: a view that is closing can take seconds, and the app be open again.
  */
 interface AppPages {
-  /** `newer`: the entries a newer page saved since. This one may not write over them, also once the newer one is gone. */
-  list: { wc: WebContents; frame: string; newer: Set<string> }[]
+  /**
+   * `newer`: the entries the phone or a newer page saved since. This one may not write over them, also once the newer one is gone.
+   * `unseen`: what an older page, slow to go, saved since. This one may, and what it takes the place of is kept aside.
+   */
+  list: { wc: WebContents; frame: string; newer: Set<string>; unseen: Map<string, string | null> }[]
   restarted: number
   /** The next start is ours, not one of the page's: the one still going keeps its place. */
   ours: boolean
@@ -191,7 +213,13 @@ function pagesFor(id: string): AppPages {
 async function lockPage(
   id: string,
   wc: WebContents,
-  data: { get: () => AppData; save: (d: AppData) => void; pages: AppPages },
+  data: {
+    get: () => AppData
+    save: (d: AppData) => void
+    pages: AppPages
+    /** Entries that lost to newer ones, for the person to have after all. */
+    aside?: (rows: unknown[][]) => void
+  },
   mac: (name: unknown, inputs: unknown) => Promise<MacAnswer>
 ): Promise<void> {
   const own = `${APP_SCHEME}://${id}/`
@@ -235,7 +263,7 @@ async function lockPage(
     if (ok) {
       const frame = frameOf(e)
       const before = pages.list.filter((p) => p.wc === wc && p.frame !== frame).slice(0, pages.ours ? 2 : 1)
-      pages.list = [{ wc, frame, newer: new Set() }, ...pages.list.filter((p) => p.wc !== wc || before.includes(p))]
+      pages.list = [{ wc, frame, newer: new Set(), unseen: new Map() }, ...pages.list.filter((p) => p.wc !== wc || before.includes(p))]
       pages.ours = false
     }
     e.returnValue = ok ? { ...data.get() } : {}
@@ -243,13 +271,21 @@ async function lockPage(
   wc.ipc.on('sa-app:save', (e, changes) => {
     const at = pages.list.findIndex((p) => p.wc === wc && p.frame === frameOf(e))
     if (at < 0) return
-    const { newer } = pages.list[at]
+    const { newer, unseen } = pages.list[at]
+    const late = Array.isArray(changes) ? changes.filter((c) => Array.isArray(c) && newer.has(c[0])) : []
+    if (late.length) data.aside?.(late)
     const take = Array.isArray(changes) ? changes.filter((c) => !newer.has(c?.[0])) : changes
     const next = applyData(data.get(), take)
     if (next.ok) {
       if (!take.length) return
       data.save(next.data)
-      for (const [k] of take as [string][]) pages.list.slice(at + 1).forEach((p) => p.newer.add(k))
+      const rows = take as [string, string | null][]
+      const over = rows.filter(([k]) => unseen.has(k)).map(([k]) => [k, unseen.get(k)])
+      if (over.length) data.aside?.(over)
+      for (const [k, v] of rows) {
+        unseen.delete(k)
+        pages.list.forEach((p, i) => (i > at ? p.newer.add(k) : i < at && p.unseen.set(k, v)))
+      }
       // The new page already took its entries, without these: it starts once more. Not again and
       // again, for one that saves each time it goes.
       const top = pages.list[0].wc
@@ -355,6 +391,57 @@ function freshen(l: Live): void {
   l.view.webContents.reload()
 }
 
+/** A page that loads itself again and again is asked, and its style files are read, no more often than this. */
+const GROUND_EVERY_MS = 500
+const DARK_RULE = /prefers-color-scheme\s*:\s*dark/i
+/**
+ * Whether the page is made for the dark: it says so, has rules for it, or its words are light. If not
+ * known, its style files, which a page without an origin cannot read itself. Asked in a world of our
+ * own, so it only reads. The page writes the addresses, and what it says is read by main, which runs every
+ * window: a few short ones only (STYLE_ADDRESSES), looked at again there (styleAddresses). The phone asks the same (AppPageScripts.swift, saysDark).
+ */
+const SAYS_DARK = String.raw`(() => {
+  const says = (t) => /\bdark\b/i.test(t), query = (t) => ${DARK_RULE}.test(t ?? '')
+  const has = (rules) => [...rules].some((r) => query(r.media?.mediaText) || (r.cssRules && has(r.cssRules)) || (r.styleSheet && within(r.styleSheet)))
+  const files = [...document.querySelectorAll('link[rel~="stylesheet" i]')].map((l) => l.href)
+  const within = (sheet) => { try { return query(sheet.media.mediaText) || has(sheet.cssRules) } catch { files.push(sheet.href); return false } }
+  const c = document.body && getComputedStyle(document.body).color.match(/^rgba?\((\d+), (\d+), (\d+)/)
+  return says(getComputedStyle(document.documentElement).colorScheme) ||
+    [...document.querySelectorAll('meta[name="color-scheme" i]')].some((m) => says(m.content)) ||
+    [...document.styleSheets, ...document.adoptedStyleSheets].some(within) ||
+    !!c && 0.3 * c[1] + 0.6 * c[2] + 0.1 * c[3] > 140 ||
+    [...new Set(files.map(String))].filter((u) => u.length < ${STYLE_ADDRESSES.chars}).slice(0, ${STYLE_ADDRESSES.count})
+})()`
+/** One that is not has the engine's black words, and nothing behind them: on the dark ground nobody can read it. */
+function groundOf(id: string, view: WebContentsView): void {
+  const wc = view.webContents
+  const darkFile = (url: string): boolean => {
+    const f = readAppFile(paths(id).files, id, url)
+    return f.ok && DARK_RULE.test(f.body.toString('utf8'))
+  }
+  let last = -Infinity
+  let later: ReturnType<typeof setTimeout> | undefined
+  const look = (): void => {
+    later = undefined
+    if (wc.isDestroyed()) return
+    last = performance.now()
+    void wc.executeJavaScriptInIsolatedWorld(1001, [{ code: SAYS_DARK }]).then(
+      (r) => {
+        const dark = r === true || styleAddresses(r).some(darkFile)
+        last = performance.now()
+        if (!wc.isDestroyed()) view.setBackgroundColor(dark ? '#00000000' : '#ffffff')
+      },
+      () => undefined
+    )
+  }
+  wc.on('dom-ready', () => {
+    if (later) return
+    const wait = last + GROUND_EVERY_MS - performance.now()
+    if (wait > 0) later = setTimeout(look, wait)
+    else look()
+  })
+}
+
 const opening = new Map<string, Promise<Live>>()
 function open(window: BrowserWindow, id: string): Promise<Live> {
   const l = live.get(id)
@@ -367,9 +454,10 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     // Clear, so the page's own ground shows and nothing flashes white in the dark.
     view.setBackgroundColor('#00000000')
     const wc = view.webContents
+    groundOf(id, view)
     const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, pressedAt: 0, watcher: null }
     try {
-      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d), pages: pagesFor(id) }, (name, inputs) =>
+      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d), pages: pagesFor(id), aside: (rows) => keepAside(id, rows) }, (name, inputs) =>
         callHelper(
           {
             id,
@@ -422,7 +510,7 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     live.set(id, next)
     sweepWhileOpen()
     // A page that loads may bring its window forward: never over the app the person is in.
-    const load = (): Promise<void> => wc.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
+    const load = (): Promise<void> => wc.loadURL(`${APP_SCHEME}://${id}/index.html`).catch((e) => console.error('[user-apps] its page did not load', id, e))
     void (window.isFocused() ? load() : withoutStealingFocus(load))
     return next
   })().finally(() => opening.delete(id))
@@ -488,6 +576,7 @@ export function forgetApp(id: string): void {
   pagesFor(id).list = []
   pagesOf.delete(id)
   keep.forget(id)
+  asideHeld.delete(id)
   wanted.delete(id)
 }
 export const openApps = (): { id: string; shown: boolean }[] =>
@@ -500,6 +589,127 @@ export async function appStill(id: string): Promise<string | null> {
   if (!l?.shown) return null
   const img = await l.view.webContents.capturePage().catch(() => null)
   return img && !img.isEmpty() ? `data:image/jpeg;base64,${img.toJPEG(82).toString('base64')}` : null
+}
+
+/* ---------- the person's phone, with the same app open (companion/apps-rpc.ts) ---------- */
+
+const letGo = new Map<string, ReturnType<typeof setTimeout>>()
+/** What an app keeps, for the phone: in memory while it asks, let go of a while after. */
+export function appKeeps(id: string): AppData {
+  clearTimeout(letGo.get(id))
+  const t = setTimeout(() => {
+    letGo.delete(id)
+    if (!live.has(id) && !opening.has(id)) keep.release(id)
+  }, 60_000)
+  t.unref?.()
+  letGo.set(id, t)
+  return keep.data(id)
+}
+
+/** Beside the app's entries: what an older page had for entries the phone or a newer page changed. One file, no bigger than the entries. */
+const asideFile = (id: string): string => join(paths(id).dir, 'kept-aside.json')
+/** What the disk would not take: offered until Superagent is closed. */
+const asideHeld = new Map<string, Aside>()
+export const hasAside = (id: string): boolean => asideHeld.has(id) || existsSync(asideFile(id))
+export function readAside(id: string): Aside {
+  const held = asideHeld.get(id)
+  if (held) return held
+  try {
+    const a = JSON.parse(readFileSync(asideFile(id), 'utf8')) as Aside
+    const ok = Object.values(a.entries).every((l) => Array.isArray(l) && l.every((v) => typeof v === 'string'))
+    if (ok && Number.isFinite(a.skipped)) return a
+  } catch {
+    // none yet, or not readable
+  }
+  return { entries: {}, skipped: 0 }
+}
+export function dropAside(id: string): void {
+  asideHeld.delete(id)
+  rmSync(asideFile(id), { force: true })
+  tellUnsaved()
+}
+
+/**
+ * What an older page had for entries the phone or a newer page changed too: a page off screen, or one
+ * that is slow to go, whose last entries come when the next is there. It is put beside the app's
+ * entries (addAside), and the app's bar offers it to the person.
+ */
+function keepAside(id: string, rows: unknown[][]): void {
+  const now = keep.data(id)
+  const had = readAside(id)
+  const next = addAside(had, rows.filter(([k, v]) => typeof v === 'string' && now[k as string] !== v) as [string, string][])
+  if (next !== had) {
+    const told = hasAside(id)
+    try {
+      writeFileSync(asideFile(id), JSON.stringify(next), { mode: 0o600 })
+      asideHeld.delete(id)
+    } catch (e) {
+      asideHeld.set(id, next)
+      console.error('[user-apps] could not keep aside', id, e)
+    }
+    if (!told) tellUnsaved()
+  }
+}
+
+/** The page here hands over all it has and changes nothing until told. False: it does not answer. */
+function hold(l: Live): Promise<boolean> {
+  const wc = l.view.webContents
+  if (wc.isDestroyed()) return Promise.resolve(true)
+  return new Promise((done) => {
+    const end = (ok: boolean): void => {
+      clearTimeout(t)
+      wc.ipc.removeListener('sa-app:held', yes)
+      done(ok)
+    }
+    const yes = (e: Electron.IpcMainEvent): void => {
+      if (e.senderFrame && e.senderFrame === wc.mainFrame) end(true)
+    }
+    const t = setTimeout(() => end(false), 2000)
+    wc.ipc.on('sa-app:held', yes)
+    wc.send('sa-app:hold')
+  })
+}
+
+/**
+ * Entries made on the phone. "Saved" is said only once they are on this Mac's disk. The page here is
+ * asked for its newest first and shows the phone's after, so neither writes over the other.
+ */
+export async function savePhoneChanges(id: string, changes: PhoneChange[]): Promise<WireAppSaved> {
+  const l = live.get(id)
+  if (l && !(await hold(l))) {
+    if (!l.view.webContents.isDestroyed()) l.view.webContents.send('sa-app:go-on')
+    return { busy: true }
+  }
+  const goOn = (): void => {
+    if (l && !l.view.webContents.isDestroyed()) l.view.webContents.send('sa-app:go-on')
+  }
+  const before = appKeeps(id)
+  const joined = joinChanges(before, changes)
+  if (!joined.ok) {
+    goOn()
+    return 'conflict' in joined ? { conflict: joined.conflict } : { full: true }
+  }
+  if (joined.keys.length) {
+    keep.save(id, joined.data)
+    // Also a page that is closing: it is no longer held, and saves as it goes.
+    for (const p of pagesOf.get(id)?.list ?? []) for (const k of joined.keys) p.newer.add(k)
+    const now = live.get(id)
+    if (now) {
+      now.stale = true
+      if (now.shown) {
+        now.stale = false
+        // Once more for what was entered since it was held: a page that is on its way out may not be heard.
+        void hold(now).then(() =>
+          withoutStealingFocus(() =>
+            now.view.webContents.isDestroyed()
+              ? Promise.resolve()
+              : now.view.webContents.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
+          )
+        )
+      } else goOn() // Off screen it goes on as it is until it is shown: what it saves is sorted as it comes (`newer`).
+    }
+  } else goOn()
+  return keep.flush(id) ? { saved: true, data: dataRev(wellFormed(keep.data(id))), was: dataRev(wellFormed(before)) } : { unsaved: true }
 }
 
 /* ---------- its agent's look at it ---------- */
