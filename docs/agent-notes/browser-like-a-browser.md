@@ -19,6 +19,11 @@ toolbar leaves the card and stands above it. Never let only the page know (a ref
 Back and ✕. A picked screen size holds for that document. A frame shrinks the page by its zoom; main keeps whose zoom is on
 the page (`frameZoomed`), so a pane shown again drops a frame's and keeps the person's (`browserLeaveFrameZoom`). Pages are in no window screenshot: use `layers()` in the e2e below.
 
+**Zoom.** Chromium has one zoom per site, shared by all pages on it and kept on disk. Main keeps each pane's own (`zoomFactors`, also
+while it sleeps) and `holdZoom` puts it on the page when it is shown, navigates, or another page goes; never on a hidden page, which would
+change the one on screen. A page seen for the first time takes over a whole step (the person's), not a frame's scale (`shared/page-zoom.ts`).
+Two pages of one site on screen AT ONCE (split) still share it: Electron has no zoom per page. Test: `e2e/browser-zoom.spec.ts`.
+
 **Bars** (`BrowserBars.tsx`) are in the flow between toolbar and page: nothing can be drawn over a native view.
 
 **Links and tabs.** The person's click on a new-tab link opens a tab beside theirs (`BrowserTabs.tsx`); an agent's click still loads in its page

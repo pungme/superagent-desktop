@@ -45,6 +45,7 @@ import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
 import { getRecentHistory } from './store'
+import { firstZoom } from '../shared/page-zoom'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
 import { openInSystemBrowser } from './links'
 import { chatTabs } from './chat-browser-tabs'
@@ -1220,6 +1221,7 @@ function attachPaneView(pane: BrowserPane): void {
   pane.visible = true
   paneHiddenAt.delete(pane.id)
   touchPane(pane.id)
+  holdZoom(pane.id)
   for (const [w, of] of unseenPopups) {
     if (of !== pane.id) continue
     unseenPopups.delete(w)
@@ -1290,6 +1292,7 @@ function makePane(
   }
   watchPlace(window, id, wc)
   wc.on('did-navigate', sendState)
+  wc.on('did-navigate', () => holdZoom(id))
   wc.on('did-navigate-in-page', sendState)
   // Google turned the sign-in away because the agent's debugger is attached:
   // take the agent's hands off and try once more; give them back when the
@@ -1624,15 +1627,37 @@ function bigPaneOf(id: string): boolean {
   return !!bigPane && (id === bigPane || id.startsWith(`${bigPane}::`))
 }
 
-// Track the intended zoom per pane. getZoomFactor() doesn't reflect a just-set
-// value within the same tick, so reading it back would drop rapid +/- clicks.
+// The zoom each pane is meant to have. getZoomFactor() doesn't reflect a just-set
+// value within the same tick, so reading it back would drop rapid +/- clicks. And
+// Chromium has one zoom per SITE, shared by every page on it and kept on disk: what a
+// page really has may be another chat's. So this is kept while the page sleeps, and put
+// on it again whenever it is shown (holdZoom).
 const zoomFactors = new Map<string, number>()
 /** Panes whose zoom is a screen frame's (desktop, phone, mini), not the person's. Kept here: the window forgets it when the pane is unmounted. */
 const frameZoomed = new Set<string>()
 
 /** The pane fills its place: a zoom left by a frame goes, the person's own stays. Returns the zoom on the page. */
 function leaveFrameZoom(id: string): number {
-  return frameZoomed.has(id) ? applyZoom(id, 'reset') : (zoomFactors.get(id) ?? 1)
+  // Also for a sleeping page, which the window asks about before it wakes.
+  if (frameZoomed.delete(id)) zoomFactors.set(id, 1)
+  holdZoom(id)
+  return zoomFactors.get(id) ?? 1
+}
+
+/** Put a page on screen at the zoom its toolbar says, whatever another page on the same site did to it. */
+function holdZoom(id: string): void {
+  const pane = panes.get(id)
+  const wc = livePage(pane)
+  // Not while hidden: that would change the page somebody looks at. Beside its phone twin the two share a site.
+  if (!pane?.visible || !wc || pane.window.isDestroyed() || twin?.forPane === id) return
+  let zoom = zoomFactors.get(id)
+  if (zoom === undefined) {
+    if (!/^(https?|file):/.test(wc.getURL())) return
+    zoom = firstZoom(wc.getZoomFactor())
+    zoomFactors.set(id, zoom)
+    if (zoom !== 1) pane.window.webContents.send(`browser:zoom:${id}`, zoom)
+  }
+  if (Math.abs(wc.getZoomFactor() - zoom) > 0.001) wc.setZoomFactor(zoom)
 }
 
 /** Step/reset the pane's zoom, clamp it, tell the renderer, and return the factor. */
@@ -1672,9 +1697,17 @@ export function ensureBackgroundPane(window: BrowserWindow, paneId: string): voi
   ensureOffscreenPane(window, paneId, SHARED_BROWSER_PARTITION)
 }
 
+/** A page went away: the ones still on screen may have carried its zoom. */
+function holdShownZooms(): void {
+  for (const id of panes.keys()) holdZoom(id)
+}
+
 /** One page is closed for good, a tab of a chat for one. What waits in its bars goes with it. */
 export function destroyBrowserPane(id: string): void {
   closePane(id)
+  zoomFactors.delete(id)
+  frameZoomed.delete(id)
+  holdShownZooms()
   closePaneDownloads(id)
 }
 
@@ -1688,8 +1721,6 @@ function closePane(id: string): void {
   paneHiddenAt.delete(id)
   lastState.delete(id)
   browserBus.emit('state', { paneId: id, state: null })
-  zoomFactors.delete(id)
-  frameZoomed.delete(id)
   faviconByPane.delete(id)
   errorUrlByPane.delete(id)
   detachedWhileAway.delete(id)
@@ -2333,6 +2364,7 @@ export function registerBrowserIpc(): void {
     const pane = panes.get(id)
     watchdogHidden.delete(id)
     if (pane) hidePane(pane)
+    holdShownZooms()
   })
   ipcMain.on('browser:navigate', (_e, id: string, rawUrl: string, restore?: boolean) => {
     const wc = getPaneWebContents(id)
