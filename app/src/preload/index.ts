@@ -469,7 +469,8 @@ export interface CoveApi {
   browserSetBounds: (id: string, b: { x: number; y: number; width: number; height: number }) => void
   browserHide: (id: string) => void
   browserAlive: (id: string) => void
-  browserNavigate: (id: string, url: string) => void
+  /** `restore`: only where the pane was last time; it gives way to a page an agent just opened there. */
+  browserNavigate: (id: string, url: string, restore?: boolean) => void
   browserBack: (id: string) => void
   browserForward: (id: string) => void
   /** Reload the page, bypassing the cache — the pane is always a dev server or a page the agent just edited, so a cached reload has no use here. Always reloads, even mid-load. */
@@ -2482,7 +2483,7 @@ const cove: CoveApi = {
   browserSetBounds: (id, b) => ipcRenderer.send('browser:set-bounds', id, b),
   browserHide: (id) => ipcRenderer.send('browser:hide', id),
   browserAlive: (id) => ipcRenderer.send('browser:alive', id),
-  browserNavigate: (id, url) => ipcRenderer.send('browser:navigate', id, url),
+  browserNavigate: (id, url, restore) => ipcRenderer.send('browser:navigate', id, url, restore),
   browserBack: (id) => ipcRenderer.send('browser:back', id),
   browserForward: (id) => ipcRenderer.send('browser:forward', id),
   browserReload: (id) => ipcRenderer.send('browser:reload', id),

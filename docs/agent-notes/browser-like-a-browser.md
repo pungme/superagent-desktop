@@ -25,6 +25,8 @@ addresses, chat links, previews, the file's chip, ⌘R, the pane's ✕ and the p
 `standingTab` / `agentChatTab` (`main/chat-browser-tabs.ts`), which remember a chat's tabs while it is off screen and learn the saved ones at the start
 (`lib/chat-tabs.ts`). Never send anything to "<project>::<chat>" as if it were a page: on 2026-12-31 files opened after the first tab was closed
 went nowhere. An opened file brings its tab to the front and loads once (`handledPreviewSeq`), not again in the next tab that stands in.
+`browserNavigate(id, url, restore)`: only a restore gives way to a page the agent opened in the last 3 s. Before, a file opened just after it was
+dropped without a word. With the app behind others a page appears about 2.5 s late, on purpose (`withoutStealingFocus`); a hidden test is always behind.
 
 **Downloads** (`main/page-downloads.ts`, rules and words `shared/page-downloads.ts`). The person's click saves to Downloads at once. A program, an agent's click or a page
 on its own waits as a row; until the yes it is only `<userData>/browser-downloads/<id>.part`. Files get macOS's quarantine

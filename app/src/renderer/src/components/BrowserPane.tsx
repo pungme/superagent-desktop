@@ -1023,8 +1023,11 @@ export function BrowserPane({
         openIdRef.current === paneId || handledPreviewSeq.get(openIdRef.current) !== previewSeqRef.current
       const target = (asked ? previewUrlRef.current : undefined) ?? initialUrl
       if (target) {
+        // Opened just now, or only where this pane was last time?
+        const seq = previewSeqRef.current
+        const restore = !(seq && previewUrlRef.current && handledPreviewSeq.get(openIdRef.current) !== seq)
         if (asked && previewSeqRef.current) handledPreviewSeq.set(openIdRef.current, previewSeqRef.current)
-        window.cove.browserNavigate(paneId, target)
+        window.cove.browserNavigate(paneId, target, restore)
       } else if (!closable) window.cove.browserShowEmpty(paneId)
     })
 

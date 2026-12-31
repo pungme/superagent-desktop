@@ -2325,12 +2325,13 @@ export function registerBrowserIpc(): void {
     watchdogHidden.delete(id)
     if (pane) hidePane(pane)
   })
-  ipcMain.on('browser:navigate', (_e, id: string, rawUrl: string) => {
+  ipcMain.on('browser:navigate', (_e, id: string, rawUrl: string, restore?: boolean) => {
     const wc = getPaneWebContents(id)
     const url = normalizeUrl(rawUrl)
     // The mount's URL restore, arriving after the agent already loaded a page
-    // here — dropping it keeps the agent's page on screen.
-    if (agentLoadedRecently(id) && wc && url !== wc.getURL()) {
+    // here — dropping it keeps the agent's page on screen. Only a restore: a file or address somebody
+    // opened just after the agent's page is what they want to see (it was dropped too, without a word).
+    if (restore === true && agentLoadedRecently(id) && wc && url !== wc.getURL()) {
       paneLog('navigate-skipped-stale-restore', id, url.slice(0, 100))
       return
     }

@@ -6,7 +6,7 @@ import { createServer, Server } from 'http'
 import type { AddressInfo } from 'net'
 
 /**
- * A closed tab's page is really gone, with the downloads that waited in it, and a pop-up without a link back
+ * What is opened for a chat is seen. A closed tab's page is really gone, with the downloads that waited in it, and a pop-up without a link back
  * shows its page (Electron hands us that one; the Shift-click, where it does not, is in popup-window.test.ts). Driven by the agent's tools and the pages' own scripts: no clicks, no keys. The rules
  * themselves: main/browser-guards.test.ts, main/popup-window.test.ts.
  */
@@ -377,4 +377,60 @@ test('a file opened while another tab is in front comes to the front', async () 
   await tool('open_file', { path: d.path })
   await expect.poll(onScreen).toEqual([d.url])
   expect(await typed('ten')).toEqual(['typed in ten'])
+})
+
+// --- A file opened just after the agent's page ---
+
+/** The window with its pages in it (pages are native views, in no screenshot of the window), for _compose-layers.py. */
+async function layers(name: string): Promise<void> {
+  const base = (await window.screenshot()).toString('base64')
+  const parts = await app.evaluate(async ({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow())!
+    const { width, height } = win.getContentBounds()
+    const out = [{ x: 0, y: 0, w: width, h: height, png: '' }]
+    for (const v of win.contentView.children) {
+      const b = v.getBounds()
+      const wc = (v as Electron.WebContentsView).webContents
+      if (b.width < 50 || !/^(https?|file):/.test(wc?.getURL() ?? '')) continue
+      out.push({ x: b.x, y: b.y, w: b.width, h: b.height, png: (await wc.capturePage()).toPNG().toString('base64') })
+    }
+    return out
+  })
+  parts[0].png = base
+  writeFileSync(join(process.env.LIMIT_SHOTS!, `${name}.json`), JSON.stringify(parts))
+}
+
+test("the first file opened in a new chat shows, also right after the agent's page", async () => {
+  // As for a person who has the app in front: behind other apps a page waits for its load on purpose.
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find((w) => !w.getParentWindow())!.isFocused = () => true
+  })
+  chatId = await window.evaluate((w) => window.cove.chatCreate(w), wsId)
+  await show(chatId)
+  await tool('browser_navigate', { url: siteUrl + 'agent' })
+  await expect.poll(onScreen).toEqual([siteUrl + 'agent'])
+  const first = join(projectDir, 'plan.svg')
+  writeFileSync(
+    first,
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260"><rect width="400" height="260" fill="#0f766e"/><text x="30" y="70" font-family="system-ui" font-size="30" fill="white">First file</text><circle cx="300" cy="170" r="56" fill="#fbbf24"/></svg>'
+  )
+  const url = `file://${encodeURI(first)}`
+  await tool('open_file', { path: first })
+  await expect.poll(onScreen, { timeout: 4000 }).toEqual([url])
+  for (const theme of ['light', 'dark'] as const) {
+    if (!process.env.LIMIT_SHOTS) break
+    await tool('app_set_setting', { setting: 'theme', value: theme })
+    await window.waitForTimeout(700)
+    await layers(`first-file-${theme}`)
+  }
+
+  // A pane that only comes back where it was still gives way to the agent's page.
+  const id = `${wsId}::${chatId}`
+  await tool('browser_navigate', { url: siteUrl + 'later' })
+  await window.evaluate(([i, u]) => window.cove.browserNavigate(i, u, true), [id, siteUrl + 'old'])
+  await window.waitForTimeout(700)
+  expect(await onScreen()).toEqual([siteUrl + 'later'])
+  // An address somebody asked for does not.
+  await window.evaluate(([i, u]) => window.cove.browserNavigate(i, u), [id, siteUrl + 'asked'])
+  await expect.poll(onScreen).toEqual([siteUrl + 'asked'])
 })
