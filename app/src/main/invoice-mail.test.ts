@@ -370,22 +370,23 @@ describe('whose paper came by mail (M3)', () => {
   })
 })
 
-describe('the same invoice in two files, after a look that no model answered (r1)', () => {
-  const box = [m('Fir <billing@fir.example>', 'Invoice', '2026-12-08', [inv({ company: 'Fir', number: 'F-8' })]), m('Fir <billing@fir.example>', 'Invoice again', '2026-12-09', [inv({ company: 'Fir', number: 'F-8' }, ['Copy'])])]
+describe('the same invoice in two files, after a look that no model answered (r1, Y1)', () => {
+  const file = (more: string[]): M => m('Fir <billing@fir.example>', `Invoice ${more[0] ?? ''}`, '2026-12-08', [inv({ company: 'Fir', number: 'F-8' }, more)])
   const saying = (answer: (text: string) => string | null): Partial<MailDeps<M>> => ({ read: (p, mailed) => readPaper(p, async () => answer(p.text), mailed) })
-  it.each([[box], [[...box].reverse()]])('the file that waits is read first, its copy after it', async (mails) => {
-    const read: string[] = []
-    const copy = (f: { text: string }): boolean => f.text.includes('Copy')
-    // The line here is of the first file; the copy says that it has to wait for it.
-    const r = await run(mails, {}, { ...saying((t) => (read.push(t.includes('Copy') ? 'copy' : 'own'), '{"gets":"company"}')), later: (f) => copy(f) })
-    expect(r.found.map((f) => copy(f))).toEqual([false])
-    expect(read.at(-1)).toBe('copy')
-    expect([r.pending, r.left]).toEqual([[], ''])
+  const GET = '{"gets":"company"}'
+  it('two that were both read are handed on once, but each that has a line of its own goes there', async () => {
+    const box = [file([]), file(['Thank you.'])]
+    expect((await run(box)).found).toHaveLength(1)
+    expect((await run(box, {}, { here: () => true })).found).toHaveLength(2)
   })
-  it('a file nobody answered for keeps no answered one away', async () => {
-    const r = await run(box, {}, saying((t) => (t.includes('Copy') ? '{"gets":"company"}' : null)))
-    expect(r.found.map((f) => f.facts.amount)).toEqual([undefined, 2400])
-    const other = await run([...box].reverse(), {}, saying((t) => (t.includes('Copy') ? null : '{"gets":"company"}')))
-    expect(other.found.at(-1)!.facts.amount).toBe(2400)
+  it.each([[[file([]), file(['Goes the other way.'])]], [[file(['Goes the other way.']), file([])]]])('one that nobody answered for is handed on, whichever comes first', async (box) => {
+    for (const quiet of ['Goes', 'Fir']) expect((await run(box, {}, saying((t) => (t.includes('Goes') === (quiet === 'Goes') ? null : GET)))).found).toHaveLength(2)
+    expect((await run(box, {}, saying(() => null))).found).toHaveLength(2)
+  })
+  it('with the same words, an answered one is handed on after one that was not, and not the other way', async () => {
+    let n = 0
+    expect((await run([file([]), file(['Copy'])], {}, saying(() => (n++ ? GET : null)))).found.map((f) => f.facts.amount)).toEqual([undefined, 2400])
+    n = 0
+    expect((await run([file([]), file(['Copy'])], {}, saying(() => (n++ ? null : GET)))).found.map((f) => f.facts.amount)).toEqual([2400])
   })
 })

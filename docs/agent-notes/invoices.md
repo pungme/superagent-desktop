@@ -58,10 +58,14 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
       an exact "company" lets a sum count; anything else, and no answer, makes it `Facts.either`. It never sets a sign or a sum and never ends a question of
       the rules, so a paper that steers it gets what the rules say. Do not lengthen the phrase lists for a new wording: that is what this is for.
       No model at all = every paper waits (`unasked`); the next look that gets an answer settles it (`nowRead`).
-      Such a line is no twin of the same paper in another file (`samePaper` takes it for what the rules make of it, `either.spent`), and any file of it
-      settles it; its own is read first (`waitsAlike`, `MailDeps.later`), so that a second paper cannot settle it. The fence of the question is new each time.
+      Two papers with the same number, day and sum of which nobody could read one (`unread`) never settle each other: the second is filed beside the
+      first with `beside.unread`, its file is in the folder and the zip, and both lines ask. Only files with the same words (`wordsOf`: all but a line
+      "Copy" or "Page 1") are one without a question. Once both were read `decideAgain` makes them one, or two; what the person said stays.
+      The fence of the question is new each time.
       Known: only papers from the mail are read again. One the person saved, or one fetched from a site, keeps asking after the model is back; its two
       buttons settle it.
+      Known, and no reason for more wordings: ordinary lines that ask ("You will get 10 EUR back on your next order", goods "worth 300 EUR" sent back),
+      and money back the rules miss when the model wrongly says "company" ("300,- EUR", whole sums in PLN, SEK or AUD, "We are sending the funds back").
     - Only then does a name nobody knows count as money spent, with `Facts.remark` 'name' (a quiet line, "I checked it" ends it). 'reminder' is a letter
       that asks again (`REMINDS`, `DUNS`): said on the line and in the table, and its invoice goes before it like before a receipt.
     - A paper that may be money back never pushes its invoice aside, nor the other way (`samePaper`: 'twin').

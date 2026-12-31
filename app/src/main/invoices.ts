@@ -21,7 +21,7 @@ import { FolderChanged, inPlace, readIn } from './invoice-place'
 import { openPaper, readPaper, type Ask } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, standFor, strangeSite, cutForThem, cutOf, fetchMoved, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, waitsAlike, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, standFor, strangeSite, cutForThem, cutOf, fetchMoved, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -104,9 +104,11 @@ const byDay = (a: Known, b: Known): number => Number(b.state === 'found') - Numb
  * the zip: a paper that is gone or changed is marked missing first. Ours from before is replaced only as long as
  * nobody changed it. `zip` is empty when all together is over the limit.
  */
-async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string; rows: Known[] }> {
+async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string; rows: Known[]; /** In the zip, and not counted. */ more: number }> {
   const { id } = g.run
-  const files = known(id, j.month).flatMap(({ rec }) => (rec.state === 'found' ? [{ id: rec.id, name: rec.file ?? '', mark: rec.mark ?? '', of: { date: rec.facts?.date, month: j.month, company: rec.name, number: rec.facts?.number } }] : []))
+  // Also one that does not count because nobody could read it, or its like: whoever adds up has both.
+  const both = resting(id, j.month).filter((r) => r.unread).map((r) => r.rec)
+  const files = [...known(id, j.month).map((k) => k.rec), ...both].flatMap((rec) => (rec.state === 'found' ? [{ id: rec.id, name: rec.file ?? '', mark: rec.mark ?? '', of: { date: rec.facts?.date, month: j.month, company: rec.name, number: rec.facts?.number } }] : []))
   const name = `Invoices ${j.month}`
   const key = `${id}:${j.month}`
   let ours: Record<string, string> = {}
@@ -117,16 +119,18 @@ async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string;
   }
   const part = partName()
   let rows: Known[] = []
+  let more = 0
   let table: Buffer = Buffer.alloc(0)
   const fill = (p: Packed): Buffer => {
     g.check()
     for (const lost of p.lost) lostFile(id, j, lost)
+    more = both.filter((r) => p.have.includes(r.id)).length
     rows = known(id, j.month).filter((k) => k.state !== 'found' || p.have.includes(k.rec.id)).sort(byDay)
     const cut = cutOf(id, j.month)
     return (table = csv([
       ['Date', 'Company', 'Invoice number', 'Amount', 'Tax', 'Currency', 'File', 'Note'],
       ...rows.map((k) => (k.state === 'found' ? [k.date ?? '', k.name, k.number ?? '', cash(k.amount), cash(k.tax), k.cur ?? '', p.names[k.rec.id] ?? '', [k.remark, ...k.doubts.map((d) => d.say), ...(p.names[k.rec.id] === k.rec.file ? [] : ['In the folder this file has another name.'])].filter(Boolean).join(' ')] : ['', k.name, '', '', '', '', '', 'Missing'])),
-      ...resting(id, j.month).map((r) => [r.facts.date ?? '', r.name, r.facts.number ?? '', '', '', '', '', `Not counted${r.facts.amount === undefined ? '' : ` (${[r.facts.cur, cash(r.facts.amount / 100)].filter(Boolean).join(' ')})`}: ${r.why}`]),
+      ...resting(id, j.month).map((r) => [r.facts.date ?? '', r.name, r.facts.number ?? '', '', '', '', p.names[r.rec.id] ?? '', `Not counted${r.facts.amount === undefined ? '' : ` (${[r.facts.cur, cash(r.facts.amount / 100)].filter(Boolean).join(' ')})`}: ${r.why}`]),
       ...mailsToSay(id, j.month).map((m) => ['', m.name, '', '', '', '', '', `Mail of ${dayWords(m.day)}: ${m.why}`]),
       ...(cut ? [['', '', '', '', '', '', '', `Not everything was looked at: ${cut}`]] : [])
     ]))
@@ -146,7 +150,7 @@ async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string;
       const sheet = put('csv', (as) => putFile(dir, as, table), markOf(table))
       const zip = packed.big ? '' : put('zip', (as) => nameIt(dir, part, as), mark)
       keepInMind('sheet', key, JSON.stringify(Object.fromEntries(Object.entries(ours).slice(-40))))
-      return { sheet, zip, rows }
+      return { sheet, zip, rows, more }
     })
   } finally {
     try {
@@ -326,7 +330,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
       read: (p, mailed) => readPaper(p, reader, mailed),
       found: (f) => fileInvoice(g, j, { ...f, from: 'mail' }),
       where: (f) => monthOf(id, j, f),
-      later: (f) => waitsAlike(id, j, f),
+      here: (mark) => rowsOf(id, j.month).some((r) => r.state === 'found' && r.mark === mark),
       also: (m) => early.has(m),
       doing: (t) => sayDoing(id, t),
       now: Date.now,
@@ -468,7 +472,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     const s = sendersOf(id)
     for (const r of leftOut(id, j.month)) if (r.why === 'none' && s[r.key]) s[r.key].quiet = true
     saveSenders(id, s)
-    const out = known(id, j.month).some((k) => k.state === 'found') ? await makeSheet(g, j) : { sheet: '', zip: '', rows: [] }
+    const out = known(id, j.month).some((k) => k.state === 'found') ? await makeSheet(g, j) : { sheet: '', zip: '', rows: [], more: 0 }
     const cut = cutOf(id, j.month)
     tellMails(id, j.month)
     tellMonth(id, 'done', { changed: false, zip: out.zip, sheet: out.sheet, cut: !!cut, left: cut, why: out.sheet && !out.zip ? TOO_BIG : '' })
@@ -493,7 +497,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (!t.have) return no(`None of the invoices is in the folder any more, so there is nothing to send. ${words(id, j.month)}`)
     const sum = t.sums.map(([c, n]) => `${c} ${n.toFixed(2)}`).join(' and ')
     const dun = out.rows.filter((k) => k.remark === REMARK.reminder).map((k) => k.name)
-    const body = `Hello,\n\nattached are my invoices for ${monthWords(j.month)}: ${t.have} ${t.have === 1 ? 'file' : 'files'}${sum ? `, together ${sum}` : ''}, with a table.${t.missing.length ? `\n\nStill missing: ${t.missing.join(', ')}. I will send ${t.missing.length === 1 ? 'it' : 'them'} later.` : ''}${t.doubts ? `\n\nI still have to check ${t.doubts === 1 ? 'one of them' : `${t.doubts} of them`}: the table says which, and why.` : ''}${dun.length ? `\n\n${dun.length === 1 ? 'One file is a reminder, not the invoice itself' : `${dun.length} files are reminders, not the invoices themselves`}: ${dun.join(', ')}.` : ''}${left ? `\n\nStill open: ${left}` : ''}\n\nBest regards`
+    const body = `Hello,\n\nattached are my invoices for ${monthWords(j.month)}: ${t.have} ${t.have === 1 ? 'file' : 'files'}${sum ? `, together ${sum}` : ''}, with a table.${t.missing.length ? `\n\nStill missing: ${t.missing.join(', ')}. I will send ${t.missing.length === 1 ? 'it' : 'them'} later.` : ''}${t.doubts ? `\n\nI still have to check ${t.doubts === 1 ? 'one of them' : `${t.doubts} of them`}: the table says which, and why.` : ''}${out.more ? `\n\nThe zip also has ${out.more === 1 ? 'one file that is' : `${out.more} files that are`} not counted: the table says why.` : ''}${dun.length ? `\n\n${dun.length === 1 ? 'One file is a reminder, not the invoice itself' : `${dun.length} files are reminders, not the invoices themselves`}: ${dun.join(', ')}.` : ''}${left ? `\n\nStill open: ${left}` : ''}\n\nBest regards`
     // The last moment to stop it: what Mail was asked for cannot be taken back.
     g.check()
     const zip = inPlace(j.place, () => join(j.folder, j.month, out.zip))

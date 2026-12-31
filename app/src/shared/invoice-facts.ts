@@ -24,6 +24,8 @@ export interface Facts {
   either?: { amount: number; tax?: number; /** The rules would count it as money spent: only the model's word, or that there was none, stops it. */ spent?: true }
   /** Its sum waits only because no model said who gets the money: the next reading that does settles it. */
   unasked?: true
+  /** The mark of its words, when all of them were read: two papers with the same one say the same (`wordsOf`, main/invoice-read.ts). */
+  words?: string
   /** No question, but said beside it: it counts, under a name nobody here knows; or it is a reminder, not the invoice. */
   remark?: 'name' | 'reminder'
   /** What to look at, and what it is about. */
@@ -445,7 +447,7 @@ export function withPayee(f: Facts, gets: Payee | undefined): Facts {
 /** The sum of a paper that goes to another month: the person's, once they gave one, and then no later reading settles it (r5). */
 export const movedSum = (was: Facts, theirs: number | undefined): Pick<Facts, 'amount' | 'either' | 'unasked'> =>
   theirs === undefined && was.either ? { either: was.either, ...(was.unasked ? { unasked: true } : {}) } : { amount: theirs }
-/** What came of a paper that waited only for a model, now that one has read it, or another file of the same paper. */
+/** What came of a paper that waited only for a model, now that one has read it, or a file with the same words. */
 export function nowRead(was: Facts, now: Facts): Facts | undefined {
   if (!was.unasked || now.unasked || (now.amount ?? now.either?.amount) !== was.either?.amount) return undefined
   const { either: _e, unasked: _u, ...rest } = was

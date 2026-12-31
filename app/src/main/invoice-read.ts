@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -181,6 +181,10 @@ export function xmlWords(xml: string): string {
 /** Asks the model that has no tools; null when there is none or it says nothing usable. */
 export type Ask = (prompt: string) => Promise<string | null>
 
+/** All that two files of one invoice may differ in: a line that says only this. Nothing longer, and no list of wordings. */
+const HARMLESS = /^(?:copy|kopie|copie|(?:page|seite|sheet|blatt|feuille) \d{1,3}(?: (?:of|von|de|\/) \d{1,3})?)$/i
+export const wordsOf = (text: string): string => createHash('sha256').update(text.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l && !HARMLESS.test(l)).join('\n')).digest('hex')
+
 export async function readPaper(p: Paper, ask: Ask, mailed?: string): Promise<Facts> {
   if (p.locked) return { doubts: [{ of: 'unread', say: 'It has a password, so nobody could read it.' }] }
   if (p.text.trim().length < 20) return { doubts: [{ of: 'unread', say: 'Nothing on it could be read.' }] }
@@ -188,5 +192,5 @@ export async function readPaper(p: Paper, ask: Ask, mailed?: string): Promise<Fa
   const f = withPayee(settle(p.text, toProposal(said), mailed), payeeOf(said))
   if (p.scan) f.doubts.push({ of: 'scan', say: 'Read from a picture. Check the numbers.' })
   if (p.part || p.text.length > ASKED) f.doubts.push({ of: 'part', say: p.pages > 1 ? `It has ${p.pages} pages and not all were read. Check the numbers.` : 'It is very long and not all of it was read. Check the numbers.' })
-  return f
+  return p.scan || p.part || p.text.length > ASKED ? f : { ...f, words: wordsOf(p.text) }
 }

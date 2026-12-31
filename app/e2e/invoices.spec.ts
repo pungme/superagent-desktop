@@ -1191,34 +1191,109 @@ test('one invoice sent in two files counts once after Look again, whichever is r
     // Two that are two: another sum under the same number, the same day and sum without a number, and money back in words no rule knows.
     paper('Juniper Post', ['Invoice number: J-1'], '10.00'), paper('Juniper Post', ['Invoice number: J-1'], '11.00'),
     paper('Kauri Print', ['Sheet one.'], '12.00'), paper('Kauri Print', ['Sheet two.'], '12.00'),
-    paper('Larch Energy', ['Invoice number: L-1'], '13.00'), paper('Larch Energy', ['Invoice number: L-1', 'This goes the other way.'], '13.00')
+    paper('Larch Energy', ['Invoice number: L-1'], '13.00'), paper('Larch Energy', ['Invoice number: L-1', 'This goes the other way.'], '13.00'),
+    paper('Maple Copies', ['Invoice number: M-1'], '90.00'), paper('Maple Copies', ['Copy', 'Invoice number: M-1'], '90.00')
   ]
   /** That sheet of each company is read last. */
   const order = (by: 'first' | 'then', answer: string): Record<string, string> => Object.fromEntries(SAME.flatMap((c) => ['one', 'two'].map((s) => [`Sheet ${s} ${c.no}.`, `${s === c[by] ? '' : 'slow:'}${answer}`])))
-  const t = await begin(mails, ROUND, { reads: true, gets: { ...order('first', ''), Juniper: '', Kauri: '', Larch: '' } })
+  const t = await begin(mails, ROUND, { reads: true, gets: { ...order('first', ''), Juniper: '', Kauri: '', Larch: '', Maple: '' } })
   const soft = expect.configure({ soft: true })
-  const rows = async (): Promise<{ id: string; name: string; amount: number | string; beside: string; doubts: string[] }[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.month === '${M}' && x.state === 'found'))`)))
+  const rows = async (): Promise<{ id: string; name: string; amount: number | string; beside: string; sure: boolean; doubts: string[] }[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.month === '${M}' && x.state === 'found'))`)))
   try {
     await startMonth(t, M)
-    soft((await rows()).filter((r) => r.name.endsWith('Telekom')).map((r) => r.name).sort(), 'no model: one line each').toEqual(SAME.map((c) => c.name))
+    // The words of the two files differ: until one has read them it is asked, and nothing is counted. "Copy" alone is no difference.
+    const none = await rows()
+    soft(none.filter((r) => r.name.endsWith('Telekom') && !r.beside).map((r) => r.name).sort(), 'no model: one line each').toEqual(SAME.map((c) => c.name))
+    soft(none.filter((r) => r.name.endsWith('Telekom') && r.beside)).toHaveLength(SAME.length)
+    soft(none.filter((r) => r.name === 'Maple Copies')).toHaveLength(1)
     for (const c of SAME.filter((x) => x.mine)) {
-      await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === '${c.name}').id)`)
+      await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === '${c.name}' && !x.beside).id)`)
       await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Money spent')).click()`)
     }
     await inApp(t.run.app, t.id, `superagent.data.set('picked', '')`)
     writeFileSync(join(t.r.tmp, 'gets.json'), JSON.stringify({ ...order('then', 'company'), 'the other way': 'reader' }))
     await startMonth(t, M)
     const now = await rows()
-    for (const c of SAME) soft(now.filter((r) => r.name === c.name).map((r) => [r.amount, r.doubts]), JSON.stringify(c)).toEqual([[80, []]])
+    for (const c of SAME) soft(now.filter((r) => r.name === c.name).map((r) => [r.amount, r.doubts, r.beside && r.sure]).sort((a, b) => String(a[2]).localeCompare(String(b[2]))), JSON.stringify(c)).toEqual([[80, [], ''], [80, [], true]])
+    soft(now.filter((r) => r.name === 'Maple Copies').map((r) => [r.amount, r.doubts])).toEqual([[90, []]])
     const of = (w: string): [number | string, boolean, string][] => now.filter((r) => r.name.startsWith(w)).map((r): [number | string, boolean, string] => [r.amount, !!r.beside, r.doubts.join(' ')]).sort((a, b) => Number(a[1]) - Number(b[1]) || Number(b[0]) - Number(a[0]))
     soft(of('Juniper').map((r) => r[0])).toEqual([11, 10])
     soft(of('Juniper').map((r) => r[2]).join()).toContain('looks like this one. Check that both count.')
     soft(of('Kauri')).toEqual([[12, false, 'A second paper with the same day and sum came too. It is not counted.'], [12, true, '']])
     soft(of('Larch').map((r) => r[0] ?? '')).toEqual([13, ''])
     soft(of('Larch').map((r) => r[2]).join()).toMatch(/looks like this one.*comes back to you|comes back to you.*looks like this one/)
-    // 8 x 80, both of Juniper, one of Kauri, one of Larch.
-    soft(await showMonth(t, M)).toContain('€686.00')
+    // 8 x 80, both of Juniper, one of Kauri, one of Larch, and Maple's 90.
+    soft(await showMonth(t, M)).toContain('€776.00')
     await t.shot('60-r1-look-again')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/**
+ * An invoice, and a letter that sends its money back in words no rule knows, with the invoice's own number, day and sum. The model
+ * answers for one of the two only. Neither may settle the other, whichever is read first and whichever mail is gone (Y1).
+ */
+test('a refund letter nobody could read never disappears behind its invoice (Y1)', async () => {
+  // `first`: read first in the first look. `none`: no answer for the invoice either.
+  const PAIRS = [['Alder', 'invoice', 13], ['Birch', 'letter', 17], ['Cedar', 'letter', 19, 'none'], ['Dogwood', 'invoice', 23, 'none'], ['Elm', 'letter', 29, 'none'], ['Fir', 'invoice', 31, 'none'], ['Ginkgo', 'invoice', 37, 'none']].map(([w, first, sum, none]) => ({ w: String(w), name: `${w} Energy`, first, sum: Number(sum), none }))
+  const paper = (c: (typeof PAIRS)[0], what: string): object => letter(`${c.name} <billing@${c.w.toLowerCase()}energy.example>`, 'Your invoice', day(M, 8), [pdf([c.name, 'Invoice', `Invoice number: ${c.w[0]}-1`, `Invoice date: ${long(day(M, 8))}`, what === 'letter' ? `This ${c.w} letter goes the other way.` : `This ${c.w} paper is for you.`, `Total amount ${c.sum}.00 EUR`])])
+  const box = (gone: string[] = []): object[] => PAIRS.flatMap((c) => ['invoice', 'letter'].filter((x) => !gone.includes(`${c.w} ${x}`)).map((x) => paper(c, x)))
+  const say = (f: (c: (typeof PAIRS)[0], what: string) => string): Record<string, string> => Object.fromEntries(PAIRS.flatMap((c) => [[`This ${c.w} paper`, f(c, 'invoice')], [`This ${c.w} letter`, f(c, 'letter')]]))
+  const t = await begin(box(), ROUND, { reads: true, gets: say((c, x) => (c.first === x ? '' : 'slow:') + (x === 'invoice' && !c.none ? 'company' : '')) })
+  const soft = expect.configure({ soft: true })
+  type Row = { id: string; name: string; amount?: number; beside: string; sure?: boolean; doubts: string[]; note: string; file: string; kept: string }
+  const rows = async (): Promise<Row[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.month === '${M}' && x.state === 'found'))`)))
+  const which = (r: Row): string => (/This \w+ letter/.test(readFileSync(join(t.folder, r.file || r.kept), 'latin1')) ? 'letter' : 'invoice')
+  /** Each paper of a company: what it is, its sum, whether it rests beside the other, whether anything on it asks. */
+  const of = (all: Row[], w: string): unknown[] => all.filter((r) => r.name.startsWith(w)).map((r) => [which(r), r.amount ?? 'asks', r.beside ? (r.sure ? 'rests' : 'rests, asked') : 'line', r.doubts.some((d) => d.startsWith('A second paper'))]).sort((a, b) => String(a[2]).localeCompare(String(b[2])) || String(a[0]).localeCompare(String(b[0])))
+  const press = async (w: string, button: string): Promise<void> => {
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === '${w} Energy' && !x.beside).id)`)
+    soft(await inApp(t.run.app, t.id, `(() => { const b = [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || b.textContent).startsWith(${JSON.stringify(button)})); b?.click(); return !!b })()`), button).toBe(true)
+    await inApp(t.run.app, t.id, `superagent.data.set('picked', '')`)
+  }
+  const QUESTION = 'A second paper with the same number and sum came too, and nobody could read one of the two. It is not counted.'
+  try {
+    await startMonth(t, M)
+    let now = await rows()
+    soft(of(now, 'Alder')).toEqual([['invoice', 13, 'line', true], ['letter', 'asks', 'rests, asked', false]])
+    soft(of(now, 'Birch')).toEqual([['letter', 'asks', 'line', true], ['invoice', 17, 'rests, asked', false]])
+    for (const c of PAIRS.filter((x) => x.none)) soft(of(now, c.w), c.w).toEqual([[c.first, 'asks', 'line', true], [c.first === 'invoice' ? 'letter' : 'invoice', 'asks', 'rests, asked', false]])
+    soft(now.filter((r) => r.doubts.includes(QUESTION))).toHaveLength(7)
+    const page = await showMonth(t, M)
+    soft(page).toContain('7 invoices found, €13.00. 7 to check')
+    soft(page).not.toContain('Nothing is open')
+    // Both files of each are in the folder and in the zip, and the letter to the accountant says so.
+    soft(t.files().filter((f) => f.endsWith('.pdf'))).toHaveLength(14)
+    const d = await draftOf(t, 'y1')
+    soft(d.inside.split('\n').filter((f) => f.endsWith('.pdf'))).toHaveLength(14)
+    soft(d.body).toContain('The zip also has 7 files that are not counted: the table says why.')
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Alder Energy' && !x.beside).id)`)
+    await t.shot('61-Y1-nobody-could-read-one')
+    await inApp(t.run.app, t.id, `superagent.data.set('picked', '')`)
+    // The person decides two of them; then the model is back, and some mails are gone.
+    await press('Fir', 'Fir Energy: money spent')
+    await press('Fir', 'It is the same expense: Fir Energy')
+    await press('Ginkgo', 'Ginkgo Energy: money spent')
+    writeFileSync(join(t.r.tmp, 'mail.json'), JSON.stringify(box(['Cedar letter', 'Dogwood invoice'])))
+    writeFileSync(join(t.r.tmp, 'gets.json'), JSON.stringify(say((c, x) => (x === 'invoice' ? 'company' : c.w === 'Elm' ? '' : 'reader'))))
+    await startMonth(t, M)
+    now = await rows()
+    // Read at last: they are two, and the letter asks.
+    soft(of(now, 'Alder')).toEqual([['invoice', 13, 'line', false], ['letter', 'asks', 'line', false]])
+    soft(of(now, 'Birch')).toEqual([['invoice', 17, 'line', false], ['letter', 'asks', 'line', false]])
+    soft(now.filter((r) => /Alder|Birch/.test(r.name) && r.doubts.join().includes('comes back to you'))).toHaveLength(2)
+    // Its own mail is gone, or it has no answer again: still asked.
+    for (const w of ['Cedar', 'Elm']) soft(of(now, w), w).toEqual([['letter', 'asks', 'line', true], ['invoice', w === 'Cedar' ? 19 : 29, 'rests, asked', false]])
+    soft(of(now, 'Dogwood')).toEqual([['invoice', 'asks', 'line', true], ['letter', 'asks', 'rests, asked', false]])
+    // The person's word stays, both of them.
+    soft(of(now, 'Fir')).toEqual([['invoice', 31, 'line', true], ['letter', 'asks', 'rests, asked', false]])
+    soft(of(now, 'Ginkgo')).toEqual([['invoice', 37, 'line', false], ['letter', 'asks', 'line', false]])
+    // 13 + 17 + 31 + 37.
+    soft(await showMonth(t, M)).toContain('10 invoices found, €98.00')
+    await startMonth(t, M)
+    soft((await rows()).map((r) => [r.id, r.amount, r.beside]), 'a third look changes nothing').toEqual(now.map((r) => [r.id, r.amount, r.beside]))
+    await t.shot('62-Y1-after-look-again')
   } finally {
     await t.run.app.close()
   }

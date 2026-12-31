@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { movedSum, nowRead, payeeOf, settle, withPayee, type Facts } from '../shared/invoice-facts'
 import { NOT_TO_READER, OURS_BACK, OURS_SPENT, SAID_BACK, SAID_SPENT, THEIRS_BACK, THEIRS_BACK_2, THEIRS_SPENT, TO_READER } from '../shared/invoice-papers.fixture'
-import { place, type Line } from '../shared/invoice-mails'
-import { readPaper } from './invoice-read'
+import { place, readAtLast, type Line } from '../shared/invoice-mails'
+import { readPaper, wordsOf } from './invoice-read'
 
 /**
  * A stand-in for the model. It proves what the app does with an answer, whatever that is. It says nothing about how often
  * a real model answers rightly.
  */
 const MAILED = '2026-12-06'
-const read = (text: string, answer: string | null | (() => Promise<string>)): Promise<Facts> => readPaper({ text, pages: 1 }, async () => (typeof answer === 'function' ? answer() : answer), MAILED)
+const whole = (text: string, answer: string | null | (() => Promise<string>)): Promise<Facts> => readPaper({ text, pages: 1 }, async () => (typeof answer === 'function' ? answer() : answer), MAILED)
+/** Without the mark of its words, to compare it with what the rules alone say. */
+const read = async (...a: Parameters<typeof whole>): Promise<Facts> => { const { words: _, ...f } = await whole(...a); return f }
 const gets = (w: string): string => JSON.stringify({ gets: w })
 const PLAIN = 'Northwind Cloud\nInvoice NW-1\nInvoice date: 5 December 2026\nVAT 50.00 EUR\nTotal amount 300.00 EUR'
 const CREDIT = PLAIN.replace('Invoice NW-1', 'Credit note CN-1').replace('Invoice date', 'Credit note date')
@@ -91,9 +93,39 @@ const put = (f: Facts, on: Facts): ReturnType<typeof place> => place({ key: 'a',
 describe('a line that waits only because nobody answered is no twin (r1)', () => {
   const rules = settle(PLAIN, null, MAILED)
   const silent = withPayee(rules, undefined)
-  it('the same invoice in another file is that line, whichever of the two was read', () => {
-    for (const [is, was] of [[rules, silent], [silent, rules], [silent, silent], [withPayee(rules, 'reader'), silent], [withPayee(rules, 'unclear'), silent]]) expect(put(is, was)).toMatchObject({ end: 'had', by: { mark: 'a' } })
-    expect(nowRead(silent, settle(`${PLAIN}\nCopy`, null, MAILED))).toMatchObject({ amount: 30000, doubts: [] })
+  const line = 'Thank you for your order.'
+  it('only a file with the same words is that line; "Copy" and a page number change nothing', async () => {
+    for (const more of ['', '\nCopy', '\nPage 1 of 2', '\n  KOPIE ', '\nSheet 3']) {
+      const [a, b] = [await whole(PLAIN, null), await whole(`${PLAIN}${more}`, gets('company'))]
+      for (const [is, was] of [[a, b], [b, a], [a, a]]) expect(put(is, was), more).toMatchObject({ end: 'had', by: { mark: 'a' } })
+      expect(nowRead(a, b)).toMatchObject({ amount: 30000, doubts: [] })
+    }
+    for (const more of ['Copy of the refund', 'Page one', 'Refund', '300.00', 'Copy 300.00 EUR back']) expect(wordsOf(`${PLAIN}\n${more}`), more).not.toBe(wordsOf(PLAIN))
+    // Not all of it was read, or from a picture: then nobody can say that they are the same.
+    for (const o of [{ scan: true }, { part: true }, { text: PLAIN + '\nx'.repeat(8000) }]) expect(await readPaper({ text: PLAIN, pages: 1, ...o }, async () => null, MAILED)).not.toHaveProperty('words')
+  })
+  it('one nobody could read never goes into the other, and never away: both are filed, and it is asked (Y1)', async () => {
+    const invoice = PLAIN, refund = `${PLAIN}\nThis goes the other way.`
+    for (const [one, two] of [[invoice, refund], [refund, invoice]])
+      for (const [a, b] of [[gets('company'), null], [null, gets('company')], [null, null], [null, gets('reader')], [gets('reader'), null]]) {
+        const [is, was] = [await whole(two, b), await whole(one, a)]
+        expect(put(is, was), `${a} ${b}`).toMatchObject({ end: 'filed', over: [], beside: { line: { mark: 'a' }, sure: false, unread: true } })
+        expect(readAtLast(was, is)).toBeUndefined()
+      }
+  })
+  it('an invoice and its receipt are asked about too until both were read', async () => {
+    const INVOICE = PLAIN.replace('Invoice NW-1', 'Invoice\nInvoice number: NW-1')
+    const receipt = INVOICE.replace('Invoice\n', 'Receipt\n').replace('Invoice date', 'Date paid')
+    const [bill, paid] = [await whole(INVOICE, gets('company')), await whole(receipt, gets('company'))]
+    expect([bill.amount, paid.amount, paid.receipt]).toEqual([30000, 30000, true])
+    expect(put(await whole(receipt, null), bill)).toMatchObject({ beside: { sure: false, unread: true } })
+    expect(put(paid, bill)).toMatchObject({ beside: { sure: true } })
+    expect([readAtLast(bill, paid), readAtLast(paid, bill)]).toEqual(['one', 'the other way'])
+  })
+  it('read at last, they are one, two, or asked about as any two that are alike', async () => {
+    const [a, b, back] = [await whole(PLAIN, gets('company')), await whole(`${PLAIN}\n${line}`, gets('company')), await whole(`${PLAIN}\n${line}`, gets('reader'))]
+    const { number: _, ...bare } = b
+    expect([readAtLast(a, b), readAtLast(a, back), readAtLast(back, a), readAtLast(a, bare)]).toEqual(['one', 'two', 'two', 'asked'])
   })
   it('a real second one is asked about as if a model had answered', () => {
     const other = (t: string): Facts => settle(t, null, MAILED)

@@ -142,7 +142,9 @@ export interface Line { id: string; key: string; name: string; site: string; sta
 export interface Coming { key: string; name: string; site: string; facts: Facts; text: string; mark: string; from: 'mail' | 'site' | 'before'; /** The site of the address it was mailed from; '' when there is none. */ via?: string }
 export type Placed =
   | { end: 'had'; by: Line }
-  | { end: 'filed'; /** It does not count, because of that line. `sure`: they are one expense for certain; else the person is asked. */ beside?: { line: Line; sure: boolean }; /** Those that do not count any more, because of this one. */ over: Line[]; old?: Line; /** Its own line, when it may not take the company's. */ key: string; site: string; doubts: Doubt[]; via?: string; strange?: true }
+  | { end: 'filed'; /** It does not count, because of that line. `sure`: they are one expense for certain; else the person is asked. */ beside?: { line: Line; sure: boolean; /** Only because nobody could read one of them: decided again once somebody has (`readAtLast`). */ unread?: true }; /** Those that do not count any more, because of this one. */ over: Line[]; old?: Line; /** Its own line, when it may not take the company's. */ key: string; site: string; doubts: Doubt[]; via?: string; strange?: true }
+/** Nobody answered for one of the two, and their words differ: what was said of one says nothing of the other. */
+export const unread = (a: Facts, b: Facts): boolean => !!(a.unasked || b.unasked) && !(a.words && a.words === b.words)
 /** How two papers of one company stand. 'same': one invoice, sent again; 'like': the same number and sum, or the same day and sum without two numbers to tell by; 'maybe': an invoice, and a later receipt of that sum which does not say its number. */
 export function samePaper(a: Facts, b: Facts): 'same' | 'twin' | 'like' | 'maybe' | null {
   const [m, n] = [plainNumber(a.number), plainNumber(b.number)]
@@ -156,7 +158,7 @@ export function samePaper(a: Facts, b: Facts): 'same' | 'twin' | 'like' | 'maybe
   const asks = (f: Facts): boolean => f.amount === undefined && !((a.unasked || b.unasked) && f.either?.spent)
   if (sum && asks(a) !== asks(b)) return 'twin'
   const maybe = sum && !!paid.receipt && !bill.receipt && (paid.date ?? '9') >= (bill.date ?? '') ? 'maybe' : null
-  if (m && n) return m !== n ? maybe : !sum ? 'twin' : day && a.dated && b.dated && a.remark !== 'reminder' === (b.remark !== 'reminder') ? 'same' : 'like'
+  if (m && n) return m !== n ? maybe : !sum ? 'twin' : day && a.dated && b.dated && !unread(a, b) && a.remark !== 'reminder' === (b.remark !== 'reminder') ? 'same' : 'like'
   return sum && day ? 'like' : maybe
 }
 const worth = (f: Facts): number => f.amount ?? (f.unasked ? f.either?.amount : undefined) ?? 0
@@ -170,15 +172,23 @@ function isReceiptOf(a: Facts, b: Facts): boolean {
   return aboutOne(paid) && !aboutOne(bill) && !!plainNumber(a.number) && samePaper(a, b) !== 'twin' && plainNumber(a.number) === plainNumber(b.number) && !(paid.date && bill.date && paid.date < bill.date)
 }
 /** On the line of a paper that does not count, about the one that does. `month`: when that is another one. */
-export function besideWords(is: Facts, o: Facts, sure: boolean, month?: string): string {
+export function besideWords(is: Facts, o: Facts, sure: boolean, month?: string, notRead?: boolean): string {
   if (sure && month) return `Its invoice is in ${monthWords(month)}.`
   const like = is.number && plainNumber(is.number) === plainNumber(o.number) ? 'number' : 'day'
-  return `It has the ${like} and sum of ${month ? `one in ${monthWords(month)}` : `the one${o.date ? ` of ${dayWords(o.date)}` : ' above'}`}.`
+  return `It has the ${like} and sum of ${month ? `one in ${monthWords(month)}` : `the one${o.date ? ` of ${dayWords(o.date)}` : ' above'}`}${notRead ? `, and ${ONE_UNREAD}` : ''}.`
 }
 const twinIn = (month?: string): string => (month ? `Another paper of theirs in ${monthWords(month)} looks like this one. Check that both count.` : TWIN)
 export const TWIN = 'Another paper of theirs looks like this one. Check that both count.'
+const ONE_UNREAD = 'nobody could read one of the two'
+/** Of a paper that rests only because nobody could read one of the two, and its line: what they are now. undefined: still not read. */
+export function readAtLast(line: Facts, rests: Facts): 'one' | 'the other way' | 'two' | 'asked' | undefined {
+  if (unread(line, rests)) return undefined
+  const is = samePaper(line, rests)
+  if (is === 'same' || (is === 'like' && isReceiptOf(line, rests))) return goesFirst(rests, line) ? 'the other way' : 'one'
+  return is === 'like' ? 'asked' : 'two'
+}
 /** On the line a second paper is like. */
-export const second = (a: Facts, b: Facts): string => (a.date === b.date ? 'A second paper with the same day and sum came too. It is not counted.' : 'A second paper with the same number and sum came too, with another day. It is not counted.')
+export const second = (a: Facts, b: Facts, notRead?: boolean): string => (notRead ? `A second paper with the same ${a.number && plainNumber(a.number) === plainNumber(b.number) ? 'number' : 'day'} and sum came too, and ${ONE_UNREAD}. It is not counted.` : a.date === b.date ? 'A second paper with the same day and sum came too. It is not counted.' : 'A second paper with the same number and sum came too, with another day. It is not counted.')
 /** Where one paper goes. `known`: the companies known by their site, and whether they were before this month. `around`: the lines of the months around. */
 export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] = []): Placed {
   const it = lines.find((r) => r.mark === x.mark && r.here)
@@ -195,7 +205,7 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
       .filter((r) => r.here && r.facts && !r.rests && (r.mark === x.mark || !(r.strange && r.via !== via)))
       .map((r) => {
         const is = r.mark === x.mark ? 'same' : samePaper(r.facts!, x.facts)
-        return { r, is, certain: r.mark === x.mark || (!(address && r.via !== via) && (is === 'same' || (is === 'like' && isReceiptOf(r.facts!, x.facts)))) }
+        return { r, is, certain: r.mark === x.mark || (!(address && r.via !== via) && (is === 'same' || (is === 'like' && !unread(r.facts!, x.facts) && isReceiptOf(r.facts!, x.facts)))) }
       })
   // Which of the two was read first says nothing: one of this month from such an address makes room for this one, and is asked about.
   const shaky = (all: Line[]): Line[] => (address ? [] : all.filter((r) => r.here && r.facts && !r.rests && r.strange && r.via !== via && r.mark !== x.mark && /^(same|like)$/.test(samePaper(r.facts, x.facts) ?? '')))
@@ -213,7 +223,8 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
   const goes = alike.every((h) => h.certain && goesFirst(x.facts, h.r.facts!))
   const over = goes ? [...moved, ...alike.map((h) => h.r), ...shaky(own)] : []
   const first = goes ? undefined : (alike.find((h) => h.certain) ?? alike[0])
-  const beside = first && { line: first.r, sure: alike.every((h) => h.certain) }
+  const sure = alike.every((h) => h.certain)
+  const beside = first && { line: first.r, sure, ...(!sure && !(address && first.r.via !== via) && unread(first.r.facts!, x.facts) ? { unread: true as const } : {}) }
   // The line it had, or one that waits for a paper. A line whose own paper has gone waits for that one, not for another,
   // and one of a company that is known by its address does not take a paper from elsewhere: it is still missing.
   const waits = own.filter((r) => r.state !== 'found' && !(address && r.site !== via))
