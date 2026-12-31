@@ -129,26 +129,28 @@ describe('Live Activity from the Mac', () => {
     expect(s.sent[1].priority).toBe(10)
   })
 
-  it('back and forth between working and needs you: few pushes, needs you never waits', () => {
-    const { s, w, last } = setup()
-    const busy = { needsYou: 0, working: 1, ready: 0, chat: 'c1' }
-    const asks = { needsYou: 1, working: 0, ready: 0, chat: 'c1', request: 'r' }
-    s.count = busy
-    w.register(phone)
-    let shown = 0
-    for (let t = 0; t < 720; t++) {
-      s.now += 5_000
-      s.count = t % 2 ? busy : { ...asks, request: `r${t}` }
-      w.look()
-      if (t % 2 === 0) {
-        shown++
-        expect(last().needsYou).toBe(1) // on the card in the same look
+  it.each([
+    // The same question flickering: a few pushes. A new question each time: one more for each, at the
+    // priority that has no budget at Apple.
+    ['the same question', (): string => 'r', 120],
+    ['a new question each time', (t: number): string => `r${t}`, 370]
+  ])(
+    'back and forth between working and needs you (%s): needs you never waits',
+    (_, request, most) => {
+      const { s, w, last } = setup()
+      const busy = { needsYou: 0, working: 1, ready: 0, chat: 'c1' }
+      s.count = busy
+      w.register(phone)
+      for (let t = 0; t < 720; t++) {
+        s.now += 5_000
+        s.count = t % 2 ? busy : { ...busy, needsYou: 1, working: 0, request: request(t) }
+        w.look()
+        if (t % 2 === 0) expect(last()).toMatchObject({ needsYou: 1, request: request(t) })
       }
+      expect(s.sent.filter((p) => p.priority === 10).length).toBeLessThanOrEqual(120)
+      expect(s.sent.length).toBeLessThanOrEqual(most)
     }
-    expect(shown).toBe(360)
-    expect(s.sent.filter((p) => p.priority === 10).length).toBeLessThanOrEqual(120)
-    expect(s.sent.length).toBeLessThanOrEqual(180)
-  })
+  )
 
   it('answered: "working" follows within the gap, the newest state, without being asked again', () => {
     const { s, w, last } = setup()
@@ -178,6 +180,23 @@ describe('Live Activity from the Mac', () => {
     s.count = { needsYou: 0, working: 1, ready: 0, chat: 'c1' }
     w.look()
     expect(last()).toMatchObject({ needsYou: 0, working: 1 })
+  })
+
+  it('another agent asks right after an answer: a tap opens its request', () => {
+    const { s, w, last } = setup()
+    s.count = { needsYou: 1, working: 1, ready: 0, chat: 'a', request: 'ra' }
+    w.register(phone)
+    s.now += 5_000
+    s.count = { needsYou: 0, working: 2, ready: 0, chat: 'a' }
+    w.look()
+    s.now += 5_000
+    s.count = { needsYou: 1, working: 1, ready: 0, chat: 'b', request: 'rb' }
+    w.look()
+    expect(last()).toMatchObject({ needsYou: 1, chat: 'b', request: 'rb' })
+    s.now += 5_000
+    w.look() // the same one again is not new
+    expect(s.sent).toHaveLength(2)
+    expect(s.sent[1].priority).toBe(5) // the words did not change
   })
 
   it('finished: not for a pause between turns, then said, then the card ends', () => {
