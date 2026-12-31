@@ -305,13 +305,29 @@ ends with a terminal failure too; not rerun in the targeted-tests-only review fo
   (`saysStop`; also German, French, Thai, Chinese; a number in it makes it an order) ends the turn at once (why `typed-stop`)
   and is answered by the next one. `stopNote` tells what became of every open call (`stoppedCalls`: only a shell command
   surely ended). It emits `interrupted` with `typed`, so loops, "Until done", open questions and the phone's queue
-  (`keepPastAnswer`) hear it like the Stop button. Every way to stop marks the chat (`stopStands`): the words (`stopTurn`; `holdForNextRun` while the run restarts; ⌘↩ with only
-  "stop" goes the same way) and every Stop button (`takeBackSends`: Mac, phone, dot, `app_stop_chat`, also between two runs).
-  A new way to stop has to as well. Stop on the Mac sends the chat's id too: while an account or model switch restarts the
-  run there is no run to stop, so main marks the chat by that id and the waiting carry-on is dropped (`stopsRef` in EasyChat,
-  `carryOnAfterLimit`). It stands until a turn that read a message the person wrote AFTER the stop has ended without an error
-  (`turnRead`; `SendOrigin.nth` and the stop are numbered from one counter, never compared by clock). A turn that read only
-  a notice of Superagent does not end it. Until then a re-ask says so (`silentAfterStop`) and
+  (`keepPastAnswer`) hear it like the Stop button. Every way to stop ends in main, at `personStopped`
+  (stop-place.ts): the words (`stopTurn`; `holdForNextRun` while the run restarts; ⌘↩ with only "stop" goes the same way)
+  and every Stop button (`takeBackSends`: Mac, phone, dot, `app_stop_chat`, also between two runs; the Mac sends the chat's
+  id too). **One check for all work Superagent sends on by itself** (`stoppedSince`, asked in `sendToAgent`): what the person
+  writes, what they stop and what an agent is given are numbered in one count, never compared by clock. A carry-on keeps the
+  `place` of the work it carries (`lastSend.place`, handed to the window and back), and is dropped when a stop is newer.
+  A new way to carry on passes `place`. How a stop reaches each sender:
+  - limit (`carryOnAfterLimit`, the wait for a reset, `applyAccountMove`), refused sign-in (`startAuthRecovery`,
+    `onAuthRestored`): `resendCarryOn` asks, and `sendToAgent` again when the new run is up.
+  - the window's own (account, model or agent switch, a run that died, an empty turn): silent sends, asked in `sendToAgent`;
+    without a `place` they carry what the chat was given last. Main tells the window (`chat:stopped`), which lets go of
+    them. Pressed by the person ("send it again", Retry with the default model): `place: Infinity`, a new word.
+  - messages waiting for the next run (`passOn`): taken back, also while that run is being started; notices go on.
+  - rows queued on the phone, and the Mac's "send when done": they stay and go in later, but keep the number of when they were
+    written, so they do not end the stop. A row on its way at the Stop goes back into the queue.
+  - "go on" notices (a stalled run, until done, keep going: `isNudge`): their own rules (`stoppedAt`), and `askFromDot`
+    stamps them for the same check.
+  - loops end at `interrupted` and `stopped-idle`; a round on its way is stamped.
+  - `model-recovery.ts` retries inside one run: a Stop cuts that run, and with it the retry.
+  A carry-on written before the Stop is not dropped any more, its run is cut; one that has not said `init` is killed at once
+  (`hardInterrupt`, claude/session.ts), or it read the carry-on in the 0.7 s it was given to end.
+  The stop holds until a turn that read a message the person wrote AFTER it has ended without an error (`turnRead`). A turn
+  that read only a notice of Superagent does not end it. Until then a re-ask says so (`silentAfterStop`) and
   nothing passed on says "go on" (`withoutGoOn`). A stop, typed or pressed, closes the chat's open permission cards
   (`closeGates` in hooks.ts, from index.ts), so a later Allow finds nothing; the call that waited is told as "never started",
   or as unknown when a sub-agent's card may have been the one: helpers at work at the moment of the stop, or another open
@@ -321,5 +337,5 @@ ends with a terminal failure too; not rerun in the targeted-tests-only review fo
   are Claude on this Mac only: a Codex Conductor gets the typed stop, nothing else of this. The person's words go in before Superagent's notices that wait
   (`aheadOfNews`, `personFirst`, `holdPart`). `goes_on` on the cut turn's result keeps the window at work. A message passed on
   after a cut is not "THE PERSON IS ASKING THIS AGAIN" (conductor-tools.ts). Tests: `agent-interrupt.test.ts` ("several
-  messages wait"), `main/stop-closes-cards.test.ts`, `e2e/conductor-answers.spec.ts` (ANSWERS_SHOTS),
+  messages wait"), `main/stop-closes-cards.test.ts`, `main/stop-place.test.ts`, `e2e/conductor-answers.spec.ts` (ANSWERS_SHOTS),
   real data `e2e/conductor-stop-real.spec.ts` (COVE_PERF_DATA, STOP_SHOTS).

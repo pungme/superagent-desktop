@@ -18,7 +18,7 @@ export interface AuthWait {
   reason: string
   since: number
   /** What to send again once it is signed in. */
-  carry?: { text: string; images: { mediaType: string; data: string }[]; quiet: boolean } | null
+  carry?: { text: string; images: { mediaType: string; data: string }[]; quiet: boolean; place?: number } | null
 }
 
 const waits = new Map<string, AuthWait>()

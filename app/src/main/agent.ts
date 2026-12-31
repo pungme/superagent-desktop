@@ -11,6 +11,7 @@ import { TurnPhase, type PhaseCall, type PhaseInfo } from '../shared/turn-phase'
 import { pressureNow } from './health'
 import { PASSED_ON, askedAgainLine, namesFiles, quickNote, quickPassedOn, saysStop, silentAfterStop, silentNote, stopNote, stoppedLine, waitingWords, withQuickNote, withoutGoOn, type Quick, type StoppedCall } from '../shared/quick-reply'
 import { isNudge } from '../shared/system-notice'
+import { nextPlace, personStopped, placeNow, stopOf, stopOver, stoppedSince, workGiven, workPlace } from './stop-place'
 import * as phoneQueue from './phone-queue'
 import { ACT_STEP_MAX_MS, MAIN_MOVE_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
 import { actingCall, forgetCallIds } from './acting-calls'
@@ -176,7 +177,8 @@ interface AgentSession {
   /** The last `system/init` event, replayed to a window that adopts the session. */
   lastInit?: Record<string, unknown>
   /** What was last sent, so a chat no window has open can send it again after a limit. */
-  lastSend?: { text: string; images: AgentImage[]; midTurn?: boolean }
+  /** `place`: of the work it is (stop-place.ts). */
+  lastSend?: { text: string; images: AgentImage[]; midTurn?: boolean; place?: number }
   /** A turn is running: from a message going in (or the agent speaking again) until its `result`. */
   inTurn?: boolean
   /**
@@ -238,7 +240,7 @@ interface AgentSession {
   /** When its last turn ended, when the person last wrote, and when anybody else did. */
   turnEndAt?: number
   personAt?: number
-  /** What it was given of the person's and no ended turn has read yet (`personOrder`). */
+  /** What it was given of the person's and no ended turn has read yet (its places, stop-place.ts). */
   given?: number[]
   newsAt?: number
   /** Superagent's own /compact, from the moment it is sent to its result; `ending`: asked to end for a message. */
@@ -937,7 +939,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
               modelLabel: fromLabel,
               fallbackLabel: toLabel,
               ...(sessions.get(id)?.lastSend?.text ? { again: sessions.get(id)!.lastSend!.text } : {}),
-              carryOn: cutCarry ? { text: cutCarry.text, quiet: cutCarry.quiet } : null
+              carryOn: cutCarry ? { text: cutCarry.text, quiet: cutCarry.quiet, place: cutCarry.place } : null
             })
             agentBus.emit('model-fallback', {
               ...meta,
@@ -958,7 +960,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
               fallback,
               until,
               ...(sessions.get(id)?.lastSend?.text ? { again: sessions.get(id)!.lastSend!.text } : {}),
-              carryOn: cutCarry ? { text: cutCarry.text, quiet: cutCarry.quiet } : null
+              carryOn: cutCarry ? { text: cutCarry.text, quiet: cutCarry.quiet, place: cutCarry.place } : null
             })
             agentBus.emit('model-fallback', {
               ...meta,
@@ -1235,7 +1237,9 @@ type Resend = (
   text: string,
   images: AgentImage[],
   source?: 'superagent',
-  silent?: boolean
+  silent?: boolean,
+  /** Of the work it carries on: a later stop drops it. */
+  place?: number
 ) => Promise<boolean>
 let resendWithoutWindow: Resend | null = null
 export function setResendWithoutWindow(fn: Resend): void {
@@ -1244,6 +1248,8 @@ export function setResendWithoutWindow(fn: Resend): void {
 
 /** Send what a limit cut off, in a chat no window drives: silent so no second user bubble is logged. */
 function resendCarryOn(chatId: string, carry: CarryOn | null): void {
+  // Stopped since that work was given: nothing carries it on, and what a phone queued waits for the next turn's end.
+  if (stoppedSince(chatId, carry?.place)) return phoneQueue.turnStarted(chatId)
   // Nothing to send again: a phone's queued message is what comes next.
   if (!carry || !resendWithoutWindow) return phoneQueue.unpark(chatId)
   void resendWithoutWindow(
@@ -1251,7 +1257,8 @@ function resendCarryOn(chatId: string, carry: CarryOn | null): void {
     carry.text,
     carry.images,
     carry.quiet ? 'superagent' : undefined,
-    true
+    true,
+    carry.place ?? workPlace(chatId)
   ).catch(() => false)
 }
 
@@ -1327,11 +1334,12 @@ function scheduleResume(chatId: string, at: number, carry: CarryOn | null): bool
     const r = resumes.get(chatId)
     resumes.delete(chatId)
     if (!r?.carry) return phoneQueue.unpark(chatId)
+    if (stoppedSince(chatId, r.carry.place)) return phoneQueue.turnStarted(chatId)
     agentLog('limit-resume', chatId.slice(0, 8), `chat=${chatId} quiet=${r.carry.quiet}`)
     const s = sessionOfChat(chatId)
     if (s?.owner && !s.owner.isDestroyed()) {
       // The window restarts its agent and sends it (EasyChat's onAccountsResume).
-      broadcastToWindows('accounts:resume', { chatId, text: r.carry.text, quiet: r.carry.quiet })
+      broadcastToWindows('accounts:resume', { chatId, text: r.carry.text, quiet: r.carry.quiet, place: r.carry.place })
       return
     }
     if (s) stopAgent(s.id, 'out of allowance: resuming after the reset')
@@ -1446,11 +1454,9 @@ function carryOnAfterLimit(
   agentBus.emit('carry-on', { chatId, text: `↻ ${said}` })
   // After the failed result has gone by, as the window waits before it switches.
   const release = phoneQueue.hold(chatId)
-  const stopsBefore = personOrder
   setTimeout(() => {
     stopAgent(id, 'out of allowance: carrying on')
-    // Stopped in this very moment: nothing carries on.
-    if ((stopStands.get(chatId) ?? 0) <= stopsBefore) resendCarryOn(chatId, carry)
+    resendCarryOn(chatId, carry)
     release()
   }, 300)
 }
@@ -1487,7 +1493,7 @@ export function applyAccountMove(
   if (s?.owner && !s.owner.isDestroyed()) {
     // The window restarts its own agent: with the carry-on when it ended on a limit.
     if (resend && carry)
-      broadcastToWindows('accounts:resume', { chatId, text: carry.text, quiet: carry.quiet })
+      broadcastToWindows('accounts:resume', { chatId, text: carry.text, quiet: carry.quiet, place: carry.place })
     else if (busy) {
       // Mid-run: the turn finishes where it started; the window restarts it right after.
       s.moveAfterTurn = accountId
@@ -1590,14 +1596,17 @@ export function authWaitFor(chatId: string): import('../shared/auth-expired').Au
 onAuthRestored((accountId) => {
   for (const w of takeAuthWaitsFor(accountId)) {
     agentLog('auth-restored', w.chatId.slice(0, 8), `chat=${w.chatId} account=${accountId}`)
-    noteCarryOn(w.chatId, `✓ Signed in as ${w.who}; carrying on.`)
+    const stopped = stoppedSince(w.chatId, w.carry?.place)
+    noteCarryOn(w.chatId, `✓ Signed in as ${w.who}${stopped ? '.' : '; carrying on.'}`)
     const s = sessionOfChat(w.chatId)
     if (s?.owner && !s.owner.isDestroyed()) {
-      if (w.carry)
+      if (stopped) phoneQueue.turnStarted(w.chatId)
+      else if (w.carry)
         broadcastToWindows('accounts:resume', {
           chatId: w.chatId,
           text: w.carry.text,
-          quiet: w.carry.quiet
+          quiet: w.carry.quiet,
+          place: w.carry.place
         })
       else phoneQueue.unpark(w.chatId)
       continue
@@ -1653,7 +1662,7 @@ function startAuthRecovery(
       markAuth(accountId, null)
       const note = authRefreshedNote(who)
       agentLog('auth-recovered', id, `chat=${chatId} how=renewed`)
-      tell({ phase: 'refreshed', note, carryOn: carry ? { text: carry.text, quiet: carry.quiet } : null })
+      tell({ phase: 'refreshed', note, carryOn: carry ? { text: carry.text, quiet: carry.quiet, place: carry.place } : null })
       sendOn(note)
       return
     }
@@ -1666,7 +1675,7 @@ function startAuthRecovery(
         phase: 'switched',
         switchedTo: { id: to.id, who: toWho },
         note,
-        carryOn: carry ? { text: carry.text, quiet: carry.quiet } : null
+        carryOn: carry ? { text: carry.text, quiet: carry.quiet, place: carry.place } : null
       })
       sendOn(note)
       return
@@ -1681,7 +1690,7 @@ function startAuthRecovery(
       who,
       reason,
       since: Date.now(),
-      carry: carry ? { text: carry.text, images: carry.images, quiet: carry.quiet } : null
+      carry: carry ? { text: carry.text, images: carry.images, quiet: carry.quiet, place: carry.place } : null
     })
     tell({ phase: 'waiting', note: signInExpiredText(who) })
     // The chat's line for those who see it without the card (the phone's chat, the saved log).
@@ -1735,13 +1744,13 @@ export function followAccount(
 }
 
 /** The last thing the person (or the Conductor) asked in a chat, from its transcript. */
-function lastInstruction(chatId: string): { text: string; images: AgentImage[] } | undefined {
+function lastInstruction(chatId: string): { text: string; images: AgentImage[]; place: number } | undefined {
   try {
     const items = loadChatItems(chatId) as LegacyItem[]
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]
       if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system && it.msg.text.trim())
-        return { text: it.msg.text, images: [] }
+        return { text: it.msg.text, images: [], place: workPlace(chatId) }
     }
   } catch {
     // no transcript: nothing to send again
@@ -1809,14 +1818,28 @@ export function sendToAgent(
     quick?: string
     /** That reply said it is taken up next: a restart must not lose it (promisedOf). */
     promised?: boolean
-    /** Its place among what the person wrote and stopped (`personOrder`). */
+    /** The person wrote it: its place in what they wrote and stopped (stop-place.ts). */
     nth?: number
+    /** The place of the work this is, when that is not now (a carry-on): a later stop drops it. Infinity: pressed by the person. */
+    place?: number
   } = { from: 'desktop' }
 ): boolean {
   const live = sessions.get(id)
   const cut = cutRuns.get(id)?.session ?? (live?.handing ? live : undefined)
   const session = live ?? cut
   if (!session || (!cut && !session.backend.writable && !session.backend.blocked)) return false
+  // Every way work is sent on by itself ends here (stop-place.ts): a stop newer than that work drops it.
+  const chat = session.chatId ?? ''
+  const again = !!origin.silent && origin.from === 'desktop' && !origin.announced
+  if (origin.place === Infinity) {
+    stopOver(chat)
+    origin = { ...origin, place: nextPlace() }
+  } else if ((origin.place !== undefined || again) && stoppedSince(chat, origin.place)) {
+    agentLog('stopped-since', id, `chat=${chat} not sent: ${text.slice(0, 80).replace(/\s+/g, ' ')}`)
+    // Its window looks at work already.
+    if (again && !session.inTurn) broadcastToWindows('chat:stopped', { chatId: chat, place: stopOf(chat), dropped: true })
+    return false
+  }
   // The person wrote something new to a chat waiting on a sign-in: that is what goes next, not
   // the message that was refused (a success would otherwise send both).
   if (session.chatId && origin.source !== 'superagent' && !origin.silent && authWaitOf(session.chatId))
@@ -1831,7 +1854,10 @@ export function sendToAgent(
     if (ws && isProjectArchived(ws)) archiveProject(ws, false)
   }
   // A message that waited keeps the place it had.
-  if (!origin.nth && !origin.source && !origin.via && !origin.silent && !origin.announced && !origin.notifyOwner) origin = { ...origin, nth: ++personOrder }
+  if (origin.nth === undefined && origin.place === undefined && !origin.source && !origin.via && !origin.silent && !origin.announced && !origin.notifyOwner)
+    origin = { ...origin, nth: nextPlace() }
+  const place = origin.place ?? (again ? workPlace(chat) : placeNow())
+  if (!origin.source) workGiven(chat, place)
   if (cut) return holdForNextRun(cut, text, images, origin)
   // What waited for this run was sent before this message: it is read first, or an old request
   // would land after the correction that replaced it.
@@ -1902,9 +1928,10 @@ export function sendToAgent(
       ? {
           text: [prior.text, text].filter(Boolean).join('\n\n'),
           images: [...prior.images, ...images],
-          midTurn: prior.midTurn
+          midTurn: prior.midTurn,
+          place
         }
-      : { text, images, midTurn: turnRunning }
+      : { text, images, midTurn: turnRunning, place }
   // The fallback pin ran out: back to the first choice before this message, between turns only.
   if (!skipWrite && !turnRunning) unpinIfOver(session)
   if (session.auto && !blocked && !origin.announced) autoBeforeSend(session, text, turnRunning, origin)
@@ -1930,7 +1957,7 @@ export function sendToAgent(
     agentLog('limit-before-send', id, `chat=${session.chatId} account=${blocked.name}`)
     // It never reached the agent: the message itself goes, not a carry-on.
     const notice = reportLimit(session.chatId, session.provider!, blocked.id, blocked.limitedUntil, null, text, {
-      again: { text, images },
+      again: { text, images, place },
       resumable: false
     })
     carryOnAfterLimit(id, session.chatId, notice, true)
@@ -1985,7 +2012,7 @@ export function sendToAgent(
       until,
       null,
       text,
-      { again: { text, images }, resumable: false }
+      { again: { text, images, place }, resumable: false }
     )
     carryOnAfterLimit(id, session.chatId, notice, true)
     if (!notice.switchedTo && !notice.switchedToAgent)
@@ -2461,8 +2488,8 @@ async function silenceOver(session: AgentSession): Promise<void> {
         const nth = (session.reasks ?? 0) + 1
         session.reasks = nth
         // Said once, it holds until its answer is there: "go on" would undo it (re-check of 30259a54, R1).
-        if (stopWaits(session) && !stopStands.has(chatId)) personStopped(chatId)
-        const stopped = stopStands.has(chatId)
+        if (stopWaits(session) && !stopOf(chatId)) personStopped(chatId)
+        const stopped = !!stopOf(chatId)
         const after = stopped ? silentAfterStop : silentNote
         if ((await endStep(id, { why: 'silent-request', background: 1, note: after(quiet), stopped })) !== 'ended') return
         // Said once, however often it is tried.
@@ -2481,28 +2508,22 @@ async function silenceOver(session: AgentSession): Promise<void> {
   }
 }
 
-/** Messages of the person and stops, in the order they came: a clock can give two of them the same time. */
-let personOrder = 0
-/**
- * Chats whose person stopped the work, in words or with a Stop button, and its place in `personOrder`. It holds until
- * a turn has ended that read something the person wrote after it: a notice about an agent has a turn of its own, and
- * forgetting the stop there told Claude "Nobody stopped your work" a moment later (2026-12-31).
- */
-const stopStands = new Map<string, number>()
-const personStopped = (chatId: string): void => void stopStands.set(chatId, ++personOrder)
 const nthsOpen = (session: AgentSession): Set<number | undefined> => new Set(session.unanswered.open().map(({ item }) => item.origin.nth))
 /** The run has this message of the person now. */
 function noteGiven(session: AgentSession, sent: NextSend | null): void {
   if (sent?.origin.nth) (session.given ??= []).push(sent.origin.nth)
 }
-/** A turn ended by itself: what it had read of the person's is over, and with it a stop from before that. */
+/**
+ * A turn ended by itself: what it had read of the person's is over, and with it a stop from before that. A turn that
+ * read only a notice, or a message written before the stop, leaves the stop: Claude was told "Nobody stopped your work".
+ */
 function turnRead(session: AgentSession, failed: boolean): void {
   const { chatId } = session
   const open = nthsOpen(session)
   const read = (session.given ?? []).filter((n) => !open.has(n))
   session.given = session.given?.filter((n) => open.has(n))
-  const stop = chatId ? stopStands.get(chatId) : undefined
-  if (stop !== undefined && !failed && read.some((n) => n > stop)) stopStands.delete(chatId!)
+  const stop = chatId ? stopOf(chatId) : undefined
+  if (stop !== undefined && !failed && read.some((n) => n > stop)) stopOver(chatId!)
 }
 /** A bare "stop" the agent has not answered. */
 const stopWaits = (session: AgentSession): boolean =>
@@ -2549,6 +2570,9 @@ function stopTurn(session: AgentSession, sent: NextSend): boolean {
   const tool = session.calls.running()?.name
   const asked = approvalOpen(chatId, tool)
   personStopped(chatId)
+  // The answer to it is new work: a limit on the way there does not lose it.
+  workGiven(chatId, placeNow())
+  if (session.lastSend) session.lastSend.place = placeNow()
   // Now: a helper's end can be reported while the turn is being ended.
   const helpers = !!session.background
   // Whoever closes the questions says which tools they were for.
@@ -2816,7 +2840,8 @@ export function takeBackSends(chatId: string): boolean {
   const keep = waiting.filter((w) => w.origin.source === 'superagent')
   if (keep.length) forNextRun.set(chatId, keep)
   else forNextRun.delete(chatId)
-  return keep.length < waiting.length
+  // On its way into a run that is being started: `stoppedSince` drops it there.
+  return keep.length < waiting.length || startingWith.has(chatId) || phoneQueue.onItsWay(chatId)
 }
 
 /** Refused this often, the chat says so and the message waits for the next run, however it starts. */
@@ -2868,11 +2893,18 @@ function passOn(chatId: string, wait: number): void {
       .join('\n\n')
     const source = first.every((w) => w.origin.source === 'superagent') ? 'superagent' : undefined
     startingWith.add(chatId)
-    void resendWithoutWindow(chatId, said, first.flatMap((w) => w.images), source, true)
+    // A Stop while that run is being started takes the person's words back like those that still wait.
+    const place = placeNow()
+    void resendWithoutWindow(chatId, said, first.flatMap((w) => w.images), source, true, source ? undefined : place)
       .catch(() => false)
       .then((ok) => {
         startingWith.delete(chatId)
         if (ok) return passOn(chatId, 0)
+        if (!source && stoppedSince(chatId, place)) {
+          const news = first.filter((w) => w.origin.source === 'superagent')
+          if (news.length) forNextRun.set(chatId, [...news, ...(forNextRun.get(chatId) ?? [])])
+          return passOn(chatId, 0)
+        }
         agentLog('held-not-sent', chatId.slice(0, 8), `chat=${chatId}`)
         // A notice of Superagent's is refused on purpose (the agent waits on the person).
         if (source) passOn(chatId, 0)
@@ -3309,8 +3341,18 @@ export function registerAgentIpc(): void {
       replyTo?: { role: 'user' | 'assistant'; text: string },
       standalone?: boolean,
       silent?: boolean,
-      msgId?: string
-    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone, silent, ...(msgId ? { localId: msgId } : {}) })
+      msgId?: string,
+      about?: { place?: number; held?: number }
+    ) =>
+      sendToAgent(id, text, images ?? [], {
+        from: 'desktop',
+        replyTo,
+        standalone,
+        silent,
+        ...(msgId ? { localId: msgId } : {}),
+        ...(about?.place !== undefined ? { place: about.place } : {}),
+        ...(about?.held !== undefined ? { nth: about.held } : {})
+      })
   )
   ipcMain.on('agent:interrupt', (_e, id: string) => interruptAgent(id))
   // A claude.ai connector was just connected from the chat's card: the agent

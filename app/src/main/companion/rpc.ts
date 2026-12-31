@@ -11,7 +11,8 @@ import { agentLog } from '../agent-log'
 import { listCalendarEvents, openCards, tailChatEvents, tailChatTexts } from '../store'
 import { markTitledByPerson } from '../../shared/agent-title'
 import { personWroteAfter } from '../../shared/push-digest'
-import { isSystemNotice } from '../../shared/system-notice'
+import { isNudge, isSystemNotice } from '../../shared/system-notice'
+import { nextPlace, placeNow } from '../stop-place'
 import { handCard, todayAsk as todayAsk_ } from '../today'
 import { allowsMore } from '../auto-allow'
 import { isMoreLine, MORE_LINE_WORDS, todayCards } from './today-cards'
@@ -590,12 +591,14 @@ export async function handleRpc(
           return sent.ok ? { ok: true, result: { id: null, sent: true } } : sent
         }
         const id = addQueuedSend(p.data.chatId, p.data.text)
+        queuedAt.set(id, nextPlace())
         if (between) phoneQueue.idle(p.data.chatId)
         return { ok: true, result: { id } }
       }
       case 'chat.cancelQueuedSend': {
         const p = chatCancelQueuedSend.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
+        queuedAt.delete(p.data.id)
         cancelQueuedSend(p.data.chatId, p.data.id)
         return { ok: true }
       }
@@ -2114,7 +2117,7 @@ export async function sendToChat(p: Parameters<typeof sendToChatNow>[0]): Promis
 }
 
 async function sendToChatNow(
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean; nth?: number; place?: number }
 ): Promise<Awaited<RpcResult>> {
   // Held while the chat is being deleted: it goes on if the chat stays, and finds it gone if not.
   if (isBeingDeleted(p.chatId)) await deleteSettled(p.chatId)
@@ -2181,7 +2184,7 @@ function inLog(chatId: string, localId: string): boolean {
 
 async function sendToChatOnce(
   chat: NonNullable<ReturnType<typeof getChat>>,
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean; nth?: number; place?: number }
 ): Promise<Awaited<RpcResult>> {
   // Superagent's own "go on" (keep-going, stall / restart / slot-free resumes, limit carry-ons)
   // never reaches an agent that waits on the person: an open ask block, a NEEDS YOU line, an open
@@ -2321,7 +2324,9 @@ async function sendToChatOnce(
     glance: p.glance,
     ...(p.source ? { source: p.source } : {}),
     ...(p.via ? { via: p.via } : {}),
-    ...(p.silent ? { silent: true } : {})
+    ...(p.silent ? { silent: true } : {}),
+    ...(p.nth !== undefined ? { nth: p.nth } : {}),
+    ...(p.place !== undefined ? { place: p.place } : {})
   })
   // Only a message that actually reached the agent counts as seen — recording a
   // failed send would make the legitimate retry look like a duplicate and eat it.
@@ -2333,7 +2338,7 @@ async function sendToChatOnce(
 
 // A loop round for a chat no window has open starts its agent the way a
 // phone message does.
-setUnattendedSend(async (chatId, text) => (await sendToChat({ chatId, text })).ok)
+setUnattendedSend(async (chatId, text) => (await sendToChat({ chatId, text, place: placeNow() })).ok)
 /**
  * A limit in a chat no window has open: the same message, sent again on the account or
  * agent main moved the chat to (see carryOnWithoutWindow in agent.ts). Called at startup,
@@ -2342,14 +2347,15 @@ setUnattendedSend(async (chatId, text) => (await sendToChat({ chatId, text })).o
  */
 export function registerResendWithoutWindow(): void {
   setResendWithoutWindow(
-    async (chatId, text, images, source, silent) =>
+    async (chatId, text, images, source, silent, place) =>
       (
         await sendToChat({
           chatId,
           text,
           ...(images.length ? { images } : {}),
           ...(source ? { source } : {}),
-          ...(silent ? { silent: true } : {})
+          ...(silent ? { silent: true } : {}),
+          ...(place !== undefined ? { place } : {})
         })
       ).ok
   )
@@ -2391,7 +2397,10 @@ export async function askFromDot(
   // Every send of the Conductor's is its own words, never the person asking for their browser
   // (browser-ask.ts): the brief that merely says "my browser" used to count and sent agents to Brave.
   noteConductorSend(chatId, text)
-  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}), ...(mayGo ? { mayGo } : {}) })
+  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}), ...(mayGo ? { mayGo } : {}),
+    // "Go on": decided on now, and not sent when a stop comes while its folder is brought up to date.
+    ...(source && isNudge(text) ? { place: placeNow() } : {})
+  })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 
@@ -2473,15 +2482,21 @@ export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
 //
 // When exactly, and when a row is deleted: phone-queue.ts. The deps are set here and not in
 // agent.ts, which this module and it import each other.
+/** The place of each queued message when it was written (stop-place.ts); none after a restart, like the stops. */
+const queuedAt = new Map<string, number>()
 phoneQueue.setPhoneQueueDeps({
   rows: listQueuedSends,
-  remove: (chatId, id) => void cancelQueuedSend(chatId, id),
+  remove: (chatId, id) => {
+    queuedAt.delete(id)
+    cancelQueuedSend(chatId, id)
+  },
   generating: isGenerating,
   settling: (chatId) => (isBeingDeleted(chatId) ? deleteSettled(chatId) : null),
   send: async (chatId, row) => {
     // Shown before, and its agent was stopped before it had it: again, without a second bubble.
     const again = inLog(chatId, row.id)
-    const r = await sendToChat({ chatId, text: row.text, ...(again ? { silent: true } : { localId: row.id }) })
+    // Sent now, but written when it was queued: it does not end a stop that came after that. A Stop now keeps it.
+    const r = await sendToChat({ chatId, text: row.text, nth: queuedAt.get(row.id) ?? 0, place: placeNow(), ...(again ? { silent: true } : { localId: row.id }) })
     return r.ok && ((r.result as { sessionId?: string } | undefined)?.sessionId ?? null)
   },
   live: (id) => listSessions().some((s) => s.id === id),

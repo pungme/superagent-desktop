@@ -133,7 +133,7 @@ export interface LimitNotice {
    * What to send once the chat runs again: a short carry-on in the same conversation
    * (`quiet`, Superagent's own words), or the message itself for a fresh one.
    */
-  carryOn?: { text: string; quiet: boolean } | null
+  carryOn?: { text: string; quiet: boolean; place?: number } | null
 }
 
 export interface BrowserState {
@@ -1632,7 +1632,7 @@ export interface CoveApi {
   ) => Promise<{ ok: true } | { ok: false; cancelled?: boolean; error: string }>
   /** An account reset after every one was out: send this again now. */
   onAccountsResume: (
-    cb: (n: { chatId: string; text: string; quiet?: boolean }) => void
+    cb: (n: { chatId: string; text: string; quiet?: boolean; place?: number }) => void
   ) => () => void
   /** The phone moved a chat to another account. */
   onAccountsPicked: (cb: (p: { chatId: string; accountId: string }) => void) => () => void
@@ -1670,7 +1670,7 @@ export interface CoveApi {
       /** What the turn was given, when it did not come from this window's composer. */
       again?: string
       /** Quiet carry-on for a resumed conversation cut off mid-turn, or null when undelivered. */
-      carryOn?: { text: string; quiet: boolean } | null
+      carryOn?: { text: string; quiet: boolean; place?: number } | null
     }) => void
   ) => () => void
   onBrowsersSigningIn: (
@@ -2329,8 +2329,12 @@ export interface CoveApi {
     /** Re-delivering an already-logged prompt (limit switch, retry): no duplicate user event. */
     silent?: boolean,
     /** The message's id in the window, so what is said about it later names it. */
-    msgId?: string
+    msgId?: string,
+    /** `place`: of the work a carry-on carries, Infinity when the person pressed for it. `held`: the last stop known when a message was put aside. */
+    about?: { place?: number; held?: number }
   ) => void
+  /** Somebody stopped this chat's work (any device). `dropped`: what the window sent on by itself did not go in. */
+  onChatStopped: (cb: (n: { chatId: string; place: number; dropped?: boolean }) => void) => () => void
   /** Thumbnail for one picture on one message, for messages whose bytes are not local. */
   chatImage: (
     messageId: string,
@@ -3370,8 +3374,9 @@ const cove: CoveApi = {
   agentStopStep: (id, stepSince) => ipcRenderer.invoke('agent:stop-step', id, stepSince),
   agentSuggestTitle: (cwd, excerpt, provider) =>
     ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider),
-  agentSend: (id, text, images, replyTo, standalone, silent, msgId) =>
-    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent, msgId),
+  agentSend: (id, text, images, replyTo, standalone, silent, msgId, about) =>
+    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent, msgId, about),
+  onChatStopped: (cb) => subscribe('chat:stopped', (n) => cb(n as Parameters<typeof cb>[0])),
   chatImage: (messageId, index) => ipcRenderer.invoke('chat:image', messageId, index),
   agentInterrupt: (id) => ipcRenderer.send('agent:interrupt', id),
   agentStop: (id, why) => ipcRenderer.send('agent:stop', id, why),

@@ -199,6 +199,8 @@ interface CliSays {
   /** It took our `perTaskStopAffordance`: an interrupt spares background agents (without it, it kills them). */
   spares: boolean
   capabilities: string[]
+  /** Its `init` came: before that it has read no message, or only just. */
+  up?: boolean
 }
 /** The CLI answers a control request at once, also inside a step; an older one never does. */
 const CONTROL_WAIT_MS = 3000
@@ -314,6 +316,12 @@ function claudeBackend(
      */
     async hardInterrupt() {
       onEnd?.()
+      // Still starting: asked nicely it would first read the very message it was stopped for (a carry-on written
+      // some ms before the Stop), and there is no work of its own to end with care.
+      if (!says.up) {
+        killProcessTree(proc, 'SIGKILL')
+        return (await gone(1200)) || true
+      }
       this.interrupt()
       if (await gone(700)) return true
       killProcessTree(proc, 'SIGINT')
@@ -436,6 +444,7 @@ export function startClaudeSession(
             says.capabilities = event.capabilities
           if (event?.type === 'system' && event?.subtype === 'init') {
             sawInit = true
+            says.up = true
             // Carry the CLI's own model line-up on init, the way Codex's does, so
             // the picker (here and on the phone) names whatever models are current.
             const models = cachedClaudeModels()

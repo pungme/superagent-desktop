@@ -18,6 +18,8 @@ if (args[0] === '--version') { console.log('2.1.358 (Claude Code)'); process.exi
 if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
 const r = args.indexOf('--resume')
+// A real one takes a moment before it reads anything; a resumed one can take one here too.
+if (r >= 0 && process.env.FAKE_BOOT_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, +process.env.FAKE_BOOT_MS)
 const sid = r >= 0 ? args[r + 1] : 's-' + process.pid
 const out = (o) => process.stdout.write(JSON.stringify({ session_id: sid, parent_tool_use_id: null, ...o }) + '\\n')
 let n = 0
@@ -111,7 +113,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
-async function conductor(run: (c: { app: ElectronApplication; page: Page; say: (t: string) => Promise<void>; read: () => string[] }) => Promise<void>): Promise<void> {
+async function conductor(run: (c: { app: ElectronApplication; page: Page; say: (t: string) => Promise<void>; read: () => string[] }) => Promise<void>, env: Record<string, string> = {}): Promise<void> {
   const tmp = mkdtempSync(join(tmpdir(), 'cove-answers-'))
   const [data, proj, home] = ['data', 'lantern', 'home'].map((d) => join(tmp, d))
   for (const d of [data, proj, join(home, '.claude')]) mkdirSync(d, { recursive: true })
@@ -136,7 +138,8 @@ async function conductor(run: (c: { app: ElectronApplication; page: Page; say: (
       COVE_E2E_AGY_BIN: '/usr/bin/false',
       FAKE_LOG: join(tmp, 'log'),
       HOME: home,
-      NODE_ENV: 'production'
+      NODE_ENV: 'production',
+      ...env
     }
   })
   try {
@@ -285,26 +288,63 @@ test('"stop" while a card waits for a yes: the card goes and the step never star
 })
 
 // Re-check of 13fa36a4, 2: the run restarts on another account and its carry-on waits; the window still names the old run.
-test('Stop while the run restarts: nothing carries on, and the stop stands', async () => {
+// The dot's Stop (the phone's is the same) goes to main, which the window does not hear of by itself. At 30 ms the
+// carry-on is written and the new run still starts: it must never read it. At 700 ms it has: then it is cut.
+for (const [by, ms] of [['menu', 0], ['dot', 0], ['dot', 30], ['dot', 700]] as const) test(`Stop while the run restarts (${by}, ${ms} ms): nothing carries on, and the stop stands`, async () => {
   test.setTimeout(90_000)
   await conductor(async ({ app, page, say, read }) => {
     await say('Run the film test')
     await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run film-test', { timeout: 30_000 })
     // Stop, as the menu and ⌘. send it, in the moment the restart begins.
+    const chatId = await page.evaluate(async ([by, ms]) => {
+      const ws = (await window.cove.storeTree()).flatMap((g) => g.workspaces).find((w) => w.path.endsWith('/lantern'))!
+      const id = (await window.cove.conductorOverview()).find((c) => c.workspaceId === ws.id)!.mainChatId
+      window.cove.onAccountsResume(() => setTimeout(() => (by === 'dot' ? void window.cove.dotStop(id) : window.dispatchEvent(new Event('cove:command-stop-agent'))), ms))
+      return id
+    }, [by, ms] as const)
+    await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('accounts:resume', { chatId: id, text: 'CARRY ON with the timeline', quiet: true }), chatId)
+    await page.waitForTimeout(6000)
+    expect(read().filter((t) => t.includes('CARRY ON'))).toHaveLength(ms === 700 ? 1 : 0)
+    // It does not look at work either.
+    await expect(page.locator('.easy-stop:visible')).toHaveCount(0)
+    const n = read().length
+    await say('Make the timeline taller')
+    await expect.poll(() => read().length, { timeout: 15_000 }).toBe(n + 1)
+    await say('hello?')
+    await expect.poll(() => read().length, { timeout: 40_000 }).toBe(n + 2)
+    expect(read().at(-1)).toMatch(/the person stopped your work, and that stands/)
+    expect(read().at(-1)).not.toMatch(/Nobody stopped|go on with|CARRY ON/)
+  }, { FAKE_BOOT_MS: '250' })
+})
+
+// Last look at 46638ecd, 2: a refused sign-in under repair, and the switch to another agent.
+for (const [what, by] of [['sign-in', 'dot'], ['sign-in', 'menu'], ['agent', 'dot']] as const) test(`Stop from the ${by} during a ${what} repair: nothing carries on`, async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ app, page, say, read }) => {
+    await say('Run the film test')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run film-test', { timeout: 30_000 })
     const chatId = await page.evaluate(async () => {
       const ws = (await window.cove.storeTree()).flatMap((g) => g.workspaces).find((w) => w.path.endsWith('/lantern'))!
-      window.cove.onAccountsResume(() => setTimeout(() => window.dispatchEvent(new Event('cove:command-stop-agent')), 0))
       return (await window.cove.conductorOverview()).find((c) => c.workspaceId === ws.id)!.mainChatId
     })
-    await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('accounts:resume', { chatId: id, text: 'CARRY ON with it', quiet: true }), chatId)
+    const tell = (ch: string, n: object): Promise<void> =>
+      app.evaluate(({ BrowserWindow }, [ch, n]) => BrowserWindow.getAllWindows()[0].webContents.send(ch as string, n), [ch, { chatId, ...n }] as const)
+    const stop = (): Promise<void> =>
+      page.evaluate(([id, by]) => (by === 'dot' ? void window.cove.dotStop(id) : void window.dispatchEvent(new Event('cove:command-stop-agent'))), [chatId, by] as const)
+    const account = { id: 'claude:login', who: 'e2e', name: 'e2e' }
+    if (what === 'sign-in') {
+      await tell('accounts:auth', { phase: 'checking', account, byWindow: true })
+      await stop()
+      await tell('accounts:auth', { phase: 'refreshed', account, byWindow: true, note: 'Signed in again', carryOn: { text: 'CARRY ON with it', quiet: true } })
+    } else {
+      await tell('accounts:limit', { provider: 'claude', account, until: null, window: null, again: 'CARRY ON with it', alternatives: [], agents: [], mode: 'auto', switchedTo: null, switchedToAgent: 'claude' })
+      await stop()
+    }
     await page.waitForTimeout(6000)
     expect(read().join()).not.toContain('CARRY ON')
-    await say('Make the timeline taller')
-    await expect.poll(() => read().length, { timeout: 15_000 }).toBe(2)
-    await say('hello?')
-    await expect.poll(() => read().length, { timeout: 40_000 }).toBe(3)
-    expect(read()[2]).toMatch(/the person stopped your work, and that stands/)
-    expect(read()[2]).not.toMatch(/Nobody stopped|go on with/)
+    await expect(page.locator('.easy-stop:visible')).toHaveCount(0)
+    await say('Make it without windows')
+    await expect(msg(page, 'Every test now runs without windows')).toHaveCount(1, { timeout: 15_000 })
   })
 })
 

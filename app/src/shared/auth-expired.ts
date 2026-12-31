@@ -85,7 +85,7 @@ export interface AuthNotice {
   /** The quiet line the chat shows. */
   note?: string
   /** What to send again: main's carry-on (same conversation) or the message itself. */
-  carryOn?: { text: string; quiet: boolean } | null
+  carryOn?: { text: string; quiet: boolean; place?: number } | null
   /** The window owns the session: it restarts the agent and sends. Else main did. */
   byWindow: boolean
 }
