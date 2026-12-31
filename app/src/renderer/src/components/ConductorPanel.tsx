@@ -2357,8 +2357,8 @@ export function ConductorPanel({
                 ↪ Connect agent
               </button>
             )}
-            {/* In a narrow list the filter and the search icon move as one: a slim column wraps the
-                pair under the heading instead of leaving the icon alone on a line. */}
+            {/* In a narrow list the filter and the search icon move as one: where they do not fit
+                beside the heading, the pair takes the next line, never the icon alone. */}
             <span className={mini ? 'cd-head-tools' : 'cd-head-tools wide'}>
               <AgentFilters
                 value={filter}

@@ -40,6 +40,46 @@ async function theme(page: Page, t: string): Promise<void> {
   await page.waitForTimeout(250)
 }
 
+/**
+ * The header's filter, search icon and status dot are whole: inside the list and not cut off by a box
+ * around them. The filter and the icon share a line, the heading's own when `oneLine`.
+ */
+async function headerWhole(root: Locator, label: string, oneLine?: boolean): Promise<void> {
+  const seen = await root.evaluate((el) => {
+    const list = el.matches('.cd-list') ? el : el.querySelector('.cd-list')!
+    const cut = (sel: string): number => {
+      const e = list.querySelector(sel)
+      if (!e) return -1
+      const r = e.getBoundingClientRect()
+      let over = 0
+      for (let p = e.parentElement; p; p = p === list ? null : p.parentElement) {
+        if (p !== list && getComputedStyle(p).overflowX === 'visible') continue
+        const b = p.getBoundingClientRect()
+        const left = b.left + p.clientLeft
+        over = Math.max(over, left - r.left, r.right - (left + p.clientWidth))
+      }
+      return over
+    }
+    const mid = (sel: string): number => {
+      const r = list.querySelector(sel)!.getBoundingClientRect()
+      return r.top + r.height / 2
+    }
+    return {
+      filter: cut('.af-menu-face'),
+      icon: cut('.cd-search-open'),
+      dot: cut('.mac-status > i'),
+      apart: Math.abs(mid('.af-menu-face') - mid('.cd-search-open')),
+      under: mid('.cd-search-open') - mid('.cd-h2')
+    }
+  })
+  for (const part of ['filter', 'icon', 'dot'] as const) {
+    expect(seen[part], `${part} drawn at ${label}`).toBeGreaterThanOrEqual(0)
+    expect(seen[part], `${part} cut off at ${label}`).toBeLessThanOrEqual(0.5)
+  }
+  expect(seen.apart, `filter and icon on one line at ${label}`).toBeLessThan(4)
+  if (oneLine) expect(seen.under, `no extra line at ${label}`).toBeLessThan(4)
+}
+
 /** The icon in `root` opens the quick search; ⌘F the list's own box: type a word, Esc it away; checks the cards narrow and come back. */
 async function trySearch(page: Page, root: Locator, word: string, label: string): Promise<void> {
   const cards = root.locator('.cr-card, .cr-compact')
@@ -179,7 +219,8 @@ test('agents search: reachable at every width of the narrow list', async () => {
     // The person's Conductor may already have its page open (then the column is up).
     if (!(await compact.isVisible())) await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
     await expect(compact).toBeVisible({ timeout: 15_000 })
-    for (const w of [240, 260, 300, 360, 420]) {
+    // 300 is the column's own width (COMPACT_DEFAULT).
+    for (const w of [240, 260, 300, 322, 360, 420]) {
       await compact.evaluate((el, px) => {
         const e = el as HTMLElement
         e.style.width = `${px}px`
@@ -194,6 +235,22 @@ test('agents search: reachable at every width of the narrow list', async () => {
       }
       await theme(page, 'light')
       if (BEFORE) continue
+      await headerWhole(compact, `col${w}`, w >= 360)
+      // Every filter's name, the longest too.
+      const menu = compact.getByTestId('conductor-filter-menu')
+      for (const f of ['needs', 'working', 'waiting', 'later', 'ready', 'done', 'stopped', 'closed']) {
+        await menu.selectOption(f)
+        await expect(menu).toHaveValue(f)
+        await headerWhole(compact, `col${w} ${f}`)
+        if (f !== 'needs') continue
+        for (const t of ['light', 'dark']) {
+          await theme(page, t)
+          await compact.screenshot({ path: join(OUT!, `${TAG}-col${w}-needs-${t}.png`) })
+        }
+        await theme(page, 'light')
+      }
+      await menu.selectOption('active')
+      await page.waitForTimeout(300)
       await trySearch(page, compact, word, `col${w}`)
       // The open box, as the person sees it, light and dark.
       await findMenu()
