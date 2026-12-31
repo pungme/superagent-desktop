@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Facts } from '../shared/invoice-facts'
 import type { Senders } from '../shared/invoices'
 import { bill, mail, pdf } from './__fixtures__/invoices/make'
-import { endsOf, mailWords, place, plainNumber, quietWords, type Line } from '../shared/invoice-mails'
+import { endsOf, mailWords, mayBeOne, place, plainNumber, quietWords, twinIn, type Line, type Own } from '../shared/invoice-mails'
 import { markOf } from './invoice-files'
 import { beginMail, goOnMail, type Found, type Head, type MailDeps } from './invoice-mail'
 import { FolderChanged } from './invoice-place'
@@ -317,7 +317,9 @@ describe('every mail and every paper is filed, named, or put aside by the person
         if (to.old) lines.splice(lines.indexOf(to.old), 1, line)
         else lines.push(line)
         if (to.beside) { names.push(`not counted: ${line.name} ${f.facts.date}${to.beside.line.month ? `, in ${to.beside.line.month}` : ''}${to.beside.sure ? '' : ' ?'}`); return to.beside.line.month ? 'else' : 'second' }
-        names.push([`${line.name} ${f.facts.number}`, ...to.doubts.map((d) => d.say), ...f.facts.doubts.filter((d) => d.of === 'date').map((d) => d.say)].join(' ? '))
+        const own = (l: { facts?: Facts; month?: string }): Own => ({ facts: l.facts!, home: l.facts!.date?.slice(0, 7) ?? l.month ?? '2026-12' })
+        const twins = [...lines.filter((l) => l !== line), ...(c.around ?? [])].filter((l) => l.facts && l.here && !l.rests && !to.over.some((o) => o.id === l.id) && l.key === line.key && mayBeOne(own(line), own(l)))
+        names.push([`${line.name} ${f.facts.number}`, ...twins.map((l) => twinIn(l.month)), ...to.doubts.map((d) => d.say), ...f.facts.doubts.filter((d) => d.of === 'date').map((d) => d.say)].join(' ? '))
         return 'filed'
       },
       where: (f) => (c.around ?? []).find((l) => l.mark === f.mark)?.month,

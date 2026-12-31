@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { settle, type Facts } from './invoice-facts'
-import { place, samePaper, type Line } from './invoice-mails'
+import { mayBeOne, place, samePaper, type Line } from './invoice-mails'
 import { OURS_BACK, OURS_SPENT, NOT_TO_READER, THEIRS_BACK, THEIRS_BACK_2, THEIRS_SPENT, TO_READER } from './invoice-papers.fixture'
 
 /** Read with a model that names the company and the sum rightly, with one that takes the first line for the company, and with none. */
@@ -55,7 +55,7 @@ describe('beside its invoice', () => {
       const to = put(b, [line(a)])
       expect(to).toMatchObject({ end: 'filed', over: [] })
       expect(to).not.toHaveProperty('beside')
-      expect((to as { doubts: unknown[] }).doubts).toHaveLength(asks)
+      expect(mayBeOne({ facts: a, home: '2026-12' }, { facts: b, home: '2026-12' })).toBe(!!asks)
     }
   })
   it('a reminder says so under any name, and the invoice counts before it (n3)', () => {

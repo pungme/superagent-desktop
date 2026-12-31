@@ -30,6 +30,7 @@ vi.mock('./invoice-files', async (real) => ({
 }))
 
 import { mail, pdf } from './__fixtures__/invoices/make'
+import { pageOf } from './__fixtures__/invoices/page'
 import { fileInvoice, forZip, known, noteJob, resting, rowsOf, saveMails, saveSenders, sendersOf, words, type Job } from './invoices-job'
 import { beginMail, goOnMail, type Head, type MailDeps } from './invoice-mail'
 import { readPaper, type Paper } from './invoice-read'
@@ -135,6 +136,7 @@ const clear = (): void => { at.kv.clear(); at.files.clear(); for (const l of Obj
 const nameOf = (c: Case, a: string[], b: string[]): string => `${c.order.join('')} answered at once: ${c.now.join('') || 'none'}, ${c.kinds.map((k) => k + c.month[k].slice(5)).join(' ')}, looked ${[...a, ...b].map((m) => m.slice(5)).join(' ')}`
 type Row = Record<string, unknown> & { id: string; mark?: string }
 const rowOf = (k: Kind, seen: string[]): { m: string; r: Row } | undefined => { for (const m of seen) for (const r of rowsOf(ID, m)) if (r.state === 'found' && kindOfFile(m, r.file) === k) return { m, r: at.page.invoices.find((x) => x.id === r.id) as Row }; return undefined }
+const ui = pageOf(at.page)
 const say = (r: Row, o: object): void => void Object.assign(r, { said: r.paper }, o)
 
 beforeEach(clear)
@@ -197,11 +199,10 @@ describe('every order of two and three papers of one expense', () => {
       const waits = typeof x.r.either === 'number' && x.r.amount === ''
       if (word === 'spent' || word === 'back' ? !line || !waits : line) continue
       const sign = word === 'back' ? -1 : 1
-      // As the buttons of the page do it (catalog/invoices.html).
+      // The page's own functions (catalog/invoices.html).
       if (word === 'spent' || word === 'back') say(x.r, { mine: ['amount'], amount: 10 * sign })
-      else if (word === 'both') Object.assign(x.r, { both: x.r.paper })
-      else say(x.r, { seen: ['beside'] })
-      if (word === 'same' || word === 'both') { const o = at.page.invoices.find((r) => r.id === x.r.beside) as Row; if (o.month === x.r.month) say(o, { seen: ['second'] }) }
+      else if (word === 'both') ui.countToo(x.r as never)
+      else ui.sameOne(x.r as never)
       n[word] = (n[word] ?? 0) + 1
       for (const m of [...b, ...b]) await look(c, m, c.kinds)
       const now = known(ID, x.m).find((r) => r.rec.id === x.r.id)

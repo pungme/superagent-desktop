@@ -41,11 +41,11 @@ export interface Doubt {
   of: 'amount' | 'cur' | 'date' | 'name' | 'scan' | 'unread' | 'part' | 'second' | 'month'
   /** A short sentence for the person. */
   say: string
-  /** The line it speaks of: left out by the person, there is nothing to ask any more. */
+  /** The line it speaks of: checked for that one only. */
   by?: string
 }
 /** A doubt goes with the correction of its own field, or once the person said they checked that one. The page has the same rule (catalog/invoices.html). */
-export const openDoubts = (d: Doubt[] = [], p?: { mine?: string[]; seen?: string[] }): Doubt[] => d.filter((x) => !p?.mine?.includes(x.of) && !p?.seen?.includes(x.of))
+export const openDoubts = (d: Doubt[] = [], p?: { mine?: string[]; seen?: string[] }): Doubt[] => d.filter((x) => !p?.mine?.includes(x.of) && !p?.seen?.includes(x.by ? `${x.of} ${x.by}` : x.of))
 /** What a model may answer, and nothing else. */
 export interface Proposal {
   company?: string

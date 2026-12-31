@@ -42,7 +42,7 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
     (`linesAround`). Any other pair with one number and sum: the line that is here stays as it is, the new one is not counted and asked about
     (`beside.sure` false: "Count it too" / "It is the same"), the month is not whole, and the agent and the draft say so. In one month the
     paper with an address doubt is always the one that is asked about, whichever was read first; another month never changes because of it.
-    Same number with another sum, or a receipt of that sum with no invoice number ('maybe'): both count, with a doubt.
+    Same number with another sum, or a later receipt or reminder of that sum with no invoice number ('maybe'): both count, with a question.
   - `restsOn` asks it anew each time: when the counted one is gone, the other counts again; left out by the person, it is asked about.
     `stepBack` changes the other month, and so does `putRow` when a line another month leans on goes or returns: `changed`, its table is old.
   - **What a paper calls itself** (`nameOf`, `shared/invoice-kind.ts`) is the one answer behind the sign of its sum and the trust in its day, asked only
@@ -61,7 +61,7 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
       Two papers with the same number, day and sum of which nobody could read one (`unread`) never settle each other: the second is filed beside the
       first with `beside.unread`, its file is in the folder and the zip, and both lines ask. Only files with the same words (`wordsOf`: all but a line
       "Copy" or "Page 1") are one without a question; an XML has no such mark (`Paper.fields`), as only some fields of it are read.
-      What such papers are to each other is never patched pair by pair. Four rules, held in one place (`groupOf` and `arrange`, pure, above them in
+      What such papers are to each other is never patched case by case. Five rules, held in one place (`groupOf`, `arrange` and `mayBeOne`, pure, above them in
       `shared/invoice-mails.ts`); `workOut` only fetches the papers and writes down what comes out:
       1. A settled pair is never taken apart: the resting one only follows its line.
       2. A group is made of links (`beside`, the same file) and of what the papers say, over every month there is, never of the month looked at. A receipt
@@ -70,8 +70,15 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
          compared by that; `facts` has their day and sum.
       4. What is not certain asks, and nothing outside the group is touched. A note about another paper has its line in `by`, so it goes when it is no
          longer true.
+      5. Two that may be one invoice never both count without an open question about those two, or the person's answer about those two. `mayBeOne` says which
+         may be (by `Rec.own` and the paper's own month, `homeOf`), `askAbout` keeps it in `Rec.twins` of the later filed one, by the mark of the paper, at
+         every look and also while one is left out. Whether it is asked is worked out when it is shown (`twinDoubts` in the job, `asks` on the page): while
+         both count and `two` (pairs of marks, `pairOf`) does not have it. So leaving out, taking back and dating only hide or show a question. "It is the
+         same" is kept as `beside <mark>`, "Count it too" as `both` and that pair in `two`. The other month says "Still open in …" (`askedIn`).
+         `both` never applies to the paper's own other line: one file counts in one month. Dated back, it gets a new line and the old ones rest.
       It runs when one was filed or read and only where one is unread or the person said something; everything else is `place`, once.
-      `invoice-orders.test.ts` goes through every order of two and three papers, `invoice-random.test.ts` through made-up mailboxes of a year and more
+      `invoice-orders.test.ts` goes through every order of two and three papers, `invoice-random.test.ts` (with the page's real functions, `__fixtures__/invoices/page.ts`)
+      through made-up mailboxes of a year and more
       with looks and answers in any order (SEED, MAILBOXES for others). Change these rules only with both; a case they lack goes in there first.
       A receipt they called money spent stays the line; its invoice rests, says "Its receipt is in …" and is in its month's zip (`forZip`).
       Known: a stamp or a picture page in a PDF that has text is not seen, so two that differ only there are one.

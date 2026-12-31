@@ -47,7 +47,7 @@ li .view { padding: 14px 10px 22px; max-width: 420px } @media (min-width: 900px)
 // Superagent fills it from the papers themselves; the agent cannot. invoices: { id, month, name, state, settled, date, amount, cur, tax, number, file, where, picture, from, note, doubts, about, near, remark, remarkStays }; about[i] is the field doubts[i] is about, near[i] the line it speaks of ("-" is none: blank lines are dropped on the way in).
 // The person's: mine = the fields they corrected, seen = the doubts they checked, theirs = the address they said is that company's, out = left out (outFor: the paper that was there then), said = the paper mine and seen are about: another paper on the same line starts anew. mails: { id, month, name, day, subject, why, open }, those that gave no invoice; ok = 'have' or 'not' is the person's. beside = the line it does not count beside, since both are one expense (besidePaper: its paper then; sure: an invoice and its receipt), kept = its file, both = the paper the person said counts too. months: { id: '2026-12', folder, at, phase, zip, sheet, draft, aside: files the person saved that were left as they are, and why, quiet: mails of another month or without an invoice }. `picked` and `month` are read by Superagent.
 const LISTS = {
-  invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', paper: 'line', date: 'day or none', amount: 'number or none', cur: 'currency or none', tax: 'number or none', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines', about: 'lines', near: 'lines', either: 'number or none', eitherTax: 'number or none', remark: 'line', remarkStays: 'yes', address: 'line', beside: 'line', besidePaper: 'line', kept: 'line', sure: 'yes' }, needs: ['month', 'name', 'state'] },
+  invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', paper: 'line', date: 'day or none', amount: 'number or none', cur: 'currency or none', tax: 'number or none', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines', about: 'lines', near: 'lines', either: 'number or none', eitherTax: 'number or none', remark: 'line', remarkStays: 'yes', address: 'line', beside: 'line', besidePaper: 'line', kept: 'line', sure: 'yes', tell: 'line', twins: 'lines', which: 'line' }, needs: ['month', 'name', 'state'] },
   months: { agent: { folder: 'line', at: 'number', phase: ['mail', 'sites', 'done', 'stopped'], cut: 'yes', left: 'line', why: 'line', zip: 'line', sheet: 'line', draft: 'line', changed: 'yes', aside: 'lines', quiet: 'lines' }, needs: ['at', 'phase'] },
   mails: { agent: { month: 'line', name: 'line', day: 'day or none', subject: 'line', why: 'line', open: 'yes' }, needs: ['month', 'name'] }
 }
@@ -88,7 +88,24 @@ const change = (x) => {
 /** The person's word is about the paper that was there when they said it. */
 const about = (x) => (x.said === x.paper ? x : {})
 const says = (x) => { if (x.said !== x.paper) { x.mine = []; x.seen = []; x.said = x.paper } }
-const odds = (x) => [...(x.doubts || []).map((say, i) => ({ say, of: x.about?.[i] || '', by: x.near?.[i] })).filter((d) => !d.by || d.by === '-' || !DB.invoices.some((y) => y.id === d.by && (d.say.startsWith('It was counted in ') ? y.both && y.both === y.paper : isOut(y)))), ...(x.state === 'found' && about(x).mine?.includes('date') && isDay(x.date) && x.date.slice(0, 7) !== x.month ? [{ say: `Its day is in ${monthName(x.date.slice(0, 7), true)}. It counts there once you look for that month’s invoices.`, of: 'month' }] : [])].filter((d) => !d.of || !(about(x).mine?.includes(d.of) || about(x).seen?.includes(d.of)))
+/** Two papers, whichever is named first: what the person said of them is kept under it, and settles nothing else. */
+const pairOf = (a, b) => [a, b].sort().join(' ')
+const toldTwo = (a, b) => DB.invoices.some((y) => y.two?.includes(pairOf(a, b)))
+const counts = (x) => x.state === 'found' && !isOut(x) && !restsOn(x)
+/** The same question again under its own key: that it was counted in a month before is about one paper, and checked for that one. */
+const askKey = (d) => (d.by && d.by !== '-' ? d.of + ' ' + d.by : d.of)
+/** The other months that ask whether a paper there is one of these: said here too, so that no month says that nothing is open. main/invoices-job.ts has the same words (`askedIn`). */
+const askedIn = (m) => [...new Set(DB.invoices.filter((y) => y.month !== m && counts(y) && (y.twins || []).flatMap((t) => t.split(' ')).some((p) => !toldTwo(y.paper, p) && DB.invoices.some((x) => x.month === m && x.paper === p && counts(x)))).map((y) => y.month))].sort().map((x) => `Still open in ${monthName(x, true)}: whether a paper there is the same as one here.`)
+/** What may be one invoice twice, worked out from how things stand now: each paper that counts too, and each that rests here and nobody has said why. */
+const asks = (x) => {
+  if (!counts(x)) return []
+  const both = (x.twins || []).flatMap((t) => t.split(' ')).filter((m) => !toldTwo(x.paper, m)).flatMap((m) => DB.invoices.find((y) => y.paper === m && counts(y)) || [])
+  return [
+    ...both.map((y) => ({ of: 'second', say: `Another paper of theirs${y.month === x.month ? '' : ' in ' + monthName(y.month, true)}${y.which && both.filter((z) => z.month === y.month).length > 1 ? ` (${y.which})` : ''} looks like this one. Check that both count.`, yes: () => areTwo(x, y.paper) })),
+    ...DB.invoices.filter((y) => y.month === x.month && restsOn(y) === x && !isOut(y) && doubtful(y)).map((y) => ({ of: 'second', say: y.tell || 'A second paper like it came too. It is not counted.', yes: () => sameOne(y) }))
+  ]
+}
+const odds = (x) => [...asks(x), ...[...(x.doubts || []).map((say, i) => ({ say, of: x.about?.[i] || '', by: x.near?.[i] })).filter((d) => !d.by || d.by === '-' || !DB.invoices.some((y) => y.id === d.by && y.both && y.both === y.paper)), ...(x.state === 'found' && about(x).mine?.includes('date') && isDay(x.date) && x.date.slice(0, 7) !== x.month ? [{ say: `Its day is in ${monthName(x.date.slice(0, 7), true)}. It counts there once you look for that month’s invoices.`, of: 'month' }] : [])].filter((d) => !d.of || !(about(x).mine?.includes(d.of) || about(x).seen?.includes(askKey(d))))]
 /** Beside the line, and no question: it counts, but nobody here knows its name, or it is only a reminder. */
 const remark = (x) => (x.state === 'found' && x.remark && (x.remarkStays || !(about(x).seen?.includes('remark') || about(x).mine?.includes('amount'))) ? x.remark : '')
 const checked = (x, of) => { says(x); x.seen = [...new Set([...(x.seen || []), of])]; stale(x.month); save(); redraw() }
@@ -97,21 +114,34 @@ const theirs = (x, on = true) => { if (on) { x.theirs = x.address; says(x); if (
 const stale = (m) => { const e = DB.months.find((y) => y.id === m); if (e?.sheet) e.old = e.at }
 /** Left out is the line as it was: a paper that came since is a new one. */
 const isOut = (x) => x.out && (x.outFor === undefined || x.outFor === (x.paper || ''))
-/** The line this one does not count beside, as long as that one is here. */
-const restsOn = (x) => (x.beside && x.state === 'found' && x.both !== x.paper ? DB.invoices.find((y) => y.id === x.beside && y.state === 'found' && y.paper === x.besidePaper) : undefined)
-const doubtful = (x, o = restsOn(x)) => (!x.sure || isOut(o)) && !about(x).seen?.includes('beside')
-/** Asked on both lines, answered on either: that they are the same, or that this one is left out. */
-const answered = (x) => { const o = restsOn(x); if (o?.month === x.month && !DB.invoices.some((y) => restsOn(y) === o && !isOut(y) && doubtful(y))) checked(o, 'second') }
-const sameOne = (x) => { checked(x, 'beside'); answered(x) }
-const alsoRests = (x) => { for (const y of DB.invoices) if (y.month === x.month && restsOn(y) === x) checked(y, 'beside') }
-/** Two that look like one, and are two: from now on both count. */
-const countToo = (x, on = true) => {
-  const o = DB.invoices.find((y) => y.id === x.beside)
-  if (on) { x.both = x.paper; if (o?.month === x.month) { says(o); o.seen = [...new Set([...(o.seen || []), 'second'])] } } else { delete x.both; if (o?.month === x.month) o.seen = (o.seen || []).filter((y) => y !== 'second') }
-  stale(x.month); save(); redraw(); if (on) toast(x.name + ' counts here too', () => countToo(x, false))
+/** The line this one does not count beside, as long as that one is here. "Count it too" is about another paper: the same one counts once, where they dated it. */
+const restsOn = (x) => (x.beside && x.state === 'found' && (x.both !== x.paper || x.besidePaper === x.paper) ? DB.invoices.find((y) => y.id === x.beside && y.state === 'found' && y.paper === x.besidePaper) : undefined)
+const doubtful = (x, o = restsOn(x)) => x.paper !== o.paper && (!x.sure || isOut(o)) && !about(x).seen?.includes('beside ' + x.besidePaper)
+/** The two are one expense: this one goes on resting. */
+const sameOne = (x, on = true) => {
+  const key = 'beside ' + x.besidePaper
+  says(x); x.seen = [...(x.seen || []).filter((y) => y !== key), ...(on ? [key] : [])]
+  stale(x.month); save(); redraw(); if (on) toast(x.name + ': the same expense', () => sameOne(x, false))
 }
-const restLine = (x, o) => el('li', '', el('div', 'row', el('span', '', el('b', '', x.name), el('small', '', (x.note || '') + (isOut(o) ? ' You left that one out.' : '')), el('small', 'soft', [shortDay(x.date), x.number, x.amount !== undefined && money(x.amount, x.cur)].filter(Boolean).join(', ')), ...odds(x).filter((d) => d.of === 'name').map((d) => el('small', 'hot', d.say))), el('span', 'acts', button('btn plain', 'Count it too', `Count it too: ${x.name}, ${shortDay(x.date)}`, () => countToo(x)), doubtful(x) && button('btn plain', 'It is the same', `It is the same expense: ${x.name}, ${shortDay(x.date)}`, () => sameOne(x)))))
-const leaveOut = (x, on = true) => { x.out = on; x.outFor = x.paper || ''; stale(x.month); for (const y of DB.invoices) if (y.beside === x.id) stale(y.month); if (on) superagent.data.set('picked', ''); if (on) answered(x); save(); redraw(); if (on) toast(x.name + ' is left out', () => leaveOut(x, false)) }
+/** The two are two: both count, and it is not asked again about them. */
+const areTwo = (x, paper, on = true) => {
+  const key = pairOf(x.paper, paper)
+  if (on) x.two = [...new Set([...(x.two || []), key])]; else for (const y of DB.invoices) if (y.two) y.two = y.two.filter((z) => z !== key)
+  stale(x.month); save(); redraw(); if (on) toast('Both count', () => areTwo(x, paper, false))
+}
+/** Two that look like one, and are two: from now on both count. */
+const countToo = (x, on = true, paper = x.besidePaper) => {
+  const key = pairOf(x.paper, paper)
+  if (on) { x.both = x.paper; x.two = [...new Set([...(x.two || []), key])] } else { delete x.both; x.two = (x.two || []).filter((y) => y !== key) }
+  stale(x.month); save(); redraw(); if (on) toast(x.name + ' counts here too', () => countToo(x, false, paper))
+}
+/** Why it does not count, as things stand now. main/invoices-job.ts has the same words (`whyBeside`). */
+const whyBeside = (x, o) => {
+  if (x.paper !== o.paper) return isOut(o) ? (x.note || '').replace(', and counts there', '') + ' You left that one out.' : x.note || ''
+  return `You dated it ${isDay(o.date) && o.date.startsWith(o.month) ? dayOf(o.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) + (o.date.slice(0, 4) === x.month.slice(0, 4) ? '' : ' ' + o.date.slice(0, 4)) : 'into ' + monthName(o.month, true)}. ${isOut(o) ? 'You left it out there.' : 'It counts there.'}`
+}
+const restLine = (x, o) => el('li', '', el('div', 'row', el('span', '', el('b', '', x.name), el('small', '', whyBeside(x, o)), el('small', 'soft', [shortDay(x.date), x.number, x.amount !== undefined && money(x.amount, x.cur)].filter(Boolean).join(', ')), ...odds(x).filter((d) => d.of === 'name').map((d) => el('small', 'hot', d.say))), x.paper !== o.paper && el('span', 'acts', button('btn plain', 'Count it too', `Count it too: ${x.name}, ${shortDay(x.date)}`, () => countToo(x)), doubtful(x) && button('btn plain', 'It is the same', `It is the same expense: ${x.name}, ${shortDay(x.date)}`, () => sameOne(x)))))
+const leaveOut = (x, on = true) => { x.out = on; x.outFor = x.paper || ''; stale(x.month); for (const y of DB.invoices) if (y.beside === x.id || y.twins?.some((t) => t.includes(x.paper))) stale(y.month); if (on) superagent.data.set('picked', ''); save(); redraw(); if (on) toast(x.name + ' is left out', () => leaveOut(x, false)) }
 
 /** Its sum is known, but not whether it is money back or money spent: it counts once they said which. */
 const waits = (x) => typeof x.either === 'number' && x.amount === undefined
@@ -121,7 +151,7 @@ const settleMail = (m, ok) => { if (ok) m.ok = ok; else delete m.ok; stale(m.mon
 const mailLine = (m) => { const day = m.day ? dayOf(m.day).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) : ''; return el('li', '', el('div', 'row', el('span', '', el('b', '', m.name), el('small', '', `Mail of ${day}: ${m.why}`), m.subject && el('small', 'soft', '“' + m.subject + '”')), el('span', 'acts', button('btn plain', 'I have it', `I have it: ${m.name}, ${day}`, () => settleMail(m, 'have')), button('btn plain', 'Not an invoice', `Not an invoice: ${m.name}, ${day}`, () => settleMail(m, 'not'))))) }
 /** The paper beside its line. */
 function view(x) {
-  const has = x.state === 'found', tidy = odds(x).map((d) => el('p', 'hot', d.say, ' ', ...(d.of === 'amount' && waits(x) ? [signed(x, 1), signed(x, -1)] : [d.of && button('ok', 'I checked it', 'I checked it: ' + d.say, () => { checked(x, d.of); if (d.say.startsWith('A second paper')) alsoRests(x) })])))
+  const has = x.state === 'found', tidy = odds(x).map((d) => el('p', 'hot', d.say, ' ', ...(d.of === 'amount' && waits(x) ? [signed(x, 1), signed(x, -1)] : [d.of && button('ok', 'I checked it', 'I checked it: ' + d.say, () => (d.yes ? d.yes() : checked(x, askKey(d))))])))
   if (x.address && x.theirs !== x.address && (!has || tidy.length)) tidy.push(el('p', '', button('btn plain', 'This address is theirs', `${x.address} is an address of ${x.name}`, () => theirs(x))))
   const facts = [x.number && 'Number ' + x.number, x.tax !== undefined && x.cur && 'of that ' + money(x.tax, x.cur) + ' tax', { mail: 'from your mail', site: 'from their site', before: 'was in the folder' }[x.from]].filter(Boolean).join(', ')
   let top = ''
@@ -151,7 +181,7 @@ function draw() {
   const all = [...DB.months].sort((a, b) => b.id.localeCompare(a.id)), m = all.find((x) => x.id === superagent.data.get('month', '')) || all[0]
   if (!m) return empty()
   if (all.length > 1) $('months').append(...all.slice(0, 12).map((x) => { const b = button('', monthName(x.id, x.id.slice(0, 4) !== m.id.slice(0, 4)), '', () => { superagent.data.set('month', x.id); superagent.data.set('picked', ''); redraw() }); b.setAttribute('aria-current', x.id === m.id); b.dataset.key = 'm' + x.id; return b }))
-  const rows = DB.invoices.filter((x) => x.month === m.id), rest = rows.filter((x) => !isOut(x) && restsOn(x)), on = rows.filter((x) => !isOut(x) && !rest.includes(x)), out = rows.filter(isOut)
+  const rows = DB.invoices.filter((x) => x.month === m.id), beside = rows.filter((x) => !isOut(x) && restsOn(x)), rest = beside.filter((x) => restsOn(x).month !== x.month || restsOn(x).paper !== x.paper), on = rows.filter((x) => !isOut(x) && !beside.includes(x)), out = rows.filter(isOut)
   const have = on.filter((x) => x.state === 'found').sort((a, b) => (a.date || '9').localeCompare(b.date || '9')), gone = on.filter((x) => x.state !== 'found').sort((a, b) => 'fetching needs missing stop'.indexOf(a.state) - 'fetching needs missing stop'.indexOf(b.state))
   // A phase left by a Mac that went off is not work going on.
   const phase = m.phase !== 'done' && Date.now() - m.at > 3 * 36e5 ? 'stopped' : m.phase, busy = phase === 'mail' || phase === 'sites'
@@ -178,8 +208,8 @@ function draw() {
   const asked = rest.filter((x) => doubtful(x)).length
   $('sum').append(phase === 'mail' ? plural(have.length, 'invoice') + ' so far' : have.length ? plural(have.length, 'invoice') + ' found' : 'No invoice found', cash ? ', ' + cash : '', gone.length && phase !== 'mail' ? el('em', '', `. ${gone.length} missing`) : '', odd ? el('em', '', `. ${odd} to check`) : '')
   // A count and what is open, never that all are here: nobody can know that.
-  const open = phase !== 'done' || m.why || m.changed || left || gone.length || odd || mails.length || saved || asked
-  $('more').textContent = [m.why, phase === 'stopped' && !m.why && 'It stopped before the end, so more may be missing. What is here is safe in the folder. Start it again above to go on.', phase === 'sites' && gone.length && 'Now fetching the missing ones, one site after the other.', left && 'There may be more: not everything was looked at. ' + left, mails.length && (mails.length === 1 ? 'There may be more: one mail gave no invoice for this month.' : `There may be more: ${mails.length} mails gave no invoice for this month.`), asked && (asked === 1 ? 'One paper is not counted until you say what it is.' : `${asked} papers are not counted until you say what they are.`), !open && 'Nothing is open.'].filter(Boolean).join(' ')
+  const open = phase !== 'done' || m.why || m.changed || left || gone.length || odd || mails.length || saved || asked || askedIn(m.id).length
+  $('more').textContent = [m.why, phase === 'stopped' && !m.why && 'It stopped before the end, so more may be missing. What is here is safe in the folder. Start it again above to go on.', phase === 'sites' && gone.length && 'Now fetching the missing ones, one site after the other.', left && 'There may be more: not everything was looked at. ' + left, mails.length && (mails.length === 1 ? 'There may be more: one mail gave no invoice for this month.' : `There may be more: ${mails.length} mails gave no invoice for this month.`), asked && (asked === 1 ? 'One paper is not counted until you say what it is.' : `${asked} papers are not counted until you say what they are.`), ...askedIn(m.id), !open && 'Nothing is open.'].filter(Boolean).join(' ')
   $('more').classList.toggle('hot', !!left || !!m.why || !!mails.length)
   const picked = superagent.data.get('picked', ''), shown = on.find((x) => x.id === picked)
   if (gone.length) $('list').append(el('section', 'gone', el('h2', 'hot', busy ? 'Still missing' : 'Missing'), el('ul', '', ...gone.map((x) => line(x, picked)))))

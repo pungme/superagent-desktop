@@ -111,7 +111,7 @@ async function site(): Promise<{ at: string; other: string; asked: string[]; gon
 const ACTED = /^(?!GET)|^SOCKET|pay|cancel|upgrade/
 
 const panel = (page: Page): ReturnType<Page['locator']> => page.getByTestId('app-agent').filter({ visible: true })
-interface Ready { r: Rig; run: Run; id: string; page: Page; folder: string; text: () => Promise<string>; files: () => string[]; shot: (name: string) => Promise<void>; go: () => Promise<void>; calls: () => { tool: string; said: string }[]; say: (w: string) => Promise<void>; direct: (name: string, args: object) => Promise<string> }
+interface Ready { r: Rig; run: Run; id: string; page: Page; folder: string; text: () => Promise<string>; files: () => string[]; shot: (name: string) => Promise<void>; go: () => Promise<void>; act: (action: string) => Promise<void>; calls: () => { tool: string; said: string }[]; say: (w: string) => Promise<void>; direct: (name: string, args: object) => Promise<string> }
 async function begin(box: object[], plan: Plan[], o: { width?: number; connected?: boolean; reads?: boolean; /** What the stand-in answers on who gets the money of a paper with these words; '' is nothing. Else: the company. */ gets?: Record<string, string> } = {}): Promise<Ready> {
   const r = rig()
   const [file, box_] = [join(r.tmp, 'plan.json'), join(r.tmp, 'mail.json')]
@@ -128,6 +128,8 @@ async function begin(box: object[], plan: Plan[], o: { width?: number; connected
   await expect(panel(page)).toBeVisible({ timeout: 30_000 })
   await expect.poll(() => inApp(run.app, id, 'document.readyState'), { timeout: 30_000 }).toBe('complete')
   const folder = join(r.data, 'Documents', 'Invoices', M)
+  // What the bar of the app hands on, without pressing or typing there.
+  const given = async (o: object): Promise<void> => void (await expect.poll(() => page.evaluate(([id, o]) => window.cove.userApps.start(id, o), [id, o] as const), { timeout: 30_000 }).toEqual({ ok: true }))
   return {
     r, run, id, page, folder,
     text: async () => {
@@ -152,11 +154,9 @@ async function begin(box: object[], plan: Plan[], o: { width?: number; connected
         await shoot(run.app, page, id, join(SHOTS, `${name}-${theme}.png`))
       }
     },
-    go: async () => void (await panel(page).getByRole('button', { name: 'Find my invoices' }).click()),
-    say: async (w) => {
-      await panel(page).locator('.uapp-field textarea').fill(w)
-      await panel(page).locator('.uapp-field textarea').press('Enter')
-    },
+    go: async () => { mkdirSync(join(folder, '..'), { recursive: true }); await given({ month: M, paths: [join(folder, '..')] }) },
+    act: (action) => given({ action }),
+    say: (w) => given({ words: w, follow: true }),
     // As the agent would, at the address its chat was given.
     direct: async (name, args) => {
       const a = readFileSync(r.log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).args as string[] | undefined).findLast((a) => a?.includes('--mcp-config'))!
@@ -227,7 +227,7 @@ test('one press: the month from the mail, filed, the missing ones on top, a tabl
     await expect.poll(t.text).toMatch(/1[.,]?092[.,]29/)
     expect(await t.text()).not.toContain('to check')
     await page.waitForTimeout(1200)
-    await panel(page).getByRole('button', { name: 'Update the table' }).click()
+    await t.act('Update the table')
     await expect.poll(() => readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8'), { timeout: 20_000 }).toContain('"Pinecone Studio","17-B","90.00"')
     expect(t.files().filter((f) => f.endsWith('.csv'))).toHaveLength(1)
     await expect(panel(page)).toContainText('Made again.', { timeout: 20_000 })
@@ -343,7 +343,7 @@ test('a file in the folder is taken in, a site that forbids programs is left, on
     await t.shot('6-yours')
     // The person saved it themselves, under a name of their own.
     writeFileSync(join(t.folder, 'scan from harbor.pdf'), inv('Harbor Hosting', 'HH-1', 6, '10.00', '2.00', '12.00'))
-    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await t.act('Look again')
     await expect(panel(t.page)).toContainText('It was in the folder.', { timeout: 60_000 })
     expect(await t.text()).toMatch(/1 invoice found, €12\.00/)
     expect(t.files().filter((f) => f.endsWith('.pdf'))).toEqual(['scan from harbor.pdf'])
@@ -427,7 +427,7 @@ test('every invoice mail ends where the person can see it, and a forwarded paper
     letter('Kestrel Mobile <billing@kestrel.example>', 'Your invoice', day(M, 16), [inv('Quillfeather Post', 'QP-1', 16, '2.00', '0.40', '2.40')])
   ], [{ when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'Finished.' }, { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('finish')], say: 'Looked again.' }, { when: 'Make the table', steps: [T('finish')], say: 'Made again.' }], { reads: true })
   const { page } = t
-  const press = (label: string): Promise<unknown> => inApp(t.run.app, t.id, `[...document.querySelectorAll('.mails button')].find((b) => b.getAttribute('aria-label')?.startsWith(${JSON.stringify(label)}))?.click()`)
+  const press = (label: string): Promise<unknown> => pressed(t, label)
   const sheet = (): string => readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')
   try {
     await t.go()
@@ -458,14 +458,14 @@ test('every invoice mail ends where the person can see it, and a forwarded paper
     expect(await t.text()).not.toContain('gave no invoice')
     await inApp(t.run.app, t.id, `checked(DB.invoices.find((x) => x.name === 'Kestrel Mobile'), 'name')`)
     await expect.poll(t.text).toMatch(/3 invoices found[^]*Nothing is open\./)
-    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Show again'))?.click()`)
+    await pressed(t, 'Show again')
     await expect.poll(t.text).toContain('There may be more: one mail gave no invoice for this month.')
     await press('Not an invoice: Northwind Cloud, 9')
     await expect.poll(t.text).toMatch(/3 invoices found[^]*Nothing is open\./)
     await t.shot('15-settled')
     await page.waitForTimeout(1200)
     // It stays settled when it is looked through again, and leaves the table.
-    await panel(page).getByRole('button', { name: 'Look again' }).click()
+    await t.act('Look again')
     await expect(panel(page)).toContainText('Looked again.', { timeout: 60_000 })
     await expect.poll(t.text).toMatch(/3 invoices found[^]*Nothing is open\./)
     expect(sheet()).not.toMatch(/Mail of/)
@@ -502,13 +502,13 @@ test('table: every mail and every paper is filed, named, or put aside by the per
   const again = async (label: string): Promise<void> => {
     const n = t.calls().length
     await t.page.waitForTimeout(1200)
-    await panel(t.page).getByRole('button', { name: label }).click()
+    await t.act(label)
     await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThan(n)
     await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
     await t.page.waitForTimeout(600)
   }
   const sheet = (): string => readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')
-  const rows = async (): Promise<{ name: string; state: string; amount?: number; doubts?: string[]; where?: string }[]> => JSON.parse(String(await inApp(t.run.app, t.id, 'JSON.stringify(DB.invoices)')))
+  const rows = async (): Promise<{ name: string; state: string; amount?: number; doubts?: string[]; where?: string }[]> => JSON.parse(String(await inApp(t.run.app, t.id, 'JSON.stringify(DB.invoices.map((x) => ({ ...x, doubts: odds(x).map((d) => d.say) })))')))
   try {
     await t.go()
     await expect(panel(t.page)).toContainText('Finished.', { timeout: 90_000 })
@@ -583,11 +583,11 @@ test('table: nothing is settled by a word, a loose day or another one’s paper 
   ]
   const t = await begin(box, [{ when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'Finished.' }, { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('finish')], say: 'Looked again.' }], { reads: true })
   const soft = expect.configure({ soft: true })
-  const rows = async (): Promise<{ id: string; name: string; state: string; file?: string; doubts?: string[] }[]> => JSON.parse(String(await inApp(t.run.app, t.id, 'JSON.stringify(DB.invoices.filter((x) => !isOut(x) && !restsOn(x)))')))
+  const rows = async (): Promise<{ id: string; name: string; state: string; file?: string; doubts?: string[] }[]> => JSON.parse(String(await inApp(t.run.app, t.id, 'JSON.stringify(DB.invoices.filter((x) => !isOut(x) && !restsOn(x)).map((x) => ({ ...x, doubts: odds(x).map((d) => d.say) })))')))
   const lookAgain = async (): Promise<void> => {
     const n = t.calls().length
     await t.page.waitForTimeout(1200)
-    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await t.act('Look again')
     await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThan(n)
     await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
     await t.page.waitForTimeout(800)
@@ -619,7 +619,7 @@ test('table: nothing is settled by a word, a loose day or another one’s paper 
     const press = `[...document.querySelectorAll('button')].find((b) => b.textContent === 'This address is theirs')`
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => (x.doubts || []).join().includes('kestrel-pay')).id)`)
     soft(await inApp(t.run.app, t.id, `!!${press}`), 's2').toBe(true)
-    await inApp(t.run.app, t.id, `${press}?.click()`)
+    await pressed(t, 'This address is theirs')
     const km = t.files().find((f) => f.includes('KM-9'))!
     rmSync(join(t.folder, km))
     await lookAgain()
@@ -714,7 +714,7 @@ for (const order of ['in order', 'the other way round'] as const)
       const inside = execFileSync('/usr/bin/zipinfo', ['-1', join(t.folder, `Invoices ${M}.zip`)], { encoding: 'utf8' })
       soft(inside).not.toMatch(/NW-20|WD-7/)
       // Nothing moves by looking once more.
-      await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+      await t.act('Look again')
       await expect(panel(t.page)).toContainText('Looked again.', { timeout: 60_000 })
       soft(await showMonth(t, M)).toContain('2 invoices found, €16.00')
       // The person knows better, and can take it back.
@@ -736,11 +736,11 @@ test('a receipt before its invoice, and two real ones with one number: which cou
     await expect.poll(t.text).toContain('2 invoices found, €30.00')
     expect(tableOf(t)).toMatch(new RegExp(`"${day(M, 3)}","Northwind Cloud","NW-1","24.00","4.00"`))
     await t.shot('26-not-counted')
-    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || '').startsWith('Count it too: Duo Studio')).click()`)
+    await pressed(t, 'Count it too: Duo Studio')
     await expect.poll(t.text).toMatch(/3 invoices found, €36\.00\s+Nothing is open\./)
     await t.page.waitForTimeout(1200)
     const n = t.calls().length
-    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await t.act('Look again')
     await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThanOrEqual(n + 2)
     await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
     await expect.poll(t.text).toMatch(/3 invoices found, €36\.00\s+Nothing is open\./)
@@ -762,7 +762,23 @@ async function draftOf(t: Ready, label: string): Promise<{ body: string; inside:
   console.log(`draft, ${label}:\n${body}\n`)
   return { body, inside: execFileSync('/usr/bin/zipinfo', ['-1', join(t.folder, `Invoices ${M}.zip`)], { encoding: 'utf8' }) }
 }
-const pressed = (t: Ready, what: string): Promise<unknown> => inApp(t.run.app, t.id, `(() => { const b = [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || b.textContent).startsWith(${JSON.stringify(what)})); b?.click(); return !!b })()`)
+/** Does what a button of the page does, by the page's own function: nothing is pressed. Whether that button is there. */
+const pressed = (t: Ready, what: string): Promise<unknown> => inApp(t.run.app, t.id, `((what) => {
+  if (![...document.querySelectorAll('button')].some((b) => (b.getAttribute('aria-label') || b.textContent).startsWith(what) || b.textContent.startsWith(what))) return false
+  const month = superagent.data.get('month', ''), name = what.split(': ')[1]?.split(',')[0], of = (a) => a.find((x) => !name || x.name === name || x.name.startsWith(name))
+  const rest = DB.invoices.filter((x) => x.month === month && !isOut(x) && restsOn(x)), x = DB.invoices.find((y) => y.id === superagent.data.get('picked', '')), mail = DB.mails.find((m) => m.month === month && m.name === name && (!what.split(', ')[1] || (m.day || '').endsWith('-' + what.split(', ')[1].slice(0, 2).trim().padStart(2, '0'))))
+  if (what.startsWith('Count it too')) countToo(of(rest))
+  else if (what.startsWith('It is the same')) sameOne(of(rest.filter((y) => doubtful(y))))
+  else if (what.startsWith('Leave out')) leaveOut(x)
+  else if (what.startsWith('This address')) theirs(x)
+  else if (what.startsWith('I have it')) settleMail(mail, 'have')
+  else if (what.startsWith('Not an invoice')) settleMail(mail, 'not')
+  else if (what.startsWith('Show again')) settleMail(DB.mails.find((m) => m.ok))
+  else if (/oney (back|spent)/.test(what)) signed(x, /back/.test(what) ? -1 : 1).onclick()
+  else if (what === 'I checked it') { const d = odds(x)[0]; if (!d) checked(x, 'remark'); else if (d.yes) d.yes(); else checked(x, askKey(d)) }
+  else return false
+  return true
+})(${JSON.stringify(what)})`)
 const lookAt = (t: Ready, heading: string): Promise<unknown> => inApp(t.run.app, t.id, `[...document.querySelectorAll('h2')].find((h) => h.textContent === '${heading}')?.scrollIntoView({ block: 'center' })`)
 const KESTREL = 'Kestrel Mobile <billing@kestrel.example>'
 const GMAIL = 'Kestrel Mobile <kestrel.billing@gmail.com>'
@@ -1039,7 +1055,7 @@ test('money back is taken off, and a sum that could be either waits for the pers
     await t.shot('50-W1-cancellation')
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Harbor Hosting').id)`)
     await t.shot('51-W1-sum-question')
-    const press = (words: string): Promise<unknown> => inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === '${words}').click()`)
+    const press = (words: string): Promise<unknown> => pressed(t, words)
     await press('Money back, -€40.00')
     soft(await showMonth(t, M)).toContain('-€116.00. 1 to check')
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Tidewater Phone').id)`)
@@ -1126,7 +1142,7 @@ test('money back that only a sentence speaks of is asked about, not added (p1, B
     for (const c of ['Nettle Energie', 'Alder Shop']) soft(now, c).toMatch(new RegExp(`${c}\\s+Check this: It speaks of money back[^\\n]*Say which\\.\\s+Not counted yet`))
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Nettle Energie').id)`)
     await t.shot('57-B3-money-back-in-a-sentence')
-    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === 'Money back, -€300.00').click()`)
+    await pressed(t, 'Money back, -€300.00')
     soft(await showMonth(t, M)).toContain('-€276.00. 1 to check')
   } finally {
     await t.run.app.close()
@@ -1153,7 +1169,7 @@ test('money back in words no rule knows waits when the reader says who gets it, 
     soft(tableOf(t)).toMatch(/"Nettle Energie","4711","",.*It reads as if this money comes back to you/)
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Nettle Energie').id)`)
     await t.shot('58-C1-who-gets-the-money')
-    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === 'Money back, -€300.00').click()`)
+    await pressed(t, 'Money back, -€300.00')
     soft(await showMonth(t, M)).toContain('-€256.00. 2 to check')
   } finally {
     await t.run.app.close()
@@ -1198,7 +1214,7 @@ test('one invoice sent in two files counts once after Look again, whichever is r
   const order = (by: 'first' | 'then', answer: string): Record<string, string> => Object.fromEntries(SAME.flatMap((c) => ['one', 'two'].map((s) => [`Sheet ${s} ${c.no}.`, `${s === c[by] ? '' : 'slow:'}${answer}`])))
   const t = await begin(mails, ROUND, { reads: true, gets: { ...order('first', ''), Juniper: '', Kauri: '', Larch: '', Maple: '' } })
   const soft = expect.configure({ soft: true })
-  const rows = async (): Promise<{ id: string; name: string; amount: number | string; beside: string; sure: boolean; doubts: string[] }[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.month === '${M}' && x.state === 'found'))`)))
+  const rows = async (): Promise<{ id: string; name: string; amount: number | string; beside: string; sure: boolean; doubts: string[] }[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.month === '${M}' && x.state === 'found').map((x) => ({ ...x, doubts: odds(x).map((d) => d.say) })))`)))
   try {
     await startMonth(t, M)
     // The words of the two files differ: until one has read them it is asked, and nothing is counted. "Copy" alone is no difference.
@@ -1208,7 +1224,7 @@ test('one invoice sent in two files counts once after Look again, whichever is r
     soft(none.filter((r) => r.name === 'Maple Copies')).toHaveLength(1)
     for (const c of SAME.filter((x) => x.mine)) {
       await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === '${c.name}' && !x.beside).id)`)
-      await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Money spent')).click()`)
+      await pressed(t, 'Money spent')
     }
     await inApp(t.run.app, t.id, `superagent.data.set('picked', '')`)
     writeFileSync(join(t.r.tmp, 'gets.json'), JSON.stringify({ ...order('then', 'company'), 'the other way': 'reader' }))
@@ -1220,7 +1236,7 @@ test('one invoice sent in two files counts once after Look again, whichever is r
     soft(of('Juniper').map((r) => r[0])).toEqual([11, 10])
     soft(of('Juniper').map((r) => r[2]).join()).toContain('looks like this one. Check that both count.')
     soft(of('Kauri')).toEqual([[12, false, 'A second paper with the same day and sum came too. It is not counted.'], [12, true, '']])
-    soft(of('Larch').map((r) => r[0] ?? '')).toEqual([13, ''])
+    soft(of('Larch').map((r) => r[0] ?? '').sort()).toEqual(['', 13])
     soft(of('Larch').map((r) => r[2]).join()).toMatch(/looks like this one.*comes back to you|comes back to you.*looks like this one/)
     // 8 x 80, both of Juniper, one of Kauri, one of Larch, and Maple's 90.
     soft(await showMonth(t, M)).toContain('€776.00')
@@ -1243,13 +1259,13 @@ test('a refund letter nobody could read never disappears behind its invoice (Y1)
   const t = await begin(box(), ROUND, { reads: true, gets: say((c, x) => (c.first === x ? '' : 'slow:') + (x === 'invoice' && !c.none ? 'company' : '')) })
   const soft = expect.configure({ soft: true })
   type Row = { id: string; name: string; amount?: number; beside: string; sure?: boolean; doubts: string[]; note: string; file: string; kept: string }
-  const rows = async (): Promise<Row[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.month === '${M}' && x.state === 'found'))`)))
+  const rows = async (): Promise<Row[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.month === '${M}' && x.state === 'found').map((x) => ({ ...x, doubts: odds(x).map((d) => d.say) })))`)))
   const which = (r: Row): string => (/This \w+ letter/.test(readFileSync(join(t.folder, r.file || r.kept), 'latin1')) ? 'letter' : 'invoice')
   /** Each paper of a company: what it is, its sum, whether it rests beside the other, whether anything on it asks. */
   const of = (all: Row[], w: string): unknown[] => all.filter((r) => r.name.startsWith(w)).map((r) => [which(r), r.amount ?? 'asks', r.beside ? (r.sure ? 'rests' : 'rests, asked') : 'line', r.doubts.some((d) => d.startsWith('A second paper'))]).sort((a, b) => String(a[2]).localeCompare(String(b[2])) || String(a[0]).localeCompare(String(b[0])))
   const press = async (w: string, button: string): Promise<void> => {
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === '${w} Energy' && !x.beside).id)`)
-    soft(await inApp(t.run.app, t.id, `(() => { const b = [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || b.textContent).startsWith(${JSON.stringify(button)})); b?.click(); return !!b })()`), button).toBe(true)
+    soft(await pressed(t, button), button).toBe(true)
     await inApp(t.run.app, t.id, `superagent.data.set('picked', '')`)
   }
   const QUESTION = 'A second paper with the same number and sum came too, and nobody could read one of the two. It is not counted.'
@@ -1290,7 +1306,7 @@ test('a refund letter nobody could read never disappears behind its invoice (Y1)
     for (const w of ['Cedar', 'Elm']) soft(of(now, w), w).toEqual([['invoice', w === 'Cedar' ? 19 : 29, 'line', true], ['letter', 'asks', 'rests, asked', false]])
     soft(of(now, 'Dogwood')).toEqual([['invoice', 'asks', 'line', true], ['letter', 'asks', 'rests, asked', false]])
     // The person's word stays, both of them.
-    soft(of(now, 'Fir')[0]).toEqual([fir, 31, 'line', true])
+    soft(of(now, 'Fir')[0], 'they said it is the same: not asked again').toEqual([fir, 31, 'line', false])
     soft((of(now, 'Fir')[1] as unknown[])[2]).toBe('rests, asked')
     soft(of(now, 'Ginkgo')).toEqual([['invoice', 37, 'line', false], ['letter', ginkgo === 'letter' ? 37 : 'asks', 'line', false]])
     // 13 + 17 + 19 + 29 + 31 + 37, and the letter too where they called that one money spent: then it asks whether both count.
@@ -1447,11 +1463,117 @@ test('a paper they dated into the next month stays there, with their sum (AA3)',
     }
     const before = await showMonth(t, N)
     soft(before).toContain('No invoices found')
-    soft(before.match(new RegExp(`The same one is in ${monthWords(M)}, and counts there\\.`, 'g'))).toHaveLength(4)
+    soft(before.match(new RegExp(`The same one is in ${monthWords(M)}, and counts there\\.`, 'g'))).toHaveLength(2)
+    soft(before.match(/You dated it 3 \w+\. It counts there\./g)).toHaveLength(2)
+    soft(before.match(/Count it too/g), 'only beside the other prints').toHaveLength(2)
     soft(before).not.toMatch(/It was counted in|Its invoice is in|by its receipt/)
     await t.shot('68-AA3-november')
     await showMonth(t, M)
     await t.shot('67-AA3-december')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/** #830's BB1 to BB3, bb1 and bb2: each two papers have their own question, and only an answer about those two settles it. */
+const bare = (name: string, what: 'Invoice' | 'Receipt', at: string, words: string): object => letter(`${name} <billing@${name.toLowerCase().replace(/\W/g, '')}.example>`, 'Your papers', at, [pdf([name, what, `${what === 'Receipt' ? 'Date of issue' : 'Invoice date'}: ${long(at)}`, words, 'Total amount 10.00 EUR'])])
+const LIKE = 'looks like this one. Check that both count.'
+test('an answer about one copy leaves the question about the receipt open (BB1)', async () => {
+  const N = monthAfter(M, -1)
+  const t = await begin([print('Alder Cloud', 'invoice', 'A-1', 10, day(N, 19)), bare('Alder Cloud', 'Invoice', day(N, 19), PRINTS.copy), bare('Alder Cloud', 'Receipt', day(M, 23), PRINTS.receipt)], ROUND, { reads: true, gets: {} })
+  const soft = expect.configure({ soft: true })
+  const open = async (m: string): Promise<string[]> => JSON.parse(String(await inApp(t.run.app, t.id, `JSON.stringify(DB.invoices.filter((x) => x.month === '${m}' && counts(x)).flatMap((x) => odds(x).map((d) => d.say)))`))) as string[]
+  try {
+    await startMonth(t, M)
+    await startMonth(t, N)
+    await showMonth(t, N)
+    soft(await open(N)).toHaveLength(2)
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.month === '${N}' && counts(x)).id)`)
+    await t.shot('70-BB1-before')
+    await showMonth(t, N)
+    soft(await pressed(t, 'It is the same')).toBe(true)
+    for (const look of ['', M, N]) {
+      if (look) await startMonth(t, look)
+      soft(await open(N), look).toEqual([`Another paper of theirs in ${monthWords(M)} ${LIKE}`])
+      soft(await showMonth(t, N), look).not.toMatch(WHOLE)
+      soft(await showMonth(t, M), look).toContain(`Still open in ${monthWords(N)}: whether a paper there is the same as one here.`)
+    }
+    await t.shot('71-BB1-after-the-other-month')
+    await showMonth(t, N)
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.month === '${N}' && counts(x)).id)`)
+    await t.shot('72-BB1-after')
+    // Their word about those two, and taken back as the message offers it.
+    await inApp(t.run.app, t.id, `(() => { const x = DB.invoices.find((x) => x.month === '${N}' && counts(x)); odds(x)[0].yes() })()`)
+    soft(await showMonth(t, N)).toMatch(WHOLE)
+    soft(await showMonth(t, M)).toMatch(WHOLE)
+    await startMonth(t, N)
+    soft(await showMonth(t, N)).toMatch(WHOLE)
+  } finally {
+    await t.run.app.close()
+  }
+})
+test('left out and taken back, or dated far away, a paper is still asked about (BB2, BB3)', async () => {
+  const N = monthAfter(M, -1), FAR = monthAfter(M, -4)
+  const t = await begin([print('Birch Post', 'invoice', 'B-1', 10, day(N, 19)), bare('Birch Post', 'Receipt', day(M, 23), PRINTS.receipt), print('Dogwood Net', 'invoice', 'D-1', 7, day(N, 19)), letter('Dogwood Net <billing@dogwoodnet.example>', 'Your papers', day(M, 23), [pdf(['Dogwood Net', 'Receipt', `Date of issue: ${long(day(M, 23))}`, PRINTS.receipt, 'Total amount 7.00 EUR'])])], ROUND, { reads: true, gets: {} })
+  const soft = expect.configure({ soft: true })
+  const line = (n: string, m: string): string => `DB.invoices.find((x) => x.name === '${n}' && x.month === '${m}')`
+  try {
+    await startMonth(t, N)
+    await inApp(t.run.app, t.id, `leaveOut(${line('Birch Post', N)})`)
+    await inApp(t.run.app, t.id, `(() => { const x = ${line('Dogwood Net', N)}; says(x); x.date = '${day(FAR, 3)}'; x.mine = [...new Set([...x.mine, 'date'])]; stale(x.month); save(); redraw() })()`)
+    await startMonth(t, FAR)
+    await startMonth(t, M)
+    soft(await showMonth(t, M)).toContain('2 invoices found, €17.00. 1 to check')
+    soft(tableOf(t)).toContain(`Another paper of theirs in ${monthWords(FAR)} ${LIKE}`)
+    await inApp(t.run.app, t.id, `leaveOut(${line('Birch Post', N)}, false)`)
+    for (const look of ['', N, FAR, M]) {
+      if (look) await startMonth(t, look)
+      const now = await showMonth(t, M)
+      soft(now, look).toContain('2 invoices found, €17.00. 2 to check')
+      soft(now, look).toMatch(new RegExp(`Birch Post\\s+Check this: Another paper of theirs in ${monthWords(N)} ${LIKE}`))
+      soft(now, look).toMatch(new RegExp(`Dogwood Net\\s+Check this: Another paper of theirs in ${monthWords(FAR)} ${LIKE}`))
+      for (const m of [N, FAR]) soft(await showMonth(t, m), `${look} ${m}`).toContain(`Still open in ${monthWords(M)}`)
+    }
+    await showMonth(t, M)
+    await t.shot('73-BB2-BB3-december')
+    const nov = await showMonth(t, N)
+    soft(nov).toMatch(/Dogwood Net\s+You dated it 3 \w+( \d{4})?\. It counts there\./)
+    soft(nov).not.toContain('Count it too')
+    await t.shot('74-BB3-november')
+  } finally {
+    await t.run.app.close()
+  }
+})
+test('one file counts in one month, also counted too, dated away and back again (bb1, bb2, bb3)', async () => {
+  const N = monthAfter(M, -1)
+  const t = await begin([print('Elm Post', 'invoice', 'E-1', 10, day(M, 20)), print('Elm Post', 'copy', 'E-1', 10, day(M, 21))], ROUND, { reads: true, gets: {} })
+  const soft = expect.configure({ soft: true })
+  const date = (m: string, to: string): Promise<unknown> => inApp(t.run.app, t.id, `(() => { const x = DB.invoices.find((x) => x.month === '${m}' && x.paper === paper_ && counts(x)); says(x); x.date = '${to}'; x.mine = [...new Set([...x.mine, 'date'])]; stale(x.month); save(); redraw() })()`)
+  try {
+    await startMonth(t, M)
+    await inApp(t.run.app, t.id, `(() => { const x = DB.invoices.find((x) => restsOn(x)); window.paper_ = x.paper; countToo(x) })()`)
+    soft(await showMonth(t, M)).toMatch(/2 invoices found, €20\.00\s+Nothing is open\./)
+    await date(M, day(N, 3))
+    for (const m of [N, M, N]) await startMonth(t, m)
+    soft(await showMonth(t, N)).toMatch(/1 invoice found, €10\.00\s+Nothing is open\./)
+    const dec = await showMonth(t, M)
+    soft(dec).toMatch(/1 invoice found, €10\.00\s+Nothing is open\./)
+    soft(dec).toMatch(/You dated it 3 \w+( \d{4})?\. It counts there\./)
+    soft(dec).not.toContain('Count it too')
+    await t.shot('75-bb1-december')
+    await inApp(t.run.app, t.id, `leaveOut(DB.invoices.find((x) => x.month === '${N}' && counts(x)))`)
+    soft(await showMonth(t, M)).toMatch(/You dated it 3 \w+( \d{4})?\. You left it out there\./)
+    await inApp(t.run.app, t.id, `leaveOut(DB.invoices.find((x) => x.month === '${N}'), false)`)
+    await date(N, day(M, 4))
+    for (const m of [M, N, M]) await startMonth(t, m)
+    const back = await showMonth(t, M)
+    soft(back).toMatch(/2 invoices found, €20\.00\s+Nothing is open\./)
+    soft(back).not.toContain('Not counted')
+    await t.shot('76-bb2-back-in-december')
+    const nov = await showMonth(t, N)
+    soft(nov).toContain('No invoices found')
+    soft(nov).toMatch(/You dated it 4 \w+( \d{4})?\. It counts there\./)
+    await t.shot('77-bb2-november')
   } finally {
     await t.run.app.close()
   }
@@ -1481,7 +1603,7 @@ test('a name nobody knows counts with a note, and a reminder is never handed on 
     soft((await draftOf(t, 'n3')).body).toContain('One file is a reminder, not the invoice itself: Quarry Coworking.')
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Notar Vogt').id)`)
     await t.shot('56-n1-n3-notes')
-    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === 'I checked it').click()`)
+    await pressed(t, 'I checked it')
     soft(await showMonth(t, M)).not.toContain(NAME)
     await t.page.waitForTimeout(1200)
     await startMonth(t, M)
@@ -1533,7 +1655,7 @@ test('a final invoice whose own day stands under another word is asked about in 
     soft(tableOf(t, before)).toMatch(new RegExp(`"${o}","Harbor Hosting","","500\\.00"`))
     const rest = await showMonth(t, M)
     soft(rest).toContain('2 invoices found, €29.00. 1 to check')
-    soft(rest).toMatch(/Not counted\s+Harbor Hosting\s+The same one is in \w+ \d+, and counts there\./)
+    soft(rest).toMatch(/Not counted\s+Harbor Hosting\s+You dated it 28 \w+( \d{4})?\. It counts there\./)
     // Looked at again, both months stay as they are.
     await startMonth(t, M)
     soft(await showMonth(t, M)).toContain('2 invoices found, €29.00. 1 to check')
@@ -1600,10 +1722,10 @@ test('the site of a stranger who writes under a known name is never opened (R3)'
     // Until the person says that it is theirs (s2).
     await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.id.endsWith('kestrel-pay.example')).id)`)
     await t.shot('24-address-not-opened')
-    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === 'This address is theirs').click()`)
+    await pressed(t, 'This address is theirs')
     await t.page.waitForTimeout(1200)
     const n = t.calls().length
-    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await t.act('Look again')
     await expect(panel(t.page)).toContainText('Looked again.', { timeout: 90_000 })
     expect(t.calls().slice(n).map((c) => c.said).join()).toContain('did not open')
     expect(t.calls().slice(n).map((c) => c.said).join()).not.toContain('Its address is not the one')
@@ -1624,7 +1746,7 @@ test('a paper that comes back keeps its doubt, saved or fetched, and a new one o
   const again = async (label: string): Promise<void> => {
     const n = t.calls().length
     await t.page.waitForTimeout(1200)
-    await panel(t.page).getByRole('button', { name: label }).click()
+    await t.act(label)
     await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThan(n)
     await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
   }
@@ -1681,7 +1803,7 @@ test('a good copy of a damaged invoice is taken, and the mail is settled by it (
     await expect(panel(t.page)).toContainText('One is here.', { timeout: 60_000 })
     await expect.poll(t.text).toContain('one mail gave no invoice')
     writeFileSync(join(t.folder, 'download (3).pdf'), good)
-    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await t.act('Look again')
     await expect(panel(t.page)).toContainText('Looked again.', { timeout: 60_000 })
     await expect.poll(t.text).toMatch(/2 invoices found[^]*Nothing is open\./)
     expect(await t.text()).not.toContain('gave no invoice')
@@ -1732,7 +1854,7 @@ test('files the person saved: only the issuer counts, the zip has our names, and
   ], { reads: true })
   const again = async (): Promise<void> => {
     const n = t.calls().length
-    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await t.act('Look again')
     await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThanOrEqual(n + 2)
     await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 30_000 })
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { movedSum, nowRead, payeeOf, settle, withPayee, type Facts } from '../shared/invoice-facts'
 import { NOT_TO_READER, OURS_BACK, OURS_SPENT, SAID_BACK, SAID_SPENT, THEIRS_BACK, THEIRS_BACK_2, THEIRS_SPENT, TO_READER } from '../shared/invoice-papers.fixture'
-import { arrange, place, type Line } from '../shared/invoice-mails'
+import { arrange, mayBeOne, place, type Line } from '../shared/invoice-mails'
 import { readPaper, wordsOf } from './invoice-read'
 
 /**
@@ -94,7 +94,8 @@ describe('a line that waits only because nobody answered is no twin (r1)', () =>
   const rules = settle(PLAIN, null, MAILED)
   const silent = withPayee(rules, undefined)
   const line = 'Thank you for your order.'
-  const stand = (x: Facts, y: Facts): string => { const [, second] = arrange([x, y].map((facts, i) => ({ id: `${i}`, month: '2026-12', mark: `${i}`, facts }))); return second.beside ? (second.beside.sure ? 'one' : 'asked') : second.twin ? 'two' : 'apart' }
+  const may = (x: Facts, y: Facts): boolean => mayBeOne({ facts: x, home: '2026-12' }, { facts: y, home: '2026-12' })
+  const stand = (x: Facts, y: Facts): string => { const [, second] = arrange([x, y].map((facts, i) => ({ id: `${i}`, month: '2026-12', mark: `${i}`, facts, home: '2026-12' }))); return second.beside ? (second.beside.sure ? 'one' : 'asked') : may(x, y) ? 'two' : 'apart' }
   it('only a file with the same words is that line; "Copy" and a page number change nothing', async () => {
     for (const more of ['', '\nCopy', '\nPage 1 of 2', '\n  KOPIE ', '\nSheet 3']) {
       const [a, b] = [await whole(PLAIN, null), await whole(`${PLAIN}${more}`, gets('company'))]
@@ -122,9 +123,9 @@ describe('a line that waits only because nobody answered is no twin (r1)', () =>
     expect(put(await whole(receipt, null), bill)).toMatchObject({ beside: { sure: false, unread: true } })
     expect(put(paid, bill)).toMatchObject({ beside: { sure: true } })
     for (const two of [[bill, paid], [paid, bill]]) expect(stand(two[0], two[1])).toBe('one')
-    expect(arrange([{ id: 'r', month: '2026-12', mark: 'a', facts: paid }, { id: 'i', month: '2026-12', mark: 'b', facts: bill }])[0].p.id, 'the invoice is the line').toBe('i')
+    expect(arrange([{ id: 'r', month: '2026-12', mark: 'a', facts: paid, home: '2026-12' }, { id: 'i', month: '2026-12', mark: 'b', facts: bill, home: '2026-12' }])[0].p.id, 'the invoice is the line').toBe('i')
     // Unless the person has said something of the receipt.
-    expect(arrange([{ id: 'r', month: '2026-12', mark: 'a', facts: paid, word: true }, { id: 'i', month: '2026-12', mark: 'b', facts: bill }]).map((x) => [x.p.id, x.beside?.sure])).toEqual([['r', undefined], ['i', true]])
+    expect(arrange([{ id: 'r', month: '2026-12', mark: 'a', facts: paid, home: '2026-12', word: true }, { id: 'i', month: '2026-12', mark: 'b', facts: bill, home: '2026-12' }]).map((x) => [x.p.id, x.beside?.sure])).toEqual([['r', undefined], ['i', true]])
   })
   it('read at last, they are one, two, or asked about as any two that are alike', async () => {
     const [a, b, back] = [await whole(PLAIN, gets('company')), await whole(`${PLAIN}\n${line}`, gets('company')), await whole(`${PLAIN}\n${line}`, gets('reader'))]
@@ -137,10 +138,11 @@ describe('a line that waits only because nobody answered is no twin (r1)', () =>
       const [a, b] = [put(other(t), silent), put(other(t), rules)]
       expect(a.end, t).toBe('filed')
       expect({ ...a, beside: 'beside' in a, by: 0 }, t).toEqual({ ...b, beside: 'beside' in b, by: 0 })
-      expect('beside' in a || (a as { doubts: unknown[] }).doubts.length > 0, t).toBe(true)
+      for (const f of [silent, rules]) expect('beside' in a || may(other(t), f), t).toBe(true)
     }
     // Answered as money spent, a paper that reads as money back is asked about, as before.
-    expect(put(withPayee(rules, 'reader'), rules)).toMatchObject({ end: 'filed', doubts: [{ of: 'second' }] })
+    expect(put(withPayee(rules, 'reader'), rules)).toMatchObject({ end: 'filed' })
+    expect(may(withPayee(rules, 'reader'), rules)).toBe(true)
   })
   it('the credit note of an invoice nobody answered for is no second one', () => {
     const credit = settle(PLAIN.replace('Invoice NW-1', 'Credit note CN-1\nInvoice number: NW-1').replace('Invoice date', 'Credit note date'), null, MAILED)
