@@ -147,8 +147,13 @@ export async function goToQuestion(): Promise<void> {
   }
 }
 
-/** ⌘F: the search in Settings; the agents' search in the Conductor; anywhere else the palette, which searches the chats. */
+/** ⌘F: find in the file you are in; else the search in Settings; the agents' search in the Conductor; anywhere else the palette, which searches the chats. */
 export function find(openPalette: () => void): void {
+  // In an open file or the file list: the file's own find bar.
+  if (document.activeElement?.closest('.file-viewer, .file-tree')) {
+    const ask = new CustomEvent('cove:find-in-file', { cancelable: true })
+    if (!window.dispatchEvent(ask)) return
+  }
   const search = [
     ...document.querySelectorAll<HTMLInputElement>('.settings-search, .cd-search')
   ].find(shown)

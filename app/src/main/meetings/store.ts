@@ -30,6 +30,13 @@ export class MeetingStore {
   private torn = new Set<string>()
   constructor(readonly root: string) {}
 
+  /** What is kept in memory goes; the disk is read again. */
+  forget(): void {
+    this.kept.clear()
+    this.words.clear()
+    this.torn.clear()
+  }
+
   dir(id: string): string {
     if (!isMeetingId(id)) throw new Error('No such meeting')
     return join(this.root, id)

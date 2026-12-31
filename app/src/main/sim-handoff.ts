@@ -118,13 +118,12 @@ const JUST_TOLD_MS = 15_000
 export const UNTOLD_MS = 2 * 60_000
 
 let queue = new SimLine()
-/** Every agent that wants a simulator, and which: in line, promised one, or with a call open. */
+/** Every agent that wants a simulator, and which: in line, promised one, with a call open, or in a joined run. */
 function simWants(): { udid: string; chatId: string }[] {
   return [
     ...queue.udids().flatMap((udid) => queue.of(udid).map((e) => ({ udid, chatId: e.chatId }))),
     ...[...promised].map(([udid, p]) => ({ udid, chatId: p.chatId })),
     ...[...waiters].map(([chatId, w]) => ({ udid: w.udid, chatId })),
-    // Out of the line until the results are in: their apps stay too.
     ...runs.all().flatMap((r) => [r.by, ...r.covers.map((c) => c.chatId)].map((chatId) => ({ udid: r.udid, chatId })))
   ]
 }
@@ -341,6 +340,10 @@ function grant(udid: string): void {
   simHandoffBus.emit('changed')
   if (!calls) void pumpLine()
 }
+
+/** In line for any simulator, or one is promised to it: it is woken when it can go on. */
+export const waitsForSim = (chatId: string): boolean =>
+  queue.udids().some((u) => queue.of(u).some((e) => e.chatId === chatId)) || [...promised.values()].some((p) => p.chatId === chatId)
 
 /** Waiting makes no sense any more: closed, finished, gone, or stopped by the person. */
 function outOfLine(chatId: string): boolean {

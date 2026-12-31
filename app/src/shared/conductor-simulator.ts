@@ -35,7 +35,7 @@ export function quietRunText(by: string, covers: readonly string[], minutes: num
 
 /** In every Conductor's prompt, so it is short: the steps come with the tool's answer, when they are needed. */
 export const SIMULATOR_TESTING_RULE =
-  'Simulator tests: when a simulator queue line names two or more of your agents and their code is finished, test them in one joined run ' +
+  'Simulator tests: when a queue line names two or more of your agents and their code is finished, test them in one joined run ' +
   '(conductor_join_simulator_tests, which says how). While two or more wait, start at most one new feature needing that device ' +
   '(the one exception to not holding back work); never hold other work. ' +
   'Tell the person who holds the simulator, what it does, who is next and what shares the run.'

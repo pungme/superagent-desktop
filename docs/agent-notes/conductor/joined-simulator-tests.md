@@ -49,7 +49,7 @@ The rule in the prompt is short on purpose: `conductor-prompt-size.test.ts` caps
 steps (`JOINED_RUN_STEPS`) come with the tool's answer, when they are needed.
 
 #794 (`simulator-leftover-apps.md`) owns removing leftover apps and also changes the hand-off (`afterRelease`).
-When the two merge, its `simWants` needs one more line that lists `runs` (its note has it); `sim-app-joined.test.ts` fails until then.
+Its `simWants` lists the agents of a joined run, so their apps stay (`sim-app-joined.test.ts`).
 
 Tests: `shared/conductor-simulator.test.ts` (two projects in one line), `main/sim-line-flow.test.ts` (covered agents, woken
 with nothing to do, a coordinator that is closed, stopped, cut off, cannot boot or is restarted), `main/simulator.test.ts`

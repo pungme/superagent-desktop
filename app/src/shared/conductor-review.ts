@@ -48,6 +48,12 @@ export interface ReviewInfo {
   nothingListed?: boolean
   /** What the review could not check, in its own words (a fail's is read from its report as it is sent; a pass's is stored). */
   unverified?: string
+  /**
+   * No problem was found and this was never tested, in the review's own words (shared/review-check.ts `untestedIn`).
+   * Set as it is sent, never stored; `state` then leaves as "inconclusive", so an older phone says "review unclear".
+   * What is kept stays `needs-fixes`: a missing run holds the work back like a failed review.
+   */
+  untested?: string
   /** Extra reviews of this work that ended without a word: after the second none starts by itself. */
   silent?: number
   /** Still `needs-fixes`, and somebody is at it (shared/review-followup.ts). Set as it is sent; older phones keep "needs fixes". */
@@ -73,6 +79,7 @@ export function reviewChip(r: ReviewInfo | undefined | null): string | null {
   if (r.newer) return 'new work since review'
   if (r.resolved) return r.minorOpen ? `${r.minorOpen} minor open` : 'fixes checked'
   if (r.state === 'reviewing') return 'reviewing'
+  if (r.untested) return 'not tested yet'
   if (r.state === 'verified') return r.verdict === 'pass-with-notes' ? 'verified · notes' : 'verified'
   if (r.state !== 'needs-fixes') return 'review unclear'
   if (r.phase) return r.phase === 'fixing' ? 'being fixed' : 'checking fixes'
@@ -83,8 +90,9 @@ export function reviewChip(r: ReviewInfo | undefined | null): string | null {
 export function reviewNote(r: ReviewInfo | undefined | null): string | null {
   if (!r || r.resolved || r.state === 'reviewing') return null
   if (r.newer) return `Since its review: ${r.newer}`
-  if (r.state !== 'needs-fixes' || !r.nothingListed) return null
+  if (!r.untested && (r.state !== 'needs-fixes' || !r.nothingListed)) return null
   const gone = (r.silent ?? 0) >= 2 ? 'Two new reviews ended without a word, so none starts by itself. ' : ''
+  if (r.untested) return `${gone}No problem found. Not tested yet: ${r.untested}`
   if (r.unverified === UNSAID) return `${gone}The review passed it but did not say that everything was checked`
   if (r.unverified) return `${gone}The review could not check: ${r.unverified}`
   const said = /SUMMARY:\s*(.+)/i.exec(r.summary ?? '')?.[1].trim()
@@ -243,11 +251,12 @@ export function reviewerBrief(b: BriefInput): string {
     'RULES. You never edit the author’s code and never push: you report. ' +
       REVIEWER_CLEAN_RULE +
       ' ' +
-      'Do not change tickets, deploy, release or message anyone. If something cannot be verified, say so; unverified is not passed.',
+      'Do not change tickets, deploy, release or message anyone. If something cannot be verified, say so; unverified is not passed. ' +
+      WAIT_FOR_DEVICE_RULE,
     'END with exactly this, and nothing after it:\n' +
-      'VERDICT: pass | pass with notes | fail\n' +
+      'VERDICT: pass | pass with notes | not tested | fail\n' +
       'SUMMARY: two sentences.\n' +
-      'NOT VERIFIED: what the criteria ask for and you could not check, and why, on one line; exactly `none` when you checked all of it. It is shown on the card as you write it, and a pass without `NOT VERIFIED: none` settles nothing. A fail for this alone has no finding: write it here.\n' +
+      'NOT VERIFIED: what the criteria ask for and you could not check, and why, on one line; exactly `none` when you checked all of it. It is shown on the card as you write it, and a pass without `NOT VERIFIED: none` settles nothing. When this is all that is wrong, the verdict is `not tested`, never `fail`: begin the line with the missing run in two or three words and a colon (`iPhone run: no simulator was free`). `fail` is for a problem you found.\n' +
       `FINDINGS: one per line as \`[blocker|major|minor] path/file.ts:123 what is wrong — evidence (the line, command output, screenshot path) — suggested fix\`; at most ${NIT_CAP} [minor] lines. Write \`none\` when there are none.`
   ].join('\n\n')
 }
@@ -259,6 +268,18 @@ export function reviewerBrief(b: BriefInput): string {
  * already check; minor points never fail a review. Blockers and majors are never capped.
  */
 export const NIT_CAP = 5
+
+/** Three reviews in one evening gave up on a busy simulator and failed work nothing was wrong with (2026-12-31). */
+export const WAIT_FOR_DEVICE_RULE =
+  'A busy simulator is no reason to end the review: ask for it, do the rest meanwhile, and end your turn WITHOUT a VERDICT line while you are in line; Superagent wakes you when it is yours.'
+
+/** For the review that only has to do the run an earlier one could not. */
+export const missingRunBrief = (review: number, words: string, sameCommit: boolean): string =>
+  `Review #${review} found no problem in this work, and is no pass. It could not check: ${words}\n` +
+  (sameCommit
+    ? `The work has not changed since, so do exactly that part, and count what #${review} checked as checked (its report is below): NOT VERIFIED names only what is still untested after you. `
+    : 'The work has changed since: do that part first, then check the rest as briefed. ') +
+  'A problem you find on the way is a finding like any other, and makes it a fail.'
 
 export const REVIEW_SCOPE_RULE =
   `WHAT TO REPORT. Blockers and majors (wrong behaviour, data loss, security, broken flows, a change to tests the author is judged by): report every one. ` +
@@ -329,14 +350,16 @@ export const REVIEWER_CLEAN_RULE =
 export function parseVerdict(text: string): ParsedVerdict | null {
   const all = [
     ...text.matchAll(
-      /^[\s>*_`#-]*VERDICT\s*:\s*\**\s*(pass with notes|pass-with-notes|pass|fail)\b/gim
+      /^[\s>*_`#-]*VERDICT\s*:\s*\**\s*(pass with notes|pass-with-notes|pass|not[ -]tested|fail)\b/gim
     )
   ]
   const m = all[all.length - 1]
   if (!m) return null
   const word = m[1].toLowerCase()
+  // "not tested" is kept as a fail, so everything that holds failed work back holds this back too, in every
+  // version; what the cards say comes from the report itself (review-check.ts `untestedIn`).
   const verdict: ReviewVerdict =
-    word === 'fail'
+    word === 'fail' || word.startsWith('not')
       ? 'fail'
       : word.startsWith('pass with') || word === 'pass-with-notes'
         ? 'pass-with-notes'
@@ -360,6 +383,12 @@ export interface VerdictRouteInput {
   target: 'branch' | 'main'
   /** The author is still a live agent of the project. */
   authorAlive: boolean
+  /** No problem was found; this was not tested. */
+  untested?: string
+  /** The reviewer's number, to look again. */
+  review?: number | null
+  /** Superagent starts the missing run itself. */
+  startsItself?: boolean
 }
 
 const who = (title: string, ticket: number | null): string =>
@@ -367,6 +396,15 @@ const who = (title: string, ticket: number | null): string =>
 
 /** What Main is told when a review ends: continue, or fix and re-review. Never lands on a fail. */
 export function verdictMessage(i: VerdictRouteInput): string {
+  if (i.untested)
+    return (
+      `[Superagent] The review of ${who(i.title, i.ticket)}${i.target === 'main' ? ' (the combined result on main)' : ''} is NOT TESTED YET: it found no problem, and could not test this: ${i.untested}\n${i.summary}\n\n` +
+      'This is not a fail: send nothing to the author and do not call it a problem. It is not a pass either: do not propose landing it, and never call that part tested. ' +
+      (i.startsItself
+        ? 'Superagent starts one more review for the missing run by itself; do not start another. '
+        : `Get that run done: conductor_review ${i.target === 'main' ? "with target 'main' and " : 'for that agent with '}rereview_of: ${i.review ?? "the review's number"}, asking for exactly what is missing. `) +
+      'The card says "not tested yet" and settles by itself when that review passes. Tell the person at most one line.'
+    )
   const head = `[Superagent] The reviewer's verdict on ${who(i.title, i.ticket)}${i.target === 'main' ? ' (the combined result on main)' : ''}: ${i.verdict.replace(/-/g, ' ').toUpperCase()}.\n${i.summary}\n\n`
   if (i.verdict === 'fail') {
     const next =

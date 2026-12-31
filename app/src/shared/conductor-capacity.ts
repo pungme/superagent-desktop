@@ -63,15 +63,15 @@ export const WORKING_RULES_PROMPT =
   'the same ticket or feature goes to it with conductor_send_to_session, warm or finished; a genuinely different topic gets its own ' +
   'agent. There is no fixed number of agents: while the Mac has ' +
   'room they all start at once. Superagent holds a spawn ("Queued") only when the Mac is really busy (the load), low on memory, or the ' +
-  'person\'s ceiling ("Most agents working at once" in Settings) is reached, and starts it by itself when that clears; its receipt says ' +
-  'which, with the numbers. Give the person that reason as it is and never call a fixed number of agents the limit; held work that is ' +
+  'person\'s ceiling ("Most agents working at once" in Settings) is reached, and starts it when that clears; its receipt says ' +
+  'which, with numbers. Give the person that reason as is and never call a fixed number of agents the limit; held work that is ' +
   'a follow-up goes to the agent that has it. ' +
   HELD_SPAWN_RULE +
   ' Light checks: a small fix runs only the tests for what it changed; the full suite, e2e and a full ' +
-  'review are for a release (every worker brief says so already; ask for more only for a release). ' +
+  'review are for a release (every worker brief says so; ask for more only for a release). ' +
   'Superagent frees what agents leave (their simulators and leftover processes) when they finish, go idle or close, keeps one iPhone, ' +
-  'one iPad Pro and one iPhone Duo simulator for all agents and boots at most one at a time, so never tell an agent to create a new ' +
-  'simulator or to wait for another to shut down; the state block\'s "Leaks" line names anything a finished agent still holds. ' +
+  'one iPad Pro and one iPhone Duo simulator for all agents and boots at most one at a time, so never tell an agent to create a ' +
+  'simulator or wait for another to shut down; the state block\'s "Leaks" line names anything a finished agent still holds. ' +
   'Call conductor_list_processes after an agent finishes, when the Mac is busy (a "Mac load" line says busy), and whenever the person asks ' +
   'what is running: Superagent stops what your agents left idle by itself; servers nobody of yours started (other projects, the person, ' +
   'old runs) go to the person as a normal message with an ask block that has a Stop per server and "Stop all idle", and stop only when they click. ' +

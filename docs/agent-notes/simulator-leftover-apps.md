@@ -3,6 +3,8 @@
 The person, 2026-12-30: "superagent should automatcally remove all leftover apps" (the shared iPad's home screen was
 full of agents' builds and test runners). No setting and no question. Runs at startup and every 15 seconds, and between
 two agents. It never boots a device for it.
+Files: `main/sim-app-cleanup-core.ts`, `main/sim-created.ts`, `main/sim-handoff.ts`, `main/sim-guard.ts`,
+`shared/sim-commands.ts`.
 
 ## Which devices
 
@@ -67,6 +69,8 @@ only the bundle id ends in `.xctrunner`, the folder does not. Any look that fail
 - The device is held for the first in line while the app goes (`granting` in `sim-handoff.ts`). `waitForSimulator` gives
   up the place in line only once the device is really that agent's.
 - `grant` is the hand-over itself; `afterRelease` only puts the clean-up in front of it.
+- Agents of a joined test run (`conductor/joined-simulator-tests.md`) are out of the line until the results are in, but
+  their apps stay: `simWants` lists them too (`sim-app-joined.test.ts`).
 - 15 seconds of looking at most (`HANDOFF_LOOK_MS`), then the device goes on and nothing more is sent. An uninstall that
   was sent is awaited: 10 seconds, plus 5 to see whether the app is gone.
 - An uninstall that failed or timed out may still finish later. Unless the app is confirmed gone, the device is fenced

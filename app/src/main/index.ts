@@ -1,6 +1,7 @@
 // Before everything: what the released app will not be started with.
 import { sweepHeldDownloads } from './page-downloads'
 import { noAgentNear } from './login-hand'
+import { watchMainEdits } from './main-edits'
 import { setHandOverAsk } from './external-browser'
 import { requestApprovalOutcome } from './hooks'
 import { restoreKeyboard } from './keyboard-owner'
@@ -796,6 +797,7 @@ app.whenReady().then(async () => {
   )
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
+  watchMainEdits(agentBus)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
   agentBus.on(
     'compacted',
@@ -1103,7 +1105,7 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, freeSimulatorOf, joinTests, endJoinedTests, simulatorUnused, registerSimFloatIpc, startSimLine, afterRelease } =
+    const { startSimHandoff, simHoldLines, waitsForSim, freeSimulatorOf, joinTests, endJoinedTests, simulatorUnused, registerSimFloatIpc, startSimLine, afterRelease } =
       await import('./sim-handoff')
     startSimHandoff(agentBus)
     // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
@@ -1141,6 +1143,7 @@ app.whenReady().then(async () => {
       held: () => reclaim?.held() ?? [],
       simsHeldAll: () => bootedByChat(),
       simHoldLines,
+      waitsForSim,
       freeSim: freeSimulatorOf,
       joinTests,
       endJoinedTests,

@@ -4,6 +4,7 @@ import { UPLOAD_TOOL, forgetUpload, uploadCard } from './upload-approval'
 import { riskAfterRead } from '../shared/injection-risk'
 import { fixerBeforeShell, fixerBeforeWrite } from './pr-autofix'
 import { installBeforeShell } from './agent-folders'
+import { mainEditNote } from './main-edits'
 import { gate, heavyBeforeTool } from './governor'
 import { app, BrowserWindow, Notification, ipcMain } from 'electron'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
@@ -1106,7 +1107,8 @@ export function startHookServer(): Promise<string> {
           .end(heldByHook.has(toolUseId) ? DENY_JSON(GATE_DENY_REASON) : '')
         return
       }
-      const verdict = await decidePreTool(workspaceId, body, () => gone, life)
+      // Allowed: a Conductor that keeps editing files is reminded, in words only, that agents build.
+      const verdict = (await decidePreTool(workspaceId, body, () => gone, life)) || mainEditNote(body)
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
       return
     }

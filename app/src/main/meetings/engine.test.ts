@@ -444,6 +444,65 @@ it('the app going to the Trash closes the microphone, and nothing starts in it a
   expect(() => m.start({ lang: 'en-US', call: false })).toThrow()
 })
 
+describe('closed, it may be on its way to the Trash', () => {
+  const AF = `#!/bin/sh\nwhile [ ! -e "$0.go" ]; do sleep 0.02; done\ncp "$7" "$8"\n`
+  const sound = (): string => {
+    const m = make({ speech: null })
+    const { id } = m.start({ lang: 'en-US', call: false })
+    m.add(id, second())
+    m.add(id, second())
+    m.close()
+    const p = join(dir, 'Made up.wav')
+    writeFileSync(p, readFileSync(m.store.path(id, 'audio.wav')))
+    rmSync(m.store.root, { recursive: true })
+    return p
+  }
+  it('takes no notes and no file: no folder comes back and no agent is asked', async () => {
+    const asked = vi.fn((): Answer => ({ ok: true, text: ANSWER, by: 'claude' }))
+    const file = sound()
+    const m = make({ afconvert: bin('afconvert', AF) }, asked)
+    writeFileSync(join(dir, 'afconvert.go'), '')
+    m.close()
+    expect(() => m.addNotes('live 0\nlive 1')).toThrow(/closed/)
+    await expect(m.addFile(file, 'en-US')).rejects.toThrow(/closed/)
+    await new Promise((r) => setTimeout(r, 100))
+    expect(existsSync(m.store.root)).toBe(false)
+    expect(asked).not.toHaveBeenCalled()
+  })
+  it('goes on with nothing that is there, until it is open again', async () => {
+    const asked = vi.fn((): Answer => ({ ok: true, text: ANSWER, by: 'claude' }))
+    const m = make({}, asked)
+    const x = m.addNotes('live 0\nlive 1')!
+    await until(() => m.store.get(x.id)!.minutes)
+    m.close()
+    m.again(x.id, 'minutes')
+    await m.go(x.id)
+    m.rename(x.id, 'Other')
+    expect(m.remove(x.id)).toBe(false)
+    expect(asked).toHaveBeenCalledTimes(1)
+    expect(m.store.get(x.id)).toMatchObject({ step: 'ready', title: 'Live test' })
+    m.reopen()
+    m.again(x.id, 'minutes')
+    await until(() => asked.mock.calls.length === 2 && m.store.get(x.id)!.step === 'ready')
+    expect(m.remove(x.id)).toBe(true)
+  })
+  it('a file that was being taken in then is never taken further, and says so if it stays', async () => {
+    const asked = vi.fn((): Answer => ({ ok: true, text: ANSWER, by: 'claude' }))
+    const file = sound()
+    const m = make({ afconvert: bin('afconvert', AF) }, asked)
+    const going = m.addFile(file, 'en-US')
+    await until(() => m.rows().length === 1)
+    m.close()
+    writeFileSync(join(dir, 'afconvert.go'), '')
+    await expect(going).rejects.toThrow(/closed/)
+    expect(asked).not.toHaveBeenCalled()
+    m.reopen()
+    expect(m.rows()[0]).toMatchObject({ step: 'ready', problem: { fix: 'none' } })
+    const again = await m.addFile(file, 'en-US')
+    await until(() => m.store.get(again.id)!.minutes)
+  })
+})
+
 describe('whose agent gets the words', () => {
   const both = (claude: boolean, codex: boolean): Parameters<typeof mayWrite>[2] => [
     { id: 'claude', name: 'Claude', ready: claude },
