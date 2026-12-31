@@ -594,6 +594,11 @@
   }
 }
 
+/* A wait's pill without a number is one word ("Waiting"): the title, whose basis is the whole row, squeezed it to "Wai…". */
+.cd-list .cd-tree.cards:not(.compact) .cr:not(.slim) .cr-top > .cr-pill.waiting:not(.cr-meter) {
+  flex: none;
+}
+
 /* The status pill as the progress meter (ProgressPill, 2026-12-01: "the progress bar should show in
    the same width for every list"). Every open card's pill has one width, flush right, so its
    progress sits at the same place on every card whatever the title and the state's words: the

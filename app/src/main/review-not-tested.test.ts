@@ -99,7 +99,7 @@ describe('a review that found nothing and could not do one run', { timeout: 90_0
     expect(sentBackLine(s)).toMatch(/^No problem found · still to test: .*simulators were/)
     const a = card(author)
     expect(reviewChip(a.review)).toBe('not tested yet')
-    expect(reviewNote(a.review)).toMatch(/^No problem found\. Not tested yet: /)
+    expect(reviewNote(a.review)).toMatch(/^No problem found\. Still to test: /)
     // An iPhone app from before reads only the state: "review unclear", neither "needs fixes" nor "verified".
     expect(a.review!.state).toBe('inconclusive')
     expect(stateLabel(a)).toBe('Waiting · not tested yet')
@@ -147,9 +147,39 @@ describe('a review that found nothing and could not do one run', { timeout: 90_0
     expect(stateLabel(card(review))).toBe('Not tested yet: iPad run')
     expect(kept().state).toBe('needs-fixes')
     expect(out).toHaveLength(1)
-    expect(out[0]).toMatch(/NOT TESTED YET: it found no problem.*send nothing to the author.*do not propose landing/s)
+    expect(out[0]).toMatch(/NOT TESTED YET: it found only minor points.*send nothing to the author.*do not propose landing.*minor points stay on the card/s)
     expect(out[0]).toContain('Superagent starts one more review')
     expect(out[0]).not.toMatch(/This is a FAIL/)
+  })
+
+  it('its minor points stay on both cards and can be checked off, and that settles nothing while the run is missing', async () => {
+    const text = 'VERDICT: not tested\nSUMMARY: Everything else is checked and fine.\nNOT VERIFIED: iPhone run: no simulator was free\nFINDINGS:\n[minor] a.ts:1 a name — read it — rename\n[minor] a.ts:1 the date is cut off at 390 px — picture — two lines'
+    report(text)
+    git(h.proj, 'merge', '-q', '--ff-only', 'author')
+    expect(sentBackLine(card(review))).toBe('2 minor points open · still to test: iPhone run: no simulator was free')
+    expect(reviewNote(card(author).review)).toBe('2 minor points open. Still to test: iPhone run: no simulator was free')
+    expect((await check({ review: no(review) })).content[0].text).toMatch(/found 2 problems.*does not settle it.*rereview_of/s)
+
+    const off = (n: number): object => ({ n, result: 'not_a_problem', file: 'a.ts', quote: 'const total = one', evidence: `${looked}, and nothing is wrong with it for the person who uses it` })
+    const one = await check({ review: no(review), revision: head(h.proj), findings: [off(1)] })
+    expect(one.content[0].text).toMatch(/^Recorded.*still says "not tested yet".*Still open:\n2\./s)
+    const two = await check({ review: no(review), revision: head(h.proj), findings: [off(2)] })
+    expect(two.content[0].text).toMatch(/^Recorded.*still says "not tested yet"/)
+    expect(two.content[0].text).not.toContain('Still open')
+
+    expect(stateLabel(card(review))).toBe('Not tested yet: iPhone run')
+    expect(sentBackLine(card(review))).toMatch(/^2 not a problem · checked by the Conductor · still to test: iPhone run/)
+    expect(reviewChip(card(author).review)).toBe('not tested yet')
+    // On main and every point checked off: still neither closes, by itself or by the Conductor.
+    await sweepTwice(Date.now() + 48 * HOUR)
+    await tools.tidyProject('w1', { personAsked: true })
+    const no1 = await main.get('conductor_close_session')!({ ticket: no(review) })
+    expect(no1.content[0].text).toMatch(/Not closed: .*only minor points and could not test this/)
+    expect([closed(author), closed(review)]).toEqual([false, false])
+    // And the missing run still starts by itself.
+    const [c] = (await tools.followCards('w1', Date.now() + 49 * HOUR)) as FollowCard[]
+    expect(c).toMatchObject({ kind: 'rereview', nothingListed: true, untested: true })
+    expect(await tools.reviewAgain('w1', c)).toBe(true)
   })
 
   it('a reviewer in line for a simulator is not pushed into a verdict', async () => {
