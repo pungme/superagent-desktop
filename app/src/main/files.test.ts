@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 vi.mock('electron', () => ({
   ipcMain: { handle: () => undefined, on: () => undefined },
@@ -6,7 +9,7 @@ vi.mock('electron', () => ({
   nativeImage: {}
 }))
 
-import { resolveInside } from './files'
+import { readTextFile, resolveInside } from './files'
 
 describe('resolveInside', () => {
   it('keeps a phone inside the project folder', () => {
@@ -114,5 +117,21 @@ describe('a reply picture the phone asks for after its file is gone', () => {
     // A picture no reply of this chat named gets no copy, even if one exists.
     expect(phoneFilePath(project, shot, () => false)).toBe(shot)
     expect(phoneFilePath(project, shot)).toBe(shot)
+  })
+})
+
+describe('readTextFile and encodings', () => {
+  it('refuses a file that is not UTF-8, so it is never edited and written back damaged', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cove-enc-'))
+    try {
+      const latin1 = join(dir, 'export.csv')
+      writeFileSync(latin1, Buffer.from('name;city\nRen\xe9;Z\xfcrich\n', 'latin1'))
+      expect(readTextFile(latin1)).toBeNull()
+      const utf8 = join(dir, 'fine.csv')
+      writeFileSync(utf8, '\uFEFFname;city\nRené;Zürich\n')
+      expect(readTextFile(utf8)).toBe('\uFEFFname;city\nRené;Zürich\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
