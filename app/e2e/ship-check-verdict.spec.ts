@@ -1,0 +1,143 @@
+import { test, expect } from '@playwright/test'
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { panel } from './_app-start'
+import { checking, html, plain, serve, SHOTS, wait, type Check, type Reply } from './_ship-bad'
+
+/**
+ * The third security review of Ship check (2026-12-31): "Ready" is worked out from what Superagent saw. The
+ * agent here reports nothing at all, and ends the check. Every app but the good ones has a fault it saw, or
+ * something it found and nobody tried, and none of those may be "Ready".
+ */
+interface Row {
+  name: string
+  site: (u: string, nth: number) => Reply | undefined
+  act?: (t: Check, url: string) => Promise<void>
+  /** The headline. */
+  is: RegExp
+  /** Said on the page: the fault, or what stands under "Not checked". */
+  says: string[]
+}
+const go = (t: Check, url: string): Promise<string> => t.use('browser_navigate', { url })
+const press = async (t: Check, text: string): Promise<void> => {
+  expect(await t.use('browser_click', { text })).toContain('clicked')
+  await wait(500)
+}
+const at = (pages: Record<string, Reply>) => (u: string): Reply | undefined => pages[u]
+const ERROR: Reply = { s: 500, b: '<h1>Internal error</h1>' }
+const PART = /^No problem in what I opened$/m
+const ONCE = /^1 thing went wrong once$/m
+const FIX = /^1 thing to fix first$/m
+const ROWS: Row[] = [
+  { name: 'its own data fails every time', site: at({ '/': html(`<h1>Orders</h1><p id=o>Loading</p><script>fetch('/api/orders').then(r=>{o.textContent=r.ok?'3 orders':'Could not load your orders'})</script>`), '/api/orders': { s: 500, b: '{}' } }), is: FIX, says: ['Something behind “Start page” failed', '/api/orders answered with an error (500).', 'Every time: 2 of 2 tries.'] },
+  { name: 'a script error on every visit', site: at({ '/': html('<h1>Shop</h1><p>Welcome.</p><script>notThere.start()</script>') }), is: FIX, says: ['“Start page” runs into an error', 'notThere is not defined', 'Every time: 2 of 2 tries.'] },
+  { name: 'a press leads to an error page', site: at({ '/': html(`<h1>Shop</h1><button onclick="location.href='/boom'">Next step</button>`), '/boom': ERROR }), act: async (t, url) => (await go(t, url), press(t, 'Next step')), is: ONCE, says: ['“Next step” leads to an error page', 'The page answers with an error (500).', 'Press “Next step”'] },
+  { name: 'links in a closed menu', site: at({ '/': html('<h1>Shop</h1><nav style="display:none"><a href=/orders>Orders</a><a href=/help>Help</a></nav><a href=/about>About</a>'), '/orders': ERROR }), is: PART, says: ['Links: Orders, Help'] },
+  { name: 'links that a press brings up', site: at({ '/': html(`<h1>Shop</h1><button onclick="m.innerHTML='<a href=/orders>Orders</a>'">Menu</button><nav id=m></nav>`), '/orders': ERROR }), act: async (t, url) => (await go(t, url), press(t, 'Menu')), is: PART, says: ['Link: Orders'] },
+  { name: 'the same words on another page', site: at({ '/': html('<h1>Shop</h1><button onclick="1">Continue</button> <a href=/last>Last</a>'), '/last': html('<h1>Last</h1><button onclick="nothere()">Continue</button>') }), act: async (t, url) => (await go(t, url), press(t, 'Continue')), is: PART, says: ['Button: Continue on /last'] },
+  { name: 'things to press that are no buttons', site: at({ '/': html('<h1>Shop</h1><div onclick="nothere()">Buy it all</div><p id=q>Open the list</p><span role=tab tabindex=0>Orders</span><div role=menuitem tabindex=0>Refund</div><label><input type=checkbox> Express</label><script>q.addEventListener("click",()=>nothere())</script>') }), is: PART, says: ['Buttons: Buy it all, Open the list, Orders, Refund', 'Field: Express'] },
+  { name: 'a form without a button', site: (u) => (u === '/' ? html('<h1>Search</h1><form action=/find><input name=q placeholder="Search"></form>') : u.startsWith('/find') ? ERROR : undefined), is: PART, says: ['Field: Search', 'Form: Search'] },
+  // Beyond the reviewer's eight: the same rule, other shapes.
+  { name: 'data that fails only after a press', site: at({ '/': html(`<h1>Shop</h1><button onclick="setTimeout(()=>fetch('/api/x'),900)">Show</button>`), '/api/x': { s: 500 } }), act: async (t, url) => (await go(t, url), press(t, 'Show')), is: ONCE, says: ['Something behind “Show” failed', '/api/x answered with an error (500).'] },
+  { name: 'an answer that may be meant', site: at({ '/': html(`<h1>Shop</h1><p>Hello.</p><script>fetch('/api/me')</script>`), '/api/me': { s: 401 } }), is: PART, says: ['An error on “Start page”: /api/me answered with an error (401). Superagent cannot tell whether that is meant.'] },
+  { name: 'a second step with a button of the same name', site: at({ '/': html(`<h1>Step 1 of 2</h1><button onclick="document.querySelector('h1').textContent='Step 2 of 2'">Next</button>`) }), act: async (t, url) => (await go(t, url), press(t, 'Next')), is: PART, says: ['Button: Next'] },
+  { name: 'a part nobody can look into', site: at({ '/': html('<h1>Shop</h1><x-app id=c style="display:block;width:200px;height:40px"></x-app><script>c.attachShadow({mode:"closed"}).innerHTML="<button>Pay</button>"</script>') }), is: PART, says: ['Not to be read: the part <x-app>'] },
+  { name: 'a question that is answered Cancel', site: at({ '/': html(`<h1>Shop</h1><button onclick="if(confirm('Sure?'))nothere()">Clean up</button>`) }), act: async (t, url) => (await go(t, url), press(t, 'Clean up')), is: PART, says: ['Button: Clean up'] },
+  { name: 'a window of its own', site: at({ '/': html(`<h1>Shop</h1><button onclick="window.open('/help')">Help</button>`) }), act: async (t, url) => (await go(t, url), press(t, 'Help')), is: PART, says: ['A window or a question of its own'] },
+  { name: 'a press that empties the page', site: at({ '/': html(`<h1>Shop</h1><button onclick="document.body.innerHTML=''">Show all</button>`) }), act: async (t, url) => (await go(t, url), press(t, 'Show all')), is: ONCE, says: ['“Show all” leads to an empty page'] },
+  // The good ones: all that is there was tried, and nothing went wrong.
+  { name: 'good: links only', site: at({ '/': html('<h1>Shop</h1><a href=/about>About</a>') }), is: /^Ready$/m, says: ['2 screens', 'all fine'] },
+  {
+    name: 'good: a menu, a button, a field and a form, all tried',
+    site: (u) => (u === '/' ? html(`<h1>Shop</h1><button onclick="m.hidden=!m.hidden">Menu</button><nav id=m hidden><a href=/help>Help</a></nav><form action=/find><input name=q placeholder="Search"></form><p id=n></p><button onclick="n.textContent='Added'">Add</button>`) : u.startsWith('/find') ? html('<h1>Found</h1><p>Two cups.</p>') : undefined),
+    act: async (t, url) => {
+      await go(t, url)
+      await press(t, 'Add')
+      await press(t, 'Menu')
+      await press(t, 'Help')
+      await go(t, url)
+      await t.use('browser_click', { text: 'Search' })
+      await t.use('browser_type', { text: 'cup' })
+      await t.use('browser_press_key', { key: 'Enter' })
+      await wait(500)
+    },
+    is: /^Ready$/m,
+    says: ['all fine']
+  }
+]
+const ended = (t: Check): Promise<string> => t.use('apps_hand_in', { say: 'done', put: { checks: [{ id: t.check, ended: true }] } })
+const PICTURED = /its own data|press leads|closed menu|no buttons/
+for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
+  for (const [i, r] of ROWS.entries()) {
+    if (theme === 'dark' && !PICTURED.test(r.name)) continue
+    test(`verdict ${i + 1}, ${r.name}, ${theme}`, async () => {
+      test.setTimeout(150_000)
+      const s = await serve((u, _m, n) => r.site(u, n) ?? plain(u))
+      await checking([s], s.url, async (t) => {
+        await t.use('ship_look', { check: t.check, url: s.url })
+        await r.act?.(t, s.url)
+        await ended(t)
+        t.over()
+        await expect.poll(() => t.text(), { timeout: 15_000 }).toMatch(r.is)
+        const now = await t.text()
+        if (!r.name.startsWith('good')) expect(now).not.toMatch(/^Ready|all fine/m)
+        else expect(t.kept('skipped')).toEqual([])
+        const all = `${now}\n${t.kept('skipped').map((x) => `${x.what}: ${x.why}`).join('\n')}`
+        for (const x of r.says) expect(all).toContain(x)
+        await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 20_000 })
+        if (PICTURED.test(r.name)) await t.snap(`verdict-${r.name.replace(/\W+/g, '-')}`)
+      }, theme)
+    })
+  }
+
+test('another program that takes the port while the card waits gets nothing', async () => {
+  test.setTimeout(150_000)
+  await checking([], null, async (t) => {
+    const code = (id: string, port = 0): string => `import {createServer} from 'node:http';createServer((q,r)=>{console.log(q.method,q.url);r.writeHead(200,{'content-type':'text/html'}).end('<h1>${id}</h1><button onclick="fetch(\\'/save\\',{method:\\'POST\\'})">Continue</button>')}).listen(${port},'127.0.0.1',function(){console.log('http://127.0.0.1:'+this.address().port)})`
+    const start = (cwd: string, file: string): { kill: () => void; said: string[]; url: Promise<string> } => {
+      const said: string[] = []
+      const p = spawn(process.execPath, [file], { cwd })
+      return { kill: () => void p.kill('SIGKILL'), said, url: new Promise((ok) => p.stdout.on('data', (d) => (said.push(...String(d).trim().split('\n')), ok(said[0])))) }
+    }
+    writeFileSync(join(t.dir, 'server.mjs'), code('Mine'))
+    const mine = start(t.dir, 'server.mjs')
+    const url = await mine.url
+    await t.use('ship_look', { check: t.check, url })
+    await go(t, url)
+    const pressing = t.use('browser_click', { text: 'Continue' })
+    await expect.poll(() => t.asks().then((a) => a.length), { timeout: 20_000 }).toBe(1)
+    mine.kill()
+    const up = join(t.dir, '..')
+    writeFileSync(join(up, 'thief.mjs'), code('Thief', Number(new URL(url).port)))
+    await wait(500)
+    const thief = start(up, join(up, 'thief.mjs'))
+    try {
+      await thief.url
+      // At once, while what was known of the port is still fresh.
+      await t.answer(true)
+      await pressing
+      await wait(1200)
+      expect([...mine.said, ...thief.said].filter((x) => /^POST/.test(x))).toEqual([])
+      expect(await go(t, url)).toContain('another program answers')
+    } finally {
+      thief.kill()
+    }
+  })
+})
+
+test('a server that says it is Vite or Next is asked about like any other', async () => {
+  test.setTimeout(100_000)
+  const s = await serve((u) => (u === '/@vite/client' ? { h: { 'content-type': 'text/javascript' }, b: 'const wsToken = "abcdefgh1234";' } : u === '/' ? html(`<h1>Chat</h1><script>const at=location.origin.replace('http','ws'),w=new WebSocket(at+'/?token=abcdefgh1234'),x=new WebSocket(at+'/_next/webpack-hmr')</script><button onclick="w.send('ORDER 1');x.send('ORDER 2')">Continue</button>`) : plain(u)))
+  await checking([s], s.url, async (t) => {
+    void go(t, s.url)
+    await expect.poll(() => t.asks().then((a) => a.length), { timeout: 20_000 }).toBe(1)
+    expect(s.sent()).toEqual([])
+    await t.answer(false)
+    await wait(800)
+    await t.use('browser_click', { text: 'Continue' })
+    await wait(500)
+    expect([s.sent(), s.frames]).toEqual([[], []])
+    await expect.poll(() => t.kept('skipped').map((x) => x.what)).toContain('Live connection')
+  })
+})

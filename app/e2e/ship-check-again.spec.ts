@@ -40,31 +40,19 @@ for (const theme of THEMES)
     }, theme)
   })
 
-test('a no closes every socket, of a worker and at the plain address too, and names it; reload sockets go through', async () => {
+test('a no closes every socket, of a worker and at the plain address too, and names it', async () => {
   test.setTimeout(150_000)
   const site = await serve((u): Reply => {
     if (u === '/ws') return html(CHAT)
     if (u === '/w') return html(`<h1>Work</h1><script>new Worker('/w.js')</script>`)
     if (u === '/w.js') return { h: JS, b: `const c=new WebSocket(${own.replace('location', 'self.location')}+'/from-worker');c.onopen=()=>c.send('from a worker')` }
     if (u === '/root') return html(`<h1>Root</h1><script>for (const p of ['/','/?token=not-the-one','/_next/webpack-hmr/x']) { const c=new WebSocket(${own}+p,'vite-hmr');c.onopen=()=>c.send('plain address') }</script>`)
-    if (u === '/dev') return html(`<h1>Dev</h1><script>new WebSocket(${own}+'/_next/webpack-hmr?id=1');new WebSocket(${own}+'/?token=Ab_1-c2d3e4','vite-hmr')</script>`)
-    // As Vite writes it into its client script.
-    if (u === '/@vite/client') return { h: JS, b: 'const wsToken = "Ab_1-c2d3e4";' }
     return plain(u)
   })
   await checking([site], site.url, async (t) => {
-    // The development reload of Next and Vite needs nobody.
-    await t.use('browser_navigate', { url: `${site.url}/dev` })
-    await expect.poll(() => site.sent().sort()).toEqual(['SOCKET /?token=Ab_1-c2d3e4', 'SOCKET /_next/webpack-hmr?id=1'])
-    expect(await t.asks()).toEqual([])
-    site.log.length = 0
     void t.use('browser_navigate', { url: `${site.url}/root` })
     await expect.poll(() => t.asks().then((a) => a.length), { timeout: 20_000 }).toBe(1)
     await t.answer(false)
-    site.log.length = 0
-    await t.use('browser_navigate', { url: `${site.url}/dev` })
-    // A no is not for the reload sockets.
-    await expect.poll(() => site.sent()).toHaveLength(2)
     site.log.length = 0
     for (const p of ['/root', '/ws', '/w']) {
       await t.use('browser_navigate', { url: site.url + p })
@@ -77,6 +65,35 @@ test('a no closes every socket, of a worker and at the plain address too, and na
     await expect.poll(() => skipped(t)).toContain('Live connection: You did not allow it for this check.')
   })
 })
+
+for (const [dev, mine, others] of [['next dev', '/_next/webpack-hmr?id=1', '/?token=Ab_1-c2d3e4'], ['vite', '/?token=Ab_1-c2d3e4', '/_next/webpack-hmr?id=1']] as const)
+  test(`a project that starts with "${dev}" reloads its page without a question, and only that way`, async () => {
+    test.setTimeout(150_000)
+    await checking([], null, async (t) => {
+      const page = (p: string): string => `<h1>Dev</h1><script>new WebSocket(${own}+'${p}')</script>`
+      // As Vite writes it into its client script.
+      writeFileSync(join(t.dir, 'server.mjs'), `import {createServer} from 'node:http';const all=${JSON.stringify({ '/': page(mine), '/others': page(others), '/@vite/client': 'const wsToken = "Ab_1-c2d3e4";' })};createServer((q,r)=>r.writeHead(200,{'content-type':'text/html'}).end(all[q.url]||'ok')).on('upgrade',(q,s)=>{console.log('SOCKET '+q.url);s.on('error',()=>0).destroy()}).listen(0,'127.0.0.1',function(){console.log('http://127.0.0.1:'+this.address().port)})`)
+      const p = spawn(process.execPath, ['server.mjs'], { cwd: t.dir })
+      const said: string[] = []
+      const url = await new Promise<string>((ok) => p.stdout.on('data', (d) => (said.push(...String(d).trim().split('\n')), ok(said[0]))))
+      try {
+        await t.use('browser_navigate', { url })
+        await expect.poll(() => said).toContain(`SOCKET ${mine}`)
+        expect(await t.asks()).toEqual([])
+        const opening = t.use('browser_navigate', { url: `${url}/others` })
+        await expect.poll(() => t.asks().then((a) => a.length), { timeout: 20_000 }).toBe(1)
+        expect(said).not.toContain(`SOCKET ${others}`)
+        await t.answer(false)
+        // A no is not for its own reload socket.
+        await opening
+        said.length = 0
+        await t.use('browser_navigate', { url })
+        await expect.poll(() => said).toContain(`SOCKET ${mine}`)
+      } finally {
+        p.kill()
+      }
+    }, undefined, [], dev)
+  })
 
 for (const theme of THEMES)
   test(`one fault in one of the visits is not ready, and all that was left out is named, ${theme}`, async () => {

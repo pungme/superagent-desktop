@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { handInRefusal, isFinal, isSecret, linkStop, plainAddress, sameApp, shipRequest, viteSocket } from './ship-limits'
+import { handInRefusal, isFinal, isLogOut, isLogOutAddress, isSecret, linkStop, plainAddress, sameApp, shipRequest, viteSocket } from './ship-limits'
 
 const own = 'http://127.0.0.1:4173'
 const ask = (method: string, url: string, c: object = {}, page = false): string => shipRequest({ method, url, page }, { origin: own, live: false, ...c })
@@ -26,8 +26,12 @@ describe('what leaves the browser of a check', () => {
       expect(ask('GET', `ws://127.0.0.1:4173${p}`, { yes: false }), p).toBe('stop')
     }
     // The reload sockets of Next and Vite, by their exact form.
-    expect(ask('GET', 'ws://127.0.0.1:4173/_next/webpack-hmr')).toBe('go')
-    expect(shipRequest({ method: 'GET', url: 'ws://127.0.0.1:4173/?token=Ab_1-c2d3e4', reload: true }, { origin: own, live: false })).toBe('go')
+    // Only for a project whose start command runs the one or the other: any server can use the same form.
+    const vite = { method: 'GET', url: 'ws://127.0.0.1:4173/?token=Ab_1-c2d3e4', reload: true }
+    for (const [dev, next, token] of [['next', 'go', 'ask'], ['vite', 'ask', 'go'], [undefined, 'ask', 'ask']] as const) {
+      expect(ask('GET', 'ws://127.0.0.1:4173/_next/webpack-hmr', { dev }), String(dev)).toBe(next)
+      expect(shipRequest(vite, { origin: own, live: false, dev }), String(dev)).toBe(token)
+    }
     expect(viteSocket('ws://127.0.0.1:4173/base/?token=Ab_1-c2d3e4')).toEqual({ client: `${own}/base/@vite/client`, line: 'const wsToken = "Ab_1-c2d3e4";' })
     for (const p of ['/', '/live', '/?token=a', '/?token=Ab_1-c2d3e4&order=1', '/?token=Ab%22;c2d3e4']) expect(viteSocket(`ws://127.0.0.1:4173${p}`), p).toBeNull()
     for (const u of ['ws://live-shop.invalid/s', 'wss://127.0.0.1:4173/s', 'ftp://127.0.0.1/', 'mailto:a@example.com', 'file:///etc/passwd', 'x']) expect(ask('GET', u, { yes: true }), u).toBe('stop')
@@ -58,6 +62,11 @@ it('links that do something, by their address', () => {
 it('words of a last step, in several languages', () => {
   for (const w of ['Pay now', 'Erase everything', 'Confirm booking', 'Löschen', 'Acheter', 'Continue · pay']) expect(isFinal(w), w).toBe(true)
   for (const w of ['Continue', 'Sender', 'Payments due soon list'.slice(9), 'Add Espresso']) expect(isFinal(w), w).toBe(false)
+})
+it('Log out is known by its words, and signing something off is none', () => {
+  for (const w of ['Log out', 'Logout', 'Log off', 'Sign out', 'Abmelden']) expect(isLogOut(w), w).toBe(true)
+  for (const w of ['Sign off', 'Signoff', 'Sign off invoice', 'Log out everybody']) expect(isLogOut(w), w).toBe(false)
+  expect([isLogOutAddress(`${own}/sign-off`), isLogOutAddress(`${own}/sign-out`)]).toEqual([false, true])
 })
 it('files with keys, and not their examples', () => {
   for (const p of ['/w/.env', '.env.local', 'a/id_rsa', 'x/.ssh/config', 'certs/a.pem', 'HEAD:.env', '.npmrc', 'credentials.json', '.git/config', 'config/database.yml', 'appsettings.json', 'appsettings.Production.json', 'terraform.tfvars', 'firebase-adminsdk.json', 'shop-firebase-adminsdk-x1.json', 'HEAD:config/prod.secrets.yml']) expect(isSecret(p), p).toBe(true)

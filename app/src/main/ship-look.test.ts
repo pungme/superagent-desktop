@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { chromium, type Browser } from '@playwright/test'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { webSample } from '../../e2e/_ship-samples'
+import type { Fault } from './ship-ledger'
 import { LOG_OUT, shipLook, type LookBrowser, type Looked } from './ship-look'
 
 /** The real first round over the sample café, with bugs and without, in a plain headless browser. */
@@ -38,6 +39,8 @@ async function drive(): Promise<LookBrowser> {
     status: () => status,
     held: () => [],
     hosts: () => [],
+    see: async () => undefined,
+    faults: () => [],
     errors: () => [],
     wait: (ms) => page.waitForTimeout(ms),
     waited: () => 0,
@@ -70,7 +73,7 @@ it.concurrent('never follows a link that does something, and names what it did n
 })
 
 const made_up = (over: Partial<LookBrowser>, page: object = {}): LookBrowser => ({
-  open: async (u) => u, status: () => 200, held: () => [], hosts: () => [], net: () => [], errors: () => [], wait: async () => undefined, waited: () => 0, file: async () => null,
+  open: async (u) => u, status: () => 200, held: () => [], hosts: () => [], net: () => [], see: async () => undefined, faults: () => [], errors: () => [], wait: async () => undefined, waited: () => 0, file: async () => null,
   picture: async () => 'data:image/jpeg;base64,/9j/', run: async () => ({ title: 'T', text: 9, things: 1, broken: [], wide: 0, password: false, links: [], ...page }), ...over
 })
 const link = (url: string, name: string, main = true): object => ({ url: `https://shop.example${url}`, name, main })
@@ -98,7 +101,7 @@ it('a page that is empty because the check held something back is no fault of th
   expect(r.screens[0].state).toBe('unopened')
 })
 
-const page = (over: object = {}): object => ({ title: 'T', text: 9, things: 1, broken: [], wide: 0, password: false, links: [], buttons: [], more: 0, ...over })
+const page = (over: object = {}): object => ({ title: 'T', text: 9, things: 1, broken: [], wide: 0, password: false, links: [], more: 0, ...over })
 /** A site by path: what each visit there gives, the last one from then on. */
 const site = (at: Record<string, (object | 'no answer' | number)[]>, over: Partial<LookBrowser> = {}): { b: LookBrowser; visits: string[] } => {
   const visits: string[] = []
@@ -144,10 +147,29 @@ it('a fault that stops a user, seen once in any visit, is never dropped', async 
   // Its server was still starting.
   expect((await go(site({ '/': ['no answer', page()] }))).problems).toEqual([])
 })
-it('names links to other sites, too many links, and every button it saw', async () => {
-  const r = await go(site({ '/': [page({ more: 40, buttons: ['Buy it all'], links: [{ url: 'http://elsewhere.invalid/pay', name: 'Pay at our partner', main: false }, { url: 'mailto:a@example.com', name: 'Write to us', main: false }] })] }))
+it('names links to other sites and too many links', async () => {
+  const r = await go(site({ '/': [page({ more: 40, links: [{ url: 'http://elsewhere.invalid/pay', name: 'Pay at our partner', main: false }, { url: 'mailto:a@example.com', name: 'Write to us', main: false }] })] }))
   expect(r.left).toEqual([{ what: '40 more links on “Start page”', why: expect.any(String) }, { what: 'Pay at our partner (elsewhere.invalid)', why: 'It leads to another site.' }, { what: 'Write to us (mailto)', why: 'It opens another program.' }])
-  expect(r.buttons).toEqual(['Buy it all'])
+})
+it('an error Superagent saw behind a page counts on every visit, and one that may be meant is said', async () => {
+  const bad = { kind: 'data', what: 'https://shop.example/api', says: '/api answered with an error (500).', status: 500 } as const
+  const script = { kind: 'script', what: 'Uncaught x', says: 'A script of the page stops with an error: Uncaught x', soft: true } as const
+  // One page; what each visit to it met.
+  const met = (...visits: Fault[][]): Partial<LookBrowser> => {
+    let n = -1
+    let asked = false
+    return { open: async (u) => (n++, (asked = false), u), see: async () => void (asked = true), faults: () => (asked ? (visits[Math.min(n, visits.length - 1)] ?? []) : []) }
+  }
+  const one = async (o: Partial<LookBrowser>): Promise<Looked> => shipLook(made_up(o, { more: 0 }), { check: 'c', start: 'http://localhost:3000/' }, () => undefined)
+  expect((await one(met([bad]))).problems).toMatchObject([{ title: 'Something behind “Start page” failed', weight: 'stops', tries: 2, seen: 2, meets: bad.says }])
+  expect((await one(met([script]))).problems).toMatchObject([{ title: '“Start page” runs into an error', weight: 'stops', seen: 2 }])
+  expect((await one(met([bad], []))).problems).toMatchObject([{ weight: 'stops', tries: 3, seen: 1 }])
+  // The check held something back: whose fault it is cannot be told, and that is said.
+  const held = await one({ ...met([script]), held: () => [{ what: 'POST x', host: 'localhost:3000', kind: 'own' }] })
+  expect([held.problems, held.left.map((x) => x.what)]).toEqual([[], ['An error on “Start page”']])
+  const maybe = await one(met([{ kind: 'maybe', what: 'x', says: '/api/me answered with an error (401).' }, { kind: 'console', what: 'y', says: 'y' }]))
+  expect(maybe.problems).toEqual([])
+  expect(maybe.left.map((x) => x.what)).toEqual(['An error on “Start page”', 'Errors that “Start page” reports about itself'])
 })
 it('left aside: Log out, and files that are there; nothing else', async () => {
   const links = [link('/logout', 'Log out'), link('/guide.pdf', 'Guide'), link('/gone.pdf', 'Old guide'), link('/x.pdf?key=1', 'Bill'), link('/orders/3/ship', 'Log out everybody'), link('/reset', 'Start over')]

@@ -7,7 +7,7 @@ vi.mock('./automation', () => ({}))
 vi.mock('./browser', () => ({ destroyBrowserPane: () => undefined, getPaneWebContents: () => undefined }))
 vi.mock('./store', () => ({ DESKTOP_WORKSPACE_ID: 'd', kvGet: () => null, kvSet: () => undefined }))
 vi.mock('./user-app-lock', () => ({ TAKE_OUT: '' }))
-vi.mock('./ship-owner', () => ({ ownerOf: async () => h.owner, folderBehind: async () => undefined, homeOf: (f: string) => f, mayRead: async () => true }))
+vi.mock('./ship-owner', () => ({ ownerOf: async () => h.owner, folderBehind: async () => undefined, homeOf: (f: string) => f, mayRead: async () => 'yes' }))
 vi.mock('./hooks', () => ({
   requestApprovalOutcome: (...a: unknown[]) =>
     new Promise((say) => {
@@ -72,7 +72,10 @@ it('says the projectâ€™s name only when the program is known to be the projectâ€
   expect(h.cards[0].text).toContain('could not tell whether this program belongs to your project')
   endYes(s)
 })
-it('another program at the address is not the app', async () => {
+it('another program at the address is not the app, and before sending it is looked at anew', async () => {
+  expect(await stillOurs(s)).toBe(true)
   h.owner = 'other'
-  expect(await stillOurs(s)).toBe(false)
+  // Three seconds old is good enough to look, never to send.
+  expect(await stillOurs(s)).toBe(true)
+  expect(await stillOurs(s, true)).toBe(false)
 })

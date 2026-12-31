@@ -4,9 +4,9 @@
  * app reads from another port. Never by a name or a title: those are the program's own words.
  */
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { inside } from './ship-shell'
 
 export type Owner = 'project' | 'other' | 'nobody' | 'unknown'
@@ -58,12 +58,38 @@ const portOf = (address: string): number => {
   const u = new URL(address)
   return Number(u.port) || (u.protocol === 'https:' ? 443 : 80)
 }
-export async function ownerOf(address: string, folder: string | undefined): Promise<Owner> {
+/**
+ * In the project's folder, and not in another checkout of it that lies below (a worktree: another branch's
+ * program). `at`: the checked app's own folder, which may itself be in one.
+ */
+function belongs(cwd: string, folder: string, at?: string): boolean {
+  if (!inside(cwd, folder)) return false
+  for (let d = cwd; d !== dirname(d) && !same(d, folder); d = dirname(d)) {
+    if (at && inside(at, d)) continue
+    // Where agents get their own copies of a project.
+    if (basename(dirname(d)) === '.worktrees') return false
+    const git = join(d, '.git')
+    try {
+      // A submodule has such a file too, and is part of the project.
+      if (statSync(git).isFile() && /[\\/]worktrees[\\/]/.test(readFileSync(git, 'utf8'))) return false
+    } catch {
+      // None here.
+    }
+  }
+  return true
+}
+const same = (a: string, b: string): boolean => inside(a, b) && inside(b, a)
+
+export async function ownerOf(address: string, folder: string | undefined, at?: string): Promise<Owner> {
   const all = await listeners(portOf(address)).catch(() => null)
   if (!all) return 'unknown'
   if (!all.length) return 'nobody'
   if (!folder || all.some((p) => !p.cwd || BOX.test(p.name))) return 'unknown'
-  for (const p of all) if (!inside(p.cwd, folder) && !(await above(p.pid)).some((d) => inside(d, folder))) return 'other'
+  for (const p of all) {
+    if (belongs(p.cwd, folder, at)) continue
+    // Started from another checkout, it is that one's, whoever stands above it.
+    if (inside(p.cwd, folder) || !(await above(p.pid)).some((d) => belongs(d, folder, at))) return 'other'
+  }
   return 'project'
 }
 
@@ -80,19 +106,21 @@ export async function folderBehind(address: string): Promise<string | undefined>
   return homeOf(at)
 }
 
-const read = new Map<string, { at: number; yes: Promise<boolean> }>()
-/** May the checked app read from this other port? Its own servers yes, another program on this Mac no. */
-export function mayRead(address: string, folder: string | undefined): Promise<boolean> {
+export type May = 'yes' | 'no' | 'unsure'
+const read = new Map<string, { at: number; may: Promise<May> }>()
+/** May the checked app read from this other port? Its own servers yes, another program on this Mac no; where nobody can tell it goes, and is named. */
+export function mayRead(address: string, folder: string | undefined, at?: string): Promise<May> {
   const port = portOf(address)
-  const key = `${port} ${folder}`
+  const key = `${port} ${folder} ${at ?? ''}`
   const have = read.get(key)
-  if (have && Date.now() - have.at < 10_000) return have.yes
-  const yes = (async () => {
+  if (have && Date.now() - have.at < 10_000) return have.may
+  const may = (async (): Promise<May> => {
     const all = await listeners(port).catch(() => null)
-    // Not to be told (Windows), or nobody there: as every browser would.
-    if (!all || !all.length) return true
-    return !folder || (await ownerOf(address, folder)) !== 'other'
+    // Not to be told (Windows), or nobody to be seen there (another user's program is not shown).
+    if (!all || !all.length || !folder) return 'unsure'
+    const is = await ownerOf(address, folder, at)
+    return is === 'other' ? 'no' : is === 'project' ? 'yes' : 'unsure'
   })()
-  read.set(key, { at: Date.now(), yes })
-  return yes
+  read.set(key, { at: Date.now(), may })
+  return may
 }

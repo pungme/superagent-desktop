@@ -32,9 +32,26 @@ it.skipIf(process.platform === 'win32')('knows a program of the project from ano
   expect(await Promise.all([mine, sub, away, other].map((u) => ownerOf(u, shop)))).toEqual(['project', 'project', 'project', 'other'])
   expect(await ownerOf('http://127.0.0.1:9/', shop)).toBe('nobody')
   // Its own servers may be read by the app, another program not; for an app somebody gave the address of, too.
-  expect(await Promise.all([sub, other].map((u) => mayRead(u, shop)))).toEqual([true, false])
+  expect(await Promise.all([sub, other].map((u) => mayRead(u, shop)))).toEqual(['yes', 'no'])
+  // Where nobody can tell it goes, and the person is told.
+  expect([await mayRead('http://127.0.0.1:9/', shop), await mayRead(other, undefined)]).toEqual(['unsure', 'unsure'])
   expect(await folderBehind(sub)).toBe(shop)
   expect(homeOf(join(shop, 'web'))).toBe(shop)
+})
+it.skipIf(process.platform === 'win32')('another checkout below the project is another program, a submodule is not', async () => {
+  const shop = folder('work/shop')
+  const git = (d: string, to: string): string => (writeFileSync(join(folder(d), '.git'), `gitdir: ${to}\n`), join(root, d))
+  folder('work/shop/.git')
+  const branch = git('work/shop/.worktrees/other-branch', `${shop}/.git/worktrees/other-branch`)
+  folder('work/shop/.worktrees/other-branch/web')
+  const sub = git('work/shop/libs/ui', '../../.git/modules/ui')
+  const [theirs, deep, part, copy] = await Promise.all([serve(branch), serve(join(branch, 'web')), serve(sub), serve(folder('work/shop/.worktrees/a-copy'))])
+  expect(await ownerOf(copy, shop)).toBe('other')
+  expect(await Promise.all([theirs, deep, part].map((u) => ownerOf(u, shop)))).toEqual(['other', 'other', 'project'])
+  expect(await mayRead(theirs, shop)).toBe('no')
+  // The app that is checked stands in it itself.
+  expect(await ownerOf(deep, shop, join(branch, 'web'))).toBe('project')
+  expect(await ownerOf(theirs, branch)).toBe('project')
 })
 it('reads what lsof says', () => {
   expect(procsIn('p12\ncnode\nfcwd\nn/work/shop\np13\ncpython\n')).toEqual([{ pid: 12, name: 'node', cwd: '/work/shop' }, { pid: 13, name: 'python', cwd: '' }])

@@ -37,7 +37,7 @@ dialog.look { width: min(1100px, calc(100vw - 24px)); padding: 14px } dialog.loo
 // checks: { id, project, where, kind, since, count, git, changed, date, failed, ended }, screens and problems: what the check saw, skipped: what it could not try, notes: the release notes.
 const inOne = (x) => (DB.checks.some((c) => c.id === x.check) ? '' : 'there is no such check')
 const LISTS = {
-  checks: { agent: { project: 'line', where: 'line', kind: ['web', 'iphone', 'mac', 'live', 'other'], since: 'line', count: 'number', git: 'yes', changed: 'lines', date: 'day', failed: 'text', ended: 'yes', looked: 'yes' }, needs: ['project'], fresh: () => ({ date: today(), changed: [] }) },
+  checks: { agent: { project: 'line', where: 'line', kind: ['web', 'iphone', 'mac', 'live', 'other'], since: 'line', count: 'number', git: 'yes', changed: 'lines', date: 'day', failed: 'text', ended: 'yes', looked: 'yes', whole: 'yes' }, needs: ['project'], fresh: () => ({ date: today(), changed: [] }) },
   screens: { agent: { check: 'line', name: 'line', state: ['trying', 'fine', 'problem', 'unopened'], why: 'line', picture: 'picture' }, needs: ['check', 'name', 'state'], ok: inOne },
   problems: { agent: { check: 'line', screen: 'line', title: 'line', meets: 'text', steps: 'lines', weight: ['stops', 'small'], tries: 'number', seen: 'number', picture: 'picture', after: 'picture', fixing: 'line', gone: 'day or none', goneIn: 'line' }, needs: ['check', 'title', 'weight'], ok: inOne },
   skipped: { agent: { check: 'line', what: 'line', why: 'line', aside: 'yes' }, needs: ['check', 'what'], ok: inOne },
@@ -52,7 +52,7 @@ CHECK.picture = (v) => (typeof v === 'string' && v.length < 600000 && /^data:ima
  * The verdict, worked out here. What the first round measured is written by Superagent alone; what else its agent
  * saw is the agent's word, and it can only take away from it. Only a problem that came back counts as one to fix.
  * "Ready" is said of a web app alone, when the check ended, Superagent opened the screens itself, nothing stopped a
- * user even once and nothing was left out, but for what Superagent leaves alone on purpose (`aside`, set by it alone).
+ * user even once, Superagent saw no error and watched it all (`whole`), and nothing it found was left out, but for what Superagent leaves alone on purpose (`aside`, set by it alone).
  */
 function verdictOf(c, screens, problems, skipped) {
   const open = problems.filter((p) => !p.gone), sure = open.filter((p) => (p.seen || 0) >= 2)
@@ -61,7 +61,8 @@ function verdictOf(c, screens, problems, skipped) {
   const opened = screens.filter((s) => s.state === 'fine' || s.state === 'problem').length
   // The screens of a web app are measured by Superagent, whatever its agent says of them.
   const web = c.kind === 'web' || c.kind === 'live'
-  const unseen = web && c.ended && !c.looked && opened ? [{ what: 'The first round', why: 'Superagent did not open the screens itself.' }] : []
+  // `whole`: Superagent watched from the first page to the last. Only it can say so, and without it nobody can tell.
+  const unseen = !web || !c.ended || !opened ? [] : !c.looked ? [{ what: 'The first round', why: 'Superagent did not open the screens itself.' }] : !c.whole ? [{ what: 'Whether that was all', why: 'Superagent did not watch this check from its start to its end, so it cannot tell.' }] : []
   const all = [...unseen, ...screens.filter((s) => s.state === 'unopened' || (c.ended && s.state === 'trying')).map((s) => ({ what: s.name, why: s.why || 'Not finished' })), ...skipped]
   const aside = [...new Map(all.filter((x) => x.aside).map((x) => [x.what.toLowerCase(), x])).values()]
   const left = [...new Map(all.filter((x) => !x.aside && !aside.some((a) => a.what.toLowerCase() === x.what.toLowerCase())).map((x) => [x.what.toLowerCase(), x])).values()]
@@ -148,7 +149,7 @@ function draw() {
     open: v.opened ? 'No verdict yet: the check has not finished.' : 'First what changed, then the screens, one by one.',
     shaky: `${count}. What goes wrong once can go wrong for your users too, so this is not ready.`,
     part: (fine ? count + '.' + fine : `${count}, and all of them looked fine.`) + (v.web ? '' : ' Superagent cannot measure this kind of app itself, so it does not say if it is ready.') + (c.failed ? ' ' + c.failed : ''),
-    ready: fine ? count + '.' + fine : `${count}, all fine.` + (v.aside.length ? ' What stands in amber is left alone on purpose.' : '')
+    ready: fine ? count + '.' + fine : `I opened ${plural(v.opened, 'screen')}${c.kind === 'live' ? '' : ' and tried every button, link and field I found there'}, all fine.` + (v.aside.length ? ' What stands in amber is left alone on purpose.' : '')
   }
   head.push(el('p', 'sum', SUM[v.is]))
   const gap = v.is === 'ready' ? [] : [...v.left, ...v.aside]

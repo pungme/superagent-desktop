@@ -24,6 +24,8 @@ export interface Bound {
   /** The checked app's origin: the only place that is opened, pressed in, or (after a yes) sent to. */
   origin?: string
   live: boolean
+  /** What the project's start command runs: only then is a reload socket taken for one. */
+  dev?: 'next' | 'vite'
   /** The person's answer to "may it save and send?", once per check. */
   yes?: boolean
 }
@@ -39,7 +41,7 @@ export function shipRequest(r: { url: string; method: string; page?: boolean; /*
   // An app can send anything over a socket, so its own is asked about like a POST.
   if (/^wss?:$/.test(u.protocol)) {
     if (c.live || u.origin.replace(/^ws/, 'http') !== c.origin) return 'stop'
-    return r.reload || nextSocket(u) ? 'go' : c.yes === undefined ? 'ask' : c.yes ? 'go' : 'stop'
+    return (r.reload && c.dev === 'vite') || (c.dev === 'next' && nextSocket(u)) ? 'go' : c.yes === undefined ? 'ask' : c.yes ? 'go' : 'stop'
   }
   if (!/^https?:$/.test(u.protocol)) return 'stop'
   const own = u.origin === c.origin
@@ -52,8 +54,8 @@ export function shipRequest(r: { url: string; method: string; page?: boolean; /*
 
 /**
  * The two sockets a development server reloads its page with. Next's is known by its exact address. Vite's
- * has none of its own, but a token that its client script names: main reads that script and compares. No
- * other is let through by its name: an app of one's own can be called anything.
+ * has none of its own, but a token that its client script names: main reads that script and compares. Any server
+ * could do the same, so both count only for a project whose start command runs Next or Vite (`dev`).
  */
 const nextSocket = (u: URL): boolean => u.pathname === '/_next/webpack-hmr'
 /** Where Vite's client script stands and the line in it, when this socket may be Vite's; else null. */
@@ -114,10 +116,10 @@ export function linkStop(address: string): 'file' | 'acts' | null {
 }
 
 /** A link or button that only signs out: left alone on purpose, by its words alone. */
-export const isLogOut = (words: string): boolean => /^(log|sign)[ -]?(out|off)$|^(abmelden|ausloggen|déconnexion|se déconnecter|cerrar sesión|uitloggen|esci|disconnetti)$/i.test(words.trim())
+export const isLogOut = (words: string): boolean => /^(log[ -]?(out|off)|sign[ -]?out)$|^(abmelden|ausloggen|déconnexion|se déconnecter|cerrar sesión|uitloggen|esci|disconnetti)$/i.test(words.trim())
 export const isLogOutAddress = (address: string): boolean => {
   const u = url(address)
-  return !!u && !u.search && /\/(log|sign)-?(out|off)\/?$/i.test(u.pathname)
+  return !!u && !u.search && /\/(log-?(out|off)|sign-?out)\/?$/i.test(u.pathname)
 }
 
 const SAMPLE = /\.(example|sample|template|dist|defaults?)$/i

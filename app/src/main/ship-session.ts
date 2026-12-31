@@ -5,11 +5,12 @@
  */
 import { BrowserWindow, type Session, type WebContents } from 'electron'
 import { isLocal, isSide } from '../shared/ship-check'
-import { plainAddress, sameApp, shipRequest, viteSocket } from '../shared/ship-limits'
+import { isNear, plainAddress, sameApp, shipRequest, viteSocket } from '../shared/ship-limits'
 import { SHIP_SEND_TOOL } from '../shared/approval-words'
 import * as auto from './automation'
 import { destroyBrowserPane, ensureOffscreenPane, getPaneWebContents, setOwnPane, setUnseenSize } from './browser'
 import { requestApprovalOutcome } from './hooks'
+import { answerFault, bare, consoleFault, PATH_OF, pathOf, sawPage, things, type Fault, type Shown } from './ship-ledger'
 import { folderBehind, homeOf, mayRead, ownerOf, type Owner } from './ship-owner'
 import { keepShipState, shipState, type ShipState } from './ship-state'
 import { DESKTOP_WORKSPACE_ID } from './store'
@@ -67,24 +68,39 @@ export function endYes(s: ShipState): void {
 /** Another address may come now: nothing of the last one stays. */
 export function dropAddress(chatId: string, s: ShipState): void {
   endYes(s)
-  Object.assign(s, { origin: undefined, start: undefined, unsure: undefined })
+  Object.assign(s, { origin: undefined, start: undefined, unsure: undefined, home: undefined })
   s.hosts.clear()
   closeShipPane(chatId)
   keepShipState(chatId, s)
 }
 
 let whose = new WeakMap<ShipState, { at: number; is: Promise<Owner> }>()
-/** Whether the program that answers now is still the project's; its port may be another's by now. */
-export async function stillOurs(s: ShipState): Promise<boolean> {
-  // An address the person gave themselves is what they meant.
-  if (!s.folder || !s.origin) return true
+/**
+ * Whether the program that answers now is still the project's; its port may be another's by now. `fresh`:
+ * before something is sent, what was true three seconds ago does not count.
+ */
+export async function stillOurs(s: ShipState, fresh = false): Promise<boolean> {
+  if (!s.origin || !isLocal(s.origin)) return true
+  // An address the person gave themselves is what they meant: the program that was there then.
+  const folder = s.folder ?? (await homeFor(s))
+  if (!folder) return true
   let have = whose.get(s)
-  if (!have || Date.now() - have.at > 3000) whose.set(s, (have = { at: Date.now(), is: ownerOf(s.origin, s.folder) }))
+  if (fresh || !have || Date.now() - have.at > 3000) whose.set(s, (have = { at: Date.now(), is: ownerOf(s.origin, folder, s.at) }))
   const is = await have.is
   if (is === 'unknown') s.unsure = true
   return is !== 'other'
 }
+/** The project that what the app reads and sends has to belong to; '' when nobody can tell. */
+async function homeFor(s: ShipState): Promise<string> {
+  return (s.home ??= s.folder ? homeOf(s.folder) : ((s.origin && isLocal(s.origin) && (await folderBehind(s.origin))) || ''))
+}
 export const forgetOwners = (): void => void (whose = new WeakMap())
+
+const isOwn = (s: ShipState, url: string): boolean => !!s.origin && url.replace(/^ws/i, 'http').startsWith(`${s.origin}/`)
+/** Every error is kept, whoever set it off and whenever it comes: the verdict is worked out from these. */
+function fault(s: ShipState, f: Fault | null): void {
+  if (f && s.ledger.faults.length < 500) s.ledger.faults.push(f)
+}
 
 const guarded = new WeakSet<Session>()
 function guardSession(chatId: string, partition: string, ses: Session): void {
@@ -106,7 +122,10 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
     s.held.push({ ts: Date.now(), what: `${socket(url) ? 'socket' : method} ${plainAddress(url).slice(0, 200)}`, host: hostOf(url), kind })
     if (s.held.length > 500) s.held.splice(0, 100)
   }
-  /** The token is the one that Vite's own client script holds: nothing else on that server knows it. */
+  /**
+   * The token is the one in the client script that Vite serves. Any server can serve such a script, so this counts
+   * only for a project whose start command runs Vite (`dev`), and the program is known to be that project's.
+   */
   const isVite = async (address: string): Promise<boolean> => {
     const v = viteSocket(address)!
     try {
@@ -119,7 +138,7 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
   /** After the rule, and the person where it says so: may this leave? */
   const judge = async (s: ShipState, r: { url: string; method: string; page: boolean; reload?: boolean }): Promise<boolean> => {
     const { url, method } = r
-    if (!s.yes && !s.live && viteSocket(url) && shipRequest({ ...r, reload: true }, s) === 'go') r.reload = await isVite(url)
+    if (!s.yes && !s.live && s.dev === 'vite' && viteSocket(url) && shipRequest({ ...r, reload: true }, s) === 'go') r.reload = await isVite(url)
     let may = shipRequest(r, s)
     const own = !!s.origin && url.replace(/^ws/i, 'http').startsWith(`${s.origin}/`)
     const hold = (): false => {
@@ -127,18 +146,29 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
       return false
     }
     if (may === 'whose') {
-      s.home ??= s.folder ? homeOf(s.folder) : ((s.origin && isLocal(s.origin) && (await folderBehind(s.origin))) || '')
-      return (await mayRead(url, s.home || undefined)) || hold()
+      const is = await mayRead(url, (await homeFor(s)) || undefined, s.at)
+      if (is === 'unsure') s.mayHaveRead = true
+      return is !== 'no' || hold()
     }
-    const sends = own && !r.reload && (socket(url) || !/^(GET|HEAD|OPTIONS)$/i.test(method))
-    if (sends && (may === 'ask' || s.yes) && !(await stillOurs(s))) {
+    const sends = own && (socket(url) || !/^(GET|HEAD|OPTIONS)$/i.test(method))
+    if (sends && may !== 'stop' && !(await stillOurs(s, true))) {
       endYes(s)
       return hold()
     }
+    // Known by its program alone: where that cannot be told, a reload socket is a socket like any other.
+    const asks = (): ReturnType<typeof shipRequest> => (s.unsure ? shipRequest({ ...r, reload: false }, { ...s, dev: undefined }) : shipRequest(r, s))
+    if (sends && may !== 'stop') may = asks()
     if (may === 'ask') {
       await askOnce(chatId, s, socket(url) ? `an open line (a socket), over which it can send anything, to ${plainAddress(url).slice(0, 160)}` : `${method} ${plainAddress(url).slice(0, 200)}`)
       if (now() !== s) return false
-      may = shipRequest(r, s)
+      // The card may have stood for minutes: another program can have the port by now, and the yes was not for that one.
+      const sure = !s.unsure
+      if (s.yes && (!(await stillOurs(s, true)) || (sure && s.unsure))) {
+        endYes(s)
+        return hold()
+      }
+      if (now() !== s) return false
+      may = asks()
     }
     return may === 'go' || hold()
   }
@@ -158,11 +188,23 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
       const host = hostOf(d.url)
       if (host) s.hosts.add(host)
     }
-    void judge(s, { url: d.url, method: d.method, page }).then((go) => cb(go ? {} : { cancel: true }), () => cb({ cancel: true }))
+    const judging = judge(s, { url: d.url, method: d.method, page }).then((go) => cb(go ? {} : { cancel: true }), () => cb({ cancel: true }))
+    s.judging.add(judging)
+    void judging.finally(() => s.judging.delete(judging))
   })
   ses.webRequest.onResponseStarted((d) => {
     const s = now()
-    if (s && d.resourceType === 'mainFrame') s.doc = { url: d.url, status: d.statusCode }
+    if (!s) return
+    if (d.resourceType === 'mainFrame') {
+      s.doc = { url: d.url, status: d.statusCode }
+      s.ledger.opened.add(bare(d.url))
+    }
+    fault(s, answerFault({ url: d.url, type: d.resourceType, method: d.method, status: d.statusCode, own: isOwn(s, d.url) }))
+  })
+  ses.webRequest.onBeforeRedirect((d) => void (d.resourceType === 'mainFrame' && now()?.ledger.opened.add(bare(d.url))))
+  ses.webRequest.onErrorOccurred((d) => {
+    const s = now()
+    if (s) fault(s, answerFault({ url: d.url, type: d.resourceType, method: d.method, error: d.error, own: isOwn(s, d.url) }))
   })
   ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
   ses.setPermissionCheckHandler(() => false)
@@ -185,6 +227,10 @@ const NO_WAY_OUT = `Object.defineProperty(globalThis, 'WebTransport', { value: u
 /** On the page itself, before it shows anything. */
 function guardPage(chatId: string, partition: string, wc: WebContents): void {
   guardSession(chatId, partition, wc.session)
+  wc.on('console-message', (e) => {
+    const s = shipState(chatId)
+    if (s?.partition === partition && !s.stopped && e.level === 'error') fault(s, consoleFault(e.message))
+  })
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   wc.setWindowOpenHandler(({ url }) => {
     shipState(chatId)?.held.push({ ts: Date.now(), what: `window ${plainAddress(url).slice(0, 200)}`, host: '', kind: 'window' })
@@ -193,7 +239,10 @@ function guardPage(chatId: string, partition: string, wc: WebContents): void {
   // A question that comes when no tool is at work would be a box on the person's screen: it is a Cancel.
   const e = wc as unknown as NodeJS.EventEmitter
   e.removeAllListeners('-run-dialog')
-  e.on('-run-dialog', (_info: unknown, answer: (ok: boolean, text?: string) => void) => answer(false, ''))
+  e.on('-run-dialog', (info: { dialogType?: string } | undefined, answer: (ok: boolean, text?: string) => void) => {
+    if (info?.dialogType !== 'alert') shipState(chatId)?.held.push({ ts: Date.now(), what: 'a question (answered Cancel)', host: '', kind: 'window' })
+    answer(false, '')
+  })
 }
 
 /** The check's page, made when it is not there: with its limits, before anything is loaded in it. */
@@ -211,6 +260,16 @@ export async function openShipPane(chatId: string, s: ShipState): Promise<string
   s.wc = wc
   await wc.loadURL('about:blank')
   await auto.firstInEveryPage(id, NO_WAY_OUT, true)
+  // A name on the internet can lead to this Mac: known from where the answer came.
+  wc.debugger.on('message', (_e, method, p) => {
+    if (method !== 'Network.responseReceived') return
+    const { url, remoteIPAddress: ip } = (p.response ?? {}) as { url?: string; remoteIPAddress?: string }
+    try {
+      if (url && ip && isNear(ip) && !isNear(new URL(url).hostname)) s.mayHaveRead = true
+    } catch {
+      // No address, no program.
+    }
+  })
   return id
 }
 
@@ -270,6 +329,49 @@ export async function readApart(chatId: string, s: ShipState, js: string): Promi
   const t = await inTime(chatId, s, wc.executeJavaScriptInIsolatedWorld(1777, [{ code: `(() => { try { return JSON.stringify(${js}) } catch (e) { return 'ERROR: ' + e.message } })()` }]) as Promise<string>, 8000)
   if (typeof t !== 'string' || t.startsWith('ERROR: ')) throw new Error(t ? String(t).slice(7, 200) : 'The page could not be read.')
   return JSON.parse(t)
+}
+
+const PRESSED = /^(click|dblclick|mousedown|mouseup|pointerdown|pointerup|touchstart|touchend)$/
+/**
+ * Where the elements stand that listen for a press, as the browser itself knows it: a box somebody made into
+ * a button need not look like one. Read past the page's own scripts.
+ */
+async function heardIn(wc: WebContents): Promise<string[]> {
+  const send = (m: string, p: object = {}): Promise<Record<string, never>> => wc.debugger.sendCommand(m, p)
+  const objectGroup = 'ship-check'
+  try {
+    const doc = (await send('Runtime.evaluate', { expression: 'document', objectGroup })) as unknown as { result: { objectId?: string } }
+    const { listeners = [] } = (await send('DOMDebugger.getEventListeners', { objectId: doc.result.objectId, depth: -1, pierce: true })) as unknown as { listeners?: { type: string; backendNodeId?: number }[] }
+    const nodes = [...new Set(listeners.filter((l) => PRESSED.test(l.type) && l.backendNodeId).map((l) => l.backendNodeId!))].slice(0, 500)
+    if (!nodes.length) return []
+    const { frameTree } = (await send('Page.getFrameTree')) as unknown as { frameTree: { frame: { id: string } } }
+    const { executionContextId } = (await send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'ship-check' })) as unknown as { executionContextId: number }
+    const there = await Promise.all(nodes.map((backendNodeId) => (send('DOM.resolveNode', { backendNodeId, executionContextId, objectGroup }) as unknown as Promise<{ object: { objectId: string } }>).then((r) => r.object.objectId, () => null)))
+    const { result } = (await send('Runtime.callFunctionOn', { executionContextId, returnByValue: true, arguments: there.filter(Boolean).map((objectId) => ({ objectId })), functionDeclaration: `(...all) => { const path = ${PATH_OF}; return all.filter((e) => e.nodeType === 1).map(path) }` })) as unknown as { result: { value?: string[] } }
+    return result.value ?? []
+  } finally {
+    void send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => undefined)
+  }
+}
+/** What the open page has to open, press and fill in, into the ledger. Undefined: it could not be read, and that is kept too. */
+export async function seePage(chatId: string, s: ShipState): Promise<Shown | undefined> {
+  const at = s.wc?.getURL() ?? ''
+  if (!s.wc || !s.origin || !at.startsWith(`${s.origin}/`)) return undefined
+  for (let i = 0; i < 3; i++) {
+    try {
+      s.heard = await inTime(chatId, s, heardIn(s.wc!), 8000)
+      const shown = (await readApart(chatId, s, things(s.heard))) as Shown
+      // It went on to another page meanwhile, or is an error of the browser's own.
+      if (!shown.page.startsWith(`${s.origin}/`)) return undefined
+      sawPage(s.ledger, shown)
+      return shown
+    } catch {
+      if (!s.wc || s.wc.isDestroyed()) break
+      await new Promise((r) => setTimeout(r, 300))
+    }
+  }
+  s.ledger.unread.add(pathOf(at))
+  return undefined
 }
 
 /** Held back since the last time, for the agent: so that it does not take our limits for the app's faults. */

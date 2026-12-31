@@ -4,7 +4,8 @@
  * gives the same answer; what it reports as a problem has happened twice. It follows links and presses
  * nothing. The browser comes in as a few functions, so the tests can use one of their own.
  */
-import { liveHosts } from '../shared/ship-check'
+import { isSide, liveHosts } from '../shared/ship-check'
+import { bare, type Fault } from './ship-ledger'
 import { isFinal, isLogOut, isLogOutAddress, linkStop, plainAddress } from '../shared/ship-limits'
 
 export interface LookBrowser {
@@ -21,7 +22,11 @@ export interface LookBrowser {
   held(ts: number): { what: string; host: string; kind: string }[]
   /** Where the page gets data from. */
   hosts(): string[]
-  /** Errors nobody caught, since `ts`. */
+  /** Notes what the open page has to press, fill in and follow. */
+  see(): Promise<void>
+  /** Errors Superagent saw since the last time it was asked. */
+  faults(): Fault[]
+  /** What the page wrote as an error, since `ts`. */
   errors(ts: number): string[]
   wait(ms: number): Promise<void>
   /** Time that went by while the person was asked something, in all. */
@@ -65,22 +70,7 @@ interface Seen {
   links: { url: string; name: string; main: boolean }[]
   /** Links beyond the first 200. */
   more: number
-  buttons: string[]
 }
-
-/** Every button a page shows, by its words, through open shadow roots and frames of the same site. Runs in the page. */
-export const NAME_OF = `(b) => String(b.getAttribute('aria-label') || b.innerText || b.value || b.alt || b.title || b.querySelector('img[alt]')?.alt || b.querySelector('svg title')?.textContent || 'a button without words').replace(/\\s+/g, ' ').trim().slice(0, 40)`
-export const IS_BUTTON = 'button,summary,input[type=submit],input[type=button],input[type=image],input[type=reset],[role=button]:not(a[href]),a[href^="javascript:"]'
-export const BUTTONS = `(() => {
-  const name = ${NAME_OF}, out = new Set(), roots = [document]
-  for (let i = 0; i < roots.length && i < 200; i++) for (const e of roots[i].querySelectorAll('*')) {
-    if (e.shadowRoot) roots.push(e.shadowRoot)
-    if (/^i?frame$/i.test(e.tagName)) try { e.contentDocument && roots.push(e.contentDocument) } catch {}
-    const r = e.matches('${IS_BUTTON}') && !e.disabled && e.getBoundingClientRect()
-    if (r && r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden') out.add(name(e))
-  }
-  return [...out].slice(0, 200)
-})()`
 
 /** Read in the page. Only numbers, short names and addresses leave it. */
 const READ = `(() => {
@@ -94,20 +84,24 @@ const READ = `(() => {
     wide: Math.max(0, document.documentElement.scrollWidth - innerWidth),
     password: [...document.querySelectorAll('input[type=password]')].some(vis),
     more: Math.max(0, document.querySelectorAll('a[href]').length - 200),
-    buttons: ${BUTTONS},
     links: [...document.querySelectorAll('a[href]:not([href^="javascript:"])')].filter(vis).map((a) => ({ url: a.href, name: say(a.innerText || a.getAttribute('aria-label')), main: !!a.closest('nav,header,[role=navigation]') })).slice(0, 200)
   }
 })()`
 
-const bare = (u: string): string => u.replace(/#(?!\/).*$/, '').replace(/\/$/, '')
-
+const saysOf = (all: Fault[]): string => [...new Set(all.map((f) => f.says))].slice(0, 3).join(' ')
+/** Held back by the check itself, and no counting service. */
+const ours = (h: { host: string; kind: string }): boolean => /^(own|other|socket|near)$/.test(h.kind) && !isSide(h.host)
 /** What is wrong with a page as a visitor would meet it. Warnings in the console are not. */
-function signs(p: Seen, status: number, errors: string[]): Sign[] {
+function signs(p: Seen, status: number, errors: string[], faults: Fault[]): Sign[] {
   const out: Sign[] = []
   if (status >= 400)
     out.push({ key: 'status', weight: 'stops', title: (n) => `“${n}” does not open`, meets: `The page answers with an error (${status}) instead of its content.` })
   else if (!p.text && !p.things)
     out.push({ key: 'blank', weight: 'stops', title: (n) => `“${n}” stays empty`, meets: errors.length ? 'Nothing appears on the page: it stops with an error while it loads.' : 'Nothing appears on the page.' })
+  // Every one counts, each time: a page that looks fine and says "could not load" is not.
+  const [data, script] = (['data', 'script'] as const).map((k) => faults.filter((f) => f.kind === k))
+  if (data.length) out.push({ key: 'behind', weight: 'stops', title: (n) => `Something behind “${n}” failed`, meets: saysOf(data) })
+  if (script.length) out.push({ key: 'script', weight: 'stops', title: (n) => `“${n}” runs into an error`, meets: saysOf(script) })
   if (p.broken.length)
     out.push({ key: 'pictures', weight: 'small', title: (n) => `Missing pictures on “${n}”`, meets: `${p.broken.length === 1 ? 'A picture does' : `${p.broken.length} pictures do`} not load: ${p.broken.join(', ')}.` })
   if (p.wide > 8)
@@ -134,7 +128,12 @@ export interface Looked {
   pages: string[]
   /** Links that were left alone, for "Not checked". */
   left: { what: string; why: string; aside?: true }[]
-  buttons: string[]
+  /** Addresses it opened, queued or named: nothing else speaks for them. */
+  known: string[]
+  /** The errors it reported, by kind and what. */
+  met: string[]
+  /** Errors that came after a page was done with. */
+  late: Fault[]
   /** For the agent: errors that no visitor sees by themselves, by screen. */
   hints: string[]
 }
@@ -148,7 +147,7 @@ export async function shipLook(
   let origin = new URL(o.start).origin
   const from = Date.now() - b.waited()
   let slow = 0
-  const out: Looked = { screens: [], problems: [], live: [], left: [], buttons: [], pages: [], hints: [] }
+  const out: Looked = { screens: [], problems: [], live: [], left: [], known: [], met: [], late: [], pages: [], hints: [] }
   const mine = (u: string): boolean => {
     try {
       return new URL(u).origin === origin
@@ -164,10 +163,11 @@ export async function shipLook(
   const files = new Map<string, string>()
   const known = new Set(queue.map((x) => bare(x.url)))
 
-  type Good = { page: Seen; at: string; signs: Sign[]; errors: string[]; net: ReturnType<LookBrowser['net']>; held: ReturnType<LookBrowser['held']>; picture?: string }
+  type Good = { page: Seen; at: string; signs: Sign[]; errors: string[]; faults: Fault[]; net: ReturnType<LookBrowser['net']>; held: ReturnType<LookBrowser['held']>; picture?: string }
   type Visit = Good | { error: string; why?: string }
   const look = async (url: string): Promise<Visit> => {
     const ts = Date.now()
+    out.late.push(...b.faults())
     try {
       const at = await b.open(url)
       // Until it has something to show, but a page that never does is not waited for long.
@@ -185,11 +185,18 @@ export async function shipLook(
       }
       const net = b.net(ts)
       const errors = b.errors(ts)
-      const met = signs(page, b.status(), errors)
-      return { page, at, signs: met, errors, net, held: b.held(ts), picture: await b.picture().catch(() => undefined) }
+      const held = b.held(ts)
+      const picture = await b.picture().catch(() => undefined)
+      await b.see()
+      const faults = b.faults()
+      out.met.push(...faults.map((f) => `${f.kind} ${f.what}`))
+      // What stops after something was held back may be the check's doing.
+      const doubt = held.some(ours) ? faults.filter((f) => f.soft && f.kind !== 'console') : []
+      return { page, at, signs: signs(page, b.status(), errors, faults.filter((f) => !doubt.includes(f))), errors, net, held, faults: faults.map((f) => (doubt.includes(f) ? { ...f, kind: 'maybe', says: `${f.says} It came after the check held something back.` } : f)), picture }
     } catch (e) {
       // That it is a file is known a moment after the page gave up.
       await b.wait(300)
+      b.faults()
       const held = b.held(ts)
       const late = !!(e as { slow?: boolean })?.slow
       if (late) slow++
@@ -214,12 +221,15 @@ export async function shipLook(
       if (!o.stopped?.()) visits[0] = await look(url)
     }
     const stops = (v: Visit): boolean => 'error' in v || v.signs.some((s) => s.weight === 'stops')
+    // It did not open at all, or something behind it went wrong.
+    const shut = (v: Visit): boolean => 'error' in v || v.signs.some((s) => /^(status|blank)$/.test(s.key))
+    const met = (v: Visit): string => ('error' in v ? 'none' : v.signs.filter((s) => s.weight === 'stops').map((s) => s.key).join())
     // Whatever looks wrong is opened again; what then differs, a third time.
     const more = (): boolean => !o.stopped?.() && !elsewhere(visits[0])
     if (more() && ('error' in visits[0] || visits[0].signs.length)) {
       if ('error' in visits[0]) await b.wait(1500)
       visits.push(await look(url))
-      if (more() && stops(visits[0]) !== stops(visits[1])) visits.push(await look(url))
+      if (more() && met(visits[0]) !== met(visits[1])) visits.push(await look(url))
     }
     if (o.stopped?.()) break
     const good = visits.filter((v): v is Good => !('error' in v))
@@ -235,7 +245,6 @@ export async function shipLook(
       if (!n) origin = new URL(first.at).origin
       if (!name && page.title && n) screen.name = page.title
       out.live = [...new Set([...out.live, ...liveHosts(b.hosts())])]
-      out.buttons = [...new Set([...out.buttons, ...good.flatMap((v) => v.page.buttons ?? [])])]
       if (!mine(first.at)) Object.assign(screen, { state: 'unopened', why: 'It leads to another site.' })
       else if (n && page.password && bare(first.at) !== bare(url)) Object.assign(screen, { state: 'unopened', why: 'It asks for a sign-in.' })
       // Empty because of our own limit is no fault of the app.
@@ -258,20 +267,23 @@ export async function shipLook(
           put('problems', p)
           if (over.weight === 'stops') Object.assign(screen, { state: 'problem', why: p.title, ...(picture ? { picture } : {}) })
         }
-        const bad = visits.filter(stops)
+        const bad = visits.filter(shut)
         if (bad.length) {
           const v = bad.findLast((x): x is Good => !('error' in x))
-          const s = v?.signs.find((x) => x.weight === 'stops')
+          const s = v?.signs.find((x) => /^(status|blank)$/.test(x.key))
           const meets = s?.meets ?? 'The page did not answer.'
           if (bad.length < visits.length) found('sometimes', { title: `“${label}” sometimes does not open`, meets: `${meets} Another time it opened as it should.`, weight: 'stops', tries: visits.length, seen: bad.length }, v?.picture)
           else found(s!.key, { title: s!.title(label), meets, weight: 'stops', tries: visits.length, seen: bad.length }, v?.picture)
         }
-        // Small things, on the visits that opened.
-        const open = good.filter((v) => !stops(v))
+        // What failed behind a page, and small things, on the visits that opened.
+        const open = good.filter((v) => !shut(v))
         for (const s of new Map(open.flatMap((v) => v.signs).map((x) => [x.key, x])).values()) {
           const met = open.filter((v) => v.signs.some((x) => x.key === s.key))
-          found(s.key, { title: s.title(label), meets: s.meets, weight: 'small', tries: open.length, seen: met.length }, met.at(-1)?.picture)
+          found(s.key, { title: s.title(label), meets: s.meets, weight: s.weight, tries: open.length, seen: met.length }, met.at(-1)?.picture)
         }
+        // Not to be told whether it is meant: said as such.
+        for (const f of new Map(good.flatMap((v) => v.faults).filter((f) => f.kind === 'maybe').map((f) => [f.what, f])).values()) leave(`An error on “${label}”`, `${f.says} Superagent cannot tell whether that is meant.`)
+        if (good.some((v) => v.faults.some((f) => f.kind === 'console'))) leave(`Errors that “${label}” reports about itself`, 'They stand in the browser’s console, and Superagent cannot tell whether they matter.')
         for (const e of first.errors.slice(0, 2)) out.hints.push(`${screen.name}: error in the page: ${e.replace(/\s+/g, ' ').slice(0, 160)}`)
         for (const x of first.net.filter((x) => (x.status ?? 0) >= 400 && bare(x.url) !== bare(url)).slice(0, 3))
           out.hints.push(`${screen.name}: ${x.status} for ${plainAddress(x.url).slice(0, 120)}`)
@@ -307,6 +319,7 @@ export async function shipLook(
     if (why) leave(what, why)
     else there.push(decodeURIComponentSafe(new URL(address).pathname.split('/').at(-1)!))
   }
+  out.known = [...known]
   for (const what of there.length > 3 ? [`${there.length} files`] : there) out.left.push({ what, why: 'It is a file and is there. A check does not open files.', aside: true })
   // What was not reached is said, never dropped.
   out.pages.push(...queue.map((l) => l.url))

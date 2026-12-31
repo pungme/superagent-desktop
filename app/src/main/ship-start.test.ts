@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
@@ -12,7 +12,7 @@ const is = (scripts: Record<string, string>): string => {
   return !s ? 'not offered' : s.asks ? 'asks' : 'goes'
 }
 it('a start that only starts the app goes ahead', () => {
-  for (const dev of ['node server.mjs', 'next dev -p 3000', 'PORT=3000 vite', 'cross-env NODE_ENV=development webpack serve', 'tsc && node dist/server.js', 'npx astro dev']) expect(is({ dev }), dev).toBe('goes')
+  for (const dev of ['node server.mjs', 'next dev -p 3000', 'PORT=3000 vite', 'cross-env NODE_ENV=development webpack serve', 'tsc && node dist/server.js', 'npx astro dev', 'node --watch --enable-source-maps server.mjs', 'nodemon --watch src server.js', 'NODE_OPTIONS=--max-old-space-size=4096 next dev', 'tsx watch src/index.ts', 'vite --config vite.dev.js']) expect(is({ dev }), dev).toBe('goes')
   expect(is({ dev: 'concurrently "npm:web" "npm:css"', web: 'next dev', css: 'tailwindcss -w' })).toBe('goes')
   expect(is({ dev: 'npm run web', web: 'vite' })).toBe('goes')
   expect(is({ dev: 'run-p web:*', 'web:a': 'vite', 'web:b': 'vite --port 2' })).toBe('goes')
@@ -21,6 +21,27 @@ it('one that runs a file or a program of its own beside the app asks', () => {
   for (const dev of ['node tools/go.js && next dev', './run.sh', 'bash start.sh', 'stripe-mock & next dev', 'make dev', 'turbo dev', 'npm run gone', 'npm run $X', 'node $(cat x)']) expect(is({ dev }), dev).toBe('asks')
   expect(is({ dev: 'next dev', predev: 'node tools/go.js' })).toBe('asks')
   expect(is({ dev: 'concurrently "npm:a" "npm:b"', a: 'next dev', b: 'node worker.js' })).toBe('asks')
+})
+it('one that runs in another package, or something before the app, asks', () => {
+  for (const dev of ['npm run dev -w packages/web', 'npm run dev --workspace=packages/web', 'npm run dev --workspaces', 'npm run dev --prefix ../other', 'npm --prefix ../other run dev', 'pnpm -r run dev', 'pnpm --filter web dev', 'pnpm -C web dev', 'yarn --cwd web dev', 'yarn workspace web dev', 'nodemon --exec sh ./start-all.sh', 'nodemon -x ./tools/all server.js', 'node --import ./tools/first.mjs server.mjs', 'node -r ./tools/first.js server.js', 'node --require ./x server.js', 'node --loader ./x.mjs server.js', 'node --experimental-loader=./x.mjs server.js', 'node -e "require(\'./tools/x\')"', 'NODE_OPTIONS="--import ./x.mjs" next dev', 'PATH=./tools:$PATH next dev', 'npm_config_script_shell=./x npm run web', 'tsup --onSuccess "node x.js"', 'vite --config ../other/vite.config.js', 'echo hi | sh', 'deno task all', 'python3 -c "x"', 'python3 -m tools.all'])
+    expect(is({ dev, web: 'vite' }), dev).toBe('asks')
+  expect(is({ start: 'npm start --prefix server' })).toBe('asks')
+})
+it('shows what stands in the other package, and does not offer what would deploy there', () => {
+  mkdirSync(join(dir, 'server'), { recursive: true })
+  const there = (start: string): void => writeFileSync(join(dir, 'server', 'package.json'), JSON.stringify({ scripts: { start } }))
+  there('node tools/prepare.js && node server.js')
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { start: 'npm start --prefix server' } }))
+  expect(startOf(dir)).toMatchObject({ asks: true, runs: expect.stringContaining('(in server) node tools/prepare.js') })
+  there('vercel --prod')
+  expect(startOf(dir)).toBeUndefined()
+})
+it('nodemon with commands in its settings asks, and Next and Vite are known by the start command alone', () => {
+  writeFileSync(join(dir, 'nodemon.json'), '{"exec":"sh all.sh"}')
+  expect(is({ dev: 'nodemon server.js' })).toBe('asks')
+  rmSync(join(dir, 'nodemon.json'))
+  const dev = (scripts: Record<string, string>): string | undefined => (writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts })), startOf(dir)?.dev)
+  expect([dev({ dev: 'next dev -p 3000' }), dev({ dev: 'vite' }), dev({ dev: 'npm run web', web: 'vite --port 3' }), dev({ dev: 'node server.mjs' }), dev({ dev: 'vite build' })]).toEqual(['next', 'vite', 'vite', undefined, undefined])
 })
 it('what it calls is looked at, however deep, and one that would change something is not offered', () => {
   expect(is({ dev: 'npm run all', all: 'run-s a b', a: 'next build', b: 'vercel --prod' })).toBe('not offered')

@@ -4,6 +4,7 @@
  */
 import type { WebContents } from 'electron'
 import type { Bound } from '../shared/ship-limits'
+import { newLedger, type Ledger, type Shown, type Target } from './ship-ledger'
 import { kvGet, kvSet } from './store'
 
 export interface ShipState extends Bound {
@@ -35,6 +36,8 @@ export interface ShipState extends Bound {
   round: number
   cut: AbortController
   asking?: Promise<void>
+  /** Requests that are being judged: whose program is there, and what the person says. */
+  judging: Set<Promise<unknown>>
   /** Time spent waiting for the person's answers, in ms. */
   waited: number
   /** The person's answer for pressing in the simulator: a yes of its own. */
@@ -43,6 +46,10 @@ export interface ShipState extends Bound {
   unsure?: boolean
   /** The project that other programs on this Mac have to belong to, to be read from. */
   home?: string
+  /** It read from a program that could be another one on this Mac. */
+  mayHaveRead?: boolean
+  /** Elements that listen for a press, on the page as it was last seen. */
+  heard?: string[]
   /** The start address is being opened: it may send on to the app's real one. */
   opening?: boolean
   wc?: WebContents
@@ -56,18 +63,27 @@ export interface ShipState extends Bound {
   plain: Set<string>
   /** Said under "Not checked" already. */
   named: Set<string>
-  /** Buttons seen on the opened pages, and those that were pressed. */
-  buttons: Set<string>
-  pressed: Set<string>
-  /** The button a call that is under way presses. */
-  pressing?: string
+  /** What its browser showed, what of it was tried, and every error (ship-ledger.ts). */
+  ledger: Ledger
+  /** Of the call that is under way: what it presses, and the page before it. */
+  pressing?: Target
+  shown?: Shown
+  /** Problems main found while the agent went on, by what they are: how often tried and seen. */
+  found: Map<string, { id: string; seen: number }>
+  acts: Map<string, number>
+  /** The last tool, for what goes wrong after it. */
+  last?: { ts: number; key: string; name: string; steps: string[]; pressed: boolean; guessed: boolean }
+  /** Begun before Superagent was started again: what was seen then is not known any more. */
+  again?: boolean
+  /** Handed in as over. What is opened after it takes the verdict back. */
+  whole?: boolean
 }
 const states = new Map<string, ShipState>()
-const KEPT = ['check', 'appId', 'name', 'kind', 'live', 'origin', 'folder', 'at', 'run', 'runs', 'asksRun', 'secrets', 'start'] as const
+const KEPT = ['check', 'appId', 'name', 'kind', 'live', 'origin', 'folder', 'at', 'run', 'runs', 'asksRun', 'dev', 'secrets', 'start'] as const
 let visitor = 0
 
 export function newShipState(chatId: string, s: Pick<ShipState, 'check' | 'appId' | 'name' | 'live'> & Partial<ShipState>): ShipState {
-  const now: ShipState = { partition: `ship-check-${++visitor}`, running: false, stopped: false, waited: 0, round: 0, cut: new AbortController(), hosts: new Set(), held: [], told: 0, plain: new Set(), named: new Set(), buttons: new Set(), pressed: new Set(), ...s }
+  const now: ShipState = { partition: `ship-check-${++visitor}`, running: false, stopped: false, waited: 0, round: 0, cut: new AbortController(), hosts: new Set(), held: [], told: 0, plain: new Set(), named: new Set(), judging: new Set(), ledger: newLedger(), found: new Map(), acts: new Map(), ...s }
   states.set(chatId, now)
   keepShipState(chatId, now)
   return now
@@ -85,7 +101,7 @@ export function shipState(chatId: string): ShipState | undefined {
   if (have) return have
   try {
     const k = JSON.parse(kvGet(`shipCheck.${chatId}`) ?? 'null') as ShipState | null
-    return k?.check && k.appId ? newShipState(chatId, k) : undefined
+    return k?.check && k.appId ? newShipState(chatId, { ...k, again: true }) : undefined
   } catch {
     return undefined
   }

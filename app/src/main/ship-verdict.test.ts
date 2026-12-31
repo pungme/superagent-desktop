@@ -7,7 +7,7 @@ const page = readFileSync(join(__dirname, 'catalog', 'ship-check.html'), 'utf8')
 type Row = Record<string, unknown>
 const verdictOf = new Function(`${/\/\* verdict \*\/([\s\S]*?)\/\* end \*\//.exec(page)![1]}; return verdictOf`)() as (c: Row, s: Row[], p: Row[], k: Row[]) => { is: string; first: Row[]; small: Row[]; once: Row[]; shaky: Row[]; left: Row[]; aside: Row[]; opened: number }
 
-const done = { ended: true, kind: 'web', looked: true }
+const done = { ended: true, kind: 'web', looked: true, whole: true }
 const fine = { name: 'Cart', state: 'fine' }
 const bug = { title: 'Total is wrong', weight: 'stops', tries: 2, seen: 2 }
 
@@ -24,6 +24,9 @@ it('ready only when it ended, opened something, and left nothing out', () => {
 })
 it('a web app is ready only when Superagent opened its screens itself', () => {
   expect(verdictOf({ ...done, looked: undefined }, [fine], [], [])).toMatchObject({ is: 'part', left: [{ what: 'The first round' }] })
+  // It did not watch all of it, or its record is gone: it cannot tell, and says so.
+  expect(verdictOf({ ...done, whole: undefined }, [fine], [], [])).toMatchObject({ is: 'part', left: [{ what: 'Whether that was all' }] })
+  expect(verdictOf({ ...done, whole: false }, [fine], [], []).is).toBe('part')
   expect(verdictOf({ ...done, kind: 'web', looked: true }, [fine], [], []).is).toBe('ready')
 })
 it('a problem counts only when it came back', () => {
