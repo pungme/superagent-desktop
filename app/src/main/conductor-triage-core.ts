@@ -19,6 +19,7 @@ import {
   type BulkCandidate,
   type Deps
 } from './conductor-cleanup-core'
+import type { FolderStays } from '../shared/conductor-bulk-delete'
 import { isRebuildable, unsavedIgnored } from '../shared/conductor-cleanup'
 import {
   askWords,
@@ -491,6 +492,16 @@ const item = (
   ...(recommend ? { recommend } : {})
 })
 
+/** Said to stay, so it does (conductor-bulk-flow.ts hands it to the delete). */
+const staying = (i: TriageItem, folderStays: FolderStays): TriageItem => ({ ...i, folderStays })
+
+/** An agent the check did not get through: nothing of it was saved, so its folder stays. */
+export const unchecked = (chatId: string): TriageItem =>
+  staying(
+    item({ chatId }, 'clear', lostWords(['its folder: could not be checked, so it stays on disk'])),
+    'unknown'
+  )
+
 /** Only the chat goes, the folders stay: nothing for the person to decide. */
 const CHAT_ONLY = ['edited-shared', 'project-folder', 'outside-worktrees', 'link']
 
@@ -508,19 +519,28 @@ async function triageOne(
   // (2026-12-15). What could be saved is saved first; what could not is said in one line.
   if (v.reason === 'running') return item(c, 'keep', keepWords('running'))
   if (CHAT_ONLY.includes(v.reason))
-    return item(c, 'clear', 'Only the chat goes; your folders are not touched.')
+    return staying(item(c, 'clear', 'Only the chat goes; your folders are not touched.'), 'other')
   if (v.reason === 'shared')
-    return item(c, 'clear', 'Only the chat goes; another chat still uses its folder, so it stays.')
+    return staying(
+      item(c, 'clear', 'Only the chat goes; another chat still uses its folder, so it stays.'),
+      'shared'
+    )
   if (look.facts?.useUnknown)
-    return item(
-      c,
-      'clear',
-      "Only the chat goes; its folder stays: the Mac couldn't tell whether another chat works there."
+    return staying(
+      item(
+        c,
+        'clear',
+        "Only the chat goes; its folder stays: the Mac couldn't tell whether another chat works there."
+      ),
+      'unknown'
     )
   if (v.reason !== 'dirty' && v.reason !== 'unmerged')
-    return item(c, 'clear', lostWords(['its folder: could not be read, so it stays on disk']), [
-      `Folder: ${c.cwd ?? 'none'}`
-    ])
+    return staying(
+      item(c, 'clear', lostWords(['its folder: could not be read, so it stays on disk']), [
+        `Folder: ${c.cwd ?? 'none'}`
+      ]),
+      'unknown'
+    )
   const f = (await saveAgent(c, opts)).found
   const details = [...f.lost.map((l) => `Not saved: ${l}`), ...f.details]
   if (f.work) {
@@ -566,7 +586,7 @@ export async function triageAgents(
     try {
       it = await triageOne(db, c, ctx, deps, opts)
     } catch {
-      it = item(c, 'clear', lostWords(['its folder: could not be checked, so nothing was saved']))
+      it = unchecked(c.chatId)
     }
     out.push(it)
     opts.onProgress?.(out.length, list.length)

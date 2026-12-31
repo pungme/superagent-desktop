@@ -1,4 +1,5 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
+import { isTypingIn } from '../lib/typing'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useStore } from '../state'
@@ -196,7 +197,7 @@ export function ComputerPanel({
     const onKey = (e: KeyboardEvent): void => {
       if (renaming) return
       const el = document.activeElement
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return
+      if (isTypingIn(el)) return
       if (e.key === 'Enter') {
         if (selected.length !== 1) return
         const f = files.find((x) => x.path === selected[0])

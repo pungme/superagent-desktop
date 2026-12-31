@@ -76,6 +76,8 @@ import './components/user-apps.css'
 import { PromptLibraryHost } from './components/PromptLibrary'
 import { BrowserLibraryHost } from './components/BrowserLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
+import { MeetingPill } from './components/meetings/MeetingsView'
+import { startMeetings } from './lib/meetings'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
 import { SECTIONS, type SettingsTarget } from './lib/settings-index'
@@ -423,8 +425,8 @@ function App(): React.JSX.Element {
   // Keep was confirmed in the native dialog: squash the chat's changes into the
   // branch it was cut from, then remove the chat (keepWorktreeChat does both).
   useEffect(() => {
-    return window.cove.onChatMergeWorktree(async ({ chatId, workspaceId }) => {
-      await keepChatChanges(workspaceId, chatId)
+    return window.cove.onChatMergeWorktree(async ({ chatId, workspaceId, told }) => {
+      await keepChatChanges(workspaceId, chatId, told)
     })
   }, [])
 
@@ -432,7 +434,7 @@ function App(): React.JSX.Element {
   // guard asking again.
   useEffect(() => {
     return window.cove.onChatThrowAway(async ({ chatId, workspaceId, told }) => {
-      const stays = await useStore.getState().removeChat(workspaceId, chatId, true)
+      const stays = await useStore.getState().removeChat(workspaceId, chatId, true, told)
       // Another chat came to work in its copy after the dialog said it would go.
       if (stays && !told) window.alert(`The chat is deleted. ${stays}`)
     })
@@ -566,6 +568,7 @@ function App(): React.JSX.Element {
   const sendingApp = useUserApps((s) => s.send)
   const ownTimeApp = useUserApps((s) => s.ownTime)
   useEffect(() => startUserApps(), [])
+  useEffect(() => startMeetings(), [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
   useAppShortcuts({
@@ -1305,6 +1308,7 @@ function App(): React.JSX.Element {
         onGo={() => setSettingsOpen(false)}
       />
       <ArchiveToast />
+      <MeetingPill />
       <PdfModal />
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}
     </div>

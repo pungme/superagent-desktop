@@ -5,7 +5,7 @@ and nothing of an ordinary chat may go with it. Measured list: `.superagent/inco
 
 - **Anything new that writes something down about a chat asks `main/incognito-ids.ts` first** (`namesIncognito(text)`
   for a pane id, key or log line; `isKnownIncognito(chatId)`). Ids stay known after the delete until the app quits: late writes come.
-- kv: `kvSet` / `kvGet` / `kvByPrefix` keep a key that names an incognito chat in memory. The window does the same for
+- kv (`main/store.ts`): `kvSet` / `kvGet` / `kvByPrefix` keep a key that names an incognito chat in memory. The window does the same for
   localStorage (`lib/incognito-storage.ts`, installed in main.tsx before hydration). Put the chat id in the KEY, not only in the value.
 - A new table with rows per chat goes in `INCOGNITO_ROWS` (incognito-ids.ts), which the data copies use too. Deletes are overwritten (`secure_delete`) and the
   journals emptied, in both stores, from the first incognito chat of a run on. `endIncognitoChats` runs in the quit drain.
@@ -33,7 +33,10 @@ and nothing of an ordinary chat may go with it. Measured list: `.superagent/inco
   only through `nameForOthers`; notifications ask `isIncognitoSession`, which still knows a session after the delete.
 - Its downloads end with the chat, waiting for a yes or running, also those from a tab closed before (`madeIn` in page-downloads.ts);
   a finished one is the person's file and stays. Held ones are swept at app start. Find words, zoom and tab memory end with it too.
+- A record that lists chats by id under one key (`sim.owners`, `sim.line`, `sim.joined`, `sim.appOwners`) goes through `hideIncognito` when saved:
+  kvSet looks at the key only. `healthLog` does the same with the start of an id. The live lists keep the id.
+- A key's "Always allow" is not offered or kept there (`keys.ts`): it saves the command's words. One given in an ordinary chat still counts.
 - `agentLog` and `paneLog` write only that something happened for an incognito chat: details quote messages and addresses.
 - Change the notice (EasyChat `incognito-notice`) whenever what stays changes.
-- Tests: `main/agent-log.test.ts`, `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
+- Tests: `main/agent-log.test.ts`, `main/incognito-sim-records.test.ts`, `main/incognito-store.test.ts`, `main/incognito-memory.test.ts`, `main/incognito-prompt.test.ts`, `main/incognito-notify.test.ts`, `main/app-tools-incognito.test.ts`, `lib/incognito-storage.test.ts`, `e2e/incognito-traces.spec.ts` (searches every
   file; COVE_APP_OUT for an old build), `e2e/incognito-browser.spec.ts` (sign-ins), `e2e/incognito-agent-browser.spec.ts` (what its agent drives, by its real tools), `e2e/incognito-real.spec.ts` (COVE_PERF_DATA, INCOGNITO_SHOTS).

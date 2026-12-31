@@ -554,7 +554,9 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       )
       if (!yes) return said('The user did not allow deleting it. Leave it as it is.', true)
       const { deleteChatFully } = await import('./companion/rpc')
-      const { stays } = await deleteChatFully(chatId, 'asked for through an agent')
+      const { stays } = await deleteChatFully(chatId, 'asked for through an agent', {
+        folderStays: !!kept
+      })
       return said(`Deleted "${chat.title ?? 'New chat'}".${stays ? ` ${stays}` : ''}`)
     }
   )

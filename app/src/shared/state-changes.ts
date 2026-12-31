@@ -143,3 +143,22 @@ export function lineChanges(whole: string, prev: Units, message: string, again: 
   if (gone.length) out.push(`${went}: ${gone.map((k) => clip(k.slice(2), 90)).join('; ')}`)
   return out.join('\n')
 }
+
+/** How much of a promise's "done when" a whole block repeats: half of all promises' words were that. */
+export const DONE_WHEN_MAX = 90
+
+/**
+ * Every open promise for a whole block: what, on whom, how old and whether it is stale as they are; a long
+ * "done when" is cut unless the message names who it waits on. It was said in full when it was new.
+ */
+export function shortPromises(whole: string, message: string): string {
+  const names = namesIn(message)
+  let cut = false
+  const lines = whole.split('\n').map((l) => {
+    const m = isItem(l) && !namesOne(l, names) ? l.match(/^(.*? \(waiting on: .*?; done when: )(.*)(; [^;]+ old(?:, STALE)?\))$/) : null
+    if (!m || m[2].length <= DONE_WHEN_MAX) return l
+    cut = true
+    return `${m[1]}${clip(m[2], DONE_WHEN_MAX)}${m[3]}`
+  })
+  return cut ? [...lines, 'A "done when" that ends in … is cut: conductor_recall with its words has the rest. Read it before you close that promise.'].join('\n') : whole
+}

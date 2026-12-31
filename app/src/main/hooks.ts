@@ -4,6 +4,7 @@ import { UPLOAD_TOOL, forgetUpload, uploadCard } from './upload-approval'
 import { riskAfterRead } from '../shared/injection-risk'
 import { fixerBeforeShell, fixerBeforeWrite } from './pr-autofix'
 import { installBeforeShell } from './agent-folders'
+import { mainEditNote } from './main-edits'
 import { gate, heavyBeforeTool } from './governor'
 import { app, BrowserWindow, Notification, ipcMain } from 'electron'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
@@ -46,6 +47,7 @@ import { simulatorBeforeShell } from './sim-guard'
 import { aboutToStart } from './sim-gate'
 import { simulatorsBootedBy } from '../shared/agent-leftovers'
 import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
+import { screenBeforeShell } from './screen-guard'
 import { dataCopyText, liveDataBeforeShell } from './live-data'
 import { userAppBeforeTool } from './user-app-guard'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL } from '../shared/agent-provider'
@@ -802,6 +804,9 @@ async function judgePreTool(
   // Nor is it a second way to the mouse, the keyboard or the screen (computer-guard.ts).
   const hands = computerBeforeShell(toolName, body.tool_input)
   if (hands) return DENY_JSON(hands)
+  // The person is using this screen: the headless way instead (screen-guard.ts).
+  const front = screenBeforeShell(toolName, body.tool_input)
+  if (front) return DENY_JSON(front)
   // A script that would do the same, about to be written: the user decides.
   const script = computerBeforeWrite(toolName, body.tool_input)
   if (script && !(await askHeld(script)))
@@ -895,6 +900,8 @@ async function decideAntigravityTool(
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)
   if (hands) return agyDecision('deny', hands)
+  const front = screenBeforeShell(call.name, call.input)
+  if (front) return agyDecision('deny', front)
 
   if (key) {
     const cls = classifyTool(call.name)
@@ -1100,7 +1107,8 @@ export function startHookServer(): Promise<string> {
           .end(heldByHook.has(toolUseId) ? DENY_JSON(GATE_DENY_REASON) : '')
         return
       }
-      const verdict = await decidePreTool(workspaceId, body, () => gone, life)
+      // Allowed: a Conductor that keeps editing files is reminded, in words only, that agents build.
+      const verdict = (await decidePreTool(workspaceId, body, () => gone, life)) || mainEditNote(body)
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
       return
     }

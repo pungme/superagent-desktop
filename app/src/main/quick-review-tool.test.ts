@@ -103,6 +103,10 @@ beforeEach(() => {
 })
 
 describe('the note in the message', () => {
+  it('"dont do it yourself" says to hand the work over, once and in this turn (shared/who-builds.ts)', () => {
+    expect(tools.conductorTurnPrefix('main', 'dont do it yourself')).toContain('THE PERSON WANTS AN AGENT ON THIS')
+    expect(tools.conductorTurnPrefix('main', 'do it yourself')).not.toContain('THE PERSON WANTS AN AGENT ON THIS')
+  })
   it('names the running review for "quicker please", never the landing check or a builder', () => {
     const p = tools.conductorTurnPrefix('main', 'quicker please')
     expect(p).toContain(QUICK)

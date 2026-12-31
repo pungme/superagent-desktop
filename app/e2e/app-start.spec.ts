@@ -214,13 +214,13 @@ test('offline: not started, what was typed stays; then Stop, and start again', a
 })
 
 for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
-  test(`Meetings: notes in, then signed out, is not finished, never "not started" (${theme})`, async () => {
+  test(`an entry in, then signed out, is not finished, never "not started" (${theme})`, async () => {
     test.setTimeout(90_000)
-    const put = { meetings: [{ id: 'm1', title: 'Budget call', notes: 'Tom sends the quote by Friday.' }] }
-    const t = await begin('meetings', [{ when: 'Write the recap', steps: [[300, HAND, { say: 'Your notes', put }]], last: 800, end: 'auth' }], undefined, { theme })
+    const put = { topics: [{ id: 't1', question: 'Budget call' }] }
+    const t = await begin('research', [{ when: 'Look into this question', steps: [[300, HAND, { say: 'One more', put }]], last: 800, end: 'auth' }], undefined, { theme })
     try {
-      await field(t.page).fill('Tom sends the quote by Friday.')
-      await panel(t.page).getByRole('button', { name: 'Write the recap' }).click()
+      await field(t.page).fill('What did the last calls cost?')
+      await field(t.page).press('Enter')
       await expect(panel(t.page)).toHaveAttribute('data-state', 'trouble', { timeout: 40_000 })
       const waits = t.page.getByTestId('app-open-item')
       await expect(waits).toContainText('Budget call')
@@ -229,7 +229,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       if (SHOTS) {
         mkdirSync(SHOTS, { recursive: true })
         await t.page.waitForTimeout(500)
-        await shoot(t.run.app, t.page, t.id, join(SHOTS, `meetings-signed-out-${theme}.png`))
+        await shoot(t.run.app, t.page, t.id, join(SHOTS, `signed-out-${theme}.png`))
       }
     } finally {
       await t.close()

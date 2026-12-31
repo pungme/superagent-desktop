@@ -3,6 +3,7 @@ import { DESKTOP_WORKSPACE_ID } from './store'
 import { namesIncognito } from './incognito-ids'
 import { NO_SELF_ANSWER_RULE } from '../shared/awaits-person'
 import { TODOS_TOOL_RULE } from '../shared/agent-todos'
+import { HEADLESS_RULE } from '../shared/headless'
 import type { AgentProvider } from '../shared/agent-provider'
 import { MAX_BACKGROUND_TASKS } from '../shared/bg-tasks'
 
@@ -259,11 +260,8 @@ const SIMULATOR_PROMPT =
   'side buttons, and sim_wait_stable to let a load or animation settle before the next step. ' +
   'The loop is the same as the browser: sim_screen, act, sim_screen again to check. Three rules ' +
   'follow from the pane:\n' +
-  "1. Do NOT run `open -a Simulator`, `xcrun simctl boot` followed by opening Apple's " +
-  'Simulator app, or otherwise launch the Simulator application — it puts a second window ' +
-  'on screen, usually showing a different device from the one in the pane, and the user ' +
-  "ends up watching the wrong thing. Only do it if they explicitly ask for Apple's " +
-  'Simulator app by name.\n' +
+  "1. Never launch Apple's Simulator app (`open -a Simulator`): a second window, usually showing " +
+  'a different device from the one in the pane. Only if they ask for it by name.\n' +
   '2. Each conversation has its own simulator, so that two of them never install over each ' +
   'other. Call sim_list_devices before you build: it marks the device that is YOURS (giving ' +
   'this conversation one if it has none) and the ones other conversations are using. Build, ' +
@@ -298,11 +296,11 @@ const COMPUTER_PROMPT =
   'computer_do (up to 8: open_app, key, type, press, fill, menu, wait; a click by point only as the first step), which looks once at the end; ' +
   'it stops at a step that is refused, asked about or fails, and says which. Take a screenshot only when the UI does not say enough. Also computer_zoom enlarges a region to read small text, computer_wait waits a fixed time and computer_wait_for waits until a named control appears or goes, and ' +
   'computer_windows says which apps are showing. computer_show draws a circle, box, arrow or note on the screen for the person (tagged Superagent, takes no clicks, not in your screenshots): use it to show what you mean, and when they ask "show me how" or "where is it" circle the control instead of clicking it and say the step. ' +
-  'To work in an app while the user goes on using the Mac, work from behind: give its name as app to ' +
+  'In an app, work from behind, always, unless the user asked for something on their screen: give the app\'s name as app to ' +
   'computer_read_ui, computer_press, computer_fill, computer_menu and computer_wait_for, see its window with ' +
   'computer_window_screenshot, and open one behind with computer_open_mac_app and background: true. Nothing ' +
-  "comes to the front and the pointer and keyboard stay the user's, so prefer this whenever the app lists its " +
-  'controls; bring an app forward only for what needs a real click, a drag or keys. ' +
+  "comes to the front and the pointer and keyboard stay the user's. A real click, a drag, keys or an app brought " +
+  'forward take the Mac from them: only for what they asked you to do there. ' +
   'Asked what you see, what is on the screen, or to look at ' +
   'something, you look: computer_screenshot first, then say what is there. The tool asks the user for ' +
   'permission itself, so never ask "shall I look?" first, and never answer that from computer_state, which ' +
@@ -385,7 +383,7 @@ export const RESOURCE_PROMPT =
   'for a quiet moment yourself. They start at once unless the Mac is really busy; only one Xcode build and ' +
   'two e2e runs (one that opens windows) run at a time, and on a busy Mac a job may wait a few minutes. A wait for a ' +
   'build slot is normal: do not work around it (no wrapper scripts to dodge it; Superagent sees the processes anyway). Prefer targeted tests while you iterate and the full suite ' +
-  'once at the end, run e2e tests in their quiet mode (no windows on screen), and leave a simulator ' +
+  'once at the end, and leave a simulator ' +
   'on when you are finished with it: Superagent hands it to the next agent or turns it off, and each new boot costs the Mac a lot. Superagent keeps one iPhone, one iPad Pro and one iPhone Duo simulator ' +
   'for all agents: use the one sim_list_devices gives you, never create another, and expect at most one booted at a time ' +
   '(a second boot waits). Superagent also stops the processes you started and your simulators once you are done, idle ' +
@@ -561,6 +559,7 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
         : ctx.provider === 'antigravity'
           ? ANTIGRAVITY_TODO_PROMPT
           : TODO_PROMPT,
+    HEADLESS_RULE,
     !onMac()
       ? MAC_ONLY_NOTE
       : mailConnected()
