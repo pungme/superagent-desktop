@@ -1,3 +1,4 @@
+import { isKnownIncognito } from './incognito-ids'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { findProject } from '../shared/find-project'
@@ -181,7 +182,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
       inputSchema: {}
     },
     async () => {
-      const chats = archivedChats()
+      const chats = archivedChats().filter((c) => !isKnownIncognito(c.id))
       const projects = archivedProjects()
       return said(
         `Archived conversations (${chats.length}):\n${

@@ -1,3 +1,4 @@
+import { incognitoIds } from './incognito-ids'
 import { app, webContents } from 'electron'
 import { appendFileSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
@@ -150,7 +151,8 @@ export function startMemoryWatch(): void {
       `heap=${mb(u.heapUsed)} heapTotal=${mb(u.heapTotal)} external=${mb(u.external)} ` +
         `rss=${mb(u.rss)} sessions=${listSessions().length} webContents=${webContents.getAllWebContents().length} pages=${paneCounts().open} asleep=${paneCounts().asleep}`
     )
-    if (verdict.snapshot) {
+    // It would hold the words of an incognito chat for a week.
+    if (verdict.snapshot && !incognitoIds().length) {
       state.snapshotTaken = true
       memoryLog(`snapshot ${takeSnapshot() ?? 'failed'}`)
     }

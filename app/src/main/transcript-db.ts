@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import Database from 'better-sqlite3'
+import { blanked } from './incognito-ids'
 import { rideOutOtherPrograms } from './sqlite-retry'
 import { TranscriptMarks, type Pin } from './transcript-marks'
 import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck, TranscriptTail } from '../shared/transcript'
@@ -120,6 +121,7 @@ export class TranscriptDatabase {
   forget(id: string): void {
     this.overwrite()
     this.db.transaction(() => {
+      this.db.prepare(`UPDATE transcript_items SET ${blanked('data')} WHERE chatId=?`).run(id)
       this.db.prepare('DELETE FROM transcript_items WHERE chatId=?').run(id)
       this.db.prepare('DELETE FROM transcripts WHERE id=?').run(id)
     })()

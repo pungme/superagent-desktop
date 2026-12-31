@@ -410,7 +410,8 @@ function wirePdfSaveBack(ses: Electron.Session): void {
       const target = fileURLToPath(pageUrl.split('?')[0])
       item.setSavePath(target)
       item.once('done', (_ev, state) => {
-        if (!Notification.isSupported()) return
+        // macOS keeps notifications: an incognito chat's file is not named in one.
+        if (!Notification.isSupported() || namesIncognito(paneIdOfWebContents(wc) ?? popupOpener.get(wc))) return
         new Notification(
           state === 'completed'
             ? { title: 'PDF saved', body: basename(target) }

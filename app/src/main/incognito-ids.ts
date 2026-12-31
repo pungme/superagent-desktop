@@ -7,10 +7,26 @@
  * was. No Electron and no database here, so the logs and the store can both ask.
  */
 const ids = new Set<string>()
+/** The agents' sessions of these chats: a hook names its session, also after the chat is gone. */
+const sessions = new Set<string>()
 const ended = new Set<string>()
 /** What would be rows in the kv table: tabs, addresses, saved prompts, sent messages for the ↑ key. */
 const settings = new Map<string, string>()
 const onEnd: ((chatId: string) => void)[] = []
+
+/**
+ * Tables with rows about one chat (`chatId`) that go with an incognito one. Not here, on purpose: what was made
+ * for the project (a todo, a calendar date, a routine, an app).
+ */
+export const INCOGNITO_ROWS = [
+  'chat_events',
+  'drafts',
+  'queued_sends',
+  'session_edits',
+  'session_field_sets',
+  'conductor_beats',
+  'received_chats'
+]
 
 export function noteIncognito(chatId: string): void {
   if (chatId) ids.add(chatId)
@@ -19,6 +35,26 @@ export function noteIncognito(chatId: string): void {
 /** True for an open incognito chat and for one deleted since the app started. */
 export function isKnownIncognito(chatId: string): boolean {
   return ids.has(chatId)
+}
+
+/**
+ * Run on a row's words before the row is deleted: the same number of bytes, so SQLite writes over them in place.
+ * A delete alone moves rows not yet deleted to other pages, and leaves their old text there, `secure_delete` or not.
+ */
+export const blanked = (column: string): string =>
+  `${column} = printf('%.*c', length(CAST(${column} AS BLOB)), ' ')`
+
+export function noteIncognitoSessionId(sessionId: string): void {
+  if (sessionId) sessions.add(sessionId)
+}
+/** A session (or a chat id given as one) of an incognito chat. */
+export function isIncognitoSession(sessionId: string | undefined): boolean {
+  return !!sessionId && (sessions.has(sessionId) || ids.has(sessionId))
+}
+
+/** The chat's name as other chats, notifications and logs may say it. */
+export function nameForOthers(chatId: string, title: string | null | undefined): string | null {
+  return ids.has(chatId) ? 'An incognito chat' : title || null
 }
 
 /** Does a pane id, a key or a log line name an incognito chat? */
@@ -73,6 +109,7 @@ export const keptSettings = (): Map<string, string> => settings
 /** For tests. */
 export function resetIncognito(): void {
   ids.clear()
+  sessions.clear()
   ended.clear()
   settings.clear()
 }

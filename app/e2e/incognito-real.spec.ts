@@ -71,7 +71,8 @@ test('an incognito chat takes nothing of the ordinary ones with it, on real data
   let page!: Page
   const launch = async (): Promise<void> => {
     app = await electron.launch({
-      args: [...NO_KEYCHAIN, entry, ...NO_REOPEN],
+      // The real data has real pages in its saved tabs: none of them may be opened from here.
+      args: [...NO_KEYCHAIN, '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1', entry, ...NO_REOPEN],
       env: {
         ...process.env,
         COVE_E2E_QUIET: '1',
@@ -87,6 +88,8 @@ test('an incognito chat takes nothing of the ordinary ones with it, on real data
     })
     page = await app.firstWindow()
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
+    const outside = await app.evaluate(({ net }) => net.fetch('https://example.com').then(() => 'reached', () => 'blocked'))
+    expect(outside, 'no page of the real data may load').toBe('blocked')
   }
   const start = async (): Promise<void> => {
     await page.getByTestId('new-incognito-chat').click()
@@ -149,6 +152,11 @@ test('an incognito chat takes nothing of the ordinary ones with it, on real data
       ).split('\n')
       console.log(`${what}: ${had} before, ${lost} changed or missing after`)
       expect.soft(Number(had), `${what} were there`).toBeGreaterThan(0)
+      if (Number(lost)) {
+        const rows = (first: string, x: string, y: string): string =>
+          sql(first, `ATTACH '${first === a ? b : a}' AS now; SELECT * FROM (${from(x)} EXCEPT ${from(y)}) LIMIT 5;`)
+        console.log(`${what} before:\n${rows(a, 'main', 'now').slice(0, 900)}\n${what} after:\n${rows(b, 'main', 'now').slice(0, 900)}`)
+      }
       expect.soft(Number(lost), what).toBe(0)
     }
     expect.soft(sql(join(data, 'cove.db'), 'SELECT COUNT(*) FROM chats WHERE incognito = 1')).toBe('0')

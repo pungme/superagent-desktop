@@ -2937,8 +2937,11 @@ export function killAllAgents(): void {
 export function suggestTitle(
   cwd: string,
   excerpt: string,
-  provider: AgentProvider = DEFAULT_PROVIDER
+  provider: AgentProvider = DEFAULT_PROVIDER,
+  chatId?: string
 ): Promise<string | null> {
+  // The run would leave a log of its own with the conversation's words in it.
+  if (chatId && isKnownIncognito(chatId)) return Promise.resolve(null)
   return appleTitle(
     'Summarize what this conversation is about as a title of at most 6 words.\n\n' + excerpt
   ).then((quick) => {
@@ -2972,8 +2975,8 @@ export function registerAgentIpc(): void {
   })
   ipcMain.handle(
     'agent:suggestTitle',
-    (_e, cwd: string, excerpt: string, provider?: AgentProvider) =>
-      suggestTitle(cwd, excerpt, provider ?? DEFAULT_PROVIDER)
+    (_e, cwd: string, excerpt: string, provider?: AgentProvider, chatId?: string) =>
+      suggestTitle(cwd, excerpt, provider ?? DEFAULT_PROVIDER, chatId)
   )
   setShellGapProbe(shellGapForChat)
   ipcMain.handle('agent:start', (e, opts: AgentStartOptions) => {

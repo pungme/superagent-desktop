@@ -2321,7 +2321,8 @@ export interface CoveApi {
   agentSuggestTitle: (
     cwd: string,
     excerpt: string,
-    provider?: AgentProvider
+    provider?: AgentProvider,
+    chatId?: string
   ) => Promise<string | null>
   agentSend: (
     id: string,
@@ -3379,8 +3380,8 @@ const cove: CoveApi = {
   agentStart: (opts) => ipcRenderer.invoke('agent:start', opts),
   agentStepStuck: (id, stepSince) => ipcRenderer.invoke('agent:step-stuck', id, stepSince),
   agentStopStep: (id, stepSince) => ipcRenderer.invoke('agent:stop-step', id, stepSince),
-  agentSuggestTitle: (cwd, excerpt, provider) =>
-    ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider),
+  agentSuggestTitle: (cwd, excerpt, provider, chatId) =>
+    ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider, chatId),
   agentSend: (id, text, images, replyTo, standalone, silent, msgId) =>
     ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent, msgId),
   chatImage: (messageId, index) => ipcRenderer.invoke('chat:image', messageId, index),

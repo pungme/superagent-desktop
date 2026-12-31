@@ -1,5 +1,6 @@
 import { cmdKey } from './platform'
 import { useStore } from '../state'
+import { namesIncognito } from './incognito-storage'
 import { LINK_TARGET_KEY, isWebLink, linkAction, linkTargetOf } from '../../../shared/link-open'
 
 /**
@@ -47,7 +48,8 @@ export function installLinkClicks(): () => void {
     const action = linkAction({
       href,
       meta: cmdKey(e),
-      target: linkTargetOf(localStorage.getItem(LINK_TARGET_KEY)),
+      // The Mac's browser would keep what an incognito chat opens; ⌘-click still goes there.
+      target: at?.deskId && namesIncognito(at.deskId) ? 'pane' : linkTargetOf(localStorage.getItem(LINK_TARGET_KEY)),
       hasPane: !!at
     })
     if (action === 'default' || !href) return

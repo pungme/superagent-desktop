@@ -1,4 +1,5 @@
 // Before everything: what the released app will not be started with.
+import { sweepHeldDownloads } from './page-downloads'
 import { noAgentNear } from './login-hand'
 import { setHandOverAsk } from './external-browser'
 import { requestApprovalOutcome } from './hooks'
@@ -994,6 +995,12 @@ app.whenReady().then(async () => {
   startHookServer()
   startRoutines()
   alsoBeforeQuit(() => endIncognitoChats(sessionHomes(app.getPath('userData'))))
+  // Downloads nobody said yes to, from any chat.
+  try {
+    sweepHeldDownloads()
+  } catch (e) {
+    console.error('download sweep failed', e)
+  }
   // Incognito chats do not outlive a session: any a crash left are gone now, with
   // the agents' own logs of them (and of the ones the last quit left behind).
   try {
@@ -2084,7 +2091,7 @@ ipcMain.handle('project:icon-offer', (_e, workspaceId: string) => {
   const titles = (
     db
       .prepare(
-        'SELECT title FROM chats WHERE workspaceId = ? AND title IS NOT NULL ORDER BY updatedAt DESC LIMIT 30'
+        'SELECT title FROM chats WHERE workspaceId = ? AND title IS NOT NULL AND incognito = 0 ORDER BY updatedAt DESC LIMIT 30'
       )
       .all(workspaceId) as { title: string }[]
   ).map((r) => r.title)

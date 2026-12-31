@@ -1,3 +1,4 @@
+import { nameForOthers, namesIncognito } from './incognito-ids'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
@@ -105,6 +106,7 @@ import {
   openExternalTab,
   switchExternalTab,
   switchBrowser,
+  INCOGNITO_BROWSER,
   scopeOfPane,
   yourBrowser
 } from './external-browser'
@@ -554,7 +556,7 @@ function buildServer(
     return {
       udid,
       note: other
-        ? `${handoffNote ? handoffNote + ' ' : ''}"${other.name}" (${other.udid}) is in use by "${(holder && getChat(holder)?.title) || 'another conversation'}", so this conversation has its own: "${name}" — ${udid}${'create' in choice ? ', newly created, so nothing is installed on it yet' : ''}. Build, install and launch onto THIS UDID, also in xcodebuild -destination and any simctl you run yourself; never "booted".`
+        ? `${handoffNote ? handoffNote + ' ' : ''}"${other.name}" (${other.udid}) is in use by "${(holder && nameForOthers(holder, getChat(holder)?.title)) || 'another conversation'}", so this conversation has its own: "${name}" — ${udid}${'create' in choice ? ', newly created, so nothing is installed on it yet' : ''}. Build, install and launch onto THIS UDID, also in xcodebuild -destination and any simctl you run yourself; never "booted".`
         : handoffNote || undefined
     }
   }
@@ -584,7 +586,7 @@ function buildServer(
           const mine = d.udid === simTarget(CHAT_ID) ? '  <-- YOURS' : ''
           const holder = mine ? null : chatHoldingSimulator(d.udid, CHAT_ID)
           const taken = holder
-            ? `  <-- in use by "${getChat(holder)?.title || 'another conversation'}"`
+            ? `  <-- in use by "${nameForOthers(holder, getChat(holder)?.title) || 'another conversation'}"`
             : ''
           lines.push(
             `${d.name} — ${d.state} — ${d.udid} (${runtime.split('.').pop()})${mine}${taken}`
@@ -700,7 +702,7 @@ function buildServer(
       // allowed — sometimes it is the point — but it has to be said, or the
       // first sign is your app being replaced by someone else's build.
       const other = chatHoldingSimulator(udid, CHAT_ID)
-      const otherName = other ? getChat(other)?.title || 'another conversation' : null
+      const otherName = other ? nameForOthers(other, getChat(other)?.title) || 'another conversation' : null
       // Phones mirror it too, and they cannot see the window's localStorage.
       noteSimulatorOpen(CHAT_ID, udid)
       // A build with a simulator destination opens Apple's window by itself.
@@ -1223,6 +1225,7 @@ function buildServer(
           }
           return text("Browser tools now drive Superagent's built-in browser pane.")
         }
+        if (namesIncognito(scope)) return text(INCOGNITO_BROWSER)
         const id = current !== 'builtin' ? current : yourBrowser()
         if (!id)
           return text(

@@ -4851,6 +4851,8 @@ export const EasyChat = memo(function EasyChat({
     const chat = store.chats[workspaceId]?.find((c) => c.id === chatId)
     // Only replace our own placeholder — anything else is the user's wording.
     if (!chat || (chat.title && chat.title !== placeholderTitleRef.current)) return
+    // Naming is a run of its own, with a log of its own.
+    if (chat.incognito === 1) return
 
     const firstUser = itemsRef.current.find((it) => it.kind === 'msg' && it.msg.role === 'user')
     const firstReply = itemsRef.current.find(
@@ -4863,7 +4865,7 @@ export const EasyChat = memo(function EasyChat({
         ? `\n\nAssistant: ${firstReply.msg.text.slice(0, 600)}`
         : '')
 
-    const title = await window.cove.agentSuggestTitle(cwd, excerpt, provider)
+    const title = await window.cove.agentSuggestTitle(cwd, excerpt, provider, chatId)
     if (!title) return
     const latest = useStore.getState().chats[workspaceId]?.find((c) => c.id === chatId)
     if (latest && latest.title !== placeholderTitleRef.current) return // renamed while we waited
@@ -9041,9 +9043,9 @@ export const EasyChat = memo(function EasyChat({
               <GhostGlyph size={15} />
               <span>
                 <b>Incognito.</b> This chat and its browser are gone when you delete it or quit, and it
-                never shows on your phone. The browser starts signed out. What stays: files your
-                agent makes, files you download, and what Codex or Antigravity note themselves. Your
-                agent&rsquo;s provider still receives what you write.
+                never shows on your phone. The browser starts signed out. What stays: what your agent
+                makes (files, todos, dates, routines), what you download, and what Codex or
+                Antigravity note themselves. Your agent&rsquo;s provider still receives what you write.
               </span>
               <button
                 onClick={() => void useStore.getState().removeChat(workspaceId, chatId, true)}

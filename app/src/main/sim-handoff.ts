@@ -10,6 +10,7 @@
  *    in line in the same step (`afterRelease`), and that agent gets a message when it is idle (`pumpLine`).
  *  - `simHolds` / `freeSimulatorOf`: what the Conductor's state block lists, and its tool to free a holder.
  */
+import { isKnownIncognito } from './incognito-ids'
 import { EventEmitter } from 'events'
 import { ipcMain } from 'electron'
 import { getChat, getDb } from './store'
@@ -57,6 +58,7 @@ import { inLineText, SimLine, yoursNowText } from '../shared/sim-line'
 
 /** "#201 Wrapped 2026 build + launch", as the Conductor names an agent. */
 export function agentLabel(chatId: string): string {
+  if (isKnownIncognito(chatId)) return 'an incognito chat'
   try {
     const r = getDb()
       .prepare('SELECT title, ticketNumber AS t FROM chats WHERE id = ?')

@@ -2071,7 +2071,8 @@ export const useStore = create<CoveState>((set, get) => ({
     // guard), so a branch the user asked for by name is never touched. Renaming
     // never moves files — safe mid-session.
     const chat = get().chats[workspaceId]?.find((c) => c.id === chatId)
-    if (chat?.cwd && inWorktree(chat.cwd)) {
+    // A branch outlives the chat: an incognito one's name is not written into it.
+    if (chat?.cwd && inWorktree(chat.cwd) && chat.incognito !== 1) {
       const slug = branchSlug(title)
       if (slug) {
         void window.cove.worktreeRename(chat.cwd, slug).then(() => {

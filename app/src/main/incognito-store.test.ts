@@ -115,6 +115,41 @@ describe('an incognito chat in the store', () => {
     expect(store.isIncognitoChat(plain)).toBe(false)
   })
 
+  it('leaves no scrap of a long chat in pages it shared with ordinary ones', () => {
+    for (let round = 0; round < 6; round++) {
+      const long = store.createChat(project, undefined, true)
+      for (let i = 0; i < 250; i++) {
+        store.appendChatEvent(long, 'user', { kind: 'user', text: 'wimblequar '.repeat(1 + ((i * 7 + round) % 40)) })
+        if (i % 3 === 0) store.appendChatEvent(plain, 'user', { kind: 'user', text: 'plain '.repeat(1 + ((i * 5) % 40)) })
+      }
+      const before = rowsOf(plain)
+      store.deleteChat(long)
+      expect(inFiles('wimblequar')).toEqual([])
+      expect(rowsOf(plain)).toEqual(before)
+    }
+    expect(store.getDb().pragma('integrity_check', { simple: true })).toBe('ok')
+  })
+
+  it('goes the whole way when its project is removed, and a chat of another project stays', () => {
+    const dir = join(HOME, '.claude', 'projects', 'q')
+    mkdirSync(dir, { recursive: true })
+    const log = (id: string): string => join(dir, `${id}.jsonl`)
+    const ids = ['dddddddd-4444', 'eeeeeeee-5555', 'ffffffff-6666']
+    for (const id of ids) writeFileSync(log(id), 'x')
+    const other = store.createWorkspace(store.createGroup('Other'), 'other', h.dir)
+    const inOther = store.createChat(other, undefined, true)
+    use(inOther, 'vexquillon')
+    store.setChatSession(inOther, ids[0])
+    store.setChatSession(inOther, ids[1])
+    store.setChatSession(plain, ids[2])
+    const before = rowsOf(plain)
+    store.deleteWorkspace(other)
+    expect(ids.map((id) => existsSync(log(id)))).toEqual([false, false, true])
+    expect(inFiles('vexquillon')).toEqual([])
+    expect(h.asked).toContain(`forget ${inOther}`)
+    expect(rowsOf(plain)).toEqual(before)
+  })
+
   it('takes the log of every session it had, not only the last, and no other chat’s', () => {
     const dir = join(HOME, '.claude', 'projects', 'p')
     mkdirSync(dir, { recursive: true })

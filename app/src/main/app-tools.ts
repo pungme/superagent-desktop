@@ -1,3 +1,4 @@
+import { isKnownIncognito } from './incognito-ids'
 import { OWN_TIME_WORDS, scheduleWords } from '../shared/app-schedule'
 import { askToOpen } from './open-request'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -81,7 +82,8 @@ async function findable(words: string[]): Promise<(FindableChat & { running: boo
     }
   }
   return listAllChats()
-    .filter((c) => c.title || said.has(c.id))
+    // Another chat's agent hears nothing of an incognito one, not even that a word was said in it.
+    .filter((c) => !isKnownIncognito(c.id) && (c.title || said.has(c.id)))
     .map((c) => ({
       id: c.id,
       title: c.title ?? 'New chat',

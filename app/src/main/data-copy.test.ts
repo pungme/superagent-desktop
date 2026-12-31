@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { copyStores, describeCopy, REUSE_MS } from './data-copy'
+import { noteIncognito, resetIncognito } from './incognito-ids'
 
 const SQLITE = '/usr/bin/sqlite3'
 
@@ -79,6 +80,72 @@ describe.skipIf(!existsSync(SQLITE))('a copy of the live stores, taken by the ap
     const b = await copyStores(live, root)
     expect(b.reused).toBe(false)
     expect(b.folder).not.toBe(a.folder)
+  })
+
+  it('has nothing of an incognito chat, in rows or in bytes, and every row of the ordinary chats', async () => {
+    cove.pragma('foreign_keys = ON')
+    cove.exec(`
+      CREATE TABLE chats (id TEXT PRIMARY KEY, title TEXT, claudeSessionId TEXT, incognito INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE chat_data (id TEXT PRIMARY KEY, data TEXT);
+      CREATE TABLE chat_events (seq INTEGER PRIMARY KEY, chatId TEXT NOT NULL REFERENCES chats(id), data TEXT);
+      CREATE TABLE drafts (chatId TEXT PRIMARY KEY, text TEXT);
+      CREATE TABLE queued_sends (id INTEGER PRIMARY KEY, chatId TEXT, text TEXT);
+      CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)`)
+    tr.exec(`
+      CREATE TABLE transcripts (id TEXT PRIMARY KEY, revision INTEGER);
+      CREATE TABLE transcript_items (chatId TEXT, position INTEGER, data TEXT, PRIMARY KEY (chatId, position)) WITHOUT ROWID`)
+    const fill = (id: string, word: string, incognito: number): void => {
+      cove.prepare('INSERT INTO chats VALUES (?, ?, ?, ?)').run(id, `${word} title`, `${word}-session`, incognito)
+      cove.prepare('INSERT INTO chat_data VALUES (?, ?)').run(id, `${word} old`)
+      cove.prepare('INSERT INTO drafts VALUES (?, ?)').run(id, `${word} draft`)
+      cove.prepare('INSERT INTO queued_sends (chatId, text) VALUES (?, ?)').run(id, `${word} waits`)
+      cove.prepare('INSERT INTO kv VALUES (?, ?)').run(`cove.sent.${id}`, `${word} sent`)
+      tr.prepare('INSERT INTO transcripts VALUES (?, 1)').run(id)
+      for (let i = 0; i < 200; i++) {
+        cove.prepare('INSERT INTO chat_events (chatId, data) VALUES (?, ?)').run(id, `${word} said ${i}`)
+        tr.prepare('INSERT INTO transcript_items VALUES (?, ?, ?)').run(id, i, `${word} wrote ${i}`)
+      }
+    }
+    fill('chat-plain', 'plainword', 0)
+    fill('chat-secret', 'zorvexquill', 1)
+    cove.prepare('INSERT INTO kv VALUES (?, ?)').run('incognito.leftovers', '[{"id":"zorvexquill-session"}]')
+    // Made while the copy was taken: only the second store has it.
+    tr.prepare('INSERT INTO transcripts VALUES (?, 1)').run('chat-later')
+    tr.prepare('INSERT INTO transcript_items VALUES (?, 0, ?)').run('chat-later', 'plimthorpe wrote')
+    noteIncognito('chat-later')
+    try {
+      const copy = await copyStores(live, root)
+      for (const f of readdirSync(copy.folder)) {
+        const bytes = readFileSync(join(copy.folder, f))
+        for (const word of ['zorvexquill', 'plimthorpe', 'chat-secret', 'chat-later'])
+          expect(bytes.includes(word), `${word} in ${f}`).toBe(false)
+      }
+      const all = (db: Database.Database, sql: string): unknown => db.prepare(sql).all()
+      const c = new Database(join(copy.folder, 'cove.db'), { readonly: true })
+      const t = new Database(join(copy.folder, 'transcripts.sqlite'), { readonly: true })
+      for (const table of ['chat_events', 'drafts', 'queued_sends']) {
+        const sql = `SELECT * FROM ${table} WHERE chatId = 'chat-plain'`
+        expect(all(c, sql)).toEqual(all(cove, sql))
+      }
+      expect(all(c, 'SELECT * FROM chats')).toEqual(all(cove, "SELECT * FROM chats WHERE id = 'chat-plain'"))
+      expect(all(c, 'SELECT * FROM kv')).toEqual(all(cove, "SELECT * FROM kv WHERE key = 'cove.sent.chat-plain'"))
+      expect(all(t, 'SELECT * FROM transcript_items')).toEqual(
+        all(tr, "SELECT * FROM transcript_items WHERE chatId = 'chat-plain'")
+      )
+      expect(c.pragma('integrity_check', { simple: true })).toBe('ok')
+      c.close()
+      t.close()
+      // The live stores keep the open chat.
+      expect(cove.prepare("SELECT count(*) FROM chat_events WHERE chatId = 'chat-secret'").pluck().get()).toBe(200)
+      expect(tr.prepare("SELECT count(*) FROM transcript_items WHERE chatId = 'chat-secret'").pluck().get()).toBe(200)
+      // A copy from before this is not handed out.
+      const manifest = JSON.parse(readFileSync(join(copy.folder, 'copy.json'), 'utf8'))
+      delete manifest.incognitoStripped
+      writeFileSync(join(copy.folder, 'copy.json'), JSON.stringify(manifest))
+      expect((await copyStores(live, root)).folder).not.toBe(copy.folder)
+    } finally {
+      resetIncognito()
+    }
   })
 
   it('shares one copy between callers and for an hour, unless it was written to or fresh is asked', async () => {

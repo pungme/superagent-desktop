@@ -29,7 +29,8 @@ const SECRET = {
   draft: 'Blenvarick',
   later: 'Quorndapple',
   file: 'fenmoradic',
-  icon: 'Icovantrel'
+  icon: 'Icovantrel',
+  held: 'Drovinqualt'
 }
 const words = Object.values(SECRET)
 /** The same things, done in an ordinary chat: these stay. */
@@ -129,6 +130,7 @@ async function launch(): Promise<void> {
       COVE_E2E_PROJECT: dir('proj'),
       COVE_E2E_CLAUDE_BIN: dir('claude'),
       COVE_E2E_AGY_BIN: '/usr/bin/false',
+      COVE_E2E_CODEX_BIN: '/usr/bin/false',
       SECRET_PIC: join(dir('proj'), `${SECRET.file}.png`),
       NODE_ENV: 'production'
     }
@@ -198,6 +200,9 @@ async function use(w: typeof SECRET | (typeof PLAIN & { second?: string; dead?: 
     await go(`file://${join(dir('proj'), `${SECRET.file}.svg`)}`)
     await page.locator('.cbt-new:visible').click()
     await go(url(SECRET.second))
+    // A program waits for a yes that never comes.
+    await js("location.href = '/held.command'")
+    await expect.poll(() => (existsSync(dir('data/browser-downloads')) ? readdirSync(dir('data/browser-downloads')).length : 0)).toBe(1)
   }
   await page.waitForTimeout(1500)
   return id
@@ -215,6 +220,10 @@ test.beforeEach(async () => {
   chmodSync(dir('claude'), 0o755)
   site = createServer((q, r) => {
     if (q.url === '/reset') return q.socket.destroy()
+    if (q.url === '/held.command') {
+      r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="held.command"` })
+      return r.end(SECRET.held.repeat(20_000))
+    }
     const host = (q.headers.host ?? '').split('.')[0]
     if (q.url === '/icon.png') {
       r.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=9999' })

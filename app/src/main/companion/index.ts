@@ -667,7 +667,7 @@ async function nameIfNeeded(chatId: string): Promise<void> {
       .join('\n')
       .slice(0, 1200)
     if (!excerpt) return
-    const title = await suggestTitle(chat.cwd ?? ws?.path ?? '', excerpt)
+    const title = await suggestTitle(chat.cwd ?? ws?.path ?? '', excerpt, undefined, chatId)
     if (!title || getChat(chatId)?.title) return
     setChatTitle(chatId, title)
     broadcastToWindows('projects:changed')

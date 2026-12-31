@@ -67,13 +67,16 @@ import { forgetAgentSession, forgetPastedPictures, sessionHomes, type SessionHom
 import {
   dropSetting,
   endIncognito,
+  INCOGNITO_ROWS,
+  blanked,
   incognitoIds,
   isKnownIncognito,
   keepSetting,
   keptSetting,
   keptSettings,
   namesIncognito,
-  noteIncognito
+  noteIncognito,
+  noteIncognitoSessionId
 } from './incognito-ids'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
@@ -728,6 +731,11 @@ export function createBrowserWorkspace(groupId: string, name: string, url?: stri
 }
 
 export function deleteWorkspace(id: string): void {
+  // An incognito chat in it goes the whole way, with its agent's own logs.
+  for (const row of db.prepare('SELECT id FROM chats WHERE workspaceId = ? AND incognito = 1').all(id) as {
+    id: string
+  }[])
+    deleteChat(row.id)
   for (const row of db.prepare('SELECT id FROM chats WHERE workspaceId=?').all(id) as {
     id: string
   }[])
@@ -1755,29 +1763,35 @@ function overwriteDeleted(): void {
 
 /** The incognito chats a crash left are known before anything is written about them. */
 function knowIncognitoChats(): void {
-  const rows = db.prepare('SELECT id FROM chats WHERE incognito = 1').all() as { id: string }[]
-  for (const r of rows) noteIncognito(r.id)
+  const rows = db.prepare('SELECT id, claudeSessionId FROM chats WHERE incognito = 1').all() as {
+    id: string
+    claudeSessionId: string | null
+  }[]
+  for (const r of rows) {
+    noteIncognito(r.id)
+    if (r.claudeSessionId) noteIncognitoSessionId(r.claudeSessionId)
+  }
   if (rows.length) overwriteDeleted()
 }
 
-/**
- * Tables with rows about one chat that go with an incognito one. Not here, on purpose: what was made for the
- * project (a todo, a calendar date, a routine, an app).
- */
-const CHAT_ROWS = [
-  'chat_events',
-  'drafts',
-  'queued_sends',
-  'session_edits',
-  'session_field_sets',
-  'conductor_beats',
-  'received_chats'
-]
+/** Before any row of it goes (the chat's own takes the others along): its words are written over. */
+function blankIncognito(chatId: string): void {
+  overwriteDeleted()
+  db.transaction(() => {
+    for (const [table, column, id] of [
+      ['chat_events', 'data', 'chatId'],
+      ['drafts', 'text', 'chatId'],
+      ['queued_sends', 'text', 'chatId'],
+      ['chat_data', 'data', 'id']
+    ])
+      db.prepare(`UPDATE ${table} SET ${blanked(column)} WHERE ${id} = ?`).run(chatId)
+  })()
+}
 
 /** An incognito chat is being deleted: everything the store holds about it, by its id only. */
 function forgetIncognito(chatId: string): void {
   overwriteDeleted()
-  for (const t of CHAT_ROWS) {
+  for (const t of INCOGNITO_ROWS) {
     try {
       db.prepare(`DELETE FROM ${t} WHERE chatId = ?`).run(chatId)
     } catch {
@@ -1857,6 +1871,7 @@ export async function endIncognitoChats(homes: SessionHomes): Promise<void> {
 /** An incognito chat got a session: written down at once, so its log goes even after a crash or a change of agent. */
 function noteIncognitoSession(chatId: string, id: string, provider?: string | null): void {
   if (!isIncognitoChat(chatId)) return
+  noteIncognitoSessionId(id)
   const left = leftovers()
   if (left.some((l) => l.id === id)) return
   left.push({ provider: provider ?? getChatProvider(chatId) ?? 'claude', id, chatId })
@@ -1894,6 +1909,7 @@ export function deleteChat(chatId: string): void {
   }
   void transcriptRequest(secret ? 'forget' : 'clear', chatId).catch(console.error)
   deskGone(chatId)
+  if (secret) blankIncognito(chatId)
   db.prepare('DELETE FROM chats WHERE id = ?').run(chatId)
   db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
   kvDel(pendingKey(chatId))

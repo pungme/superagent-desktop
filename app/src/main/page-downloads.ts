@@ -11,6 +11,7 @@ import {
   type DownloadRow
 } from '../shared/page-downloads'
 import { siteName, siteOf } from '../shared/site-permissions'
+import { onIncognitoEnd } from './incognito-ids'
 
 /**
  * Downloads from pages in the built-in browser. Each one used to stop the person with macOS's save window,
@@ -114,6 +115,23 @@ function forget(e: Entry): void {
   show(e.pane)
 }
 
+/** What a crash or a quit left behind. At the app's start; once, as downloads of this run may be going. */
+export function sweepHeldDownloads(): void {
+  if (!swept) rmSync(join(app.getPath('userData'), 'browser-downloads'), { recursive: true, force: true })
+  swept = true
+}
+
+// What an incognito chat had not finished ends with it; what is already in Downloads is the person's.
+onIncognitoEnd((chatId) => {
+  for (const e of [...entries.values()]) {
+    if (!e.pane.id.includes(chatId)) continue
+    // On its way into Downloads after a yes: that move is let finish.
+    if (e.finishing) entries.delete(e.row.id)
+    else forget(e)
+    if (e.item.getState() === 'progressing') e.item.cancel()
+  }
+})
+
 export function wireDownloads(
   ses: Session,
   {
@@ -126,9 +144,7 @@ export function wireDownloads(
     byPerson: (pane: Pane, wc: WebContents) => boolean
   }
 ): void {
-  // What a crash or a quit left behind; once, a later session's downloads may be going.
-  if (!swept) rmSync(join(app.getPath('userData'), 'browser-downloads'), { recursive: true, force: true })
-  swept = true
+  sweepHeldDownloads()
   ses.on('will-download', (event, item, wc) => {
     // A local PDF saved back to its own file (browser.ts).
     if (item.getSavePath()) return

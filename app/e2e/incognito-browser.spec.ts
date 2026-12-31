@@ -42,6 +42,7 @@ test.beforeAll(async () => {
       COVE_E2E_PROJECT: join(tmp, 'proj'),
       COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'),
       COVE_E2E_AGY_BIN: '/usr/bin/false',
+      COVE_E2E_CODEX_BIN: '/usr/bin/false',
       NODE_ENV: 'production'
     }
   })
@@ -146,4 +147,19 @@ test('another incognito chat does not see the first one’s sign-in', async () =
   )
   expect(await who(`${HOME_WS}::${a}`, '/login/cat')).toBe('cat')
   expect(await who(`${HOME_WS}::${b}`)).toBe('signed out')
+})
+
+test('in a project too, it cannot be put on the person’s own browser', async () => {
+  const ws = await page.evaluate(async (home) => {
+    const all = (await window.cove.storeTree()).flatMap((g) => g.workspaces)
+    return all.find((w) => w.id !== home)!.id
+  }, HOME_WS)
+  // Started among the chats, then moved into the project.
+  const id = await page.evaluate((w) => window.cove.chatCreate(w, undefined, true), HOME_WS)
+  await page.evaluate(([c, w]) => window.cove.chatMoveToWorkspace(c, w), [id, ws])
+  const scope = `${ws}::${id}`
+  const said = await page.evaluate((s) => window.cove.browsersSet(s, 'brave'), scope)
+  expect(said).toEqual({ ok: false, error: 'An incognito chat only uses its own browser, inside Superagent.' })
+  expect(await page.evaluate((s) => window.cove.browsersGet(s), scope)).toBe('builtin')
+  expect(await who(scope)).toBe('signed out')
 })
