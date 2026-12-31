@@ -52,14 +52,14 @@ export function isSignInAnswer(text: string): boolean {
   return /^\s*sign ?in(?: again)?(?: on (?:the|my) mac)?\s*\.?\s*$/i.test(text)
 }
 
-/** The line a chat shows when it moved on by itself. */
-export function authSwitchNote(from: string, to: string): string {
-  return `${from}'s sign-in expired, so this chat moved to ${to} and carries on.`
+/** The line a chat shows when it moved on by itself. `stopped`: by the person meanwhile, so nothing is sent again. */
+export function authSwitchNote(from: string, to: string, stopped = false): string {
+  return `${from}'s sign-in expired, so this chat moved to ${to}${stopped ? '' : ' and carries on'}.`
 }
 
 /** The line a chat shows when the same account worked again on a fresh start. */
-export function authRefreshedNote(who: string): string {
-  return `${who}'s sign-in was renewed, so the message was sent again.`
+export function authRefreshedNote(who: string, stopped = false): string {
+  return `${who}'s sign-in was renewed${stopped ? '' : ', so the message was sent again'}.`
 }
 
 /** What Main is told when an agent of its project waits for a sign-in. */
@@ -85,7 +85,7 @@ export interface AuthNotice {
   /** The quiet line the chat shows. */
   note?: string
   /** What to send again: main's carry-on (same conversation) or the message itself. */
-  carryOn?: { text: string; quiet: boolean } | null
+  carryOn?: { text: string; quiet: boolean; place?: number } | null
   /** The window owns the session: it restarts the agent and sends. Else main did. */
   byWindow: boolean
 }

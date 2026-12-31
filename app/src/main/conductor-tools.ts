@@ -6639,7 +6639,13 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   const changesOnly = mainIsClaude(chatId)
   const prev = sentState.get(chatId) ?? null
   const seen = seenDone.get(chatId) ?? new Map<string, string>()
-  const doneSig = (x: ConductorSession): string => `${x.state ?? x.status}|${x.summary}`
+  const doneSig = (x: ConductorSession): string =>
+    [x.state ?? x.status, x.summary, ...(x.files ?? []), ...(x.images ?? [])].join('|')
+  const asksStatus = statusQuestionIn(message)
+  // Finished; for a Claude Main also put off, waiting or stopped: nothing moves there until its line changes. One
+  // with a question or something to check is always whole (buildManifest), and so are Needs you, Ready and Working.
+  const quiet = (x: ConductorSession): boolean =>
+    groupOf(x) === 'done' || (changesOnly && ['later', 'waiting', 'idle'].includes(groupOf(x)))
   const listed = {
     project: ws?.name ?? 'this project',
     routing: info.routing,
@@ -6649,8 +6655,9 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const manifest = buildManifest({
     ...listed,
-    // A Done agent Main already saw whole (summary, pictures) gets one short line from then on.
-    shortDone: (x) => groupOf(x) === 'done' && seen.get(x.chatId) === doneSig(x)
+    // A quiet agent Main already saw whole (summary, pictures) gets one short line from then on.
+    // Asked where things stand, only the finished ones do.
+    shortDone: (x) => quiet(x) && (!asksStatus || groupOf(x) === 'done') && seen.get(x.chatId) === doneSig(x)
   })
   const load: string[] = []
   try {
@@ -6715,7 +6722,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const { text, sent } = buildStateBlock({
     manifest,
-    ...(changesOnly ? { changesOnly, manifestWhole: buildManifest(listed), wholeAgents: statusQuestionIn(message) } : {}),
+    ...(changesOnly ? { changesOnly, manifestWhole: buildManifest(listed), wholeAgents: asksStatus } : {}),
     now,
     otherConductors,
     groups: groupLines,
@@ -6740,9 +6747,9 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     session
   })
   sentState.set(chatId, sent)
-  // Remember which Done agents went out whole, so the next block can shorten them.
+  // Remember which quiet agents went out whole, so the next block can shorten them.
   const nextSeen = new Map<string, string>()
-  for (const x of sessions) if (groupOf(x) === 'done') nextSeen.set(x.chatId, doneSig(x))
+  for (const x of sessions) if (quiet(x)) nextSeen.set(x.chatId, doneSig(x))
   seenDone.set(chatId, nextSeen)
   const extra: string[] = []
   const claims = claimNotes.get(chatId)
@@ -6764,10 +6771,12 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
   // The same order again, and a question about where things stand (boss-gate.ts).
   const lines = personLines.get(chatId) ?? []
-  const again = repeatedAsk(message, lines, now)
+  // Passed on by Superagent after a turn was cut: the person wrote it once.
+  const passedOn = message.includes(PASSED_ON.slice(0, -1))
+  const again = passedOn ? null : repeatedAsk(message, lines, now)
   if (again) extra.push(repeatNote(again, now))
   else if (statusQuestionIn(message)) extra.push(STATUS_NOTE)
-  if (message.trim() && !/^\s*\[(?:Superagent|Conductor)\]/.test(message))
+  if (message.trim() && !passedOn && !/^\s*\[(?:Superagent|Conductor)\]/.test(message))
     personLines.set(chatId, [...lines.filter((l) => now - l.at < 12 * 3_600_000), { text: message.slice(0, 600), at: now }].slice(-60))
   return extra.length ? `${text}\n\n${extra.join('\n\n')}` : text
 }
@@ -6789,29 +6798,83 @@ function rulesDriftSafe(chatId: string, workspaceId: string): string | undefined
 export function afterCompact(chatId: string, pre?: number, post?: number): boolean {
   if (!conductorOfMain(getDb(), chatId)) return false
   // What was sent while it compacted is read after it: the block in there is whole already.
-  if (!compactingNow.delete(chatId)) forgetSentState(chatId)
+  if (!beforeCompact.delete(chatId)) dropBlock(chatId)
   const line = compactedLine(pre, post)
   broadcastToWindows('chat:notice', { chatId, text: line })
   void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text: line }))
   return true
 }
 
-/**
- * The agent of this Main no longer has the last state block, or may never have read it (a new run, a step
- * ended with messages waiting, a compaction that starts): the next one goes whole.
- */
+/** This Main's conversation is gone, or nobody knows what it holds: the next block goes whole. */
 export function forgetSentState(chatId: string): void {
+  dropBlock(chatId)
+  beforeCompact.delete(chatId)
+  seenDone.delete(chatId)
+}
+
+/** After a compaction. What was seen of finished agents stays: they need no second full line. */
+function dropBlock(chatId: string): void {
   finishOrder.delete(chatId)
   sentState.delete(chatId)
-  seenDone.delete(chatId)
+  lastRead.delete(chatId)
+}
+
+/** What a Main was told: the last block, and the quiet agents it saw whole. */
+interface Told {
+  sent?: SentState
+  done?: Map<string, string>
+}
+const toldNow = (chatId: string): Told => ({ sent: sentState.get(chatId), done: seenDone.get(chatId) })
+function tellAgain(chatId: string, t: Told): void {
+  if (t.sent) sentState.set(chatId, t.sent)
+  else sentState.delete(chatId)
+  if (t.done) seenDone.set(chatId, t.done)
+  else seenDone.delete(chatId)
+}
+/** Per Main chat: what it was told as of the last turn that had read everything it was sent. */
+const lastRead = new Map<string, Told>()
+/** Per Main chat whose conversation is being compacted: what it was told before. */
+const beforeCompact = new Map<string, { told: Told; read?: Told }>()
+
+/** A turn ended well with nothing unread: all it was told is in its conversation. */
+export function stateRead(chatId: string): void {
+  if (sentState.has(chatId)) lastRead.set(chatId, toldNow(chatId))
+}
+
+/**
+ * Messages may be lost unread: they were taken back (`unread`), or a new process has the conversation. That
+ * one still holds every block that was read (2026-12-31: a Conductor out of sight sleeps after two minutes,
+ * and each of its 8 starts in four hours sent the whole block again), so what changed since is enough.
+ * `resume`: the conversation the new process continues, null for none.
+ */
+export function backToRead(chatId: string, resume?: string | null): void {
+  const read = lastRead.get(chatId)
+  // Only Claude says when it compacts: what another agent still holds is not known.
+  if (!read || !mainIsClaude(chatId) || beforeCompact.has(chatId) || (resume !== undefined && (resume === null || read.sent?.session !== resume)))
+    return forgetSentState(chatId)
+  finishOrder.delete(chatId)
+  tellAgain(chatId, read)
 }
 
 /** Its conversation is being compacted: the first message sent meanwhile carries the whole block. */
 export function compactingBegan(chatId: string): void {
-  forgetSentState(chatId)
-  compactingNow.add(chatId)
+  if (!beforeCompact.has(chatId)) beforeCompact.set(chatId, { told: toldNow(chatId), read: lastRead.get(chatId) })
+  dropBlock(chatId)
 }
-const compactingNow = new Set<string>()
+
+/**
+ * That compaction made no room (it gives way to a message, a limit, an error): the conversation is as it was,
+ * and so is what it was told, unless a whole block went meanwhile. Should it be compacted after all,
+ * `afterCompact` drops it and the next block is whole.
+ */
+export function compactingGaveUp(chatId: string): void {
+  const was = beforeCompact.get(chatId)
+  if (!was) return
+  beforeCompact.delete(chatId)
+  if (sentState.has(chatId)) return
+  tellAgain(chatId, was.told)
+  if (was.read) lastRead.set(chatId, was.read)
+}
 
 function mainIsClaude(chatId: string): boolean {
   try {
@@ -6825,7 +6888,7 @@ function mainIsClaude(chatId: string): boolean {
 const sentState = new Map<string, SentState>()
 /** Main chats whose conversation has the whole finish order (shared/conductor-finish.ts). */
 const finishOrder = new Set<string>()
-/** Per Main chat: the Done agents (and the summary) whose full line it has already seen. */
+/** Per Main chat: the quiet agents (state and summary) whose full line it has already seen. */
 const seenDone = new Map<string, Map<string, string>>()
 
 /**
@@ -8233,7 +8296,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
     'conductor_review',
     {
       description:
-        "VERIFY work: start an independent REVIEWER agent in its own worktree, on an agent's branch (target 'branch', give its number) or on current origin/main (target 'main', for the combined result after several agents touched the same files or a shared stylesheet/schema). You write the brief: what the person asked in their own words, what the author claims, acceptance criteria, how to verify. The reviewer does not trust the author's summary, builds and runs the real production app, looks at the screens (screenshots in light and dark for anything visible), reads the risky parts of the diff, checks conflicts with recent pushes, never edits the author's code, and ends with VERDICT pass / pass with notes / fail plus findings. Do this yourself, without asking, before proposing to land a finished agent's work. Skip trivial changes (copy, comments, tests only). Limits: one reviewer per change, at most one re-review after fixes; a card that is still open or that got new work after that only by hand, with rereview_of (one at a time, six a day), never a reviewer of a reviewer (refused here). The verdict comes back to you as a [Superagent] message; a pending review is already recorded as a promise.",
+        "VERIFY work: start an independent REVIEWER agent in its own worktree, on an agent's branch (target 'branch', give its number) or on current origin/main (target 'main', for the combined result after several agents touched the same files or a shared stylesheet/schema). You write the brief: what the person asked in their own words, what the author claims, acceptance criteria, how to verify. The reviewer does not trust the author's summary, builds the real production app and runs it headless, looks at pictures of the screens (in light and dark for anything visible), reads the risky parts of the diff, checks conflicts with recent pushes, never edits the author's code, and ends with VERDICT pass / pass with notes / fail plus findings. Do this yourself, without asking, before proposing to land a finished agent's work. Skip trivial changes (copy, comments, tests only). Limits: one reviewer per change, at most one re-review after fixes; a card that is still open or that got new work after that only by hand, with rereview_of (one at a time, six a day), never a reviewer of a reviewer (refused here). The verdict comes back to you as a [Superagent] message; a pending review is already recorded as a promise.",
       inputSchema: {
         ...sessionRef,
         target: z
@@ -9303,6 +9366,7 @@ import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
 import { asksQuickReview, FULL_REVIEW_HINT, QUICK_SWITCH_TEXT, quickReviewNote } from '../shared/quick-review'
+import { PASSED_ON } from '../shared/quick-reply'
 import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Example</title>
+<style>
+/* shared.css */
+:root { color-scheme: light dark; --bg: light-dark(#f4f4f6, #17181b); --ink: light-dark(#1b1c20, #ececf0); --dim: light-dark(#666a75, #a0a4b0); --card: light-dark(#fff, #22242a); --line: light-dark(#0002, #fff2); --act: light-dark(#2b4bd8, #9db0ff); --on: light-dark(#fff, #10131f); --bad: #c4381c }
+body { background: var(--bg) } main { max-width: 720px; margin: 0 auto; padding: 24px } li button { padding: 8px 0 } li button[aria-pressed=true] { font-weight: 700 }
+</style>
+</head>
+<body>
+<main id="main"></main>
+<script>
+// things: { id, name, where, fixed }. `picked` is what Superagent offers to open or to fix, above the app.
+const LISTS = { things: { agent: { name: 'line', where: 'line', fixed: 'yes' }, needs: ['name'] } }
+/* shared.js */
+const pick = (id) => { superagent.data.set('picked', id); redraw() }
+function draw() {
+  const picked = superagent.data.get('picked', '')
+  $('main').replaceChildren(el('div', '', came(redraw)), el('h1', '', DB.things.length ? plural(DB.things.length, 'thing') : 'Nothing here yet'),
+    el('ul', '', ...DB.things.map((t) => { const b = button('', t.name + (t.fixed ? ' (fixed)' : ''), '', () => pick(t.id)); b.setAttribute('aria-pressed', t.id === picked); b.dataset.key = t.id; return el('li', '', b) })))
+}
+const redraw = again(draw)
+redraw()
+</script>
+</body>
+</html>

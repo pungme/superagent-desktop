@@ -1,4 +1,4 @@
-/* What every one of these apps has: the ask, what came in, the sheet and the toast. Each sets its own colours. */
+/* What every one of these apps has: what came in, the sheet and the toast. Each sets its own colours. */
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 body { overflow-wrap: anywhere; margin: 0; color: var(--ink); -webkit-font-smoothing: antialiased }
@@ -18,16 +18,17 @@ input:placeholder-shown { text-overflow: ellipsis }
 .link { color: var(--dim); font-weight: 600; font-size: 13.5px }
 .link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px }
 
-/* The sentence to say in the chat beside the app. */
-.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; color: var(--dim); font-size: 14px; font-weight: 550 }
-.ask q { quotes: none; padding: 7px 13px; border-radius: 14px 14px 14px 4px; background: var(--say, var(--card)); color: var(--ink); font-weight: 600; user-select: all; -webkit-user-select: all; cursor: text; box-shadow: 0 0 0 1.5px var(--line) }
+/* What the agent reads, each to press for a change. And doing it by hand: there, folded away. */
+.reads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--dim); font-size: 13.5px; font-weight: 550 }
+.reads button { max-width: 100%; min-height: 30px; padding: 3px 11px; border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .reads button:hover { box-shadow: inset 0 0 0 1.5px var(--ink) }
+.byhand { margin-top: 18px } .byhand > summary { width: fit-content; min-height: 30px; padding: 4px 0; color: var(--dim); font-size: 13.5px; font-weight: 600; cursor: pointer; list-style: none } .byhand > summary::-webkit-details-marker { display: none } .byhand > summary::before { content: "+ " } .byhand[open] > summary::before { content: "− " } .byhand > summary:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px }
+.hand { display: flex; gap: 6px; margin-top: 6px; max-width: 560px; border-radius: 12px; background: var(--card); padding: 4px 4px 4px 14px; box-shadow: inset 0 0 0 1.5px var(--line) } .hand input { flex: 1; min-width: 0; height: 40px; border: 0; background: none; font-size: 16px } .hand input:focus-visible { outline: 0 } .hand:focus-within { box-shadow: inset 0 0 0 2px var(--act) }
 
 /* What the agent just put in. */
-.came { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; padding: 9px 9px 9px 15px; border-radius: 12px; background: var(--ink); color: var(--bg); font-size: 14px; font-weight: 600 }
+.came { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; padding: 9px 9px 9px 15px; border-radius: 12px; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink), #0000 84%); font-size: 13.5px }
 .came span { flex: 1; min-width: 0; overflow-wrap: anywhere }
-.came button { height: 30px; padding: 0 12px; border-radius: 8px; font-weight: 700; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--bg), #0000 55%) }
-.came button:focus-visible { outline-color: var(--bg); outline-offset: -4px }
-.came button:last-child { background: var(--bg); color: var(--ink) }
+.came button { height: 30px; padding: 0 12px; border-radius: 8px; font-weight: 700; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink), #0000 78%) }
+.came button:last-child { background: var(--ink); color: var(--bg) }
 
 dialog { width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 20px; border: 0; border-radius: 18px; background: var(--card); color: var(--ink); box-shadow: 0 30px 80px #0009 }
 dialog::backdrop { background: #0009 }
@@ -43,7 +44,7 @@ dialog .wrong { margin: 0 0 12px; color: var(--bad, #c4281c); font-size: 14px; f
 dialog .acts { display: flex; gap: 8px; margin-top: 18px }
 dialog .acts .btn:last-child { margin-left: auto }
 
-.toast { position: fixed; z-index: 9; left: 50%; bottom: 18px; translate: -50% 0; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 28px); padding: 6px 6px 6px 16px; border-radius: 13px; background: var(--ink); color: var(--bg); font-weight: 600; font-size: 14px; box-shadow: 0 8px 30px #0005 }
+.toast { position: fixed; z-index: 9; left: 50%; bottom: 18px; translate: -50% 0; display: flex; align-items: center; gap: 6px; width: max-content; max-width: calc(100% - 28px); padding: 6px 6px 6px 16px; border-radius: 13px; background: var(--ink); color: var(--bg); font-weight: 600; font-size: 14px; box-shadow: 0 8px 30px #0005 }
 .toast span { padding: 6px 8px 6px 0; overflow-wrap: anywhere }
-.toast button { height: 34px; padding: 0 14px; border-radius: 9px; background: var(--bg); color: var(--ink); font-weight: 700 }
+.toast button { flex: none; white-space: nowrap; height: 34px; padding: 0 14px; border-radius: 9px; background: var(--bg); color: var(--ink); font-weight: 700 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }

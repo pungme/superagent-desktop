@@ -112,7 +112,7 @@ describe('a quick reply beside the running turn', () => {
   })
   it('thanks: nothing is said, and nothing written again', async () => {
     const w = world({ side: async () => 'NOTHING' })
-    expect(await quickReply(w.deps)).toBe('none')
+    expect(await quickReply(w.deps)).toBe('nothing')
     expect(w.log).toEqual([])
   })
   it('read already, and the person wrote again: that one is next', async () => {

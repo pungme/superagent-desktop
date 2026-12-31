@@ -36,7 +36,7 @@ describe('the switch', () => {
     expect(ownTime(db, app().id)).toBeUndefined()
   })
   it('never for an app somebody sent, one the person had made, or a job that is not offered', () => {
-    for (const a of [app({ origin: 'received' }), app({ origin: 'made', catalogId: null }), app({ catalogId: 'bills' })])
+    for (const a of [app({ origin: 'received' }), app({ origin: 'made', catalogId: null }), app({ catalogId: 'research' })])
       expect(setOwnTime(db, a, home, 'fri 15:00')).toBe(false)
     expect(setOwnTime(db, app(), home, 'every minute')).toBe(false)
     expect(db.prepare('SELECT count(*) n FROM routines').get()).toEqual({ n: 0 })

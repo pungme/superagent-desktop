@@ -112,6 +112,24 @@ describe('startClaudeSession deliberate stop before init', () => {
     const spawns = readFileSync(spawnLog, 'utf8').trim().split('\n').filter(Boolean)
     expect(spawns).toHaveLength(1)
   })
+
+  // The dot's Stop 30 ms after an account switch: the new run read the carry-on while it was asked to end (2026-12-31).
+  it('a run stopped while it starts never reads what it was given', async () => {
+    const inputs = join(root, 'stopped-input.log')
+    writeFileSync(inputs, '')
+    let backend!: AgentBackend
+    let exited = false
+    startClaudeSession(
+      { cwd: root, resumeSessionId: 'original-claude' },
+      { env: { FAKE_CLAUDE_LOG: spawnLog, FAKE_CLAUDE_INPUT: inputs } },
+      { ready: (b) => { backend = b }, event: () => {}, stderr: () => {}, exit: () => { exited = true }, resumeLost: () => {}, limit: () => {} }
+    )
+    backend.send('CARRY ON', [], [])
+    expect(await backend.hardInterrupt()).toBe(true)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(readFileSync(inputs, 'utf8')).toBe('')
+    expect(exited).toBe(true)
+  })
 })
 
 

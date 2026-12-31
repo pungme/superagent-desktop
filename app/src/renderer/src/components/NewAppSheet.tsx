@@ -6,8 +6,8 @@ import { FieldMic } from './FieldMic'
 import { AGENT_PROVIDERS, type AgentProvider } from '../../../shared/agent-provider'
 
 const IDEAS: [string, string][] = [
-  ['Sort bug reports', 'Read the bug reports I paste, group the ones that mean the same, and show what to fix first and who waits for it.'],
-  ['Write release notes', 'Read what changed in a project folder I name since its last release, and write release notes from it: new, better, fixed.'],
+  ['Read my reviews', 'Read the customer reviews I paste, put those that say the same together, and show what people love, what annoys them and what to change first.'],
+  ['Prepare a trip', 'Read about the place I name and the days I give you, and lay out a plan for each day with opening times, how to get there and where you read it.'],
   ['Compare offers', 'Read the offers I give you and put them side by side: price, terms, what is missing, and what to ask each of them.']
 ]
 const AGENT: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' }
@@ -60,7 +60,7 @@ export function NewAppSheet(): React.JSX.Element {
     const current = await window.cove.envDetect().catch(() => null)
     if (current) setAgents(current)
     if (!current?.[provider].installed || !current[provider].loggedIn) {
-      setError(!current ? 'Could not check the agent. Try again.' : !current[provider].installed ? `${AGENT[provider]} is not installed.` : `Sign in to ${AGENT[provider]} in Settings → Agents, then try again.`)
+      setError(!current ? `Could not check ${AGENT[provider]}. Try again.` : !current[provider].installed ? `${AGENT[provider]} is not installed.` : `Sign in to ${AGENT[provider]} in Settings → Agents, then try again.`)
       making.current = false
       setBusy(false)
       return
@@ -125,7 +125,7 @@ export function NewAppSheet(): React.JSX.Element {
             autoFocus
             rows={3}
             aria-labelledby="uapp-ask"
-            placeholder="Read the bug reports I paste, group the ones that mean the same, and tell me what to fix first."
+            placeholder="Read the reviews I paste, group the ones that say the same, and tell me what to change first."
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -191,7 +191,7 @@ export function NewAppSheet(): React.JSX.Element {
         )}
         <div className="uapp-sheet-foot">
           <div className="uapp-agent easy-control">
-            <button ref={agentButton} className="easy-control-btn" aria-label="Agent for this app" aria-haspopup="menu" aria-expanded={agentMenu}
+            <button ref={agentButton} className="easy-control-btn" aria-label="What it runs on" aria-haspopup="menu" aria-expanded={agentMenu}
               disabled={busy} onKeyDown={(e) => {
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault()
@@ -209,7 +209,7 @@ export function NewAppSheet(): React.JSX.Element {
               const at = items.indexOf(document.activeElement as HTMLButtonElement)
               const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
               items[next]?.focus()
-            }} className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu" aria-label="Agent for this app">
+            }} className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu" aria-label="What it runs on">
               {AGENT_PROVIDERS.map((p) => {
                 const why = !agents ? (detectFailed ? 'Could not check — reopen this sheet to retry' : 'Checking…') : !agents[p].installed ? 'Not installed' : !agents[p].loggedIn ? 'Sign in in Settings → Agents' : ''
                 return <button key={p} role="menuitemradio" aria-checked={provider === p} disabled={!!why}
