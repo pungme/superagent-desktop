@@ -31,6 +31,8 @@ describe('what is kept in an app is not read off the disk', () => {
     const above = { root, cwd: '/Users/x/Library/Application Support' }
     expect(sh('ls SuperAgent/apps', above)).toBe(true)
     expect(sh('cat ../data.json', mine)).toBe(true)
+    expect(sh('cat ../inbox/cards.sealed', mine)).toBe(true)
+    expect(sh('ls -la ../inbox', mine)).toBe(true)
     expect(sh(`cat ${own}/../data.json`, mine)).toBe(true)
     expect(sh('cat ../../bbbbbbbbbbbb/data.json', mine)).toBe(true)
   })
