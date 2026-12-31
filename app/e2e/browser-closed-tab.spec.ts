@@ -268,3 +268,113 @@ test('a deleted chat ends with all its tabs', async () => {
   await window.evaluate((id) => window.cove.browserDestroyWorkspace(id), `${wsId}::${chatId}`)
   await expect.poll(async () => (await pages('four')) + (await pages('six'))).toBe(0)
 })
+
+// --- With the first tab closed, the chat still has a browser (F1) ---
+
+/** A picture in the project, and the address it has in a page. */
+function picture(name: string): { path: string; url: string } {
+  const path = join(projectDir, name)
+  writeFileSync(path, '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="90"><rect width="90" height="90" fill="teal"/></svg>')
+  return { path, url: `file://${encodeURI(path)}` }
+}
+/** The addresses of the pages that are on screen: in the window, with a size, inside it. */
+const onScreen = (): Promise<string[]> =>
+  app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow())!
+    const { width, height } = win.getContentBounds()
+    return win.contentView.children
+      .filter((v) => {
+        const b = v.getBounds()
+        return b.width > 50 && b.height > 50 && b.x >= 0 && b.y >= 0 && b.x < width - 50 && b.y < height - 50
+      })
+      .map((v) => (v as Electron.WebContentsView).webContents?.getURL() ?? '')
+      .filter((u) => /^(https?|file):/.test(u))
+  })
+const show = (id: string): Promise<string> => tool('app_open_chat', { chatId: id })
+/** This chat's pages that are alive, in a tab or not. */
+const alive = (): Promise<number> =>
+  app.evaluate(
+    ({ webContents }, u) => webContents.getAllWebContents().filter((w) => w.getURL().startsWith(u)).length,
+    siteUrl
+  )
+const closeFirst = (): Promise<void> =>
+  strip().first().locator('.cbt-tab-x').evaluate((b: HTMLElement) => b.click())
+
+test('first tab closed: an opened file shows at once, after a reload, and after a visit to another chat', async () => {
+  await firstTabOnly()
+  await typedTab('seven')
+  await typedTab('eight')
+  await closeFirst()
+  await expect(strip()).toHaveCount(2)
+  const [a, b, c] = ['a.svg', 'b.svg', 'c.svg'].map(picture)
+
+  await tool('open_file', { path: a.path })
+  await expect.soft.poll(onScreen).toEqual([a.url])
+  // Loaded once: another tab in front does not get it too, nor does a new one.
+  expect.soft(await typed('seven')).toEqual(['typed in seven'])
+  await tool('browser_switch_tab', { index: await tabNumber('seven') })
+  await expect.poll(onScreen).toEqual([siteUrl + 'seven'])
+  await window.waitForTimeout(400)
+  expect(await typed('seven')).toEqual(['typed in seven'])
+  await tool('browser_open_tab')
+  await expect(strip()).toHaveCount(3)
+  await window.waitForTimeout(600)
+  expect(await onScreen()).toEqual([])
+  await tool('browser_close_tab')
+  await expect(strip()).toHaveCount(2)
+
+  await reload()
+  await tool('open_file', { path: b.path })
+  await expect.soft.poll(onScreen).toEqual([b.url])
+
+  const other = await window.evaluate((w) => window.cove.chatCreate(w), wsId)
+  await show(other)
+  await expect.poll(async () => (await onScreen()).includes(b.url)).toBe(false)
+  // Opened while the chat is away, seen on coming back.
+  await tool('open_file', { path: c.path })
+  await show(chatId)
+  await expect.soft.poll(onScreen).toEqual([c.url])
+  for (const theme of ['light', 'dark'] as const) {
+    if (!process.env.LIMIT_SHOTS) break
+    await tool('app_set_setting', { setting: 'theme', value: theme })
+    await window.waitForTimeout(500)
+    await window.screenshot({ path: join(process.env.LIMIT_SHOTS, `file-first-tab-closed-${theme}.png`) })
+  }
+  await window.evaluate(([w, i]) => window.cove.browserDestroyWorkspace(`${w}::${i}`), [wsId, other])
+})
+
+test("first tab closed: the agent's page of a chat that is not on screen is in one of its tabs", async () => {
+  await firstTabOnly()
+  await typedTab('nine')
+  await closeFirst()
+  await expect(strip()).toHaveCount(1)
+  const other = await window.evaluate((w) => window.cove.chatCreate(w), wsId)
+  await show(other)
+  await expect.poll(onScreen).toEqual([])
+  expect(await tool('browser_navigate', { url: siteUrl + 'away' })).toContain('Now at')
+  expect.soft(await alive()).toBe(1)
+  await show(chatId)
+  await expect.soft.poll(onScreen).toEqual([siteUrl + 'away'])
+  await expect(strip()).toHaveCount(1)
+  expect.soft(await js('location.pathname')).toBe('/away')
+
+  // The same when this window has not shown the chat since it started.
+  await show(other)
+  await window.reload()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  await show(other)
+  await window.waitForTimeout(500)
+  expect(await tool('browser_navigate', { url: siteUrl + 'again' })).toContain('Now at')
+  await show(chatId)
+  await expect.soft.poll(onScreen).toEqual([siteUrl + 'again'])
+  expect.soft(await alive()).toBe(1)
+})
+
+test('a file opened while another tab is in front comes to the front', async () => {
+  await firstTabOnly()
+  await typedTab('ten')
+  const d = picture('d.svg')
+  await tool('open_file', { path: d.path })
+  await expect.poll(onScreen).toEqual([d.url])
+  expect(await typed('ten')).toEqual(['typed in ten'])
+})

@@ -10,7 +10,9 @@ import { CSS } from '@dnd-kit/utilities'
 import { useStore } from '../state'
 import { showLocalMenu } from '../lib/local-menu'
 import { SLIDE, still, useDragSensors } from '../lib/reorder'
-import { BrowserPane } from './BrowserPane'
+import { BrowserPane, openWaits } from './BrowserPane'
+import { savedTabs, saveTabs } from '../lib/chat-tabs'
+import { chatTab } from '../../../shared/chat-tabs'
 
 interface Tab {
   /**
@@ -40,17 +42,8 @@ const newTabId = (basePaneId: string): string =>
   `${basePaneId}::t${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
 
 function load(basePaneId: string, initialUrl?: string): Tab[] {
-  try {
-    const raw = localStorage.getItem(`browserTabs:${basePaneId}`)
-    const saved = raw ? (JSON.parse(raw) as Tab[]) : []
-    // The first tab (basePaneId) may be closed while others stay, so it need not be among them. Another
-    // chat's ids, or nothing, are no tabs of this one.
-    const mine = saved.filter((t) => t.id === basePaneId || t.id?.startsWith(`${basePaneId}::t`))
-    if (mine.length) return mine
-  } catch {
-    // fall through to a fresh single tab
-  }
-  return [{ id: basePaneId, initialUrl }]
+  const saved = savedTabs(basePaneId)
+  return saved.length ? saved : [{ id: basePaneId, initialUrl }]
 }
 
 /**
@@ -85,8 +78,20 @@ export function BrowserTabs({
   forceFill?: boolean
 }): React.JSX.Element {
   const [tabs, setTabs] = useState<Tab[]>(() => load(basePaneId, initialUrl))
-  const [chosenId, setChosenId] = useState<string | null>(null)
+  // Something was opened for this chat while its browser was not up: in front, in the tab that takes it.
+  const [chosenId, setChosenId] = useState<string | null>(() => (openWaits(basePaneId) ? chatTab(tabs, basePaneId) : null))
   const activeId = chosenId && tabs.some((t) => t.id === chosenId) ? chosenId : tabs[0].id
+  /** What is meant for the chat, not for one tab, happens here. */
+  const standId = chatTab(tabs.map((t) => ({ id: t.id, active: t.id === activeId })), basePaneId)
+  const setStandIn = useStore((s) => s.setStandIn)
+  useEffect(() => setStandIn(basePaneId, standId), [basePaneId, standId, setStandIn])
+  // An opened file or address: its tab comes to the front.
+  const openSeq = useStore((s) => s.previewSeq[basePaneId] ?? 0)
+  const [seenSeq, setSeenSeq] = useState(openSeq)
+  if (seenSeq !== openSeq) {
+    setSeenSeq(openSeq)
+    if (activeId !== standId) setChosenId(standId)
+  }
   const pageUrls = useStore((s) => s.pageUrl)
   // pageUrl is keyed by whatever BrowserPane's own workspaceId resolved to —
   // the real workspaceId for the base tab (so the sidebar's "has a page"
@@ -101,6 +106,15 @@ export function BrowserTabs({
     (t: Tab): string => pageUrls[pageUrlKey(t)] ?? '',
     [pageUrls, pageUrlKey]
   )
+
+  // The project's page (the file's chip, the sidebar's badge) is the first tab's; without one, its stand-in's.
+  const standUrl = standId === basePaneId ? null : (pageUrls[standId] ?? '')
+  const setPageUrl = useStore((s) => s.setPageUrl)
+  useEffect(() => {
+    if (standUrl === null || !workspaceId) return
+    setPageUrl(workspaceId, standUrl)
+    return () => setPageUrl(workspaceId, '')
+  }, [standUrl, workspaceId, setPageUrl])
 
   // Each tab's page title and favicon, straight from its pane's own state
   // events (the same ones BrowserPane's toolbar listens to).
@@ -136,14 +150,12 @@ export function BrowserTabs({
   if (seededFor !== basePaneId) {
     setSeededFor(basePaneId)
     setTabs(load(basePaneId, initialUrl))
-    setChosenId(null)
+    setChosenId(openWaits(basePaneId) ? chatTab(load(basePaneId), basePaneId) : null)
+    setSeenSeq(openSeq)
   }
 
   useEffect(() => {
-    localStorage.setItem(
-      `browserTabs:${basePaneId}`,
-      JSON.stringify(tabs.map((t) => ({ id: t.id, initialUrl: urlOf(t) || t.initialUrl })))
-    )
+    saveTabs(basePaneId, tabs.map((t) => ({ id: t.id, initialUrl: urlOf(t) || t.initialUrl })))
   }, [basePaneId, tabs, urlOf])
 
   // Mirror the tab set to main so browser_tabs and friends (which run in the
@@ -364,6 +376,7 @@ export function BrowserTabs({
                 // offer that. An extra tab's own ✕ lives in the tab strip above
                 // and just drops that one tab via closeTab.
                 closable={t.id === basePaneId && closable}
+                standsFor={t.id === standId ? { basePaneId, closable: !!closable } : undefined}
               />
             </div>
           ))}

@@ -92,9 +92,11 @@ export function saveTo(wc: WebContents, url: string, path: string): void {
 
 /** What was not started comes first: below a full list nobody would see it. */
 const listOf = (paneId: string): Shown[] =>
-  [...refused.values(), ...entries.values()].filter((e) =>
-    e.left === undefined ? e.pane?.id === paneId : e.left === browserOf(paneId)
-  )
+  [...refused.values(), ...entries.values()].filter((e) => inList(e, paneId))
+
+/** One tab's list: its own rows, and what tabs that were closed in its browser left behind. */
+const inList = (e: Shown, paneId: string): boolean =>
+  e.left === undefined ? e.pane?.id === paneId : e.left === browserOf(paneId)
 
 function show({ pane, left }: Pick<Shown, 'pane' | 'left'>): void {
   if (!pane || pane.window.isDestroyed()) return
@@ -291,7 +293,7 @@ function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: stri
   }
   entries.set(id, e)
   const over = [...entries.values()].filter(
-    (x) => pane && x.left === undefined && x.pane?.id === pane.id && (x.row.state === 'done' || x.row.state === 'failed')
+    (x) => pane && inList(x, pane.id) && (x.row.state === 'done' || x.row.state === 'failed')
   )
   for (const old of over.slice(0, Math.max(0, over.length - MAX_FINISHED))) forget(old)
   if (waits) item.pause()

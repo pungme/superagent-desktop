@@ -1289,6 +1289,8 @@ export interface CoveApi {
     basePaneId: string,
     tabs: { id: string; url: string; title: string; active: boolean }[]
   ) => void
+  /** The saved tabs of a chat that is not on screen yet, once per start. */
+  browserTabsSaved: (basePaneId: string, ids: string[]) => void
   /** browser_set_viewport, relayed to the pane showing this paneId. */
   onBrowserViewportCommand: (
     cb: (c: { paneId: string; viewport: 'none' | 'desktop' | 'mobile' | 'both' }) => void
@@ -2838,6 +2840,7 @@ const cove: CoveApi = {
   desktopGone: () => ipcRenderer.send('desktop:gone'),
   browserTabsReport: (basePaneId, tabs) =>
     ipcRenderer.send('browser:tabs-report', basePaneId, tabs),
+  browserTabsSaved: (basePaneId, ids) => ipcRenderer.send('browser:tabs-saved', basePaneId, ids),
   onBrowserTabsCommand: (cb) =>
     subscribe('browser:tabs-command', (c) => cb(c as Parameters<typeof cb>[0])),
   onBrowserViewportCommand: (cb) =>

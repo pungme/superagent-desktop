@@ -48,6 +48,11 @@ interface BrowserPaneProps {
    * it. A browser tab is not a preview of anything: it should fill its window.
    */
   fill?: boolean
+  /**
+   * This tab stands for its chat (shared/chat-tabs.ts): what is opened for the chat loads here, and the
+   * pane's own close button is here.
+   */
+  standsFor?: { basePaneId: string; closable: boolean }
   /** Fill the pane whatever the saved viewport, for now (the big page over the Conductor). */
   forceFill?: boolean
   /** Shown as a mini inside a narrow window of a split: fitted from desktop width, no chrome. */
@@ -148,6 +153,11 @@ const PANE_RADIUS = 10
 
 /** Per pane, the previewSeq already navigated for — survives remounts. */
 const handledPreviewSeq = new Map<string, number>()
+/** Something was opened under this id that no pane has loaded yet. */
+export const openWaits = (id: string): boolean => {
+  const seq = useStore.getState().previewSeq[id]
+  return !!seq && handledPreviewSeq.get(id) !== seq
+}
 
 /** The width a mini's page lays itself out at (a desktop layout), scaled to fit. */
 export const MINI_LAYOUT_W = 1280
@@ -165,6 +175,7 @@ export function BrowserPane({
   fill = false,
   occluded = false,
   forceFill = false,
+  standsFor,
   positionKey,
   radius = 0,
   mini = false
@@ -172,7 +183,8 @@ export function BrowserPane({
   // paneId is workspace::chat for per-chat views; the workspace is the part
   // before '::'. Used for sidebar/browsing/saved-URL, which are per project.
   const workspaceId = workspaceIdProp ?? paneId.split('::')[0]
-  const previewUrl = useStore((s) => s.previewUrls[paneId])
+  const openId = standsFor?.basePaneId ?? paneId
+  const previewUrl = useStore((s) => s.previewUrls[openId])
   /**
    * The latest requested URL, for the create callback below. `initialUrl` is
    * whatever this pane had last run; when the pane is re-mounted (leaving the
@@ -188,8 +200,9 @@ export function BrowserPane({
    * user clicked a file while the pane was closed" (navigate, whatever the pane
    * still has loaded — this was the 'clicked a PDF, got the old PDF' bug).
    */
-  const previewSeq = useStore((s) => s.previewSeq[paneId] ?? 0)
+  const previewSeq = useStore((s) => s.previewSeq[openId] ?? 0)
   const previewSeqRef = useRef(previewSeq)
+  const openIdRef = useRef(openId)
   // Auto-reload is a per-project preference (the idle-reload logic keys off the
   // workspace), so read/toggle it by workspace, not the per-chat pane id.
   const reloadOnIdle = useStore((s) => s.reloadOnIdle[workspaceId] ?? true)
@@ -996,8 +1009,8 @@ export function BrowserPane({
         // old page was "left exactly as it was", and the click did nothing —
         // the old PDF, not the one you clicked.
         const seq = previewSeqRef.current
-        if (seq && handledPreviewSeq.get(paneId) !== seq && previewUrlRef.current) {
-          handledPreviewSeq.set(paneId, seq)
+        if (seq && handledPreviewSeq.get(openIdRef.current) !== seq && previewUrlRef.current) {
+          handledPreviewSeq.set(openIdRef.current, seq)
           window.cove.browserNavigate(paneId, previewUrlRef.current)
         }
         return
@@ -1005,9 +1018,12 @@ export function BrowserPane({
       // A URL to load, or the themed "new tab" empty state — but only for browser
       // projects. A code preview with no URL stays blank (as before) so it never
       // renders an out-of-place "type a URL" page floating over the chat.
-      const target = previewUrlRef.current ?? initialUrl
+      // What another tab already loaded for the chat is not this new tab's page.
+      const asked =
+        openIdRef.current === paneId || handledPreviewSeq.get(openIdRef.current) !== previewSeqRef.current
+      const target = (asked ? previewUrlRef.current : undefined) ?? initialUrl
       if (target) {
-        if (previewSeqRef.current) handledPreviewSeq.set(paneId, previewSeqRef.current)
+        if (asked && previewSeqRef.current) handledPreviewSeq.set(openIdRef.current, previewSeqRef.current)
         window.cove.browserNavigate(paneId, target)
       } else if (!closable) window.cove.browserShowEmpty(paneId)
     })
@@ -1113,18 +1129,20 @@ export function BrowserPane({
       previewNavReady.current = true
       return
     }
-    if (previewUrl) {
-      if (previewSeq) handledPreviewSeq.set(paneId, previewSeq)
+    // Not again when only the tab that stands for the chat changed.
+    if (previewUrl && !(previewSeq && handledPreviewSeq.get(openId) === previewSeq)) {
+      if (previewSeq) handledPreviewSeq.set(openId, previewSeq)
       window.cove.browserNavigate(paneId, previewUrl)
     }
     // previewSeq is a dependency so clicking the SAME file again still
     // navigates — "already showing that URL" is not the same as showing it,
     // if manual browsing has since moved the page.
-  }, [paneId, previewUrl, previewSeq])
+  }, [paneId, openId, previewUrl, previewSeq])
 
   useEffect(() => {
     previewUrlRef.current = previewUrl
     previewSeqRef.current = previewSeq
+    openIdRef.current = openId
   })
 
   // Mirror the real page URL into the bar — but only on an actual URL change and
@@ -1493,12 +1511,12 @@ export function BrowserPane({
             ✂
           </button>
         )}
-        {closable && (
+        {(closable || standsFor?.closable) && (
           <button
             // The close for the middle pane, on the pane itself — where a close
             // belongs. Set apart from the nav buttons so it reads as the way out.
             className="browser-nav-btn browser-close-btn"
-            onClick={() => toggleBrowser(workspaceId, true)}
+            onClick={() => toggleBrowser(paneId.split('::')[0], true)}
             title="Close this preview pane"
           >
             ✕

@@ -378,6 +378,28 @@ describe('waiting downloads of other pages (N1)', () => {
     expect(list(beside)).toEqual([])
   })
 
+  it('finished downloads of closed tabs count in the twenty rows a tab shows', async () => {
+    const beside = `${paneId}::t1-ab`
+    tabs = [beside]
+    const tab = new Wc(ses)
+    more.set(tab, { id: beside, window: win, visible: true })
+    const list = (): Row[] => call('browser:downloads-now', from(win), beside) as Row[]
+    const going = Array.from({ length: 5 }, (_, i) => ((gesture = `e${n}-${i}`), load(`https://shop.example/left${i}.zip`)))
+    close(paneId)
+    going.forEach((g) => g.end())
+    await vi.waitFor(() => expect(list().filter((r) => r.state === 'done')).toHaveLength(5))
+    for (let i = 0; i < 20; i++) {
+      gesture = `f${n}-${i}`
+      load(`https://shop.example/own${i}.zip`, undefined, tab).end()
+      await vi.waitFor(() => expect(list().at(-1)).toMatchObject({ name: `own${i}.zip`, state: 'done' }))
+    }
+    gesture = `f${n}-last`
+    load('https://shop.example/last.zip', undefined, tab)
+    expect(list().filter((r) => r.state === 'done')).toHaveLength(20)
+    expect(list()[0].name).toBe('own0.zip')
+    list().forEach((r) => call('browser:download-act', from(win), r.id, 'cancel'))
+  })
+
   it('a deleted chat keeps no list: what runs finishes, the rest is forgotten', async () => {
     tabs = [`${paneId}::t1`]
     gesture = 'd1'

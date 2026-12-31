@@ -20,6 +20,12 @@ that only looks sees "denied" until the person allows it. The lock in the addres
 (its tools stay on one tab). `personActedIn` tells them apart. The keyboard goes with the tab (`keyboardMoves`): left with the
 old page, the next ⌘W closed that one. Page keys (`browserKey`) work only while the page has the keyboard.
 
+**Which tab stands for a chat** (`shared/chat-tabs.ts`, `chatTab`): its first tab, or when that is closed the one in front. Opened files and
+addresses, chat links, previews, the file's chip, ⌘R, the pane's ✕ and the phone all go by it: `BrowserTabs` gives that tab `standsFor`, main asks
+`standingTab` / `agentChatTab` (`main/chat-browser-tabs.ts`), which remember a chat's tabs while it is off screen and learn the saved ones at the start
+(`lib/chat-tabs.ts`). Never send anything to "<project>::<chat>" as if it were a page: on 2026-12-31 files opened after the first tab was closed
+went nowhere. An opened file brings its tab to the front and loads once (`handledPreviewSeq`), not again in the next tab that stands in.
+
 **Downloads** (`main/page-downloads.ts`, rules and words `shared/page-downloads.ts`). The person's click saves to Downloads at once. A program, an agent's click or a page
 on its own waits as a row; until the yes it is only `<userData>/browser-downloads/<id>.part`. Files get macOS's quarantine
 mark (Electron sets none). A program is never opened from the row.
@@ -30,7 +36,7 @@ what only waits for a yes in other pages never blocks a file the person clicked.
 A closed tab ends its page (`browser:destroy`) and what waits or is paused there (`closePaneDownloads`); a download the person agreed
 to runs on, shown in the tabs left in that browser (`browserOf`), where it can be stopped. **A chat's first tab has the chat's own id**, so
 `browser:destroy` means one tab only; a deleted chat is `browser:destroy-workspace` with "<project>::<chat>" (on 2026-12-31 one message did
-both and closing the first tab ended them all). The saved tabs need not hold the first one. A page that sleeps or is revived keeps its rows (`closePane`). Both in `e2e/browser-closed-tab.spec.ts`. "Save As…" (`saveTo`) belongs to its page and one download, ends
+both and closing the first tab ended them all). A page that sleeps or is revived keeps its rows (`closePane`). Both in `e2e/browser-closed-tab.spec.ts`. "Save As…" (`saveTo`) belongs to its page and one download, ends
 when the page goes elsewhere or after a minute, and replaces nothing until the file is whole and marked. No mark: not kept, and the row says why.
 
 **Who may call** (`main/pane-caller.ts`). Every channel about a pane, reads too, answers only the main frame of the window that pane is in

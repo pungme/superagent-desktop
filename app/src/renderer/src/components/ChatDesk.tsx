@@ -1141,9 +1141,10 @@ export const ChatDesk = memo(function ChatDesk({
     // is no meaningfully different "harder" reload to offer here.
     const onReload = (): void => {
       if (!browserOpen) return
-      window.cove.browserReload(browserPaneId)
+      const paneId = useStore.getState().standIn[browserPaneId] ?? browserPaneId
+      window.cove.browserReload(paneId)
       window.dispatchEvent(
-        new CustomEvent('cove:browser-reload-feedback', { detail: { paneId: browserPaneId } })
+        new CustomEvent('cove:browser-reload-feedback', { detail: { paneId } })
       )
     }
     // The command palette's "Open simulator" / "Toggle todo board": both

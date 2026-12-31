@@ -469,6 +469,9 @@ interface CoveState {
   startHookListener: () => void
 
   previewUrls: Record<string, string>
+  /** By chat pane id: the tab that stands for the chat while its first tab is closed (shared/chat-tabs.ts). */
+  standIn: Record<string, string>
+  setStandIn: (basePaneId: string, tabId: string) => void
   /**
    * Bumped by openUrl for each explicit "show me this" request. The pane keeps
    * its last page when merely re-shown; this is how it tells a fresh request
@@ -1298,6 +1301,9 @@ export const useStore = create<CoveState>((set, get) => ({
   exitOverlay: () => set((s) => ({ overlayCount: Math.max(0, s.overlayCount - 1) })),
   hooksEnabled: false,
   previewUrls: {},
+  standIn: {},
+  setStandIn: (base, tab) =>
+    set((s) => ((s.standIn[base] ?? base) === tab ? s : { standIn: { ...s.standIn, [base]: tab } })),
   previewSeq: {},
   reloadOnIdle: {},
   previewDirty: {},
