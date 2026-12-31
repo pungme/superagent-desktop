@@ -2,7 +2,7 @@ import { nameForOthers } from './incognito-ids'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { sayDoing } from './user-app-start'
 import { z } from 'zod'
-import { doneByAgent, OFFERED } from '../shared/app-catalog'
+import { doneByAgent, OFFERED, runsItself } from '../shared/app-catalog'
 import { addCatalogApp } from './user-app-catalog'
 import { APP_COLORS, APP_ICONS, cleanAppName, RESERVED_NAME, reservedName, type UserApp } from '../shared/user-apps'
 import { askedForApp } from '../shared/user-apps-ask'
@@ -291,7 +291,7 @@ export function registerUserAppTools(
     }
   )
   const mine = own()
-  if (mine && doneByAgent(mine))
+  if (mine && doneByAgent(mine) && !runsItself(mine))
     server.registerTool(
       'apps_hand_in',
       {

@@ -511,7 +511,7 @@ export function buildManifest(input: {
   /** The person's local main is behind its remote (a quiet note, and a Pull they can ask for). */
   mainBehind?: MainBehind
   /**
-   * Done agents Main already saw in full (summary and pictures) in an earlier state block: one short
+   * Quiet agents (done, later, waiting, stopped) Main already saw in full (summary and pictures) in an earlier state block: one short
    * line each, with the state, the branch and the start of the summary (token audit 2026-11-30).
    */
   shortDone?: (s: ConductorSession) => boolean
@@ -522,8 +522,10 @@ export function buildManifest(input: {
     `Project: ${input.project}. Routing: ${input.routing === 'auto' ? 'Auto' : 'Confirm'}.`,
     live.length ? 'Sessions:' : 'No sessions yet.'
   ]
+  let cut = false
   for (const s of live) {
     const short = !!input.shortDone?.(s) && !s.ask && !s.check
+    cut ||= short && (s.summary?.length ?? 0) > 100
     const bits = short
       ? [
           agentName(s) || '—',
@@ -562,6 +564,7 @@ export function buildManifest(input: {
         ].filter(Boolean)
     lines.push(`- ${bits.join(' · ')}`)
   }
+  if (cut) lines.push('A summary that ends in … is cut: conductor_list_sessions has the rest.')
   for (const o of overlaps(input.sessions))
     lines.push(
       `Overlap: ${agentName(o.a) || o.a.title} and ${agentName(o.b) || o.b.title} both change ${o.files.slice(0, 3).join(', ')}${o.files.length > 3 ? ` +${o.files.length - 3} more` : ''}.`

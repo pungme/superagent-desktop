@@ -797,7 +797,7 @@ interface EasyChatProps {
   /** The same in a very narrow column, where the box holds a word. */
   hintShort?: string
   /** An app whose agent does part of its work: the chat is there to ask, too. */
-  asks?: boolean | string
+  asks?: boolean | string | { says: string }
   /** Main says this chat's agent is at work, on a turn this view did not start (an app being built). */
   working?: boolean
   /** Told when a card in this chat waits for the person, and when it no longer does. */
@@ -9123,7 +9123,9 @@ export const EasyChat = memo(function EasyChat({
           {shownItems.length === 0 && (ready || suspended) && (
             <div className="easy-empty">
               <p>
-                {asks
+                {typeof asks === 'object'
+                  ? asks.says
+                  : asks
                   ? typeof asks === 'string'
                     ? `${agentName} does the work here: ${asks[0].toLowerCase()}${asks.slice(1)}. Tell it what to start with.`
                     : `Ask ${agentName} to do the work here, in the words on its page or your own.`
@@ -9488,7 +9490,7 @@ export const EasyChat = memo(function EasyChat({
               const words = describeApproval(myGuardrailAsk.preview, myGuardrailAsk.toolName)
               return (
                 <strong data-testid="guard-line">
-                  {agentName} {words.line.replace(/^Wants/, 'wants')}
+                  {myGuardrailAsk.card?.once ?? agentName} {words.line.replace(/^Wants/, 'wants')}
                   {words.risk && (
                     <span className="apx-careful" title={`Careful: ${words.risk}`}>
                       careful · {words.risk}
@@ -9499,12 +9501,16 @@ export const EasyChat = memo(function EasyChat({
             })()}
           </div>
           <p className="easy-guard-why">
-            {myGuardrailAsk.kind === 'permission'
+            {myGuardrailAsk.card?.once
+              ? myGuardrailAsk.card.note
+              : myGuardrailAsk.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
               : 'This turn read web, email or an agent’s page that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
           <CommandPreview
+            key={myGuardrailAsk.requestId}
+            open={!!myGuardrailAsk.card?.once}
             command={
               (myGuardrailAsk.toolName === UPLOAD_TOOL &&
                 describeApproval(myGuardrailAsk.preview, UPLOAD_TOOL).command) ||
@@ -9521,15 +9527,17 @@ export const EasyChat = memo(function EasyChat({
               onAllow={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
               onDeny={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
               extra={
-                <button
-                  type="button"
-                  className="perm-extra"
-                  title="Allow this and anything else it asks until its turn ends"
-                  onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
-                  data-testid="guard-allow-turn"
-                >
-                  Allow for this turn
-                </button>
+                myGuardrailAsk.card?.once ? undefined : (
+                  <button
+                    type="button"
+                    className="perm-extra"
+                    title="Allow this and anything else it asks until its turn ends"
+                    onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
+                    data-testid="guard-allow-turn"
+                  >
+                    Allow for this turn
+                  </button>
+                )
               }
             />
           </div>

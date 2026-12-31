@@ -182,7 +182,10 @@ import {
   conductorTurnPrefix,
   afterCompact,
   compactingBegan,
+  backToRead,
+  compactingGaveUp,
   forgetSentState,
+  stateRead,
   setGeneratingProbe,
   setBackgroundProbe,
   setCleanupProbes,
@@ -253,6 +256,7 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { registerInbox } from './inbox'
 import { catchAppFiles } from './user-app-share'
 
 catchAppFiles()
@@ -792,10 +796,13 @@ app.whenReady().then(async () => {
       if (chatId) afterCompact(chatId, pre, post)
     }
   )
-  // Its last state block is gone, or was never read: the next one goes whole (shared/conductor-state-block.ts).
+  // What of the state block its conversation still holds decides how much the next one says (conductor-tools.ts).
   agentBus.on('compacting', ({ chatId }: { chatId?: string }) => chatId && compactingBegan(chatId))
-  for (const gone of ['started', 'unread'])
-    agentBus.on(gone, ({ chatId }: { chatId?: string }) => chatId && forgetSentState(chatId))
+  agentBus.on('compacting-ends', ({ chatId }: { chatId?: string }) => chatId && compactingGaveUp(chatId))
+  agentBus.on('all-read', ({ chatId }: { chatId?: string }) => chatId && stateRead(chatId))
+  agentBus.on('unread', ({ chatId }: { chatId?: string }) => chatId && backToRead(chatId))
+  agentBus.on('started', ({ chatId, resume }: { chatId?: string; resume?: string }) => chatId && backToRead(chatId, resume ?? null))
+  agentBus.on('resume-lost', ({ chatId }: { chatId?: string }) => chatId && forgetSentState(chatId))
   // In the log, so every phone shows it; the window has its own line with the seconds (WaitingLine).
   agentBus.on('waits-for-room', ({ chatId, text }: { chatId: string; text: string }) => {
     void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text }))
@@ -983,6 +990,7 @@ app.whenReady().then(async () => {
   registerConnectorsIpc()
   registerDrafts()
   registerUserApps()
+  registerInbox()
   void watchScreenshots()
   registerFilesIpc()
   registerChatCopyIpc()
