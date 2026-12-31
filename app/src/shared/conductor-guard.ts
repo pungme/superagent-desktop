@@ -14,6 +14,8 @@
  * themselves, and the version bump is what releases.
  */
 
+import { goOf, type Answered } from './answered-by'
+
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
   what: string
@@ -240,6 +242,8 @@ export interface PersonMessage {
   source?: string
   /** The message this one answers (a quoted reply, or the question of the ask tapped). */
   replyTo?: { role?: string; text?: string }
+  /** A pick or a bare go: whose question it answers (shared/answered-by.ts). */
+  answers?: Answered
 }
 
 /**
@@ -342,4 +346,39 @@ export function guardBrief(
     return { ok: true }
   }
   return { ok: false, why: refusalText(m, cmp), match: m }
+}
+
+/**
+ * `guardBrief` over the person's last messages, for a send to one agent (`ref`: "#796 WD-231"; none for a
+ * new one). A pick or a bare go is a go for the agent whose question it answered and no other
+ * (2026-12-31: "Merge into main" on #720's question would have let a brief tell #796 to merge); an order
+ * in the person's own words counts for every send, as before. Only ever stricter than `guardBrief`: what
+ * that refuses stays refused. `counted`: the words that count for this agent.
+ */
+export function guardSend(
+  text: string,
+  events: PersonMessage[],
+  ref?: string
+): { verdict: ReturnType<typeof guardBrief>; counted: string[] } {
+  const last = events.flatMap((e) => {
+    const words = personWordsOf(e)
+    return words ? [{ words, e }] : []
+  }).slice(-6)
+  const all = last.map((x) => x.words)
+  const elsewhere = last.filter(({ e }) => {
+    if (!e.answers?.binds || goOf(e.answers, ref) !== 'another') return false
+    // A ticket's key is no one agent: whoever is told to do that ticket's step has the go.
+    const whose = e.answers.agent!
+    return whose.startsWith('#') || !text.includes(whose)
+  })
+  const counted = last.filter((x) => !elsewhere.includes(x)).map((x) => x.words)
+  const before = guardBrief(text, all.join('\n'), all)
+  if (!before.ok || !elsewhere.length) return { verdict: before, counted }
+  const verdict = guardBrief(text, counted.join('\n'), counted)
+  if (verdict.ok) return { verdict, counted }
+  // Only the go of another agent covered it: say whose it was.
+  const whose = elsewhere
+    .map(({ e }) => `"${clip(e.text, 60)}" answered ${e.answers!.agent}'s question and is a go for ${e.answers!.agent} only`)
+    .join('; ')
+  return { verdict: { ...verdict, why: refusalText(verdict.match, all, `and the person has given no go for that here: ${whose}`) }, counted }
 }

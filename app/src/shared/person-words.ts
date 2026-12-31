@@ -1,4 +1,4 @@
-import { forbidsStep, isAgent, isBareGo, isStep, type Answered } from './answered-by'
+import { forbidsStep, goOf, isBareGo, isStep, type Answered } from './answered-by'
 import { matchMemory, matchWords, type MemoryRow } from './conductor-state-block'
 
 /**
@@ -146,11 +146,9 @@ export function sortPersonWords(messages: (string | PersonWord)[], brief: string
     .map((m) => ({ text: m.text.trim(), replyTo: m.replyTo || m.answers?.question || undefined, answers: m.answers }))
     .filter((m) => m.text && !BARE.test(m.text))
     .map((m): Sorted => {
-      const whose = m.answers?.agent
-      if (whose) {
-        if (to.agent !== undefined && isAgent(whose, to.agent)) return { ...m, a: 'yes' }
-        return { ...m, a: 'no', put: to.agent === undefined ? 'out' : 'also' }
-      }
+      const whose = m.answers && goOf(m.answers, to.agent)
+      if (whose === 'theirs') return { ...m, a: 'yes' }
+      if (whose === 'another') return { ...m, a: 'no', put: to.agent === undefined ? 'out' : 'also' }
       if (m.answers && isStep(m.text, m.answers)) return { ...m, a: 'no', put: 'also' }
       const a = overlap(m.text, about)
       if (a === 'everyday' && isBareGo(m.text) && forbidsStep(brief)) return { ...m, a: 'no', put: 'also' }
@@ -180,7 +178,7 @@ export function sortPersonWords(messages: (string | PersonWord)[], brief: string
     const m: PersonWord = {
       text: x.text,
       ...(x.replyTo ? { replyTo: x.replyTo } : {}),
-      ...(x.answers ? { answers: x.answers } : {})
+      ...(x.answers && goOf(x.answers, to.agent) !== 'unsure' ? { answers: x.answers } : {})
     }
     const after = first >= 0 && i > first
     if (x.put) res[x.put].push(m)

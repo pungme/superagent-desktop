@@ -258,6 +258,18 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(own.ok && own.text).toContain('their words win:')
   })
 
+  it('nor is it a go for the Conductor to have another agent merge', () => {
+    h.said = [ask720, 'Merge into main']
+    const text = 'The review passed. Merge your branch into main.'
+    for (const r of [guardDelegation('main', text, 'watch-4', '#796 #796'), guardDelegation('main', text)]) {
+      expect(r.ok).toBe(false)
+      expect(!r.ok && r.why).toContain("answered #720's question and is a go for #720 only")
+    }
+    expect(guardDelegation('main', text, 'silent-2', '#720 #720').ok).toBe(true)
+    h.said = [ask720, 'Merge into main', 'and merge the watch app as well']
+    expect(guardDelegation('main', text, 'watch-4', '#796 #796').ok).toBe(true)
+  })
+
   it('words relayed as an agent’s answer stay that agent’s', () => {
     h.said = [{ text: 'the second one', ts: 1 } as never]
     noteRelayed('main', { quote: 'the second one', agent: '#720', question: 'Which spacing?', at: Date.now() })

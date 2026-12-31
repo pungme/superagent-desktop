@@ -7,13 +7,20 @@
  * main/pending-person-messages.ts applies it, shared/person-words.ts sorts by it.
  */
 import { extractAsk, type ChoiceSpec } from './ask-block'
-import { norm, optionPick, parseAskRef } from './ask-link'
+import { norm, optionPick, parseAskRef, stripRelayLead } from './ask-link'
 
 export interface Answered {
   /** The agent whose question it was ("#720", "WD-231"); null when that cannot be told for sure. */
   agent: string | null
   /** The question, or Main's words the go came after. */
   question: string
+  /**
+   * Certain enough to refuse on: a pick, or a bare go to a question that names its agent. The send guard
+   * (conductor-guard.ts `guardSend`) counts such a go for that agent alone.
+   */
+  binds?: true
+  /** Other agents the question names too: whether it was theirs as well, nobody can say. */
+  others?: string[]
 }
 
 /** An ask block Main posted. */
@@ -25,24 +32,34 @@ export interface PostedAsk {
   used?: boolean
 }
 
-const GO_VERB =
-  /^(?:yes+|yep|yeah|ja|ok|okay|sure|go|do|approved?|confirm(?:ed)?|proceed|accept|lgtm|merge|release|ship|deploy|land|push|publish|submit|send|delete|remove|close|upload|install)$/
+const YES = /^(?:yes+|yep|yeah|ja|ok|okay|sure|approved?|confirm(?:ed)?|proceed|accept|lgtm)$/
+const GO_VERB = /^(?:go|do|merge|release|ship|deploy|land|push|publish|submit|send|delete|remove|close|upload|install)$/
+const IT = /^(?:it|that|this|them|these|those)$/
 const GO_WORDS = new Set(
   (
-    'ahead it that this them these those please pls plz now then and the a to into on in main master branch branches commit ' +
-    'beta stable testflight live prod production app store version build both all everything thanks thank you u can lets let s ' +
-    'us just also with for me fine good looks mach das los'
+    'ahead please pls plz now then and the a to into on in main master branch commit thanks thank you u can lets let s us ' +
+    'just also with for me fine good looks mach das los'
   ).split(' ')
 )
+/** With "it" or a "yes" they say where or how; alone they are what the order is about ("release a beta"). */
+const OBJECTS = new Set('beta stable testflight live prod production app store version build branches both all everything'.split(' '))
 /** Versions are no agent numbers: "release 2.1.38-beta.15". */
 const VERSION = /\bv?\d+(?:\.\d+)+(?:-[a-z]+\.?\d*)?\b/gi
 
-/** A go with no subject of its own ("yes", "merge it", "release a beta now"), or with an agent's number only. */
+/**
+ * A go with no subject of its own ("yes", "merge it", "yes, release a beta"), or with an agent's number
+ * only. "Release a beta", "push to testflight" and "release 2.1.4" say what they want: orders.
+ */
 export function isBareGo(text: string): boolean {
-  if (text.includes('?')) return false
-  const words = text.replace(VERSION, ' ').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-  const own = words.filter((w) => !/^\d+$/.test(w))
-  return own.length > 0 && own.length <= 14 && own.some((w) => GO_VERB.test(w)) && own.every((w) => GO_VERB.test(w) || GO_WORDS.has(w))
+  if (text.includes('?') || text.search(VERSION) >= 0) return false
+  const words = (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !/^\d+$/.test(w))
+  const points = YES.test(words[0] ?? '') || words.some((w) => IT.test(w))
+  return (
+    words.length > 0 &&
+    words.length <= 14 &&
+    words.some((w) => YES.test(w) || GO_VERB.test(w)) &&
+    words.every((w) => YES.test(w) || GO_VERB.test(w) || IT.test(w) || GO_WORDS.has(w) || (points && OBJECTS.has(w)))
+  )
 }
 
 const STEP =
@@ -77,7 +94,24 @@ function ownerOf(spec: ChoiceSpec & { agent?: unknown; ask?: unknown }): string 
   const ref = parseAskRef(spec.ask)
   return ref ? `#${ref.ticket}` : oneAgent(spec.question ?? '')
 }
-const askAnswered = (a: PostedAsk): Answered => ({ agent: ownerOf(a.spec), question: a.spec.question ?? '' })
+const answered = (agent: string | null, question: string, binds = true): Answered => ({
+  agent,
+  question,
+  ...(agent && binds ? { binds: true as const } : {})
+})
+/**
+ * "Merge + deploy all four" under a question that carries one agent's number (2026-12-18, #294 and three
+ * more): the go is not that one's alone.
+ */
+const SEVERAL = /\b(?:all|both|everything|each)\b/i
+const SEVERAL_ASKED = /\b(?:all|both)\s*(?:\?|of\b|(?:the\s+)?(?:\d+|two|three|four|five|six|seven|eight|nine|ten|agents|branches|fixes)\b)/i
+function askAnswered(a: PostedAsk, picked: string[] = []): Answered {
+  const question = a.spec.question ?? ''
+  const agent = ownerOf(a.spec)
+  if (picked.some((l) => SEVERAL.test(l)) || SEVERAL_ASKED.test(stripRelayLead(question))) return answered(null, question)
+  const others = agent?.startsWith('#') ? agentsIn(question).filter((x) => x.startsWith('#') && x !== agent) : []
+  return { ...answered(agent, question), ...(others.length ? { others } : {}) }
+}
 
 /** The last question in some words, else the words. */
 const questionIn = (text: string): string => text.match(/[^.?!\n]+\?/g)?.pop()?.trim() ?? text
@@ -104,10 +138,10 @@ export function answeredBy(
     const pool = open.length ? open : fits
     const hit = pool[pool.length - 1]
     hit.used = true
-    const found = askAnswered(hit)
+    const found = askAnswered(hit, optionPick(text, hit.spec))
     // The same button under two open questions, and neither quoted nor newest: nobody can say which.
     const sure = !!quote || hit.newest || pool.every((a) => ownerOf(a.spec) === found.agent)
-    return sure ? found : { ...found, agent: null }
+    return sure ? found : answered(null, found.question)
   }
   if (!isBareGo(text)) return undefined
   // "merge 819 into main" names its agent itself.
@@ -116,15 +150,18 @@ export function answeredBy(
     return { agent: own.length > 1 ? null : /^\d/.test(own[0]) ? `#${own[0]}` : own[0], question: m.replyTo ?? '' }
   if (m.replyTo?.trim()) {
     const hit = asks.filter(quoted).pop()
-    return hit ? askAnswered(hit) : { agent: oneAgent(m.replyTo), question: m.replyTo }
+    if (hit) return askAnswered(hit)
+    const q = questionIn(m.replyTo)
+    return answered(oneAgent(m.replyTo), m.replyTo, q.endsWith('?') && !!oneAgent(q))
   }
   const last = asks[asks.length - 1]
   if (last?.newest) return askAnswered(last)
   if (before && (before.includes('?') || agentsIn(before).length)) {
     const q = questionIn(before)
-    return { agent: oneAgent(q) ?? (agentsIn(q).length ? null : oneAgent(before)), question: q }
+    const named = oneAgent(q)
+    return answered(named ?? (agentsIn(q).length ? null : oneAgent(before)), q, !!named && q.endsWith('?'))
   }
-  return last && !last.used ? { ...askAnswered(last), agent: null } : undefined
+  return last && !last.used ? answered(null, last.spec.question ?? '') : undefined
 }
 
 /** Is the agent it answered the one this goes to (`ref`: "#593 WD-231")? */
@@ -141,11 +178,24 @@ export interface RelayedWords extends Answered {
   at: number
 }
 
-/** The person's messages, with those that were nothing but a relayed answer tied to the agent they went to. */
+/**
+ * The person's messages, with those that were nothing but a relayed answer tied to the agent they went to:
+ * for each relay the newest such message before it (an older "merge it" answered something else).
+ */
 export function withRelayed<T extends { text: string; at?: number; answers?: Answered }>(messages: T[], relayed: readonly RelayedWords[]): T[] {
   const plain = (s: string): string => norm(s).replace(/[.!\s]+$/, '')
-  return messages.map((m) => {
-    const r = relayed.filter((x) => plain(x.quote) === plain(m.text) && (m.at ?? 0) <= x.at).pop()
-    return r ? { ...m, answers: { agent: r.agent, question: r.question } } : m
-  })
+  const out = [...messages]
+  for (const r of relayed) {
+    const i = messages.findLastIndex((m) => plain(m.text) === plain(r.quote) && (m.at ?? 0) <= r.at)
+    if (i >= 0) out[i] = { ...messages[i], answers: answered(r.agent, r.question, isBareGo(messages[i].text) || !!messages[i].answers?.binds) }
+  }
+  return out
+}
+
+/** Whose go it is, seen from the agent a send goes to (`ref`; none for a new agent). */
+export function goOf(a: Answered, ref?: string): 'theirs' | 'another' | 'unsure' {
+  if (!a.agent) return 'unsure'
+  if (ref === undefined) return 'another'
+  if (isAgent(a.agent, ref)) return 'theirs'
+  return a.others?.some((x) => isAgent(x, ref)) ? 'unsure' : 'another'
 }
