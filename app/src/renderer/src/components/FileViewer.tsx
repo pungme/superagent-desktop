@@ -129,8 +129,9 @@ function FileDocument({
       }
       loadedRef.current = true
       const kept = unsaved.get(path)
+      // This document has them from here on; leaving with them still unsaved keeps them again.
+      unsaved.delete(path)
       if (!kept || kept.draft === text) {
-        unsaved.delete(path)
         setContent(text)
         setDraft(text)
         savedRef.current = text
