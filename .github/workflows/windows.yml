@@ -43,8 +43,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -61,7 +61,7 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/app-deps
       - name: Unit tests
         # Reported, not gating yet: tests written with Mac paths are being made
@@ -75,7 +75,7 @@ jobs:
       - name: Failures that are new
         if: always()
         run: node scripts/ci-new-failures.mjs win-results/vitest.xml scripts/windows-known-failures.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: windows-unit-${{ matrix.shard }}
@@ -86,7 +86,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/app-deps
 
       - name: Build the app
@@ -111,7 +111,7 @@ jobs:
         env:
           REAL_GIT_DOWNLOAD: "1"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: windows-results
@@ -124,7 +124,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/app-deps
 
       - name: Build the app
@@ -182,14 +182,14 @@ jobs:
           $bmp.Save((Join-Path (Resolve-Path win-results\shots) '00-installed-app-desktop.png'))
           Stop-Process -Id $p.Id -Force
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: windows-installed-app
           path: app/win-results/
           if-no-files-found: ignore
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: unchecked-installer
           retention-days: 1
@@ -209,11 +209,11 @@ jobs:
       run:
         working-directory: .
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: unchecked-installer
           path: installer
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: SuperAgent-Setup
           compression-level: 0
