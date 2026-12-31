@@ -389,6 +389,41 @@ function freshen(l: Live): void {
   l.view.webContents.reload()
 }
 
+const DARK_RULE = /prefers-color-scheme\s*:\s*dark/i
+/**
+ * Whether the page is made for the dark: it says so, has rules for it, or its words are light. If not
+ * known, its style files, which a page without an origin cannot read itself. Asked in a world of our
+ * own, so it only reads. The phone asks the same (AppPageScripts.swift, saysDark).
+ */
+const SAYS_DARK = String.raw`(() => {
+  const says = (t) => /\bdark\b/i.test(t), query = (t) => ${DARK_RULE}.test(t ?? '')
+  const has = (rules) => [...rules].some((r) => query(r.media?.mediaText) || (r.cssRules && has(r.cssRules)) || (r.styleSheet && within(r.styleSheet)))
+  const files = [...document.querySelectorAll('link[rel~="stylesheet" i]')].map((l) => l.href)
+  const within = (sheet) => { try { return query(sheet.media.mediaText) || has(sheet.cssRules) } catch { files.push(sheet.href); return false } }
+  const c = document.body && getComputedStyle(document.body).color.match(/^rgba?\((\d+), (\d+), (\d+)/)
+  return says(getComputedStyle(document.documentElement).colorScheme) ||
+    [...document.querySelectorAll('meta[name="color-scheme" i]')].some((m) => says(m.content)) ||
+    [...document.styleSheets, ...document.adoptedStyleSheets].some(within) ||
+    !!c && 0.3 * c[1] + 0.6 * c[2] + 0.1 * c[3] > 140 || files.slice(0, 50).map(String)
+})()`
+/** One that is not has the engine's black words, and nothing behind them: on the dark ground nobody can read it. */
+function groundOf(id: string, view: WebContentsView): void {
+  const wc = view.webContents
+  const darkFile = (url: unknown): boolean => {
+    const f = readAppFile(paths(id).files, id, String(url))
+    return f.ok && DARK_RULE.test(f.body.toString('utf8'))
+  }
+  wc.on('dom-ready', () => {
+    void wc.executeJavaScriptInIsolatedWorld(1001, [{ code: SAYS_DARK }]).then(
+      (r) => {
+        const dark = Array.isArray(r) ? r.some(darkFile) : r === true
+        if (!wc.isDestroyed()) view.setBackgroundColor(dark ? '#00000000' : '#ffffff')
+      },
+      () => undefined
+    )
+  })
+}
+
 const opening = new Map<string, Promise<Live>>()
 function open(window: BrowserWindow, id: string): Promise<Live> {
   const l = live.get(id)
@@ -401,6 +436,7 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     // Clear, so the page's own ground shows and nothing flashes white in the dark.
     view.setBackgroundColor('#00000000')
     const wc = view.webContents
+    groundOf(id, view)
     const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, pressedAt: 0, watcher: null }
     try {
       await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d), pages: pagesFor(id), aside: (rows) => keepAside(id, rows) }, (name, inputs) =>

@@ -431,6 +431,8 @@ Review note: `.superagent/apps-ios/PLAN.md`. iOS side: `SuperAgent/Sources/Featu
   `kept-aside.json`. The other order too: a newer page that writes over a late entry it never saw. The start such a save causes does
   not push the page that is still going off the list, so its second save counts.
   The records are per app, not per view (`pagesOf`): a view that is closing (up to 3 s) still saves while the phone does or the app is open again.
+- **Ground:** the view is clear, so a page that is not made for the dark (`color-scheme`, a `prefers-color-scheme: dark` rule, also in its style files, or light words) had black words on the dark. It gets white
+  (`groundOf`; on the phone `LockedPage.setGround`). Asked in an isolated world, on `dom-ready`.
 - **Text goes to the phone whole** (`wellFormed`, apps-core.ts): half an emoji, which JavaScript cuts without a word, becomes
   U+FFFD, names that would collide get one more. Only in what is sent: a phone's change is written under the
   name the entry has here (`joinChanges`), and nothing else is touched. Swift cannot read it otherwise. The phone compares names and values by bytes.
