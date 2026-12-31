@@ -357,6 +357,12 @@ export function runsSomething(chatId: string): boolean {
   return false
 }
 
+/** Background work of a chat's agent runs, for certain: only Claude says so, any other agent counts as none. */
+export function backgroundRuns(chatId: string): boolean {
+  for (const s of sessions.values()) if (s.chatId === chatId && s.provider === 'claude' && (s.background ?? 0) > 0) return true
+  return false
+}
+
 export function listSessions(): AgentSessionInfo[] {
   return [...sessions.values()].map((s) => ({
     id: s.id,
