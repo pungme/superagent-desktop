@@ -272,12 +272,96 @@ const isDataUrl = (a: string): boolean =>
   // eslint-disable-next-line no-control-regex
   /^(--[a-z-]+=)?data:/i.test(a.replace(/[\0-\x20]/g, ''))
 
-/** An interpreter's own arguments: what comes before the script it runs. */
-function beforeScript(argv: string[]): string[] {
-  const at = argv.findIndex(
-    (a, i) => i > 0 && !a.startsWith('-') && /[/.]/.test(a) && !LOADS.test(argv[i - 1])
-  )
-  return argv.slice(1, at < 0 ? undefined : at)
+/** node's switches that take the next word as their value (its own list, 22.23), beside those in LOADS. */
+const NODE_TAKES = new RegExp(
+  '^(-C|--(' +
+    'conditions|title|run|input-type|env-file(-if-exists)?|(inspect|debug)-port|inspect-publish-uid|' +
+    'watch-(path|kill-signal)|test-(concurrency|timeout|shard|(name|skip)-pattern|reporter(-destination)?|coverage-\\w+)|' +
+    '(diagnostic|report|icu-data|cpu-prof|heap-prof)-dir|(cpu|heap)-prof-(name|interval)|report-(filename|signal)|' +
+    'redirect-warnings|disable-(warning|proto)|unhandled-rejections|dns-result-order|trace-(require-module|event-(categories|file-pattern))|' +
+    'tls-(cipher-list|keylog)|openssl-config|secure-heap(-min)?|use-largepages|v8-pool-size|stack-trace-limit|' +
+    'max-(http-header-size|old-space-size-percentage)|heapsnapshot-(signal|near-heap-limit)|snapshot-blob|build-snapshot-config|' +
+    'localstorage-file|allow-fs-(read|write)|security-revert|network-family-autoselection-attempt-timeout|' +
+    'experimental-(config-file|sea-config|default-type|test-isolation)))$'
+)
+/**
+ * Beside INLINE: `code`, how else a language takes code in a switch (attached: `-cimport os`), and `takes`, the
+ * switches whose next word is a value and not the script. `only`: its `-r` or `-c` mean something else, so not INLINE.
+ */
+const SWITCHES: { name: RegExp; code?: RegExp; takes?: RegExp; only?: true }[] = [
+  { name: /^(python|pypy)[\d.]*$/, code: /^-[^-cmWX]*c/, takes: /^-[^-cmWX]*[WX]$/ },
+  {
+    name: /^perl[\d.]*$/,
+    // `-MPOSIX`, `-MList::Util=sum` and `-M'POSIX qw(floor)'` name a module; anything more is run as code.
+    code: /^-[^-mMIxFDiV:]*([eE]|[mM](?!-?[\w:.]+(=.*| +[\d.]+| +qw\([\w\s:]*\))?$))/s,
+    takes: /^-[^-CmMIxFDiV:]*I$/
+  },
+  // Not `-E…`: that is ruby's text encoding.
+  { name: /^ruby[\d.]*$/, code: /^-[^-CEFiIrxX:]*e/, takes: /^-[^-CEFiIrxX:]*[CIX]$/ },
+  { name: /^(node|nodejs)$/, takes: NODE_TAKES },
+  { name: /^deno$/, takes: /^--(import-map|config|lock|cert|location|env-file)$/ },
+  { name: /^bun$/, takes: /^(-d|-l|--(cwd|config|env-file|define|conditions|tsconfig-override))$/ },
+  {
+    name: /^tsx$/,
+    code: /^(-e|-p|-pe|--(eval|print)(=.*)?)$/s,
+    takes: new RegExp(`${NODE_TAKES.source}|^--tsconfig$`),
+    only: true
+  },
+  {
+    name: /^ts-node(-esm|-script|-transpile-only|-cwd)?$/,
+    code: /^(-[a-zA-Z]*e|-p|--(eval|print)(=.*)?)$/s,
+    takes: /^(-[POCI]|--(project|compiler-options|compiler|ignore|ignore-diagnostics|cwd|script-mode))$/,
+    only: true
+  }
+]
+
+/** Code written in the command itself, before the script it runs. What comes after that is the script's own. */
+function inlineCode(argv: string[]): boolean {
+  const base = baseOf(argv[0] ?? '')
+  if (base === 'npx') return npxCode(argv)
+  const own = SWITCHES.find((x) => x.name.test(base))
+  if (!own?.only && !INTERPRETER.test(base)) return false
+  // No switch before the next word could own it: with node that word is the script, whatever it is called.
+  let free = true
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]
+    // node reads --env_file as --env-file.
+    const flag = a.startsWith('--') ? a.replace(/_/g, '-') : a
+    if (isDataUrl(a) || own?.code?.test(flag)) return true
+    if (a.startsWith('-')) {
+      if (!own?.only && INLINE.test(flag)) return true
+      free = LOADS.test(flag) || !!own?.takes?.test(flag)
+      // A value that looks like a switch is looked at as one.
+      if (free && argv[i + 1] !== undefined && !argv[i + 1].startsWith('-')) {
+        i++
+        if (LOADS.test(flag) && isDataUrl(argv[i])) return true
+      }
+      continue
+    }
+    if (/[/.]/.test(a) || (free && /^node(js)?$/.test(base) && !/^(inspect|debug)$/.test(a)))
+      return false
+    if (!own?.only && INLINE.test(a)) return true
+    free = false
+  }
+  return false
+}
+
+const NPX_ALONE =
+  /^(-[yqsdvhf]+|--(yes|no|no-.+|quiet|silent|verbose|force|offline|prefer-offline|prefer-online|ignore-scripts|legacy-peer-deps|workspaces|include-workspace-root))$/
+/** `npx -c "…"` is a line for a shell; else npx starts a program, and that may be one of ours: `npx tsx -e "…"`. */
+function npxCode(argv: string[]): boolean {
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]
+    if (a !== '--' && a.startsWith('-')) {
+      if (/^--?(c|call?)(=|$)|^-[a-z]*c$/.test(a)) return true
+      if (!a.includes('=') && !NPX_ALONE.test(a) && !argv[i + 1]?.startsWith('-')) i++
+      continue
+    }
+    const [program, ...rest] = argv.slice(a === '--' ? i + 1 : i)
+    // tsx@4 is tsx.
+    return !!program && inlineCode([program.replace(/(.)@[^/]*$/, '$1'), ...rest])
+  }
+  return false
 }
 
 /** Why this command never gets a key, or null. */
@@ -287,10 +371,7 @@ export function refusedCommand(argv: string[]): string | null {
   // Homebrew's GNU tools carry a g in front (gcat, gbase64).
   if (REFUSED.has(base) || (base.startsWith('g') && REFUSED.has(base.slice(1))))
     return `${base} only prints, copies or passes on what it is given, so it never gets a key. Give the key to the program that needs it, directly (no shell, no pipes)`
-  if (
-    INTERPRETER.test(base) &&
-    (argv.length === 1 || beforeScript(argv).some((a) => INLINE.test(a) || isDataUrl(a)))
-  )
+  if ((INTERPRETER.test(base) && argv.length === 1) || inlineCode(argv))
     return `${base} with code in the command itself never gets a key. Put the code in a file in the project and run that file`
   return null
 }

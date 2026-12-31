@@ -573,6 +573,7 @@ export function registerKeyTools(
       if (!says) return text('Not run: say in what_for what this is for.')
       const uses: KeyUse[] = []
       const ids: string[] = []
+      const saved: number[] = []
       for (const k of keys) {
         const rec = vault().find(ctx.workspaceId, k.key)
         if (!rec)
@@ -592,6 +593,7 @@ export function registerKeyTools(
           if (no) return text(`Not run: ${no}.`)
         }
         ids.push(rec.id)
+        saved.push(rec.updatedAt)
         uses.push({
           key: rec.name,
           as: k.give_as,
@@ -720,13 +722,15 @@ export function registerKeyTools(
         )
         return kept
       }
+      // The keys the card was drawn for: one pasted over since is another key, under the same id.
+      const sameKeys = (): boolean =>
+        ids.every((id, i) => {
+          const r = vault().find(ctx.workspaceId, uses[i].key)
+          return r?.id === id && r.updatedAt === saved[i]
+        })
       const same = (): boolean => {
         try {
-          return (
-            commandHash(found, uses, cwd) === hash &&
-            codeAsShown() &&
-            ids.every((id, i) => vault().find(ctx.workspaceId, uses[i].key)?.id === id)
-          )
+          return commandHash(found, uses, cwd) === hash && codeAsShown() && sameKeys()
         } catch {
           return false // the program is gone
         }
@@ -747,7 +751,7 @@ export function registerKeyTools(
               workspaceId: ctx.workspaceId,
               // The card's own words too, but not what the agent says it is for: that is no part of what runs.
               // The code beside a script counts: changed while the card is up, it is another question.
-              mark: `key ${'no' in standing ? hash : standing.hash} ${ids.join(',')} ${preview}`,
+              mark: `key ${'no' in standing ? hash : standing.hash} ${ids.map((id, i) => `${id}@${saved[i]}`).join(',')} ${preview}`,
               refs: ids,
               open: (signal, life) =>
                 requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, life),
@@ -756,7 +760,8 @@ export function registerKeyTools(
               signed: true,
               onAlways: always,
               onHour: hour,
-              still: same
+              still: same,
+              void: () => !sameKeys()
             },
             extra.signal,
             USE_WAIT_MS

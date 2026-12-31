@@ -40,6 +40,8 @@ export interface Question {
   signed?: boolean
   /** Before it is put up again: is it still the same question? */
   still?: () => boolean
+  /** What it was about is gone (its key was replaced): a yes after the call had ended is for nothing. */
+  void?: () => boolean
 }
 
 interface Open {
@@ -79,6 +81,11 @@ function raise(q: Question): Open {
       }
       if (o.waiter) return o.waiter(a)
       // The call that asked is over: the yes waits for the next one, the agent is told either way.
+      if (a !== 'deny' && q.void?.()) {
+        const late = `The person allowed ${q.about}, but what it was for was replaced meanwhile, so that yes does not count. ${q.thenCall}`
+        void tell(q.chatId, `[Superagent] ${late}`).catch(() => undefined)
+        return
+      }
       const hour = a === 'hour' && !!q.onHour
       if (hour) q.onHour?.()
       const kept = hour || (a === 'always' && !!q.onAlways?.())

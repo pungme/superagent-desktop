@@ -38,6 +38,12 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 - **Three gaps closed after the review of the wide Always** (2026-12-31): inline code is also refused behind `--import` / `--require` / `-r`,
   as `--eval=…` and as a `data:` address (`beforeScript`); an Always taken back while a batch runs stops the commands that have not started
   (`stands`; a yes for this once runs to its end); one Always for two keys, removed at either, goes from both (`disallow` = `drop`).
+- **After the review of the hour** (2026-12-31): a yes counts only for the key its card was drawn for, by id and `updatedAt` (a key pasted
+  over keeps its id), also when it comes after the call had ended (`Question.void`). Archiving a chat or project and closing an agent drop
+  their open cards (`dropSecureAsks`), as deleting does; every such question goes, a login's or a mail's too.
+- **Inline code** (`inlineCode`, `SWITCHES` in shared/keys.ts) is read switch by switch: attached (`-cimport os`), behind a switch with a
+  value (`NODE_TAKES` is node 22.23's own list), `perl -M…;code`, tsx / ts-node `-e`, `npx -c` and `npx tsx -e`, `data:` scripts. It is a
+  nudge to use a file, not a wall: `npm exec -c`, `uv run python -c` and unknown programs still get a card, which shows all of the code.
 - **TypeScript** (`loaderOf`): node with ONE `--import` / `--require` of the loader file of an installed tsx or ts-node, given as a path. Its
   real path has to be `…/node_modules/<package>/<known file>` and the whole package counts (`whole`). `--import` is read as an address:
   `%`, `?`, `#`, `//` are not taken. All other forms are wide. A tsconfig above the script's folder is a setting, not checked.

@@ -1126,6 +1126,56 @@ describe('Always allow', () => {
     expect(await hours()).toEqual([])
   })
 
+  const NEW_TOKEN = 'another-made-up-key-998877'
+  const press: [string, () => Promise<unknown>][] = [
+    ['once', () => answer(true)],
+    ['always', () => answer(true, true)],
+    ['an hour', () => pressHour()]
+  ]
+  for (const [kind, yes] of press) {
+    it(`a key pasted over while its card is up: “${kind}” is not for the new one`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      jsSetup()
+      const r = a.call('run_with_key', js())
+      await gate()
+      await keep(a, NEW_TOKEN)
+      await yes()
+      const out = await r
+      expect(out).toContain('Not run')
+      expect(out).not.toContain('good')
+      expect(await hours()).toEqual([])
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    })
+    it(`the same when “${kind}” comes after the call had ended, and a new call gets its own card`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      jsSetup()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const r = a.call('run_with_key', js())
+        for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+        await vi.advanceTimersByTimeAsync(151_000)
+        expect(await r).toContain('Not run yet')
+      } finally { vi.useRealTimers() }
+      await keep(a, NEW_TOKEN)
+      const cards = keyCards()
+      const stop = new AbortController()
+      const again = a.call('run_with_key', js(), stop.signal).catch(() => 'stopped')
+      await vi.waitFor(() => expect(keyCards()).toBe(cards + 1), 4000)
+      stop.abort(); await again
+      // The first card, drawn for the key before.
+      const first = h.said.map((x) => (Array.isArray(x) && x[0] === 'guardrail:ask' ? (x[1] as { requestId: string; kind: string }) : null)).find((x) => x?.kind === 'login')!
+      for (const x of h.said) if (Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { requestId: string }).requestId !== first.requestId) done.add((x[1] as { requestId: string }).requestId)
+      await yes()
+      await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
+      expect(await hours()).toEqual([])
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    })
+  }
+
   it('an hour pressed after the call had ended starts then, and leaves no spare yes once removed', async () => {
     const a = await agent()
     await keep(a, TOKEN)
