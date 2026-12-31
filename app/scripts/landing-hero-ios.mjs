@@ -21,9 +21,10 @@ const events = (step) => step.talk.flatMap((x, n) => 'start' in x
   : [...(n && x.msg.role === 'user' ? [{ kind: 'turn_end', subtype: 'success' }] : []), { kind: x.msg.role, id: x.msg.id, text: x.msg.text, ...(x.msg.role === 'user' ? { images: [], from: 'desktop' } : {}) }])
   .map((data, n) => ({ seq: n + 1, ts: now - (60 - n) * 1000, chatId: 'cm', data }))
 sim('status_bar', udid, 'override', '--time', '9:41', '--batteryState', 'discharging', '--batteryLevel', '100', '--wifiBars', '3', '--cellularBars', '4')
-// The app shows real clock times: a time zone in which it is 9:41 now.
-const d = new Date(), off = ((9 * 60 + 41 - d.getUTCHours() * 60 - d.getUTCMinutes() + 720 + 1440) % 1440) - 720
-process.env.SIMCTL_CHILD_TZ = `GMT${off < 0 ? '-' : '+'}${String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')}${String(Math.abs(off) % 60).padStart(2, '0')}`
+// The app shows real clock times: a time zone in which it is 9:40 now, so 9:41 at the latest in the picture.
+const clock = () => { const d = new Date(), off = ((9 * 60 + 40 - d.getUTCHours() * 60 - d.getUTCMinutes() + 720 + 1440) % 1440) - 720
+process.env.SIMCTL_CHILD_TZ = `GMT${off < 0 ? '-' : '+'}${String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')}${String(Math.abs(off) % 60).padStart(2, '0')}` }
+clock()
 // The everyday chat: a normal chat in its own project, from a file the demo mode reads (-realChat).
 const p = everyday, tool = (id, name, detail) => ({ kind: 'tool', id, name, detail }), did = (toolId) => ({ kind: 'tool_result', toolId, ok: true, summary: 'ok' })
 const reading = [{ kind: 'user', id: 'u1', text: p.asks, images: [], from: 'desktop' }, { kind: 'assistant', id: 'a1', text: p.first }, ...Array.from({ length: 14 }, (_, i) => [tool(`r${i}`, 'Read', `receipt-${i + 1}.jpg`), ...(i < 13 ? [did(`r${i}`)] : [])]).flat()]
@@ -68,7 +69,8 @@ try {
     for (const id of Object.keys(chat).filter((x) => !only || only.split(',').includes(x))) {
       const file = join(docsDir(), 'realchat.json')
       try { sim('terminate', udid, app) } catch {}
-      writeFileSync(file, JSON.stringify(chat[id].events.map((data, n) => ({ seq: n + 1, ts: now - (60 - n) * 1000, chatId: 'c1', data }))))
+      // The turn is a few seconds old when the picture is taken, as in the Mac window.
+      clock(); writeFileSync(file, JSON.stringify(chat[id].events.map((data, n, all) => ({ seq: n + 1, ts: Date.now() + 5000 - (all.length - n) * 100, chatId: 'c1', data }))))
       // -hang.chats: a slow start on a busy Mac makes the app call the chat frozen and say so above it; it starts with no such memory.
       // -withAsk: the demo mode's chat is not at work (its own words are replaced by the file).
       sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-realChat', '-openChat', 'c1', '-chatTitle', chat[id].title, '-siteName', chat[id].project, '-tab', 'projects', '-sidebar.mode', 'projects', '-permissionMode', 'ask', '-noKeyboard', '-hang.chats', '{}', ...(chat[id].done ? ['-withAsk'] : []))
