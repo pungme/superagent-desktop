@@ -1,3 +1,4 @@
+import { workActivityRpc } from './work-activity-live'
 import { bareAddress, bareText } from '../../shared/bare-address'
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
 import { noteConductorSend } from '../browser-ask'
@@ -212,7 +213,8 @@ const PACKAGES: ((
   listsRpc,
   panelsRpc,
   macSettingsRpc,
-  buildsRpc
+  buildsRpc,
+  workActivityRpc
 ]
 
 const fail = (code: RpcErrorCode, message: string): RpcResult => ({
