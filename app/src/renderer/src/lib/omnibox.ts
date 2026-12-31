@@ -1,9 +1,15 @@
+import { hasLogin, maybeLogin, typedLogin } from '../../../shared/bare-address'
+
 /** How the omnibar interprets a typed string: navigate to a URL, or web-search it. */
 export interface Omnibox {
-  kind: 'url' | 'search'
+  /** 'held': the words may hold a login, so they go nowhere until the person says which it is (HeldSearch). */
+  kind: 'url' | 'search' | 'held'
   /** The full URL to load (a real page, or a Google search results URL). */
   target: string
 }
+
+/** Where words go that are no address. */
+export const SEARCH = 'https://www.google.com/search?q='
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i
@@ -15,8 +21,21 @@ export function interpretOmnibox(raw: string): Omnibox | null {
   if (!s) return null
   if (SCHEME.test(s)) return { kind: 'url', target: s }
   if (LOCAL.test(s)) return { kind: 'url', target: `http://${s}` }
-  if (DOMAIN.test(s)) return { kind: 'url', target: `https://${s}` }
-  return { kind: 'search', target: `https://www.google.com/search?q=${encodeURIComponent(s)}` }
+  const login = typedLogin(s)
+  if (login) return { kind: 'url', target: login }
+  // An @ in the page's part (`a.test/x:1@2`) is no login: nothing before the site's end is one.
+  const held = maybeLogin(s)
+  if (DOMAIN.test(s)) {
+    const target = `https://${s}`
+    if (!held || /^[^:]*[/?#]/.test(s)) return { kind: 'url', target }
+    // `joe.smith:12345/pw@host` may be an address with a port. One that signs in somewhere is not offered: which site
+    // it is meant for could not be told (typedLogin).
+    if (URL.canParse(target) && !hasLogin(target)) return { kind: 'held', target }
+  }
+  return {
+    kind: held ? 'held' : 'search',
+    target: SEARCH + encodeURIComponent(s)
+  }
 }
 
 /** A page from history the typed text most likely means: where Enter goes. */
@@ -84,5 +103,6 @@ export function enterTarget(
   list: { forValue: string; targets: string[]; index: number }
 ): string | null {
   if (list.index >= 0 && list.forValue === value) return list.targets[list.index] ?? null
-  return interpretOmnibox(value)?.target ?? null
+  const to = interpretOmnibox(value)
+  return to && to.kind !== 'held' ? to.target : null
 }

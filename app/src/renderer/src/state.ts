@@ -376,6 +376,9 @@ interface CoveState {
    */
   pageUrl: Record<string, string>
   setPageUrl: (workspaceId: string, url: string) => void
+  /** Projects whose pane on screen has a sign-in question over its page. */
+  pageAsks: Record<string, boolean>
+  setPageAsks: (workspaceId: string, asks: boolean) => void
   /** Projects with the simulator pane open, so the sidebar can say so. */
   simOpen: Record<string, boolean>
   setSimOpen: (workspaceId: string, open: boolean) => void
@@ -1186,6 +1189,9 @@ export const useStore = create<CoveState>((set, get) => ({
     set((s) =>
       s.pageUrl[workspaceId] === url ? s : { pageUrl: { ...s.pageUrl, [workspaceId]: url } }
     ),
+  pageAsks: {},
+  setPageAsks: (workspaceId, asks) =>
+    set((s) => ({ pageAsks: { ...s.pageAsks, [workspaceId]: asks } })),
   simOpen: {},
   setSimOpen: (workspaceId, open) =>
     set((s) => ({ simOpen: { ...s.simOpen, [workspaceId]: open } })),

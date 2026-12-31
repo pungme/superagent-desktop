@@ -3,6 +3,8 @@ import { isTabOf } from '../../../shared/chat-tabs'
 export interface SavedTab {
   id: string
   initialUrl?: string
+  /** Its page shut agents out (BrowserTabs): loaded again only when the person goes to it. */
+  asks?: boolean
 }
 const KEY = 'browserTabs:'
 
