@@ -59,6 +59,9 @@ describe.skipIf(!mac)('a real PDF, read by macOS in the fence', () => {
 it('an e-invoice is read from its own fields', async () => {
   const x = `<?xml version="1.0"?><Invoice xmlns:cbc="c" xmlns:cac="a"><cbc:ID>E-77</cbc:ID><cbc:IssueDate>2026-12-09</cbc:IssueDate><cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode><cac:AccountingSupplierParty><cac:Party><cac:PartyLegalEntity><cbc:RegistrationName>Paperless GmbH</cbc:RegistrationName></cac:PartyLegalEntity></cac:Party></cac:AccountingSupplierParty><cac:TaxTotal><cbc:TaxAmount currencyID="EUR">19.00</cbc:TaxAmount></cac:TaxTotal><cac:LegalMonetaryTotal><cbc:TaxInclusiveAmount currencyID="EUR">119.00</cbc:TaxInclusiveAmount></cac:LegalMonetaryTotal></Invoice>`
   expect(await readPaper({ text: xmlWords(x), pages: 1 }, nobody)).toEqual({ number: 'E-77', date: '2026-12-09', dated: true, amount: 11900, cur: 'EUR', tax: 1900, doubts: [], words: expect.any(String) })
+  // Of a file only some fields are taken, so nobody can say that two of them say the same (z2).
+  const file = await openPaper(Buffer.from(x), 'xml')
+  expect(await readPaper(file as Paper, nobody)).not.toHaveProperty('words')
 })
 
 it.skipIf(!mac)('a photo is read too, and marked', async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { movedSum, nowRead, payeeOf, settle, withPayee, type Facts } from '../shared/invoice-facts'
 import { NOT_TO_READER, OURS_BACK, OURS_SPENT, SAID_BACK, SAID_SPENT, THEIRS_BACK, THEIRS_BACK_2, THEIRS_SPENT, TO_READER } from '../shared/invoice-papers.fixture'
-import { place, readAtLast, type Line } from '../shared/invoice-mails'
+import { arrange, place, type Line } from '../shared/invoice-mails'
 import { readPaper, wordsOf } from './invoice-read'
 
 /**
@@ -94,6 +94,7 @@ describe('a line that waits only because nobody answered is no twin (r1)', () =>
   const rules = settle(PLAIN, null, MAILED)
   const silent = withPayee(rules, undefined)
   const line = 'Thank you for your order.'
+  const stand = (x: Facts, y: Facts): string => { const [, second] = arrange([x, y].map((facts, i) => ({ id: `${i}`, month: '2026-12', mark: `${i}`, facts }))); return second.beside ? (second.beside.sure ? 'one' : 'asked') : second.twin ? 'two' : 'apart' }
   it('only a file with the same words is that line; "Copy" and a page number change nothing', async () => {
     for (const more of ['', '\nCopy', '\nPage 1 of 2', '\n  KOPIE ', '\nSheet 3']) {
       const [a, b] = [await whole(PLAIN, null), await whole(`${PLAIN}${more}`, gets('company'))]
@@ -102,7 +103,7 @@ describe('a line that waits only because nobody answered is no twin (r1)', () =>
     }
     for (const more of ['Copy of the refund', 'Page one', 'Refund', '300.00', 'Copy 300.00 EUR back']) expect(wordsOf(`${PLAIN}\n${more}`), more).not.toBe(wordsOf(PLAIN))
     // Not all of it was read, or from a picture: then nobody can say that they are the same.
-    for (const o of [{ scan: true }, { part: true }, { text: PLAIN + '\nx'.repeat(8000) }]) expect(await readPaper({ text: PLAIN, pages: 1, ...o }, async () => null, MAILED)).not.toHaveProperty('words')
+    for (const o of [{ scan: true }, { part: true }, { fields: true as const }, { text: PLAIN + '\nx'.repeat(8000) }]) expect(await readPaper({ text: PLAIN, pages: 1, ...o }, async () => null, MAILED)).not.toHaveProperty('words')
   })
   it('one nobody could read never goes into the other, and never away: both are filed, and it is asked (Y1)', async () => {
     const invoice = PLAIN, refund = `${PLAIN}\nThis goes the other way.`
@@ -110,7 +111,7 @@ describe('a line that waits only because nobody answered is no twin (r1)', () =>
       for (const [a, b] of [[gets('company'), null], [null, gets('company')], [null, null], [null, gets('reader')], [gets('reader'), null]]) {
         const [is, was] = [await whole(two, b), await whole(one, a)]
         expect(put(is, was), `${a} ${b}`).toMatchObject({ end: 'filed', over: [], beside: { line: { mark: 'a' }, sure: false, unread: true } })
-        expect(readAtLast(was, is)).toBeUndefined()
+        expect(stand(was, is)).toBe('asked')
       }
   })
   it('an invoice and its receipt are asked about too until both were read', async () => {
@@ -120,12 +121,15 @@ describe('a line that waits only because nobody answered is no twin (r1)', () =>
     expect([bill.amount, paid.amount, paid.receipt]).toEqual([30000, 30000, true])
     expect(put(await whole(receipt, null), bill)).toMatchObject({ beside: { sure: false, unread: true } })
     expect(put(paid, bill)).toMatchObject({ beside: { sure: true } })
-    expect([readAtLast(bill, paid), readAtLast(paid, bill)]).toEqual(['one', 'the other way'])
+    for (const two of [[bill, paid], [paid, bill]]) expect(stand(two[0], two[1])).toBe('one')
+    expect(arrange([{ id: 'r', month: '2026-12', mark: 'a', facts: paid }, { id: 'i', month: '2026-12', mark: 'b', facts: bill }])[0].p.id, 'the invoice is the line').toBe('i')
+    // Unless the person has said something of the receipt.
+    expect(arrange([{ id: 'r', month: '2026-12', mark: 'a', facts: paid, word: true }, { id: 'i', month: '2026-12', mark: 'b', facts: bill }]).map((x) => [x.p.id, x.beside?.sure])).toEqual([['r', undefined], ['i', true]])
   })
   it('read at last, they are one, two, or asked about as any two that are alike', async () => {
     const [a, b, back] = [await whole(PLAIN, gets('company')), await whole(`${PLAIN}\n${line}`, gets('company')), await whole(`${PLAIN}\n${line}`, gets('reader'))]
     const { number: _, ...bare } = b
-    expect([readAtLast(a, b), readAtLast(a, back), readAtLast(back, a), readAtLast(a, bare)]).toEqual(['one', 'two', 'two', 'asked'])
+    expect([stand(a, b), stand(a, back), stand(back, a), stand(a, bare)]).toEqual(['one', 'two', 'two', 'asked'])
   })
   it('a real second one is asked about as if a model had answered', () => {
     const other = (t: string): Facts => settle(t, null, MAILED)

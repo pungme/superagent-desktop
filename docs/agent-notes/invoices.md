@@ -60,7 +60,15 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
       No model at all = every paper waits (`unasked`); the next look that gets an answer settles it (`nowRead`).
       Two papers with the same number, day and sum of which nobody could read one (`unread`) never settle each other: the second is filed beside the
       first with `beside.unread`, its file is in the folder and the zip, and both lines ask. Only files with the same words (`wordsOf`: all but a line
-      "Copy" or "Page 1") are one without a question. Once both were read `decideAgain` makes them one, or two; what the person said stays.
+      "Copy" or "Page 1") are one without a question; an XML has no such mark (`Paper.fields`), as only some fields of it are read.
+      What such papers are to each other is never patched pair by pair: `workOut` takes ALL papers of that company with that sum, over the months around,
+      and `arrange` (pure, `shared/invoice-mails.ts`) puts them in one fixed order (the person's word, an invoice before its receipt or reminder, a read
+      one before an unread one, month, mark). That is sound because every paper, counted or resting, is kept with its facts. So the order of reading and of
+      looking decides nothing. It runs when one was filed or read and only where an unread one is involved; everything else is `place`, once.
+      Not worked out again: what the person settled ("Count it too", "It is the same", left out, moved to another month) and a strange address.
+      `invoice-orders.test.ts` goes through every order of two and three papers: change these rules only with it. A case it lacks goes in there first.
+      A receipt they called money spent stays the line; its invoice rests, says "Its receipt is in …" and is in its month's zip (`forZip`).
+      Known: a stamp or a picture page in a PDF that has text is not seen, so two that differ only there are one.
       The fence of the question is new each time.
       Known: only papers from the mail are read again. One the person saved, or one fetched from a site, keeps asking after the model is back; its two
       buttons settle it.

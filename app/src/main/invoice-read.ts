@@ -89,6 +89,8 @@ export interface Paper {
   /** Not all of it was read. */
   part?: boolean
   picture?: Buffer
+  /** Only some of its fields were taken: what else it says nobody has seen. */
+  fields?: true
 }
 
 /**
@@ -134,7 +136,7 @@ export async function again(once: (ms: number) => Promise<Opened>, warm: () => P
   return 'failed'
 }
 async function openOnce(data: Buffer, kind: Kind, ms: number, signal?: AbortSignal): Promise<Opened> {
-  if (kind === 'xml' || kind === 'csv') return { paper: { text: kind === 'xml' ? xmlWords(data.toString('utf8')) : data.toString('utf8').slice(0, 60_000), pages: 1, ...(kind === 'csv' && data.length > 60_000 ? { part: true } : {}) } }
+  if (kind === 'xml' || kind === 'csv') return { paper: { text: kind === 'xml' ? xmlWords(data.toString('utf8')) : data.toString('utf8').slice(0, 60_000), pages: 1, ...(kind === 'xml' ? { fields: true as const } : {}), ...(kind === 'csv' && data.length > 60_000 ? { part: true } : {}) } }
   if (process.platform !== 'darwin') return { paper: { text: '', pages: 1 } }
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'superagent-paper-')))
   const [file, small, large] = [`in.${kind}`, 'small.jpg', 'large.jpg'].map((n) => join(dir, n))
@@ -192,5 +194,5 @@ export async function readPaper(p: Paper, ask: Ask, mailed?: string): Promise<Fa
   const f = withPayee(settle(p.text, toProposal(said), mailed), payeeOf(said))
   if (p.scan) f.doubts.push({ of: 'scan', say: 'Read from a picture. Check the numbers.' })
   if (p.part || p.text.length > ASKED) f.doubts.push({ of: 'part', say: p.pages > 1 ? `It has ${p.pages} pages and not all were read. Check the numbers.` : 'It is very long and not all of it was read. Check the numbers.' })
-  return p.scan || p.part || p.text.length > ASKED ? f : { ...f, words: wordsOf(p.text) }
+  return p.scan || p.part || p.fields || p.text.length > ASKED ? f : { ...f, words: wordsOf(p.text) }
 }

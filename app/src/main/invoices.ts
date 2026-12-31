@@ -21,7 +21,7 @@ import { FolderChanged, inPlace, readIn } from './invoice-place'
 import { openPaper, readPaper, type Ask } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, standFor, strangeSite, cutForThem, cutOf, fetchMoved, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, standFor, strangeSite, cutForThem, cutOf, fetchMoved, fileInvoice, forZip, invoicesOver, jobOf, keepInMind, known, leftOf, mailsBefore, mailsToSay, leftOut, lostFile, monthOf, noteDraft, noteJob, openMails, recall, resting, rowsOf, saveMails, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMails, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -106,9 +106,8 @@ const byDay = (a: Known, b: Known): number => Number(b.state === 'found') - Numb
  */
 async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string; rows: Known[]; /** In the zip, and not counted. */ more: number }> {
   const { id } = g.run
-  // Also one that does not count because nobody could read it, or its like: whoever adds up has both.
-  const both = resting(id, j.month).filter((r) => r.unread).map((r) => r.rec)
-  const files = [...known(id, j.month).map((k) => k.rec), ...both].flatMap((rec) => (rec.state === 'found' ? [{ id: rec.id, name: rec.file ?? '', mark: rec.mark ?? '', of: { date: rec.facts?.date, month: j.month, company: rec.name, number: rec.facts?.number } }] : []))
+  const all = forZip(id, j.month)
+  const files = all.files.map((rec) => ({ id: rec.id, name: rec.file ?? '', mark: rec.mark ?? '', of: { date: rec.facts?.date, month: j.month, company: rec.name, number: rec.facts?.number } }))
   const name = `Invoices ${j.month}`
   const key = `${id}:${j.month}`
   let ours: Record<string, string> = {}
@@ -124,7 +123,7 @@ async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string;
   const fill = (p: Packed): Buffer => {
     g.check()
     for (const lost of p.lost) lostFile(id, j, lost)
-    more = both.filter((r) => p.have.includes(r.id)).length
+    more = all.more.filter((r) => p.have.includes(r.id)).length
     rows = known(id, j.month).filter((k) => k.state !== 'found' || p.have.includes(k.rec.id)).sort(byDay)
     const cut = cutOf(id, j.month)
     return (table = csv([

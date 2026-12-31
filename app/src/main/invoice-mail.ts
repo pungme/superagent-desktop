@@ -3,7 +3,7 @@
  * both are handed in, so the tests run it on made-up mailboxes. What it finds goes out one by one (`found`).
  */
 import { looksLikeInvoice, mayBeInvoice, type Facts } from '../shared/invoice-facts'
-import { alsoSpeaksOf, isAd, NOTHING, samePaper, speaksOf, spokenOf, type OpenMail } from '../shared/invoice-mails'
+import { alsoSpeaksOf, isAd, isIn, NOTHING, samePaper, speaksOf, spokenOf, type OpenMail } from '../shared/invoice-mails'
 import { fitOf, isGoBetween, issuerIn, keyOf, maybeAd, mayBill, monthAfter, monthWords, passesOn, remember, sameCompany, senderOf, type Senders } from '../shared/invoices'
 import { kindOf, markOf, type Kind } from './invoice-files'
 import { openMail, PAPER, type MailPart } from './invoice-mime'
@@ -123,7 +123,7 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
   /** The months of the invoices in it that are surely of another one. */
   const elsewhere = new Set<string>()
   /** The months in which a paper of it is here already. */
-  const there = new Set<string>()
+  const there = new Map<string, boolean | undefined>()
   const early = m.date.slice(0, 10) < `${p.month}-01`
   /** Papers that could be of this month and are asked about, wherever they are filed. */
   const asked: string[] = []
@@ -201,7 +201,7 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
         else if (facts.maybe?.includes(p.month) && !own) {
           asked.push(mark)
           unread = `the day on its invoice is not clear: ${facts.doubts.find((x) => x.of === 'date')!.say.replace(/\.? Check the day\.$/, '')}`
-        } else if (at) there.add(at)
+        } else if (at) there.set(at, facts.receipt)
         // The other papers of this mail are filed first: its invoice may be one of them.
         else if (!p.last) again = true
         else not('the day on its invoice is not clear, so it may be of another month', 'The day on the invoice in their mail is not clear. Look at it yourself.')
@@ -238,7 +238,7 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
     ...spokenOf(m.subject, text)
   }
   const quiet = (id: string, words: string): void => void p.open.push({ ...open, id: `${open.id}${id}`, quiet: words })
-  for (const of of there) quiet(`in${of}`, `Its invoice is in ${monthWords(of)}`)
+  for (const [of, receipt] of there) quiet(`in${of}`, isIn(of, receipt))
   // Of the days before: it had its look with its own month. Here it is named when it may be of this one.
   if (early) {
     const came = monthWords(mailed.slice(0, 7))

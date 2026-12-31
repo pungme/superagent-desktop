@@ -1257,11 +1257,13 @@ test('a refund letter nobody could read never disappears behind its invoice (Y1)
     await startMonth(t, M)
     let now = await rows()
     soft(of(now, 'Alder')).toEqual([['invoice', 13, 'line', true], ['letter', 'asks', 'rests, asked', false]])
-    soft(of(now, 'Birch')).toEqual([['letter', 'asks', 'line', true], ['invoice', 17, 'rests, asked', false]])
-    for (const c of PAIRS.filter((x) => x.none)) soft(of(now, c.w), c.w).toEqual([[c.first, 'asks', 'line', true], [c.first === 'invoice' ? 'letter' : 'invoice', 'asks', 'rests, asked', false]])
+    soft(of(now, 'Birch')).toEqual([['invoice', 17, 'line', true], ['letter', 'asks', 'rests, asked', false]])
+    // With no answer for either, one of them is the line, and it does not matter which was read first.
+    const lineOf = (w: string): string => which(now.find((r) => r.name.startsWith(w) && !r.beside)!)
+    for (const c of PAIRS.filter((x) => x.none)) soft(of(now, c.w), c.w).toEqual([[lineOf(c.w), 'asks', 'line', true], [lineOf(c.w) === 'invoice' ? 'letter' : 'invoice', 'asks', 'rests, asked', false]])
     soft(now.filter((r) => r.doubts.includes(QUESTION))).toHaveLength(7)
     const page = await showMonth(t, M)
-    soft(page).toContain('7 invoices found, €13.00. 7 to check')
+    soft(page).toContain('7 invoices found, €30.00. 7 to check')
     soft(page).not.toContain('Nothing is open')
     // Both files of each are in the folder and in the zip, and the letter to the accountant says so.
     soft(t.files().filter((f) => f.endsWith('.pdf'))).toHaveLength(14)
@@ -1275,6 +1277,7 @@ test('a refund letter nobody could read never disappears behind its invoice (Y1)
     await press('Fir', 'Fir Energy: money spent')
     await press('Fir', 'It is the same expense: Fir Energy')
     await press('Ginkgo', 'Ginkgo Energy: money spent')
+    const [fir, ginkgo] = [lineOf('Fir'), lineOf('Ginkgo')]
     writeFileSync(join(t.r.tmp, 'mail.json'), JSON.stringify(box(['Cedar letter', 'Dogwood invoice'])))
     writeFileSync(join(t.r.tmp, 'gets.json'), JSON.stringify(say((c, x) => (x === 'invoice' ? 'company' : c.w === 'Elm' ? '' : 'reader'))))
     await startMonth(t, M)
@@ -1284,16 +1287,80 @@ test('a refund letter nobody could read never disappears behind its invoice (Y1)
     soft(of(now, 'Birch')).toEqual([['invoice', 17, 'line', false], ['letter', 'asks', 'line', false]])
     soft(now.filter((r) => /Alder|Birch/.test(r.name) && r.doubts.join().includes('comes back to you'))).toHaveLength(2)
     // Its own mail is gone, or it has no answer again: still asked.
-    for (const w of ['Cedar', 'Elm']) soft(of(now, w), w).toEqual([['letter', 'asks', 'line', true], ['invoice', w === 'Cedar' ? 19 : 29, 'rests, asked', false]])
+    for (const w of ['Cedar', 'Elm']) soft(of(now, w), w).toEqual([['invoice', w === 'Cedar' ? 19 : 29, 'line', true], ['letter', 'asks', 'rests, asked', false]])
     soft(of(now, 'Dogwood')).toEqual([['invoice', 'asks', 'line', true], ['letter', 'asks', 'rests, asked', false]])
     // The person's word stays, both of them.
-    soft(of(now, 'Fir')).toEqual([['invoice', 31, 'line', true], ['letter', 'asks', 'rests, asked', false]])
-    soft(of(now, 'Ginkgo')).toEqual([['invoice', 37, 'line', false], ['letter', 'asks', 'line', false]])
-    // 13 + 17 + 31 + 37.
-    soft(await showMonth(t, M)).toContain('10 invoices found, €98.00')
+    soft(of(now, 'Fir')[0]).toEqual([fir, 31, 'line', true])
+    soft((of(now, 'Fir')[1] as unknown[])[2]).toBe('rests, asked')
+    soft(of(now, 'Ginkgo')).toEqual([['invoice', 37, 'line', false], ['letter', ginkgo === 'letter' ? 37 : 'asks', 'line', false]])
+    // 13 + 17 + 19 + 29 + 31 + 37, and the letter too where they called that one money spent: then it asks whether both count.
+    soft(await showMonth(t, M)).toContain(`10 invoices found, €${ginkgo === 'letter' ? 183 : 146}.00`)
     await startMonth(t, M)
     soft((await rows()).map((r) => [r.id, r.amount, r.beside]), 'a third look changes nothing').toEqual(now.map((r) => [r.id, r.amount, r.beside]))
     await t.shot('62-Y1-after-look-again')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/** #830's Z1, Z2 and z3: one invoice in two files with its refund letter, and an invoice whose receipt came the month after. */
+test('three papers, or two months, end the same in whatever order they were looked at (Z1, Z2)', async () => {
+  const N = monthAfter(M, -1)
+  const SAYS = { one: 'This paper is for you', two: 'Second print of it', letter: 'This goes the other way', receipt: 'Thanks for paying' }
+  type What = keyof typeof SAYS
+  const paper = (name: string, what: What, sum: number, at = day(M, 8)): object => letter(`${name} <billing@${name.toLowerCase().replace(/\W/g, '')}.example>`, 'Your invoice', at, [pdf([name, what === 'receipt' ? 'Receipt' : 'Invoice', `Invoice number: ${name[0]}-1`, `${what === 'receipt' ? 'Date paid' : 'Invoice date'}: ${long(at)}`, `${SAYS[what]}, ${name}.`, `Total amount ${sum}.00 EUR`])])
+  const mails = [
+    ...(['letter', 'one', 'two'] as What[]).flatMap((x) => [paper('Elm After', x, 15), paper('Kelp Mixed', x, 16)]),
+    paper('Larch Pair', 'one', 11, day(N, 20)), paper('Larch Pair', 'receipt', 11, day(M, 5)),
+    paper('Maple Spent', 'one', 12, day(N, 21)), paper('Maple Spent', 'receipt', 12, day(M, 6))
+  ]
+  const t = await begin(mails, ROUND, { reads: true, gets: { [`${SAYS.letter}, Kelp`]: 'reader', [`${SAYS.one}, Kelp`]: 'company', [`${SAYS.two}, Kelp`]: 'slow:', Elm: '', Larch: '', Maple: '' } })
+  const soft = expect.configure({ soft: true })
+  const inside = (m: string): string[] => execFileSync('/usr/bin/zipinfo', ['-1', join(t.folder, '..', m, `Invoices ${m}.zip`)], { encoding: 'utf8' }).split('\n').filter((f) => f.endsWith('.pdf')).map((f) => f.replace(/^\S+ /, ''))
+  const onLine = async (name: string, asks: boolean, button: string): Promise<void> => {
+    soft(await inApp(t.run.app, t.id, `(() => { const x = DB.invoices.find((x) => x.name === '${name}' && !x.beside && x.month === '${M}'${asks ? ' && x.amount === undefined' : ''}); if (!x) return false; pick(x.id); return true })()`), name).toBe(true)
+    soft(await pressed(t, button), button).toBe(true)
+    await inApp(t.run.app, t.id, `superagent.data.set('picked', '')`)
+  }
+  try {
+    await startMonth(t, M)
+    await showMonth(t, M)
+    await onLine('Kelp Mixed', true, 'Leave out Kelp Mixed')
+    await onLine('Maple Spent', true, 'Maple Spent: money spent')
+    await startMonth(t, N)
+    // The month before was looked at last: its invoices wait, and so does what came of them.
+    soft(await showMonth(t, N)).not.toContain('Nothing is open')
+    soft(await showMonth(t, M)).not.toContain('Nothing is open')
+    writeFileSync(join(t.r.tmp, 'gets.json'), JSON.stringify({ [SAYS.letter]: 'reader' }))
+    await startMonth(t, M)
+    await startMonth(t, N)
+    await showMonth(t, M)
+    await onLine('Elm After', true, 'Leave out Elm After')
+    for (let look = 0; look < 2; look++) {
+      // One of Elm, one of Kelp, and Maple's receipt, by the person's word.
+      const [now, before] = [await showMonth(t, M), await showMonth(t, N)]
+      soft(now).toContain('3 invoices found, €43.00. 1 to check')
+      // Only the day of the receipt that counts, because it is the day it was paid.
+      soft(now.match(/Check this: .*/g)).toEqual(['Check this: It does not call this its invoice date. Check the day.'])
+      soft(before).toMatch(/1 invoice found, €11\.00\s+Nothing is open\./)
+      soft(before).toContain(`Its receipt is in ${monthWords(M)}, and counts there.`)
+      soft(before).not.toContain('Its invoice is in')
+      soft(now).toContain(`Its invoice is in ${monthWords(N)}.`)
+      // Both invoices are in the zip of their month.
+      soft(inside(N).sort()).toEqual(['Larch Pair L-1.pdf', 'Maple Spent M-1.pdf'])
+      if (look) {
+        await showMonth(t, N)
+        await t.shot('64-Z2-november')
+        break
+      }
+      await startMonth(t, M)
+      soft(inside(M)).toHaveLength(3)
+      await showMonth(t, M)
+      await t.shot('63-Z1-december')
+      await startMonth(t, N)
+      const d = await draftOf(t, 'Z2')
+      soft(d.body).toMatch(/1 file, together EUR 11\.00, with a table\.\s+The zip also has one file that is not counted: the table says why\./)
+    }
   } finally {
     await t.run.app.close()
   }
