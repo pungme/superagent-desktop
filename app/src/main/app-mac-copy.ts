@@ -246,7 +246,7 @@ async function kindOf(p: string): Promise<'binary' | 'script' | 'other'> {
 
 /** `..` after a link means another folder to the Mac than to a reader. */
 const UP = /(^|[/=@<:,])\.\.(\/|$)/
-const OWN_FILES = 'Name the app’s own files by their path in its folder, such as helpers/start.sh.'
+const OWN_FILES = 'Name the agent’s own files by their path in its folder, such as helpers/start.sh.'
 const last = (p: string): string => visible(p.slice(-80))
 
 /**
@@ -257,7 +257,7 @@ const last = (p: string): string => visible(p.slice(-80))
 export async function namedBy(argv: string[], byName: boolean, c: Copied, never: string[]): Promise<Named | { why: string }> {
   const inside = (p: string, d: string): boolean => alike(p) === alike(d) || alike(p).startsWith(`${alike(d)}/`)
   if (argv.slice(byName ? 1 : 0).some((w) => UP.test(w))) return { why: 'Write the paths in the command without "..".' }
-  if (c.goBack.length) return { why: `${last(c.goBack[0])} names this app’s real folder. A command runs in a private copy: name the files by their path here, such as helpers/lib.sh.` }
+  if (c.goBack.length) return { why: `${last(c.goBack[0])} names this agent’s real folder. A command runs in a private copy: name the files by their path here, such as helpers/lib.sh.` }
   const neverIds = new Set((await Promise.all(never.map((d) => stat(d).then(idOf, () => '')))).filter(Boolean))
   const look = looker()
   const program = resolve(argv[0])
@@ -287,13 +287,13 @@ export async function namedBy(argv: string[], byName: boolean, c: Copied, never:
     if (o.system) continue
     // Not there now: it must not be there after the yes either.
     marks.set(p, o.mark)
-    if (read.has(p)) return { why: `Do not give ${last(p)} to a shell or an interpreter: it is not in this app’s folder, so the person could not see what runs. Put the script here; a file it only reads can stand in the script.` }
+    if (read.has(p)) return { why: `Do not give ${last(p)} to a shell or an interpreter: it is not in this agent’s folder, so the person could not see what runs. Put the script here; a file it only reads can stand in the script.` }
     if (!o.exists) continue
     if (outside.length >= NAMED) return { why: `The command names more than ${NAMED} files.` }
     const own = p === program
     const kind = await kindOf(p)
     if (!(own && byName) && (kind === 'script' || (own && kind !== 'binary') || (SCRIPT.test(p) && kind !== 'binary' && !(await stat(p).then((st) => st.isDirectory(), () => false)))))
-      return { why: `Put the script ${last(p)} into this app’s folder and name it from there: a command runs only scripts that are shown to the person.${own ? ' A program that is installed is named without its folder, such as npm.' : ''}` }
+      return { why: `Put the script ${last(p)} into this agent’s folder and name it from there: a command runs only scripts that are shown to the person.${own ? ' A program that is installed is named without its folder, such as npm.' : ''}` }
     const line = visible(o.real === p ? p : `${p} → ${o.real}`)
     if (own && byName) installed = line
     outside.push(line)

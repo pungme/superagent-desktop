@@ -289,7 +289,7 @@ function MinutesBody(p: {
       {!!x.summary.length && (
         <p className="mt-recap">
           {x.summary.map((i, n) => (
-            <button key={live ? n : i.id} title="Show where this was said" onClick={() => prove(i.at)}>
+            <button key={live ? n : i.id} disabled={!i.at.length} title={i.at.length ? 'Show where this was said' : undefined} onClick={() => prove(i.at)}>
               {i.text}{' '}
             </button>
           ))}

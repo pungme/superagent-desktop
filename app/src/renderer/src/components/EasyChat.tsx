@@ -3,6 +3,7 @@ import { joinedTurn, sendAgainOf, withSend, type TurnSend } from '../lib/stopped
 import {
   foldOfflineRuns,
   friendlyFailure,
+  isOfflineBubble,
   NO_INTERNET_NOTE,
   OFFLINE_PREFIX
 } from '../../../shared/network-failure'
@@ -12,6 +13,7 @@ import {
   MOVE_RETRY_MS,
   PAUSED_LINE,
   STOPPED_LINE,
+  notReadLine,
   WAITS_LINE,
   fromCutRun,
   isKeyBoxStep,
@@ -23,7 +25,7 @@ import {
   type CutWhy
 } from '../../../shared/queued-interrupt'
 import { answersPerson, progressUpdates } from '../../../shared/progress-update'
-import { interjectionNote } from '../../../shared/interjection'
+import { interjectionNote, stripInterjection } from '../../../shared/interjection'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
@@ -74,7 +76,10 @@ import { SystemNoticeRow } from './SystemNotice'
 import { isSystemNotice } from '../../../shared/system-notice'
 import { applyQuiet, type QuietRow } from '../../../shared/quiet-turns'
 import { withMark, type ChatMark } from '../../../shared/chat-marks'
-import { alignBaseline, itemKeys, mergeTranscripts, storedFromTail, type Keyed } from '../../../shared/transcript-merge'
+import { oncePer } from '../../../shared/once-per'
+import { followRowResizes } from '../lib/row-resize'
+import { keepPicture, keptPicture, noteSettling, sizeOfPicture } from '../lib/picture-memory'
+import { alignBaseline, itemKeys, mergeTranscripts, storedFromTail, withAdded, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
 import { lostSends, putBack, withEarly } from '../../../shared/lost-sends'
 import { answerNeedsQuestion } from '../../../shared/answer-context'
@@ -84,6 +89,7 @@ import {
   Fragment,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   useCallback,
@@ -235,6 +241,7 @@ import { LoginOfferCard } from './LoginOfferCard'
 import { KeyCard, KeyUseCard } from './KeyCard'
 import type { LoginOffer } from '../../../preload'
 import type { QuickKind } from '../../../shared/quick-reply'
+import { saysStop } from '../../../shared/quick-reply'
 import { PhaseNow, WaitingLine } from './WaitingLine'
 import { inWorktree, worktreeProject } from '../../../shared/worktree-path'
 
@@ -409,8 +416,8 @@ type Item =
   | { kind: 'thinking'; id: string; text: string }
 
 /** How shared/quiet-turns.ts reads a row. */
-function quietView(it: Item): QuietRow {
-  return it.kind === 'msg'
+const quietView = oncePer((it: Item): QuietRow =>
+  it.kind === 'msg'
     ? {
         role: it.msg.role,
         text: it.msg.text,
@@ -420,16 +427,38 @@ function quietView(it: Item): QuietRow {
         endsTurn: it.msg.role === 'assistant' && !!it.msg.tokens
       }
     : { role: 'other' }
+)
+/** One formatter, not a new one per notice (toLocaleTimeString makes one each time: 40 ms for a long
+ *  Conductor, at every streamed word). Made again when the Mac's time zone moves. */
+let clockFormat: { zone: number; format: Intl.DateTimeFormat } | null = null
+const clockOnly = (ms: number): string => {
+  const zone = new Date().getTimezoneOffset()
+  if (clockFormat?.zone !== zone)
+    clockFormat = { zone, format: new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' }) }
+  return clockFormat.format.format(ms)
 }
-const clockOnly = (ms: number): string =>
-  new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+/** A message's words without Superagent's protocol, and the item drawn for it: the same one each time. */
+const withoutProtocolItem = oncePer((it: Extract<Item, { kind: 'msg' }>): Item => {
+  const shown = withoutProtocol(it.msg.text)
+  return shown === it.msg.text ? it : { ...it, msg: { ...it.msg, text: shown } }
+})
+/** A notice with its line: the same object while the line is the same, or its row draws again. */
+const linedItems = new WeakMap<Item, Item>()
+function withNoticeLine(it: Item, line: string): Item {
+  if (it.kind !== 'msg') return it
+  const kept = linedItems.get(it)
+  if (kept?.kind === 'msg' && kept.msg.noticeLine === line) return kept
+  const made: Item = { ...it, msg: { ...it.msg, noticeLine: line } }
+  linedItems.set(it, made)
+  return made
+}
 /**
  * What Superagent says to an agent stays the agent's (shared/agent-status.ts): a message's protocol
  * paragraphs ("As in your brief: end with one status line…") are not drawn as the person's words,
  * and a worker's agent_status call is no row of its own: its ask shows as the turn's question (in
  * the turn's last reply, like an ask block the agent wrote) unless that reply already asks.
  */
-function protocolItems(items: Item[]): Item[] {
+function protocolItems(items: Item[], from = 0): Item[] {
   let changed = false
   const out: Item[] = []
   let turnStart = 0
@@ -456,18 +485,18 @@ function protocolItems(items: Item[]): Item[] {
     } else
       out.push({
         kind: 'msg',
-        msg: { id: `status-ask-${out.length}`, role: 'assistant', text: askBlockOf(ask) } as ChatMessage
+        msg: { id: `status-ask-${from + out.length}`, role: 'assistant', text: askBlockOf(ask) } as ChatMessage
       })
   }
   for (const it of items) {
     if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system) {
       flushAsk()
-      const shown = withoutProtocol(it.msg.text)
-      if (shown !== it.msg.text) {
+      const shown = withoutProtocolItem(it)
+      if (shown !== it) {
         changed = true
         // A message that was only protocol (an old one-line reminder) is not drawn at all.
-        if (shown.trim() || it.msg.images?.length || it.msg.imageCount)
-          out.push({ ...it, msg: { ...it.msg, text: shown } })
+        if ((shown.kind === 'msg' && shown.msg.text.trim()) || it.msg.images?.length || it.msg.imageCount)
+          out.push(shown)
       } else out.push(it)
       turnStart = out.length
       continue
@@ -500,7 +529,7 @@ function quietItems(items: Item[]): Item[] {
   return applyQuiet(
     items,
     quietView,
-    (it, line) => (it.kind === 'msg' ? { ...it, msg: { ...it.msg, noticeLine: line } } : it),
+    withNoticeLine,
     clockOnly
   )
 }
@@ -1790,11 +1819,18 @@ function FileHandoffCard({
   // the pane it opened: a card saying "screenshot.png" is a promise to go and
   // look, and the answer was the picture. Fetched as a downscaled JPEG since
   // the chat is HTML and cannot read a path on disk itself.
-  const [shot, setShot] = useState<string | null>(null)
+  const kept = `card\n${path}`
+  const [shot, setShot] = useState<string | null>(() => keptPicture(kept) ?? null)
+  const cardRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     let alive = true
-    void window.cove.fileThumbnail?.(path).then((im) => {
-      if (alive && im && 'data' in im) setShot(`data:${im.mediaType};base64,${im.data}`)
+    void window.cove.fileThumbnail?.(path).then(async (im) => {
+      if (!im || !('data' in im)) return
+      const url = `data:${im.mediaType};base64,${im.data}`
+      if (url !== keptPicture(kept)) keepPicture(kept, url, await sizeOfPicture(url))
+      if (!alive) return
+      noteSettling(cardRef.current)
+      setShot(url)
     })
     return () => {
       alive = false
@@ -1815,7 +1851,12 @@ function FileHandoffCard({
     )
   }
   return (
-    <button className="easy-file-card" onClick={() => openPath(workspaceId, path)} title={path}>
+    <button
+      ref={cardRef}
+      className="easy-file-card"
+      onClick={() => openPath(workspaceId, path)}
+      title={path}
+    >
       <span className="easy-file-icon">📄</span>
       <span className="easy-file-name">{name}</span>
       <span className="easy-file-path">{path}</span>
@@ -1868,24 +1909,24 @@ type Row =
   /** Loop rounds that found nothing to do, folded into a line (lib/quiet-rounds). */
   | { kind: 'quiet'; id: string; rounds: number; open: boolean }
 
+const loopFacts = oncePer((r: Row) => ({
+  user: r.kind === 'msg' && r.msg.role === 'user' && !r.msg.system,
+  round:
+    r.kind === 'msg' &&
+    r.msg.role === 'user' &&
+    !r.msg.system &&
+    splitLoopNote(r.msg.text).note !== null,
+  idle:
+    r.kind === 'activity' &&
+    r.entries.some((e) => e.kind === 'tool' && e.tool.name.endsWith('loop_idle'))
+}))
+
 /**
  * Fold each run of quiet loop rounds into one row, except the runs the person
  * opened: those keep their rows, under the same line.
  */
 function foldQuietRounds(rows: Row[], opened: ReadonlySet<string>): Row[] {
-  const runs = quietRuns(
-    rows.map((r) => ({
-      user: r.kind === 'msg' && r.msg.role === 'user' && !r.msg.system,
-      round:
-        r.kind === 'msg' &&
-        r.msg.role === 'user' &&
-        !r.msg.system &&
-        splitLoopNote(r.msg.text).note !== null,
-      idle:
-        r.kind === 'activity' &&
-        r.entries.some((e) => e.kind === 'tool' && e.tool.name.endsWith('loop_idle'))
-    }))
-  )
+  const runs = quietRuns(rows.map(loopFacts))
   if (runs.length === 0) return rows
   const out: Row[] = []
   let at = 0
@@ -1905,7 +1946,14 @@ function foldQuietRounds(rows: Row[], opened: ReadonlySet<string>): Row[] {
 // A whole working segment — tool calls AND file edits, in order — collapses into
 // one strip. Only a real message breaks the run; thinking is ambient narration,
 // so it never ends the run (otherwise one batch fragments into tiny strips).
-function toRows(items: Item[]): Row[] {
+/** What toRows needs to know of the rest when it is given a part (rowReader). */
+interface RowsAround {
+  /** Messages already drawn before this part. */
+  before?: ReadonlySet<string>
+  /** Routing calls after this part: a failed one is not said when a later one did it. */
+  after?: ToolCall[]
+}
+function toRows(items: Item[], around: RowsAround = {}): Row[] {
   const rows: Row[] = []
   // A message that got stored twice under the same id (the phone-retry
   // double-send bug) becomes two React children with the SAME key. React
@@ -1922,8 +1970,9 @@ function toRows(items: Item[]): Row[] {
   let turn = 0
   const steps = items.flatMap((it) => {
     if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system) turn++
-    return it.kind === 'tool' ? [{ ...it.tool, turn }] : []
+    return it.kind === 'tool' && routingTool(it.tool.name) ? [{ ...it.tool, turn }] : []
   })
+  for (const tool of around.after ?? []) steps.push({ ...tool, turn: -1 })
   const collapsed = collapseReceipts(steps, receiptVerdicts(steps))
   const { merges } = collapsed
   const { verdicts, folds } = foldRefusals(steps, collapsed.verdicts)
@@ -1934,7 +1983,7 @@ function toRows(items: Item[]): Row[] {
   }
   for (const it of items) {
     if (it.kind === 'msg') {
-      if (seenMsg.has(it.msg.id)) continue
+      if (seenMsg.has(it.msg.id) || around.before?.has(it.msg.id)) continue
       seenMsg.add(it.msg.id)
     }
     // A tool-heavy turn opens text blocks that never receive visible text
@@ -1973,6 +2022,65 @@ function toRows(items: Item[]): Row[] {
     }
   }
   return rows
+}
+
+/** Every pass from saved items to rows. */
+export function readRows(items: Item[], from = 0, around?: RowsAround): Row[] {
+  return toRows(quietItems(offlineItems(protocolItems(items, from))), around)
+}
+
+/**
+ * Whether the conversation can be read in two parts split before item `i`: a message the person
+ * really wrote, where every fold ends (steps, a turn's receipts, a run of quiet checks, a turn's
+ * question), and no run of offline lines still open in front of it.
+ */
+function splitsAt(items: readonly Item[], i: number): boolean {
+  const it = items[i]
+  if (it?.kind !== 'msg' || it.msg.role !== 'user' || it.msg.system || isSystemNotice(it.msg)) return false
+  const shown = withoutProtocolItem(it)
+  if (shown.kind !== 'msg' || !shown.msg.text.trim() || isSystemNotice(shown.msg)) return false
+  let before = i - 1
+  while (before >= 0 && items[before].kind === 'tool') before--
+  const last = items[before]
+  return !(last?.kind === 'msg' && last.msg.role === 'assistant' && isOfflineBubble(last.msg.text))
+}
+
+const READ_AGAIN = 600
+const LEFT_OPEN = 200
+
+/**
+ * readRows for a chat that grows at its end. All of it was read again at every streamed word: 50 to
+ * 250 ms for a Conductor of a few thousand items, during which nothing else in the window could be
+ * drawn, the agent's chat being scrolled beside it included (2026-12-30). What lies before one of the
+ * person's messages is settled, so its rows are kept and only the last few hundred items are read.
+ */
+export function rowReader(readAgain = READ_AGAIN, leftOpen = LEFT_OPEN): (items: Item[]) => Row[] {
+  let head: { items: Item[]; rows: Row[]; ids: Set<string>; after: string } | null = null
+  return (items) => {
+    if (head && (head.items.length > items.length || head.items.some((it, i) => it !== items[i])))
+      head = null
+    let cut = head?.items.length ?? 0
+    if (items.length - cut > readAgain)
+      for (let i = items.length - leftOpen; i > cut; i--)
+        if (splitsAt(items, i)) {
+          cut = i
+          break
+        }
+    if (!cut) return readRows(items)
+    const rest = items.slice(cut)
+    const after = rest.flatMap((it) => (it.kind === 'tool' && routingTool(it.tool.name) ? [it.tool] : []))
+    const said = JSON.stringify(after.map((t) => [t.id, t.name, t.outcome, t.redirected, t.ref]))
+    if (!head || head.items.length !== cut || head.after !== said) {
+      const settled = items.slice(0, cut)
+      head = {
+        items: settled,
+        rows: readRows(settled, 0, { after }),
+        ids: new Set(settled.flatMap((it) => (it.kind === 'msg' ? [it.msg.id] : []))),
+        after: said
+      }
+    }
+    return [...head.rows, ...readRows(rest, cut, { before: head.ids })]
+  }
 }
 
 /**
@@ -2890,6 +2998,10 @@ export const EasyChat = memo(function EasyChat({
   atBottomRef.current = atBottom
   /** Until when a scroll counts as asked for (see onScroll). */
   const intentUntilRef = useRef(0)
+  /** Until when the wheel or a key is taking the view up. */
+  const goingUpUntilRef = useRef(0)
+  /** Within 80 px of the end: the ↓ button has nothing to offer there, unless the agent is writing. */
+  const [nearEnd, setNearEnd] = useState(true)
   const markIntent = useCallback((ms = 500): void => {
     intentUntilRef.current = Math.max(intentUntilRef.current, performance.now() + ms)
   }, [])
@@ -2953,6 +3065,8 @@ export const EasyChat = memo(function EasyChat({
     images: PendingImage[]
     files: { path: string; name: string }[]
     reply: { role: 'user' | 'assistant'; text: string } | null
+    /** Between the last stop known then and the next one: it does not end a stop that comes after it. */
+    held: number
   }
   const [queued, setQueued] = useState<QueuedMsg[]>([])
   /**
@@ -3540,6 +3654,11 @@ export const EasyChat = memo(function EasyChat({
   const interruptedRef = useRef(false)
   /** The run this window interrupted last: nothing it still says is a failure (fromCutRun). */
   const cutIdRef = useRef<string | null>(null)
+  /**
+   * The place of the last stop in this chat, from any device (main/stop-place.ts). Main drops a carry-on that a stop is
+   * newer than; here it only spares the restart one, so the chat does not look at work for it.
+   */
+  const stopPlaceRef = useRef(0)
   /** An interrupt that carries a message is ending: the chat still counts as working. */
   const takingOverRef = useRef(false)
   const thinkingIdRef = useRef<string | null>(null)
@@ -3555,8 +3674,43 @@ export const EasyChat = memo(function EasyChat({
       silent?: boolean
       /** Its id in this chat. */
       msgId?: string
+      /** See agentSend: the place of the work a carry-on carries, or the stop known when a message was put aside. */
+      place?: number
+      held?: number
+      /** It is the stop itself: the one it makes does not take it back. */
+      stops?: boolean
     }[]
   >([])
+  /** A Stop takes back what waits here for the next run, and the chat says which words were not read. */
+  const takeBackWaiting = useCallback((before = Infinity): boolean => {
+    const waits = pendingSendsRef.current
+    // Written after that stop, or the stop itself: that goes in.
+    pendingSendsRef.current = waits.filter((m) => !m.silent && (m.stops || (m.held ?? 0) > before))
+    const theirs = waits.filter((m) => !pendingSendsRef.current.includes(m) && (!m.silent || m.place === Infinity) && m.text !== CARRY_ON_NUDGE)
+    for (const m of pendingSendsRef.current) m.stops = false
+    if (theirs.length)
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: 'msg',
+          msg: {
+            id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            at: Date.now(),
+            role: 'assistant',
+            text: notReadLine(theirs.map((m) => stripInterjection(m.text))),
+            system: true
+          }
+        }
+      ])
+    return pendingSendsRef.current.length < waits.length
+  }, [])
+  /** Work goes on in the next run, unless the person stopped it since: `place` is the work's. */
+  const carryOnNext = (m: { text: string; images: { mediaType: string; data: string }[]; replyTo?: { role: 'user' | 'assistant'; text: string } }, place?: number): void => {
+    if (place !== undefined && stopPlaceRef.current > place) return
+    pendingSendsRef.current.push({ text: m.text, images: m.images, replyTo: m.replyTo, silent: true, place })
+    setGenerating(true)
+    setThinking(true)
+  }
   // True once a resume-based retry has already failed, so the next retry drops the
   // resume and starts fresh (a crashed session can leave a stale lock that keeps
   // failing to resume, which would otherwise loop the Retry button).
@@ -3724,9 +3878,11 @@ export const EasyChat = memo(function EasyChat({
   const applyMarksRef = useRef<() => void>(() => undefined)
   // The keys of what this window last read or saved: what the Mac holds beyond them was added
   // by someone else (see mergeTranscripts).
-  const baseKeysRef = useRef<Set<string>>(new Set())
+  const baseKeysRef = useRef<() => Set<string>>(() => new Set())
   const makeWriter = (saved: Item[], revision: number): TranscriptWriter<Item> => {
-    baseKeysRef.current = itemKeys(saved as unknown as Keyed[])
+    // Worked out only when a merge needs it: every line main appends comes through here.
+    let keys: Set<string> | null = null
+    baseKeysRef.current = () => (keys ??= itemKeys(saved as unknown as Keyed[]))
     return new TranscriptWriter(
       saved,
       revision,
@@ -3842,6 +3998,8 @@ export const EasyChat = memo(function EasyChat({
     // long Conductor chat, 243 times in 3 minutes with 8 agents streaming); the whole copy when it does not join.
     const saved = (transcriptWriter.current?.saved() ?? []) as unknown as Keyed[]
     let stored: Item[] | null = null
+    /** When the tail joined: what main added after what this window saved, nothing else can be new. */
+    let added: Keyed[] | null = null
     let revision = 0
     if (saved.length && window.cove.chatLoadFrom) {
       const tail = await window.cove.chatLoadFrom(chatId, saved.length - 1)
@@ -3849,6 +4007,7 @@ export const EasyChat = memo(function EasyChat({
       if (Array.isArray(items)) {
         stored = storedFromTail(saved, items, tail.from, tail.length) as unknown as Item[] | null
         revision = tail.revision
+        if (stored) added = items.slice(1)
       }
     }
     if (!stored) {
@@ -3857,13 +4016,18 @@ export const EasyChat = memo(function EasyChat({
       revision = snap.revision
     }
     if (!Array.isArray(stored)) throw new Error('Saved transcript is unreadable')
-    const base = baseKeysRef.current
-    const merge = (local: Item[]): Item[] =>
-      mergeTranscripts(
-        stored as unknown as Keyed[],
-        local as unknown as Keyed[],
-        base
-      ) as unknown as Item[]
+    const base = added ? null : baseKeysRef.current()
+    // Asked twice below, mostly for the same list.
+    const merge = oncePer(
+      (local: Item[]): Item[] =>
+        (added || !base
+          ? withAdded(added ?? [], local as unknown as Keyed[])
+          : mergeTranscripts(
+              stored as unknown as Keyed[],
+              local as unknown as Keyed[],
+              base
+            )) as unknown as Item[]
+    )
     // Items it already saved keep their identity, so the next save writes only what is new.
     const prev = (transcriptWriter.current?.saved() ?? []) as unknown as Keyed[]
     transcriptWriter.current = makeWriter(
@@ -5636,7 +5800,11 @@ export const EasyChat = memo(function EasyChat({
         // A `result` marks the end of the turn (mid-turn messages steer the same
         // turn, so there's exactly one). Any message sent after this just starts a
         // fresh turn on its own. The end of a run cut for a message is not the end of the work.
-        if (!takingOverRef.current) {
+        if (event.goes_on === true) {
+          openStepsRef.current.clear()
+          setStep(null)
+          setRunningAgents((prev) => prev.filter((a) => a.background))
+        } else if (!takingOverRef.current) {
           setThinking(false)
           setGenerating(false)
         }
@@ -5801,12 +5969,13 @@ export const EasyChat = memo(function EasyChat({
     replyTo?: { role: 'user' | 'assistant'; text: string },
     standalone?: boolean,
     silent?: boolean,
-    msgId?: string
+    msgId?: string,
+    about?: { place?: number; held?: number }
   ): void => {
     // A new turn: forget any stderr reason from a previous failed one, so a
     // fresh error is described by fresh diagnostics, not a stale line.
     lastStderrRef.current = null
-    window.cove.agentSend(id, text, images, replyTo, standalone, silent, msgId)
+    window.cove.agentSend(id, text, images, replyTo, standalone, silent, msgId, about)
   }
 
   // The agent's lifecycle must not be tied to this callback's identity: the effect
@@ -5899,7 +6068,7 @@ export const EasyChat = memo(function EasyChat({
           // Anything sent while there was no process goes out now (the first of
           // them carries the recap if this session came up without its memory).
           for (const q of pendingSendsRef.current.splice(0))
-            sendToAgent(id, q.text, q.images, q.replyTo, false, q.silent, q.msgId)
+            sendToAgent(id, q.text, q.images, q.replyTo, false, q.silent, q.msgId, { place: q.place, held: q.held })
           let turnOver = false
           const returned = new Set<string>()
           let joined = false
@@ -6332,9 +6501,11 @@ export const EasyChat = memo(function EasyChat({
   // A turn this view never saw start (it was opened, or let go and opened again, while main ran it): only an
   // agent has a published status, so a Conductor's own chat looked idle through it.
   const [mainTurn, setMainTurn] = useState(false)
+  const mainTurnRef = useRef(false)
+  mainTurnRef.current = mainTurn
   useEffect(() => {
     setMainTurn(false)
-    if (generating || !visible || publishedStatus !== null) return
+    if (generating || !visible) return
     let alive = true
     const look = (): void =>
       void window.cove
@@ -6351,7 +6522,7 @@ export const EasyChat = memo(function EasyChat({
       alive = false
       off()
     }
-  }, [generating, visible, publishedStatus, chatId])
+  }, [generating, visible, chatId])
   const localStatus = agentStatus({
     closed: false,
     approval: !!myGuardrailAsk || myKeyAsks.length > 0,
@@ -6504,11 +6675,24 @@ export const EasyChat = memo(function EasyChat({
   // and a Conductor (1,500 rows) opened 140,000 px above its newest message (2026-11-30).
   /** Where the person left a chat they had scrolled up in, for when it shows again. */
   const keptTopRef = useRef<number | null>(null)
+  /** The same place as a message and how far into it: `top` is another place once older history
+   *  has landed above it (scrolled up before the whole chat was read). */
+  const keptRowRef = useRef<{ key: string; into: number } | null>(null)
+  const keepPlace = (el: HTMLElement): void => {
+    keptTopRef.current = el.scrollTop
+    keptRowRef.current = rowAtRef.current(el.scrollTop)
+  }
+  const rowAtRef = useRef<(top: number) => { key: string; into: number } | null>(() => null)
   const onScroll = (): void => {
     const el = scrollRef.current
     if (!el) return
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-    if (near) {
+    const left = el.scrollHeight - el.scrollTop - el.clientHeight
+    const near = left < 80
+    setNearEnd(near)
+    // Going up lets go of the end at once, not after 80 px: with an agent writing, each new word
+    // pulled a gentle scroll back down, so the chat could not be left at all (2026-12-30).
+    const leaving = left > 0.5 && performance.now() < goingUpUntilRef.current
+    if (near && !leaving) {
       keptTopRef.current = null
       atBottomRef.current = true
       setAtBottom(true)
@@ -6517,17 +6701,26 @@ export const EasyChat = memo(function EasyChat({
     // A hidden chat's scroller reports nothing worth keeping.
     if (!visible || el.clientHeight === 0) return
     if (performance.now() < intentUntilRef.current) {
-      keptTopRef.current = el.scrollTop
+      keepPlace(el)
       atBottomRef.current = false
       setAtBottom(false)
       return
     }
     if (atBottomRef.current) el.scrollTop = el.scrollHeight
-    else keptTopRef.current = el.scrollTop
+    else keepPlace(el)
+  }
+  const goingUp = (up: boolean): void => {
+    goingUpUntilRef.current = up ? performance.now() + 500 : 0
   }
   const userScroll = (): void => markIntent()
+  const userWheel = (e: React.WheelEvent): void => {
+    markIntent()
+    if (e.deltaY) goingUp(e.deltaY < 0)
+  }
   const userScrollKey = (e: React.KeyboardEvent): void => {
-    if (/^(PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(e.key)) markIntent()
+    if (!/^(PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(e.key)) return
+    markIntent()
+    goingUp(/^(PageUp|Home|ArrowUp)$/.test(e.key) || (e.key === ' ' && e.shiftKey))
   }
   // Dragging the scrollbar, or selecting text past the edge: as long as the button is down.
   const userScrollDown = (): void => {
@@ -6544,6 +6737,7 @@ export const EasyChat = memo(function EasyChat({
   const scrollToBottom = (): void => {
     const el = scrollRef.current
     markIntent(1000)
+    goingUp(false)
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     setAtBottom(true)
   }
@@ -6590,7 +6784,7 @@ export const EasyChat = memo(function EasyChat({
       // the background — so delivery happens here rather than through a cached id.
       if (agentIdRef.current) window.cove.agentSend(agentIdRef.current, detail.text)
       else {
-        pendingSendsRef.current.push({ text: detail.text, images: [] })
+        pendingSendsRef.current.push({ text: detail.text, images: [], held: stopPlaceRef.current + 0.5 })
         wake()
       }
       setItems((prev) => [
@@ -6635,6 +6829,7 @@ export const EasyChat = memo(function EasyChat({
        *  draft and its attachments because this always cleared them, on the
        *  assumption every send originated from the composer itself. */
       keepComposer?: boolean
+      held?: number
     }
   ): void => {
     const id = agentIdRef.current
@@ -6817,11 +7012,18 @@ export const EasyChat = memo(function EasyChat({
     const back = pendingSwitchBackRef.current
     const backgroundBusy = bgTasks.length > 0 || runningAgents.some((a) => a.background)
     if (queueForRestart) {
+      // A bare "stop" between two runs is a Stop: main hears it now, and the next run reads the word.
+      const stops = !payload.length && !files.length && saysStop(text)
+      if (stops) void window.cove.agentHardInterrupt?.('', false, undefined, { why: 'typed-stop', chatId })
+      // Told to main now: the next run may be up before this window hears of a Stop on the phone.
+      if (opts?.held === undefined) window.cove.agentWrote?.(msgId)
       pendingSendsRef.current.push({
         text: agentText,
         images: payload,
         replyTo: reply ?? undefined,
-        msgId
+        msgId,
+        held: opts?.held ?? stopPlaceRef.current + 0.5,
+        stops
       })
       if (agentFailed === true) retry()
       else if (suspendedRef.current) wake()
@@ -6829,14 +7031,15 @@ export const EasyChat = memo(function EasyChat({
       pendingSwitchBackRef.current = null
       applySwitchBack(back, { text: agentText, images: payload, replyTo: reply ?? undefined, msgId })
     } else if (id) {
-      sendToAgent(id, agentText, payload, reply ?? undefined, !!opts?.keepComposer, undefined, msgId)
+      sendToAgent(id, agentText, payload, reply ?? undefined, !!opts?.keepComposer, undefined, msgId, { held: opts?.held })
     } else {
       // First message of a dormant chat: this is the moment the session starts.
       pendingSendsRef.current.push({
         text: agentText,
         images: payload,
         replyTo: reply ?? undefined,
-        msgId
+        msgId,
+        held: opts?.held ?? stopPlaceRef.current + 0.5
       })
       wake()
     }
@@ -6860,20 +7063,32 @@ export const EasyChat = memo(function EasyChat({
     ): Promise<void> => {
       const id = agentIdRef.current
       const cutId = cutIdRef.current
+      const waited = !takingOver && restartingRef.current && pendingSendsRef.current.length > 0
+      if (!takingOver) {
+        // Between two runs the next one would start with this: "carry on", mostly.
+        if (restartingRef.current) takeBackWaiting()
+      }
       if (cutId !== null && fromCutRun(cutId, id)) {
         // A second one while this one ends: its message joins, or Stop takes back what waits.
-        if (!takingOver) pendingSendsRef.current = []
+        if (!takingOver) takeBackWaiting()
         takingOverRef.current = takingOver
         setThinking(takingOver)
         setGenerating(takingOver)
-        const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend, { why })
+        const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend, { why, chatId })
         if (!thenSend || how?.took || how?.stopped) return
         const up = agentIdRef.current
         if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images, undefined, undefined, undefined, thenSend.msgId)
-        else pendingSendsRef.current.push(thenSend)
+        else pendingSendsRef.current.push({ ...thenSend, held: stopPlaceRef.current + 0.5 })
         return
       }
-      if (!id) return
+      if (!id) {
+        // Main hears it also when nothing waits here yet: a sign-in may be under repair.
+        if (!waited && !restartingRef.current && !mainTurnRef.current) return
+        void window.cove.agentHardInterrupt?.('', false, undefined, { why, chatId })
+        setThinking(false)
+        setGenerating(false)
+        return
+      }
       cutIdRef.current = id
       const cutStep = stepRef.current
       const cutCommand = cutStep && (shellCallsRef.current.get(cutStep.id)?.command ?? `${cutStep.name} ${cutStep.detail}`)
@@ -6890,16 +7105,22 @@ export const EasyChat = memo(function EasyChat({
       setBgTasks([])
       const how = await window.cove.agentHardInterrupt?.(id, takingOver, thenSend, {
         why,
+        // The run may be gone already (an account or model switch): main marks the chat then.
+        chatId,
         ...(conductorMainRef.current && takingOver && cutCommand ? { step: cutCommand } : {})
       })
-      if (how?.stopped) pendingSendsRef.current = []
-      else if (thenSend && !how?.took) pendingSendsRef.current.push(thenSend)
+      if (how?.stopped) takeBackWaiting()
+      else if (thenSend && !how?.took) pendingSendsRef.current.push({ ...thenSend, held: stopPlaceRef.current + 0.5 })
       const goesOn = takingOver && !how?.stopped
       takingOverRef.current = false
-      agentIdRef.current = null
-      setReady(false)
-      setRestarting(true)
-      restartingRef.current = true
+      // An account switch that was due has started the next run already: a second start would end it, and what it was given.
+      const replaced = !!agentIdRef.current && agentIdRef.current !== id
+      if (!replaced) {
+        agentIdRef.current = null
+        setReady(false)
+        setRestarting(true)
+        restartingRef.current = true
+      }
       setItems((prev) => [
         ...prev,
         {
@@ -6913,6 +7134,7 @@ export const EasyChat = memo(function EasyChat({
           }
         }
       ])
+      if (replaced) return
       // Respawn against the same session; queued sends flush once it's up.
       suspendedRef.current = true
       setSuspended(true)
@@ -6925,7 +7147,7 @@ export const EasyChat = memo(function EasyChat({
         setGenerating(false)
       }
     },
-    [wake]
+    [wake, chatId, takeBackWaiting]
   )
 
   /** The step that cannot give way to a message without ending background work (StepWaiting says so). */
@@ -7214,7 +7436,8 @@ export const EasyChat = memo(function EasyChat({
         text,
         images: pendingImages,
         files: pendingFiles,
-        reply: replyTarget
+        reply: replyTarget,
+        held: stopPlaceRef.current + 0.5
       }
     ])
     setInput('')
@@ -7243,7 +7466,7 @@ export const EasyChat = memo(function EasyChat({
     const q = queuedRef.current
     if (q.length === 0 || interruptedRef.current || fromCutRun(cutIdRef.current, agentIdRef.current)) return
     setQueued([])
-    for (const m of q) submit(m.text, m.images, { files: m.files, reply: m.reply })
+    for (const m of q) submit(m.text, m.images, { files: m.files, reply: m.reply, held: m.held })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generating])
 
@@ -7405,7 +7628,8 @@ export const EasyChat = memo(function EasyChat({
     [tail, items]
   )
   // Superagent's notices read as one human line; quiet check-ins fold into it.
-  const rows = useMemo(() => toRows(quietItems(offlineItems(protocolItems(shownItems)))), [shownItems])
+  const [readChat] = useState(() => rowReader())
+  const rows = useMemo(() => readChat(shownItems), [readChat, shownItems])
 
   // --- Transcript virtualization -------------------------------------------
   // A long session is thousands of rows; drawing them all left ~3300 DOM nodes
@@ -7495,6 +7719,21 @@ export const EasyChat = memo(function EasyChat({
     initialOffset: () => (atBottomRef.current ? Number.MAX_SAFE_INTEGER / 2 : 0),
     getItemKey: (i) => rowKeys[i] ?? i
   })
+  // A row above that changes height never moves what is being read, scrolling up included.
+  const [, drawRows] = useReducer((n: number) => n + 1, 0)
+  followRowResizes(virtualizer, () => {
+    if (performance.now() - shownAt.current > 400) flushSync(drawRows)
+  })
+  // The first message in the view; a strip of steps can have another key once older ones join it.
+  rowAtRef.current = (top) => {
+    // By position, not by what is drawn: after a jump the drawn rows are still those of the old place.
+    const first = virtualizer.getVirtualItemForOffset(top)
+    if (!first) return null
+    let i = first.index
+    while (i < vrows.length - 1 && i < first.index + 10 && vrows[i].kind !== 'msg') i++
+    const at = vrows[i]?.kind === 'msg' ? virtualizer.measurementsCache[i] : first
+    return { key: String(at.key), into: top - at.start }
+  }
   // "Show in chat" from the Images view: the row a picture came from is
   // scrolled into the middle and lit for a moment, so it can be picked out.
   const [flashRow, setFlashRow] = useState<number | null>(null)
@@ -7574,6 +7813,7 @@ export const EasyChat = memo(function EasyChat({
     if (!listEl || !scrollEl) return
     const ro = new ResizeObserver(() => {
       if (atBottomRef.current && visible) scrollEl.scrollTo({ top: scrollEl.scrollHeight })
+      else if (visible) setNearEnd(scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 80)
     })
     ro.observe(listEl)
     // The window onto the list shrinking counts too: a queued message or a
@@ -7607,7 +7847,15 @@ export const EasyChat = memo(function EasyChat({
     const el = scrollRef.current
     if (!el || !visible || !vrows.length || performance.now() > openUntilRef.current) return
     if (el.clientHeight === 0) return
-    const target = atBottomRef.current ? el.scrollHeight - el.clientHeight : keptTopRef.current
+    const kept = keptRowRef.current
+    const keptAt = !atBottomRef.current && kept ? rowKeys.indexOf(kept.key) : -1
+    // Rows measured in this same commit are not in the list's starts until it is asked again.
+    if (keptAt >= 0) virtualizer.getTotalSize()
+    const target = atBottomRef.current
+      ? el.scrollHeight - el.clientHeight
+      : keptAt >= 0
+        ? (virtualizer.measurementsCache[keptAt]?.start ?? 0) + kept!.into
+        : keptTopRef.current
     if (target === null || Math.abs(el.scrollTop - target) <= 1) return
     el.scrollTop = target
     el.dispatchEvent(new Event('scroll'))
@@ -7855,29 +8103,29 @@ export const EasyChat = memo(function EasyChat({
     if (!shouldAutoRestart(recent.length)) return false
     recent.push(now)
     autoRestartsRef.current = recent
-    const carryOn = wasWorking && !loop && !awaitsPersonNow()
+    const asks = wasWorking && !loop && !awaitsPersonNow()
     setRestarting(true)
     restartingRef.current = true
-    setItems((prev) => [
-      ...prev,
-      {
-        kind: 'msg',
-        msg: {
-          id: `sys-restart-${now}`,
-          at: now,
-          role: 'assistant',
-          text: carryOn
-            ? `↻ The ${agentName} session ended in the middle of a reply. Restarted it and asked it to carry on.`
-            : `↻ The ${agentName} session ended by itself. Restarted it; nothing in the conversation is lost.`,
-          system: true
+    // Main knows whether a stop stands: then nothing carries on, and the line does not say so. Well before the restart.
+    void Promise.resolve(asks && window.cove.agentStoppedSince?.(chatId)).then((stopped) => {
+      const carryOn = asks && !stopped
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: 'msg',
+          msg: {
+            id: `sys-restart-${now}`,
+            at: now,
+            role: 'assistant',
+            text: carryOn
+              ? `↻ The ${agentName} session ended in the middle of a reply. Restarted it and asked it to carry on.`
+              : `↻ The ${agentName} session ended by itself. Restarted it; nothing in the conversation is lost.`,
+            system: true
+          }
         }
-      }
-    ])
-    if (carryOn) {
-      pendingSendsRef.current.push({ text: CARRY_ON_NUDGE, images: [], silent: true })
-      setGenerating(true)
-      setThinking(true)
-    }
+      ])
+      if (carryOn) carryOnNext({ text: CARRY_ON_NUDGE, images: [] })
+    })
     // A moment longer each time, so a session dying on arrival is not respawned in a blur.
     window.setTimeout(() => retryRef.current(), 1000 * recent.length)
     return true
@@ -8003,7 +8251,7 @@ export const EasyChat = memo(function EasyChat({
   const switchAccount = (
     accountId: string,
     fallbackText?: string,
-    carryOn?: { text: string; quiet: boolean } | null,
+    carryOn?: { text: string; quiet: boolean; place?: number } | null,
     /** Main already put the chat on its account (a refused sign-in): only restart and send. */
     placed = false
   ): void => {
@@ -8020,16 +8268,7 @@ export const EasyChat = memo(function EasyChat({
         ? { text: carryOn.text, images: [], replyTo: undefined }
         : (inFlightSendRef.current ??
           (fallbackText ? { text: fallbackText, images: [], replyTo: undefined } : null))
-    if (again) {
-      pendingSendsRef.current.push({
-        text: again.text,
-        images: again.images,
-        replyTo: again.replyTo,
-        silent: true
-      })
-      setGenerating(true)
-      setThinking(true)
-    }
+    if (again) carryOnNext(again, carryOn?.place)
     applyRespawn()
   }
   const switchAccountRef = useRef(switchAccount)
@@ -8073,16 +8312,7 @@ export const EasyChat = memo(function EasyChat({
           carryOn: n.carryOn,
           again: n.again
         })
-        if (again) {
-          pendingSendsRef.current.push({
-            text: again.text,
-            images: again.images,
-            replyTo: again.replyTo,
-            silent: true
-          })
-          setGenerating(true)
-          setThinking(true)
-        }
+        if (again) carryOnNext(again, n.carryOn?.place)
         applyRespawnRef.current()
       }, 300)
     })
@@ -8130,6 +8360,20 @@ export const EasyChat = memo(function EasyChat({
       return names.length ? { ...c, names, busy: null } : null
     })
   }
+  useEffect(() => {
+    return window.cove.onChatStopped?.((n) => {
+      if (n.chatId !== chatId) return
+      stopPlaceRef.current = Math.max(stopPlaceRef.current, n.place)
+      const took = !n.dropped && takeBackWaiting(n.place)
+      if ((!n.dropped && !took) || pendingSendsRef.current.length) return
+      // A message that went in right behind the dropped work runs now: then the chat is at work, and Stop stays.
+      void Promise.resolve(window.cove.agentPhase?.(chatId)).then((info) => {
+        if (info?.inTurn || pendingSendsRef.current.length) return
+        setGenerating(false)
+        setThinking(false)
+      })
+    })
+  }, [chatId, takeBackWaiting])
   useEffect(() => {
     return window.cove.onAccountsLimit?.((n) => {
       if (n.chatId !== chatId) return
@@ -8205,7 +8449,7 @@ export const EasyChat = memo(function EasyChat({
         ])
         setTimeout(() => {
           accountHandoffRef.current = false
-          moveToAgentRef.current(agent, n.again)
+          moveToAgentRef.current(agent, n.again, n.carryOn?.place)
         }, 300)
       }
     })
@@ -8263,14 +8507,7 @@ export const EasyChat = memo(function EasyChat({
         n.quiet || !inFlightSendRef.current
           ? { text: n.text, images: [], replyTo: undefined }
           : inFlightSendRef.current
-      pendingSendsRef.current.push({
-        text: again.text,
-        images: again.images,
-        replyTo: again.replyTo,
-        silent: true
-      })
-      setGenerating(true)
-      setThinking(true)
+      carryOnNext(again, n.place)
       applyRespawnRef.current()
     })
   }, [chatId])
@@ -8396,9 +8633,9 @@ export const EasyChat = memo(function EasyChat({
     retriedEmptyTurnRef.current = false
     const id = agentIdRef.current
     // Its words are in the chat already: no second bubble, here or on the phone.
-    if (id && ready && !restartingRef.current) sendToAgent(id, again.text, again.images, again.replyTo, false, true)
+    if (id && ready && !restartingRef.current) sendToAgent(id, again.text, again.images, again.replyTo, false, true, undefined, { place: Infinity })
     else {
-      pendingSendsRef.current.push({ ...again, silent: true })
+      pendingSendsRef.current.push({ ...again, silent: true, place: Infinity })
       if (agentFailed === true) retry()
       else if (suspendedRef.current) wake()
     }
@@ -8422,7 +8659,7 @@ export const EasyChat = memo(function EasyChat({
    * The conversation goes along as a recap (see pickProvider), and the message that
    * hit the limit is sent again, as a switch of account does.
    */
-  const moveToAgent = (agent: AgentProvider, fallbackText?: string): void => {
+  const moveToAgent = (agent: AgentProvider, fallbackText?: string, place?: number): void => {
     limitPendingRef.current = false
     pendingSwitchBackRef.current = null
     // Main carries messages sent outside this view (phone, Conductor, adopted
@@ -8443,14 +8680,7 @@ export const EasyChat = memo(function EasyChat({
       applyRespawn()
     } else pickProvider(agent)
     if (again) {
-      pendingSendsRef.current.push({
-        text: again.text,
-        images: again.images,
-        replyTo: again.replyTo,
-        silent: true
-      })
-      setGenerating(true)
-      setThinking(true)
+      carryOnNext(again, place)
       if (suspendedRef.current) wake()
     }
   }
@@ -8506,7 +8736,7 @@ export const EasyChat = memo(function EasyChat({
     ])
     if (n.provider !== provider) pickProvider(n.provider)
     else applyRespawnRef.current()
-    pendingSendsRef.current.push(send)
+    pendingSendsRef.current.push({ ...send, held: stopPlaceRef.current + 0.5 })
   }
   const switchBackRef = useRef(switchBack)
   switchBackRef.current = switchBack
@@ -8614,7 +8844,7 @@ export const EasyChat = memo(function EasyChat({
   }, [items, liveTokens])
   const sessionTokens = sessionUsage.added || sessionUsage.processed
   const modeLabel = receivedApp
-    ? 'Only this app'
+    ? 'Only this agent'
     : (MODE_OPTIONS.find((m) => m.value === permissionMode)?.label ?? 'Full')
   const conductorSettings = useConductorSettings(workspaceId, chatId, conductorMain)
   const browserSetting = useBrowserSetting(
@@ -8781,8 +9011,8 @@ export const EasyChat = memo(function EasyChat({
             void window.cove.chatSetModel?.(chatId, 'default')
             if (!pendingSendsRef.current.length)
               pendingSendsRef.current.push(inFlightSendRef.current
-                ? { ...inFlightSendRef.current, silent: true }
-                : { text: CARRY_ON_NUDGE, images: [], silent: true })
+                ? { ...inFlightSendRef.current, silent: true, place: Infinity }
+                : { text: CARRY_ON_NUDGE, images: [], silent: true, place: Infinity })
             setAgentFailed(false)
             setAgentFailReason(null)
             applyRespawnRef.current()
@@ -8863,7 +9093,7 @@ export const EasyChat = memo(function EasyChat({
           className="easy-scroll"
           ref={scrollRef}
           onScroll={onScroll}
-          onWheelCapture={userScroll}
+          onWheelCapture={userWheel}
           onTouchMoveCapture={userScroll}
           onKeyDownCapture={userScrollKey}
           onPointerDown={userScrollDown}
@@ -8890,7 +9120,7 @@ export const EasyChat = memo(function EasyChat({
                 {asks
                   ? typeof asks === 'string'
                     ? `${agentName} does the work here: ${asks[0].toLowerCase()}${asks.slice(1)}. Tell it what to start with.`
-                    : `Ask ${agentName} to do the work here, in the app’s words or your own.`
+                    : `Ask ${agentName} to do the work here, in the words on its page or your own.`
                   : `Tell ${agentName} what you’d like to build or change.`}
               </p>
             </div>
@@ -8999,7 +9229,7 @@ export const EasyChat = memo(function EasyChat({
         </div>
         {/* Floats over the transcript's bottom edge on a transparent fade (no opaque strip that
           cut the last line off hard); the fade keeps it off the text it sits over. */}
-        {!atBottom && shownItems.length > 0 && (
+        {!atBottom && !(nearEnd && !generating) && shownItems.length > 0 && (
           <div className="easy-scrolldown-bar">
             <button
               className="easy-scrolldown"
@@ -9265,7 +9495,7 @@ export const EasyChat = memo(function EasyChat({
           <p className="easy-guard-why">
             {myGuardrailAsk.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
-              : 'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
+              : 'This turn read web, email or an agent’s page that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
           <CommandPreview
@@ -9776,7 +10006,10 @@ export const EasyChat = memo(function EasyChat({
                 e.preventDefault()
                 // ⌘⏎ (or ⌥⏎) while it's working: stop what it's doing and take
                 // this message now, instead of queueing it behind the current step.
-                if ((cmdKey(e) || e.altKey) && (generating || thinking)) {
+                // "stop" to a Conductor is no message to take over with: main ends the turn (agent.ts stopTurn),
+                // and nothing is told to start the cut step again.
+                const onlyStop = conductorMain && !pendingImages.length && !pendingFiles.length && saysStop(input)
+                if ((cmdKey(e) || e.altKey) && (generating || thinking) && !onlyStop) {
                   const text = composed(input.trim())
                   const [images, files] = [pendingImages, pendingFiles]
                   if (text || images.length || files.length) {
@@ -9951,7 +10184,7 @@ export const EasyChat = memo(function EasyChat({
             )}
           </button>
         </div>
-        {generating && (
+        {(generating || mainTurn) && (
           <button
             className="easy-stop"
             // Keep the cursor in the composer: a click would move focus here,

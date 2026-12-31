@@ -36,7 +36,7 @@ mac:
   # An app somebody sent (main/user-app-share.ts): a double click shows it, nothing runs before Add.
   fileAssociations:
     - ext: superagent-app
-      name: Superagent app
+      name: Superagent agent
       role: Viewer
   # macOS only: the iOS Simulator helpers. Windows and Linux builds have no
   # simulator, so they carry none of these (the features hide themselves there).

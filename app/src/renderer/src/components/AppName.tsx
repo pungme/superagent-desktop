@@ -9,7 +9,7 @@ export function AppName({ app, done, className }: { app: UserApp; done: () => vo
     <>
     <input
       className={className}
-      aria-label="App name"
+      aria-label="Name"
       aria-invalid={no}
       value={name}
       autoFocus

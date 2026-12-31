@@ -91,7 +91,7 @@ export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): R
     <div ref={box} className="uapp-pane" data-testid="app-pane" data-app-id={id} data-native-pane>
       {gone ? (
         <div className="uapp-gone">
-          <p>This app stopped. {app.unsaved ? UNSAVED : 'What you entered is saved.'}</p>
+          <p>Its page stopped. {app.unsaved ? UNSAVED : 'What you entered is saved.'}</p>
           <button className="uapp-make" onClick={() => appBack(id)}>
             Open it again
           </button>
@@ -105,7 +105,7 @@ export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): R
 
 const UNSAVED = 'Not saved yet, trying again. Free some disk space before you quit.'
 const KEPT =
-  'Superagent asks before another chat looks inside an app. An agent that can run commands on your Mac could still find the file, as it could any other file of yours. The agent that builds this app can read what you keep in it: be careful with text from strangers.'
+  'Superagent asks before another chat looks inside one of your agents. A chat that can run commands on your Mac could still find the file, as it could any other file of yours. This agent can read what you keep in it: be careful with text from strangers.'
 
 /** An app's own bar: whose page this is, and what can be done to it. */
 export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
@@ -114,8 +114,8 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
   const { working } = app
   return (
     <div className="workspace-toolbar plain-toolbar uapp-bar" data-testid="app-bar">
-      <button className="uapp-act uapp-back" title="All your apps" onClick={showApps}>
-        ‹ Apps
+      <button className="uapp-act uapp-back" title="All your agents" onClick={showApps}>
+        ‹ Agents
       </button>
       <AppTile app={app} />
       {renaming ? (
@@ -174,7 +174,7 @@ export function AppActions({
         </svg>
         {onRename && <span className="uapp-act-words">Undo last change</span>}
       </button>
-      <button className="uapp-act" title="Reload the app" aria-label="Reload the app" onClick={() => window.cove.userApps.reload(app.id)}>
+      <button className="uapp-act" title="Reload its page" aria-label="Reload its page" onClick={() => window.cove.userApps.reload(app.id)}>
         <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M13.5 8a5.5 5.5 0 1 1-1.8-4.1M13.8 2.2v3h-3" />
         </svg>
@@ -183,7 +183,7 @@ export function AppActions({
         <button
           className="uapp-act"
           title="Rename or delete"
-          aria-label="App menu"
+          aria-label="More for this agent"
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect()
@@ -201,7 +201,7 @@ export function AppActions({
         <button
           className={`uapp-act uapp-change ${solo ? '' : 'on'}`}
           aria-expanded={!solo}
-          title={doneByAgent(app) ? 'Ask your agent in this app’s chat' : 'Change this app in its chat'}
+          title={doneByAgent(app) ? 'Ask this agent in its chat' : 'Change this agent in its chat'}
           onClick={() => { chat?.set(true); changeApp(app.id) }}
         >
           <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">

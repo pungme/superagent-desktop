@@ -41,6 +41,7 @@ import {
   setShownImagesRoot
 } from './shown-images'
 import { pictureThumbnail, tinyThumbnail, type Thumbnail } from './thumbnail'
+import { lookAtPicture } from './picture-size'
 import { coalesce } from './coalesce'
 import { noteMadeWith, noteRenamed } from './copy-branch'
 
@@ -1649,10 +1650,16 @@ export function registerFilesIpc(): void {
    */
   ipcMain.handle(
     'files:thumbnail',
-    async (_e, given: string, opts?: { base?: string; width?: number }): Promise<Thumbnail> => {
+    async (_e, given: string, opts?: { base?: string; width?: number; look?: boolean }): Promise<Thumbnail | { size: { w: number; h: number } }> => {
       try {
         const path = localImagePath(given, opts?.base)
         if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) return null
+        // Only whether it (or a kept copy) is still there and how large it is: nothing is decoded.
+        if (opts?.look) {
+          const seen = await lookAtPicture(path)
+          const kept = seen && 'missing' in seen ? keptShownImage(path) : null
+          return kept ? await lookAtPicture(kept) : seen
+        }
         const max = Math.min(Math.max(opts?.width ?? 900, 200), 2400)
         return await pictureThumbnail(path, max)
       } catch {

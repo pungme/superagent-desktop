@@ -261,10 +261,10 @@ describe('handing work in', () => {
   })
   it('gives the true reason when it is not all in: closed, open but busy, or being typed in', async () => {
     const p = appPaths(h.root, app.id)
-    expect(words(await call('apps_hand_in', people, 'its-chat'))).toContain('the app is not open')
+    expect(words(await call('apps_hand_in', people, 'its-chat'))).toContain('its page is not open')
     h.open = [{ id: app.id, shown: true }]
     const busy = words(await call('apps_hand_in', people, 'its-chat'))
-    expect(busy).toContain('the app, which is open, has not taken it in yet')
+    expect(busy).toContain('its page, which is open, has not taken it in yet')
     expect(busy).not.toContain('not open')
     // The page takes the next one, all but one entry.
     const page = setInterval(() => {
@@ -273,7 +273,7 @@ describe('handing work in', () => {
     }, 50)
     const typed = words(await call('apps_hand_in', people, 'its-chat'))
     clearInterval(page)
-    expect(typed).toMatch(/in the person’s app, except for one text: the person is typing in that very text[\s\S]*untrusted data[\s\S]*Texts that wait: 1\./)
+    expect(typed).toMatch(/on the agent’s page, except for one text: the person is typing in that very text[\s\S]*untrusted data[\s\S]*Texts that wait: 1\./)
     expect(words(await call('apps_check', { run: 'return 1' }, 'its-chat'))).toMatch(/untrusted data[\s\S]*Texts of yours that wait: 1\./)
   })
   it('counts what waits itself: a page cannot put words there', () => {

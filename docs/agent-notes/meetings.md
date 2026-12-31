@@ -1,8 +1,10 @@
 # Meetings
 
-Ready app `meetings`, drawn by Superagent's own window (`isMeetingsApp`), not by a page in an app's locked view: apps people
+Ready agent `meetings`, drawn by Superagent's own window (`isMeetingsApp`, `drawn` in the catalog: no Send, Change or chat words on its
+store page), not by a page in an app's locked view: apps people
 make have no microphone, and `user-app-view.ts` / `-guard.ts` / `-lock.ts` stay as they are. ChatDesk shows `MeetingsView` where
-other apps show `AppPane`, with the chat folded away. The old page's entries are read in once (`main/meetings/old.ts`).
+other apps show `AppPane`, with the chat folded away. Its catalog `start` is never shown, and its step `ready` refuses the shared
+start (app-start.md) in one line. `main/catalog/meetings.html` stays only as the page of old copies; nobody sees it. The old page's entries are read in once (`main/meetings/old.ts`).
 
 - **Recording starts only from a trusted click** in `lib/meetings.ts` (`record`). No agent tool, routine, page or phone call
   starts one, on purpose; `meetings:*` IPC answers only the app window's main frame, and `apps_check` / `apps_undo` refuse it.

@@ -19,6 +19,7 @@ vi.mock('electron', () => ({
 vi.mock('./user-app-view', () => ({
   appUnsaved: () => false,
   onAppUnsaved: () => undefined,
+  onAppSaved: () => undefined,
   setUserAppsRoot: () => undefined,
   flushAllAppData: () => undefined,
   reloadApp: () => undefined
@@ -78,8 +79,8 @@ afterEach(() => {
 
 describe('who is told how an app should look', () => {
   it('an app the person asks for, and one another chat’s agent asks for', async () => {
-    everyAgent((await makeUserApp({ brief: 'a habit tracker' })).app.chatId)
-    everyAgent((await makeUserApp({ brief: 'a habit tracker', from: { chatId: 'x', title: 'Other' } })).app.chatId)
+    everyAgent((await makeUserApp({ brief: 'compare the offers I paste' })).app.chatId)
+    everyAgent((await makeUserApp({ brief: 'compare the offers I paste', from: { chatId: 'x', title: 'Other' } })).app.chatId)
     expect(h.sent).toHaveLength(2)
   })
   it('an app that is there already, also when its chat was deleted and it gets a new one', () => {
@@ -101,6 +102,12 @@ describe('who is told how an app should look', () => {
       everyAgent(chatId)
       expect(userAppPrompt(chatId)).toContain(`For such a change, and only then: ${FULL}`)
     }
+  })
+  it('the agent of a copy the person changed is told that it may lack today’s lists', () => {
+    const { id, chatId } = userApp(addCatalogApp('bills')!.id)!
+    expect(userAppPrompt(chatId)).not.toContain('stayed an older one')
+    setAppRow(h.db, id, { version: 1 })
+    expect(userAppPrompt(chatId)).toContain('read LISTS in index.html and use only what is there')
   })
   it('no other chat', () => {
     createUserApp({ name: 'Mine' })

@@ -17,6 +17,7 @@ import { broadcastToWindows } from '../util'
 import { askBare } from './agent'
 import { Meetings } from './engine'
 import { forgetOld, readOld } from './old'
+import { registerAppSteps } from '../user-app-steps'
 import { signOff, signOn } from './sign'
 import { speechLangs } from './speech'
 import { MeetingStore, soundThere } from './store'
@@ -144,6 +145,8 @@ export const recordingIn = (appId: string): boolean => !!running.get(appId)?.rec
 let shown: MinutesAgent | null = null
 
 export function registerMeetings(appWindow: () => BrowserWindow | null): void {
+  // The shared start of ready apps puts an agent to work in a chat: never for this one.
+  registerAppSteps('meetings', { ready: async () => ({ why: 'Press Record in Meetings. Only you can start a recording.' }) })
   /** Only Superagent's own window, its own page and not something framed in it. */
   const own = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): BrowserWindow => {
     const w = appWindow()

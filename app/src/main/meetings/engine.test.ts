@@ -224,7 +224,7 @@ describe('what was kept in the Meetings page before', () => {
     const p = appPaths(dir, 'abcdefghijkl')
     mkdirSync(p.files, { recursive: true })
     writeFileSync(p.data, JSON.stringify({
-      'd:meetings': JSON.stringify([{ id: 'm1', title: 'Menu', date: '2026-11-03', notes: 'Soup stays.\nMara orders plates.', sorted: true }]),
+      'd:meetings': JSON.stringify([{ id: 'm1', title: 'Menu', date: '2026-11-03', notes: 'Soup stays.\nMara orders plates.', recap: 'The soup stays.\nNew plates come.', sorted: true }]),
       'd:items': JSON.stringify([{ id: 'i1', meeting: 'm1', kind: 'todo', text: 'Order plates', who: 'Mara', quote: 'Mara orders plates.', done: true }, { id: 'i2', kind: 'todo', text: 'Loose one' }]),
       other: 'x'
     }))
@@ -238,6 +238,7 @@ describe('what was kept in the Meetings page before', () => {
     const m = s.get('old-m1')!
     expect(m).toMatchObject({ title: 'Menu', source: 'notes', step: 'ready' })
     expect(m.minutes!.todos[0]).toMatchObject({ who: 'Mara', at: [1], done: true })
+    expect(m.minutes!.summary.map((x) => x.text)).toEqual(['The soup stays.', 'New plates come.'])
     expect(s.search('soup')[0].id).toBe('old-m1')
   })
   it('deleted here, it is gone there too, and nothing else is', () => {

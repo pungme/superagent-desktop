@@ -22,7 +22,7 @@ export interface Line {
 export interface MinutesItem {
   id: string
   text: string
-  /** The lines it comes from (their numbers); never empty. */
+  /** The lines it comes from (their numbers); empty only in a recap kept from the old page. */
   at: number[]
   /** The words do not carry it well: check it. */
   unclear?: true
