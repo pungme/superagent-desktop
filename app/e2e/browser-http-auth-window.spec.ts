@@ -96,6 +96,8 @@ async function shot(name: string): Promise<void> {
     for (const { url, b } of places) {
       const p = app.windows().find((w) => !w.isClosed() && w.url() === url)
       if (!p || b.x < 0 || b.y < 0 || b.x + 2 > size.w) continue
+      // Our new-tab page cannot be pictured while another loads over it: left out, it is empty.
+      if (url.startsWith('data:') && p !== promptPage()) continue
       const image = await p.screenshot({ omitBackground: true, timeout: 8000 })
       views.push({ x: b.x, y: b.y, w: b.width, h: b.height, png: image.toString('base64') })
     }
@@ -474,12 +476,85 @@ test('Y2: the pane has its ✕ on whichever tab is left, and it frees the agent'
   await expect(window.locator('.cbt-tab:visible')).toHaveCount(1)
   await expect.poll(shown).toBe(base + '/links')
   expect(await tool('browser_read_page')).toContain(SHUT)
-  await shot('last-tab')
+  // Its site's name, never the page's own title, for the person and for the agent.
+  await expect(tab('127.0.0.1')).toHaveCount(1)
+  await expect(tab('Team reports')).toHaveCount(0)
+  expect(await tool('browser_tabs')).not.toContain('Team reports')
+  await shot('renamed-tab')
   await cross().click()
   await expect(cross()).toHaveCount(0)
   await expect.poll(() => pagesAt('/links')).toBe(0)
   expect(await tool('browser_navigate', { url: `${elsewhere}/landing?agent` })).toContain('/landing?agent')
   expect(await tool('browser_read_page')).toContain('/landing?agent')
+})
+
+test('an added tab that asks for a sign-in shows the address typed, and keeps only the site', async () => {
+  const bar = window.locator('.browser-address:visible')
+  const site = `127.0.0.1:${new URL(base).port}`
+  /** What the bar said at any moment, read every frame. */
+  const watch = (): Promise<void> =>
+    window.evaluate(() => {
+      const seen = ((window as unknown as { seen: string[] }).seen = [] as string[])
+      const look = (): void => {
+        const said = [...document.querySelectorAll<HTMLInputElement>('.browser-address, .cbt-tab')].map((e) => e.value ?? e.textContent ?? '').join(' | ')
+        if (seen.at(-1) !== said) seen.push(said)
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+  await go(`${elsewhere}/landing?first`)
+  await newTab()
+  // Our new-tab page is there: the one a moment after the tab.
+  await window.waitForTimeout(1200)
+  await watch()
+  await type(`${base}/links?typed`)
+  await expect.poll(() => !!promptPage()).toBe(true)
+  await window.waitForTimeout(800)
+  await expect(bar).toHaveValue(`${base}/links?typed`)
+  await expect(tab('127.0.0.1')).toHaveCount(1)
+  await shot('added-tab-asks')
+  // Kept, and told to agents: the site and no more.
+  const kept = await window.evaluate(() => JSON.stringify(Object.entries({ ...localStorage }).filter(([k]) => k.startsWith('browserTabs:'))))
+  expect(kept).toContain(`${site}/`)
+  expect(kept).not.toMatch(/data:|links/)
+  expect(await tool('browser_tabs')).not.toMatch(/data:text|links\?typed/)
+  await signIn()
+  await expect.poll(shown).toBe(`${base}/links?typed`)
+  await expect(tab('127.0.0.1')).toHaveCount(1)
+  // Not for one frame, also between the answer and the page.
+  expect((await window.evaluate(() => (window as unknown as { seen: string[] }).seen)).filter((s) => s.includes('data:'))).toEqual([])
+  // Closed and chosen again, it asks; the bar says whose it is.
+  frontLocked = true
+  await window.locator('.cbt-tab:visible').first().click()
+  await cross().click()
+  await expect(cross()).toHaveCount(0)
+  await window.waitForTimeout(1500)
+  await openPane()
+  await tab('127.0.0.1').click()
+  await expect.poll(() => !!promptPage()).toBe(true)
+  await window.waitForTimeout(500)
+  await expect(bar).toHaveValue(`${base}/`)
+  await expect(tab('127.0.0.1')).toHaveCount(1)
+})
+
+test('the first tab closed, then the pane closed and opened: the other tabs are still there', async () => {
+  await go(`${elsewhere}/landing?one`)
+  for (const x of ['two', 'three']) {
+    await newTab()
+    await go(`${elsewhere}/landing?${x}`)
+  }
+  const all = window.locator('.cbt-tab:visible')
+  await all.first().hover()
+  await all.first().getByRole('button', { name: 'Close tab' }).click()
+  await expect(all).toHaveCount(2)
+  await cross().click()
+  await expect(cross()).toHaveCount(0)
+  await openPane()
+  await expect(all).toHaveCount(2)
+  await expect(tab('landing?two')).toHaveCount(1)
+  await expect(tab('landing?three')).toHaveCount(1)
+  await tab('landing?three').click()
+  await expect.poll(shown).toBe(`${elsewhere}/landing?three`)
 })
 
 /** Every way a page can read an address beside its own. */

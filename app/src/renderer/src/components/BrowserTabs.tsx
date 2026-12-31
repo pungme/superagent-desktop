@@ -33,8 +33,8 @@ interface Tab {
  *  tab back to a bare hostname until its page next navigates. */
 const pageLook = new Map<string, { title?: string; favicon?: string }>()
 
-/** Pages that shut agents out now, or did when they were closed with the pane. */
-const pageAsks = new Set<string>()
+/** Pages that shut agents out now, or did when they were closed with the pane: the site, while it has no page yet. */
+const pageAsks = new Map<string, string>()
 const asking = (tabs: Tab[]): ReadonlySet<string> => new Set(tabs.filter((t) => t.asks).map((t) => t.id))
 
 /** Tabs closed in this run, per chat, newest last (⇧⌘T, or a tab's menu). */
@@ -50,10 +50,8 @@ function load(basePaneId: string, initialUrl?: string): Tab[] {
   try {
     const raw = localStorage.getItem(`browserTabs:${basePaneId}`)
     const saved = raw ? (JSON.parse(raw) as Tab[]) : []
-    // The base pane id must be among them even if storage somehow lost it
-    // (an older save, a manual edit) — restoring anything else would silently
-    // move the chat's one durable browser identity onto a throwaway id.
-    if (saved.some((t) => t.id === basePaneId)) return saved
+    // The first tab may be missing: the person closed it and kept the others.
+    if (saved.length && saved.every((t) => t?.id === basePaneId || t?.id?.startsWith(`${basePaneId}::`))) return saved
   } catch {
     // fall through to a fresh single tab
   }
@@ -114,7 +112,7 @@ export function BrowserTabs({
     setWaiting((cur) => (onScreen && cur.has(onScreen) ? new Set([...cur].filter((id) => id !== onScreen)) : cur))
   }, [onScreen])
   const urlOf = useCallback(
-    (t: Tab): string => pageUrls[pageUrlKey(t)] || (waiting.has(t.id) ? (t.initialUrl ?? '') : ''),
+    (t: Tab): string => pageUrls[pageUrlKey(t)] || pageAsks.get(t.id) || (waiting.has(t.id) ? (t.initialUrl ?? '') : ''),
     [pageUrls, pageUrlKey, waiting]
   )
 
@@ -136,10 +134,10 @@ export function BrowserTabs({
               favicon: s.favicon ?? (s.loading ? prev?.favicon : undefined)
             }
           : {}
-        const asked = pageAsks.has(id)
-        if (s.asks) pageAsks.add(id)
+        const asked = pageAsks.get(id)
+        if (s.asks) pageAsks.set(id, s.asksAt ?? '')
         else pageAsks.delete(id)
-        if (prev?.title === next.title && prev?.favicon === next.favicon && asked === !!s.asks) return
+        if (prev?.title === next.title && prev?.favicon === next.favicon && asked === pageAsks.get(id)) return
         pageLook.set(id, next)
         bumpLook((n) => n + 1)
       })

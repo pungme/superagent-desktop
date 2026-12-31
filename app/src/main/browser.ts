@@ -10,6 +10,7 @@ import {
 } from './http-auth-guard'
 import {
   dropPage,
+  shutAddress,
   shutsAgentsOut,
   leavesClosedPage,
   pageClosedBy,
@@ -181,7 +182,7 @@ export interface BrowserPaneState {
   closed?: 'site' | 'page'
 }
 
-/** The tab's name for a page agents are shut out of: its own title can have the password in it. */
+/** The name of a page agents are shut out of when its site has none: its own title can have the password in it. */
 const CLOSED_TITLE = 'Closed page'
 
 /**
@@ -196,20 +197,21 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   rememberLogin(errUrl ?? wc.getURL())
   // The address and title go to the address history, the saved tabs and the new-tab page, which agents can
   // read later: of a page the person signed in to with the browser's own window, only that site leaves here.
-  const at = errUrl ?? wc.getURL()
+  // Our own new-tab page is no address: it is still there while the site typed over it asks for a sign-in.
+  const at = errUrl ?? (wc.getURL().startsWith(OUR_PAGE) ? '' : wc.getURL())
   const by = empty ? null : (pageClosedBy(wc) ?? closedBy(id, at))
   const url = empty ? '' : by === null ? bareAddress(scrubHttpSecrets(at, id)) : publicAddress(id, at, by)
   const state: BrowserPaneState = {
     // Never the name and password an address was typed with: this goes to the window, which saves it,
     // to the phone and to the agents' tab list.
     url,
-    title: empty
+    title: empty || (!at && by === null)
       ? 'New tab'
       : errUrl && by === null
         ? `Couldn't load ${hostOf(url) || 'the page'}`
         : by === null
           ? bareText(wc.getTitle())
-          : CLOSED_TITLE,
+          : hostOf(url) || CLOSED_TITLE,
     canGoBack: !empty && wc.navigationHistory.canGoBack(),
     canGoForward: !empty && wc.navigationHistory.canGoForward(),
     // isLoading() also stays true while one subresource (a long-poll, a stalled
@@ -221,10 +223,15 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   lastState.set(id, state)
   browserBus.emit('state', { paneId: id, state })
   if (window && !window.isDestroyed()) {
+    const going = empty || at ? '' : shutAddress(wc)
+    const site = originOf(publicAddress(id, going, by))
+    const here = originOf(at) ?? site
+    // Only for the address bar, so the person sees where they really are; nothing keeps it.
+    const bar = by !== null ? here && `${here}/` : bareAddress(scrubHttpSecrets(going, id))
     window.webContents.send(`browser:state:${id}`, {
       ...state,
-      // Only for the address bar, so the person sees where they really are; nothing keeps it.
-      ...(by === null ? {} : { bar: `${originOf(at) ?? ''}/` }),
+      ...(bar ? { bar } : {}),
+      ...(site ? { asksAt: `${site}/` } : {}),
       asks: shutsAgentsOut(wc),
       favicon: empty ? undefined : faviconByPane.get(id)
     })
@@ -935,6 +942,7 @@ const hostOf = (u: string): string => {
     return u
   }
 }
+const OUR_PAGE = 'data:text/html;charset=utf-8,'
 function emptyStateUrl(recent: { url: string; title: string }[]): string {
   const items = recent
     .map((h) => {
@@ -967,7 +975,7 @@ h1{font-size:17px;font-weight:600;letter-spacing:-.01em}
 <h1>New tab</h1><div class="sub">Type a URL in the bar above — or ask the agent to open a page for you.</div>
 ${recentBlock}
 </div></body></html>`
-  return 'data:text/html;charset=utf-8,' + encodeURIComponent(html)
+  return OUR_PAGE + encodeURIComponent(html)
 }
 const emptyPanes = new Set<string>()
 
@@ -997,7 +1005,7 @@ h1{font-size:17px;font-weight:600;letter-spacing:-.01em}
 <div class="err">${esc(desc)}</div>
 <a class="retry" href="${esc(target)}">Try again</a>
 </div></body></html>`
-  return 'data:text/html;charset=utf-8,' + encodeURIComponent(html)
+  return OUR_PAGE + encodeURIComponent(html)
 }
 
 /**

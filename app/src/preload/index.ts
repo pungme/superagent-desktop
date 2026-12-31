@@ -147,6 +147,8 @@ export interface BrowserState {
   closed?: 'site' | 'page'
   /** It shuts agents out: signed in to, or asking for it. Loaded again, it would ask again (BrowserTabs). */
   asks?: boolean
+  /** The site it asks for, while there is no page of it yet. */
+  asksAt?: string
   /** Where a closed page really is, for the address bar only: never saved. */
   bar?: string
 }

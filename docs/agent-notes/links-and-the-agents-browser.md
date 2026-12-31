@@ -122,7 +122,10 @@ faked: the person signs in in a Brave without the agent.
   computer-use refusal names the page and says a hidden one counts.
 - **Closed tabs wait** (Y1): a tab that shut agents out is saved with `asks` (`browserTabs:<base>`). When the pane or the app
   opens again it keeps its site's name in the strip but loads nothing, so asks nothing and pauses nobody, until the person
-  goes to it (`waiting` in BrowserTabs.tsx). `browser:state` carries `asks`; `changed()` fires when asking begins or ends too.
+  goes to it (`waiting` in BrowserTabs.tsx). The first tab may be missing from the saved ones: it was closed.
+  While a site asks and has no page yet, the pane's address is still empty: the window alone gets `bar` (the address
+  typed) and `asksAt` (the site, which names and saves the tab); our own new-tab page (`OUR_PAGE`) is never an address.
+  A closed page's tab has its site's name, never its own title. `browser:state` carries `asks`; `changed()` fires when asking begins or ends too.
 - The pane's ✕ is on whichever tab is on screen (`onClosePane`, Y2), not only on the first, which may be closed.
 - A built-in pane with no page answers no script: `driver()` waits a second for one, then says `NO_PAGE` (Y3), not a time-out.
 - Addresses are compared by `addressKey` (`shared/bare-address.ts`) everywhere: without a name and password, `|` as `%7C`.

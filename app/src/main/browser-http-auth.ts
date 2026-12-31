@@ -50,6 +50,8 @@ interface Entry {
   taint(page: boolean): void
   /** The site whose sign-in shut agents out of this page ('' for a proxy); null while they are not. */
   closedBy(): string | null
+  /** Where the page is or is going. */
+  goingTo(): string
   /** Where the page is, is going, and the frames in it. */
   isAt(origin: string): boolean
   /** The browser forgot its sign-ins: the next question is not a wrong password. */
@@ -102,6 +104,10 @@ export function pageClosedBy(wc: WebContents): string | null {
 export function shutsAgentsOut(wc: WebContents): boolean {
   const entry = byContents.get(wc.id)?.entry
   return !!entry && (entry.closedBy() !== null || entry.waiting() > 0)
+}
+/** Where such a page is going, before there is a page of it to name; '' for one that shuts nobody out. */
+export function shutAddress(wc: WebContents): string {
+  return shutsAgentsOut(wc) ? byContents.get(wc.id)!.entry.goingTo() : ''
 }
 function closePane(paneId: string, address: boolean, by: string): void {
   for (const e of panes.get(paneId) ?? []) e.close(address, by)
@@ -419,6 +425,7 @@ export function watchHttpAuth(
       if (nav && page) nav.before = null
     },
     closedBy: () => by,
+    goingTo: () => (/^https?:/i.test(top) ? top : ''),
     isAt: (origin) => {
       if (stopped || wc.isDestroyed()) return false
       if (originOf(top) === origin || originOf(wc.getURL()) === origin) return true

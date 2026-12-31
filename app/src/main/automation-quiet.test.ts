@@ -17,7 +17,9 @@ const pane = {
   removeAllListeners: vi.fn(),
   executeJavaScript: vi.fn(async () => undefined),
   loadURL: vi.fn(async () => undefined),
-  getURL: () => 'https://example.com/'
+  getURL: () => 'https://example.com/',
+  isDestroyed: () => false,
+  isLoading: () => false
 }
 const sent: string[] = []
 const calls: string[] = []
