@@ -110,3 +110,9 @@ it('a paper that was not read to its end says so (R6)', async () => {
   expect((await readPaper({ text: text + 'x '.repeat(8000), pages: 1 }, nobody)).doubts.map((d) => d.of)).toEqual(['part'])
   expect((await readPaper({ text, pages: 1 }, nobody)).doubts).toEqual([])
 })
+
+it('an e-invoice that is a credit note is taken off, by its root or its code, and is not asked about its own day (n2)', async () => {
+  const ubl = (root: string, code = '', sum = '119.00'): string => `<?xml version="1.0"?><${root} xmlns:cbc="c" xmlns:cac="a"><cbc:ID>CN-9</cbc:ID><cbc:IssueDate>2026-12-09</cbc:IssueDate>${code && `<cbc:InvoiceTypeCode>${code}</cbc:InvoiceTypeCode>`}<cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode><cac:LegalMonetaryTotal><cbc:TaxInclusiveAmount>${sum}</cbc:TaxInclusiveAmount></cac:LegalMonetaryTotal></${root}>`
+  for (const x of [ubl('CreditNote'), ubl('Invoice', '381'), ubl('CreditNote', '', '-119.00')]) expect(await readPaper({ text: xmlWords(x), pages: 1 }, nobody, '2027-01-02')).toMatchObject({ amount: -11900, date: '2026-12-09', dated: true, doubts: [] })
+  expect((await readPaper({ text: xmlWords(ubl('Invoice', '384')), pages: 1 }, nobody, '2026-12-10')).either).toEqual({ amount: 11900 })
+})

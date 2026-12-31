@@ -1028,7 +1028,7 @@ test('money back is taken off, and a sum that could be either waits for the pers
     soft(now).toContain('6 invoices found, -€76.00. 2 to check')
     soft(now).toMatch(/Lantern Print\s+-€100\.00/)
     soft(now).toMatch(/Willow Domains\s+CM-4\s+-€300\.00/)
-    soft(now).toMatch(/Harbor Hosting\s+Check this: It does not clearly call itself an invoice: 40\.00 may be money back or money spent\. Say which\.\s+Not counted yet/)
+    soft(now).toMatch(/Harbor Hosting\s+Check this: It speaks of money back, but does not clearly call itself a credit note: 40\.00 may be money back or money spent\. Say which\.\s+Not counted yet/)
     soft(now).toMatch(/Tidewater Phone\s+Check this: It calls itself an invoice, but its sum has a minus: 6\.00 may be .*\s+Not counted yet/)
     soft(tableOf(t)).toMatch(/"Lantern Print","","-100\.00"/)
     soft(tableOf(t)).toMatch(/"Harbor Hosting","[^"]*","","","EUR".*may be money back or money spent/)
@@ -1050,6 +1050,98 @@ test('money back is taken off, and a sum that could be either waits for the pers
     await startMonth(t, M)
     soft(await showMonth(t, M)).toMatch(/6 invoices found, -€110\.00\s+Nothing is open\./)
     soft(tableOf(t)).toMatch(/"Harbor Hosting","[^"]*","-40\.00"/)
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/** Two columns, as a letterhead has them: the name on the left, the title on the right of the same line. */
+const cols = (rows: [string, string?][]): Buffer => {
+  const esc = (s: string): string => s.replace(/[\\()]/g, '\\$&').replace(/[À-ÿ]/g, (c) => `\\${c.charCodeAt(0).toString(8)}`)
+  const body = rows.flatMap(([l, r], i) => [[60, l], [380, r ?? '']].filter(([, s]) => s).map(([x, s]) => `BT /F1 ${i ? 11 : 16} Tf ${x} ${770 - i * 24} Td (${esc(String(s))}) Tj ET`)).join('\n')
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', `<< /Length ${Buffer.byteLength(body, 'latin1')} >>\nstream\n${body}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>']
+  let out = '%PDF-1.4\n'; const at = objs.map((s, i) => { const h = out.length; out += `${i + 1} 0 obj\n${s}\nendobj\n`; return h }); const x = out.length
+  return Buffer.from(`${out}xref\n0 6\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}trailer << /Size 6 /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`, 'latin1')
+}
+const long = (y: string): string => new Date(`${y}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+const alder = (title: string, no: string, d: number): Buffer => cols([['Alder Cloud Ltd', title], [`Number: ${no}`], [`Issue date: ${long(day(M, d))}`], ['Invoice number: INV-1001'], ['Pro plan', '300.00'], ['Total amount 300.00 EUR']])
+
+/** #830's probe A1, with a fifth paper that has the word in its last line. */
+test('money back whose name stands beside the company, behind a colon or under "Invoice" is never added (X1, A1)', async () => {
+  const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),
+    letter('Alder Cloud <billing@alder.example>', 'Your credit note CN-13', day(M, 5), [alder('CREDIT NOTE', 'CN-13', 5)]),
+    letter('Lantern Druck <billing@lantern.example>', 'Ihre Stornorechnung', day(M, 6), [cols([['Lantern Druck GmbH', 'Stornorechnung'], ['Hauptstr. 5'], ['10115 Berlin'], ['Rechnungsnummer: 4711'], [`Rechnungsdatum: ${day(M, 6).split('-').reverse().join('.')}`], ['Gesamtbetrag 100,00 EUR']])]),
+    letter('Willow Domains <billing@willow.example>', 'Cancellation of invoice 12', day(M, 7), [pdf(['Willow Domains', 'Invoice', 'Cancellation of invoice 12', 'Invoice number: 13', `Invoice date: ${long(day(M, 7))}`, 'Total amount 50.00 EUR'])]),
+    letter('Maple Office <billing@maple.example>', 'Your credit note', day(M, 8), [pdf(['Maple Office', 'Document type: Credit note', 'Invoice number: 90', `Credit note date: ${day(M, 8)}`, 'Total amount 30.00 EUR'])]),
+    letter('Harbor Hosting <billing@harbor.example>', 'Your invoice', day(M, 9), [pdf(['Harbor Hosting', 'Invoice HH-9', `Invoice date: ${day(M, 9)}`, 'Total amount 40.00 EUR', 'This amount has been credited to your card.'])])], ROUND, { reads: true })
+  const soft = expect.configure({ soft: true })
+  try {
+    await startMonth(t, M)
+    const now = await showMonth(t, M)
+    // 24 - 300 - 100 - 30, and two that wait for the person.
+    soft(now).toContain('6 invoices found, -€406.00')
+    soft(now).toMatch(/Alder Cloud Ltd|Alder Cloud/)
+    soft(now).toContain('-€300.00')
+    soft(now).toContain('-€100.00')
+    soft(now).toContain('-€30.00')
+    for (const c of ['Willow Domains', 'Harbor Hosting']) soft(now, c).toMatch(new RegExp(`${c}\\s+Check this: It speaks of money back, but does not clearly call itself a credit note: \\d+\\.00 may be money back or money spent\\. Say which\\.\\s+Not counted yet`))
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Willow Domains').id)`)
+    await t.shot('54-A1-money-back')
+    soft((await draftOf(t, 'A1')).body).toContain('together EUR -406.00')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/** #830's probe A2. */
+test('a credit note beside its own invoice takes nothing from it: both are here, and the sum is right (A2)', async () => {
+  const t = await begin([letter('Alder Cloud <billing@alder.example>', 'Your invoice INV-1001', day(M, 3), [alder('INVOICE', 'INV-1001', 3)]), letter('Alder Cloud <billing@alder.example>', 'Your credit note CN-13', day(M, 5), [alder('CREDIT NOTE', 'CN-13', 5)]), letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')])], ROUND, { reads: true })
+  const soft = expect.configure({ soft: true })
+  try {
+    await startMonth(t, M)
+    const now = await showMonth(t, M)
+    // Only the credit note's day is asked about: "Issue date" beside an invoice's number may be that one's.
+    soft(now).toContain('3 invoices found, €24.00. 1 to check')
+    soft(now).toMatch(/Check this: 5 \w+ \d+ may be the day of the invoice this one takes back/)
+    soft(now).toMatch(/3 \w+\s+Alder Cloud[^€]*\s€300\.00/)
+    soft(now).toMatch(/5 \w+\s+Alder Cloud[^€]*\s-€300\.00/)
+    soft(now).not.toContain('Not counted')
+    await t.shot('55-A2-invoice-and-credit-note')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/** #830's n1 and n3. */
+test('a name nobody knows counts with a note, and a reminder is never handed on as the invoice (n1, n3)', async () => {
+  const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]),
+    letter('Notar Vogt <billing@vogt.example>', 'Ihre Kostenrechnung', day(M, 5), [pdf(['Notar Vogt', 'Kostenrechnung', 'Rechnungsnummer: 118', `Rechnungsdatum: ${day(M, 5).split('-').reverse().join('.')}`, 'Gesamtbetrag 95,00 EUR'])]),
+    letter('Quarry Coworking <billing@quarry.example>', 'Final notice, invoice 880', day(M, 7), [pdf(['Quarry Coworking', 'Final notice', 'Invoice 880', `Invoice date: ${long(day(M, 6))}`, 'Total amount 80.00 EUR'])]),
+    // The reminder is read first, and its invoice after it.
+    letter('Harbor Hosting <billing@harbor.example>', 'Final notice, invoice 770', day(M, 4), [pdf(['Harbor Hosting', 'Final notice', 'Invoice 770', `Invoice date: ${long(day(M, 3))}`, 'Total amount 10.00 EUR'])]),
+    letter('Harbor Hosting <billing@harbor.example>', 'Invoice 770', day(M, 8), [pdf(['Harbor Hosting', 'Invoice 770', `Invoice date: ${long(day(M, 3))}`, 'Total amount 10.00 EUR'])])], ROUND, { reads: true })
+  const soft = expect.configure({ soft: true })
+  const [NAME, AGAIN] = ['It does not call itself an invoice. Counted as money spent.', 'This is a reminder, not the invoice itself.']
+  try {
+    await startMonth(t, M)
+    const now = await showMonth(t, M)
+    soft(now).toMatch(/4 invoices found, €209\.00\s+Nothing is open\./)
+    soft(now).toContain(`118. ${NAME}`)
+    soft(now).toContain(`880. ${AGAIN}`)
+    // Harbor's invoice counts, its reminder does not.
+    soft(now.split(AGAIN)).toHaveLength(2)
+    soft(tableOf(t)).toMatch(/"Notar Vogt","118","95\.00".*It does not call itself an invoice/)
+    soft(tableOf(t)).toMatch(/"Quarry Coworking","880","80\.00".*This is a reminder, not the invoice itself\./)
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Notar Vogt').id)`)
+    await t.shot('56-n1-n3-notes')
+    await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.textContent === 'I checked it').click()`)
+    soft(await showMonth(t, M)).not.toContain(NAME)
+    await t.page.waitForTimeout(1200)
+    await startMonth(t, M)
+    const then = await showMonth(t, M)
+    soft(then).not.toContain(NAME)
+    soft(then).toContain(AGAIN)
+    soft(tableOf(t)).not.toContain('It does not call itself an invoice')
   } finally {
     await t.run.app.close()
   }

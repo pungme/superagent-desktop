@@ -174,7 +174,7 @@ export function xmlWords(xml: string): string {
   // It says what it is by its root or its code: 381 and its like are credit notes, 384 corrects an invoice.
   const code = el(['InvoiceTypeCode']) || el(['ExchangedDocument', 'TypeCode'])
   const title = new RegExp(`<${P}CreditNote[\\s>]`).test(xml) || /^(81|83|261|381|396|532)$/.test(code) ? 'Credit note' : code === '384' ? 'Corrected invoice' : 'Invoice'
-  return [seller, title, number && `Invoice number ${number}`, day && `Invoice date ${day}`, tax && `VAT ${tax} ${cur}`, total && `Invoice total ${total} ${cur}`].filter(Boolean).join('\n')
+  return [seller, title, number && `Invoice number ${number}`, day && `${title === 'Credit note' ? title : 'Invoice'} date ${day}`, tax && `VAT ${tax} ${cur}`, total && `Invoice total ${total} ${cur}`].filter(Boolean).join('\n')
 }
 
 /** Asks the model that has no tools; null when there is none or it says nothing usable. */

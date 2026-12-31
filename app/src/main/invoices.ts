@@ -125,7 +125,7 @@ async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string;
     const cut = cutOf(id, j.month)
     return (table = csv([
       ['Date', 'Company', 'Invoice number', 'Amount', 'Tax', 'Currency', 'File', 'Note'],
-      ...rows.map((k) => (k.state === 'found' ? [k.date ?? '', k.name, k.number ?? '', cash(k.amount), cash(k.tax), k.cur ?? '', p.names[k.rec.id] ?? '', [...k.doubts.map((d) => d.say), ...(p.names[k.rec.id] === k.rec.file ? [] : ['In the folder this file has another name.'])].join(' ')] : ['', k.name, '', '', '', '', '', 'Missing'])),
+      ...rows.map((k) => (k.state === 'found' ? [k.date ?? '', k.name, k.number ?? '', cash(k.amount), cash(k.tax), k.cur ?? '', p.names[k.rec.id] ?? '', [k.remark, ...k.doubts.map((d) => d.say), ...(p.names[k.rec.id] === k.rec.file ? [] : ['In the folder this file has another name.'])].filter(Boolean).join(' ')] : ['', k.name, '', '', '', '', '', 'Missing'])),
       ...resting(id, j.month).map((r) => [r.facts.date ?? '', r.name, r.facts.number ?? '', '', '', '', '', `Not counted${r.facts.amount === undefined ? '' : ` (${[r.facts.cur, cash(r.facts.amount / 100)].filter(Boolean).join(' ')})`}: ${r.why}`]),
       ...mailsToSay(id, j.month).map((m) => ['', m.name, '', '', '', '', '', `Mail of ${dayWords(m.day)}: ${m.why}`]),
       ...(cut ? [['', '', '', '', '', '', '', `Not everything was looked at: ${cut}`]] : [])

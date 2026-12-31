@@ -46,11 +46,16 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
   - `restsOn` asks it anew each time: when the counted one is gone, the other counts again; left out by the person, it is asked about.
     `stepBack` changes the other month, and so does `putRow` when a line another month leans on goes or returns: `changed`, its table is old.
   - **What a paper calls itself** (`nameOf`, `shared/invoice-kind.ts`) is the one answer behind the sign of its sum and the trust in its day, asked only
-    in `settle`, so mailed, saved and fetched papers are alike. It knows whole title lines; any other name is 'unknown' and becomes a question. Never
-    add a word there to stop a wrong sum: a missing word costs a press. Add ordinary names (`SORTS`, `ORDINARY`) to ask less.
-    - Sum: title money back = taken off, minus or not; a correction only with its printed minus; an invoice with a minus, or an unknown name = no
-      `amount` but `Facts.either`, "Not counted yet", and the page's two buttons ("Money back" / "Money spent"). An e-invoice says it by root or code.
-    - Known hole: an unknown name without a number, no minus, and below it a line like "Invoice 77" reads as an invoice ("Coworking", "Invoice 41" looks the same).
+    in `settle`, so mailed, saved and fetched papers are alike.
+    - First every line is looked at without the company's name, "Document type:", a page number and spaced letters (`bareOf`). A whole title line of
+      money back is taken off, minus or not; a correction only with its printed minus.
+    - Before anything else counts, one test asks every line of the paper for money back (`speaksOfBack`): `STRONG` words anywhere, `WEAK` ones only as a
+      short line of the top. No hit: a row that is not the whole sum or takes something off, 0.00, what only could happen (`COULD`, `RULES`), `NOT_BACK`.
+      A hit = no `amount` but `Facts.either`, "Not counted yet", and the page's two buttons. An invoice with a minus: the same.
+    - Only then does a name nobody knows count as money spent, with `Facts.remark` 'name' (a quiet line, "I checked it" ends it). 'reminder' is a letter
+      that asks again (`REMINDS`, `DUNS`): said on the line and in the table, and its invoice goes before it like before a receipt.
+    - A paper that may be money back never pushes its invoice aside, nor the other way (`samePaper`: 'twin').
+    - Papers to try a change on: `shared/invoice-papers.fixture.ts`. Write new ones BEFORE changing the rule. Known: a company called "Storno …" is asked about.
   - **A labelled day is certain** only when it is clearly its own: the label stands alone or among labels with their values (`LABELS_BEFORE`,
     `LABELS_AFTER`), the title is a plain one, no other invoice number is named, and no other printed day in another month could be its own
     (`couldBeOwn`: all but those a word right before calls another day; the line above only when it is a label, `LABEL_ABOVE`). Where the day is of the

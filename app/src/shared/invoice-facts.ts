@@ -3,7 +3,7 @@
  * (main/invoice-read.ts). Nothing is taken that is not letter by letter in the text, and where the two
  * disagree, or the paper says two things, the field stays empty and says why. Pure.
  */
-import { nameOf } from './invoice-kind'
+import { issuerOnly, nameOf } from './invoice-kind'
 
 export interface Facts {
   company?: string
@@ -22,9 +22,13 @@ export interface Facts {
   tax?: number
   /** In cents, without a sign: it may be money back or money spent, so it is no `amount` and counts nowhere until the person says which. */
   either?: { amount: number; tax?: number }
+  /** No question, but said beside it: it counts, under a name nobody here knows; or it is a reminder, not the invoice. */
+  remark?: 'name' | 'reminder'
   /** What to look at, and what it is about. */
   doubts: Doubt[]
 }
+/** On the page and in the table. The one about its name goes when the person checked it, that of a reminder stays. */
+export const REMARK = { name: 'It does not call itself an invoice. Counted as money spent.', reminder: 'This is a reminder, not the invoice itself.' } as const
 /**
  * One thing nobody could be sure of. It goes only when the person corrects that very field, or says they checked it;
  * the last four are about the paper as a whole, which no single correction settles.
@@ -263,8 +267,6 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
   const doubts: Doubt[] = []
   const doubt = (of: Doubt['of'], say: string): void => void doubts.push({ of, say })
   const f: Facts = { doubts }
-  // One answer for its day and for the sign of its sum: what it calls itself.
-  const called = nameOf(lines, (l) => amountsIn(l).length > 0, (l) => datesIn(l).length > 0, p?.company)
 
   // How much.
   const signs = new Map<number, Set<boolean>>()
@@ -285,6 +287,11 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
     const only = curs(text)
     if (only.length === 1) f.cur = only[0]
   }
+
+  // One answer for its day and for the sign of its sum: what it calls itself.
+  const whose = p?.company && issuerOnly(p.company)
+  const called = nameOf(lines, { of: amountsIn, ...(f.amount === undefined ? {} : { total: f.amount }) }, (l) => datesIn(l).length > 0, whose)
+  if (called.asksAgain) f.remark = 'reminder'
 
   // In which money.
   if (f.amount !== undefined) {
@@ -351,7 +358,7 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
   const rivals = its ? [...new Set(couldBeOwn(lines).filter((d) => pick(d).date > pick(its).date || (d.bare && pick(d).date >= near!)).map((d) => pick(d).date))].filter((d) => d.slice(0, 7) !== month && d <= end) : []
   const earlier = !!month && (!mailed || month < mailed.slice(0, 7))
   const { kind } = called
-  const about = rank === 3 || !its ? '' : kind === 'back' ? 'the invoice this one takes back' : kind === 'corrects' ? 'the invoice this one corrects' : kind === 'reminds' ? 'the invoice this one reminds of'
+  const about = rank === 3 || !its ? '' : kind === 'back' ? (earlier || rank > 1 ? 'the invoice this one takes back' : '') : kind === 'corrects' ? 'the invoice this one corrects' : kind === 'reminds' ? 'the invoice this one reminds of'
     : clean.some((o) => o.other) || lines.some((l, i) => TAKES_OFF.test(l) || (TAKES_END.test(l) && TAKES_OFF.test(`${l} ${lines[i + 1]}`))) ? 'another invoice it names'
     : ''
   // In the month it came in, the month is right whatever the label is of. Else its label, its title and the numbers on it must all be clear.
@@ -381,8 +388,7 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
   if (f.amount !== undefined) {
     const print = signs.get(f.amount) ?? new Set(lines.flatMap((l) => amountsIn(l).filter((a) => a.cents === f.amount).map((a) => a.minus)))
     const minus = print.size === 1 ? print.has(true) : undefined
-    const { kind } = called
-    const back = kind === 'back' ? minus !== undefined || undefined : kind === 'corrects' ? minus || undefined : kind === 'unknown' || minus !== false ? undefined : false
+    const back = kind === 'back' ? minus !== undefined || undefined : kind === 'corrects' ? minus || undefined : called.back || minus !== false ? undefined : false
     if (back) {
       f.amount = -f.amount
       if (f.tax !== undefined) f.tax = -f.tax
@@ -390,15 +396,16 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
       f.either = { amount: f.amount, ...(f.tax === undefined ? {} : { tax: f.tax }) }
       delete f.amount
       delete f.tax
-      doubt('amount', `${kind === 'unknown' ? 'It does not clearly call itself an invoice' : kind === 'corrects' ? 'It corrects an invoice' : kind === 'back' ? 'It calls itself money back, but its sum is printed both ways' : 'It calls itself an invoice, but its sum has a minus'}: ${said(f.either.amount)} may be money back or money spent. Say which.`)
-    }
+      // Before any other: until it is answered nothing of the paper counts.
+      doubts.unshift({ of: 'amount', say: `${called.back ? 'It speaks of money back, but does not clearly call itself a credit note' : kind === 'unknown' ? 'It does not clearly call itself an invoice, and its sum has a minus' : kind === 'corrects' ? 'It corrects an invoice' : kind === 'back' ? 'It calls itself money back, but its sum is printed both ways' : 'It calls itself an invoice, but its sum has a minus'}: ${said(f.either.amount)} may be money back or money spent. Say which.` })
+    } else if (kind === 'unknown') f.remark ??= 'name'
   }
 
   const n = numberIn(lines)
   if (n) f.number = n
   else if (p?.number && /^[\w/. -]{2,30}$/.test(p.number) && /\d/.test(p.number) && text.includes(p.number)) f.number = p.number
 
-  const c = cleanCompany(p?.company)
+  const c = cleanCompany(whose)
   if (c.length > 1 && inText(text, c)) f.company = c
   return f
 }

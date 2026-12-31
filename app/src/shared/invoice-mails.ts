@@ -151,16 +151,20 @@ export function samePaper(a: Facts, b: Facts): 'same' | 'twin' | 'like' | 'maybe
   const sum = of(a) !== undefined && of(a) === of(b) && a.cur === b.cur
   const day = !!a.date && a.date === b.date
   const [paid, bill] = a.receipt ? [a, b] : [b, a]
+  // One of them may be money back, the other is money spent: neither takes the other's place, and the person is told.
+  if (sum && (a.amount === undefined) !== (b.amount === undefined)) return 'twin'
   const maybe = sum && !!paid.receipt && !bill.receipt && (paid.date ?? '9') >= (bill.date ?? '') ? 'maybe' : null
-  if (m && n) return m !== n ? maybe : !sum ? 'twin' : day && a.dated && b.dated ? 'same' : 'like'
+  if (m && n) return m !== n ? maybe : !sum ? 'twin' : day && a.dated && b.dated && a.remark !== 'reminder' === (b.remark !== 'reminder') ? 'same' : 'like'
   return sum && day ? 'like' : maybe
 }
-/** The invoice counts, not its receipt. Between any others the one that is here stays. */
-export const goesFirst = (a: Facts, b: Facts): boolean => !a.receipt && !!b.receipt
-/** An invoice and its receipt: exactly one of them is one, with the number and sum of the other, and not from before it. */
+/** A receipt or a reminder: it is about an invoice. */
+const aboutOne = (f: Facts): boolean => !!f.receipt || f.remark === 'reminder'
+/** The invoice counts, not its receipt or a reminder. Between any others the one that is here stays. */
+export const goesFirst = (a: Facts, b: Facts): boolean => !aboutOne(a) && aboutOne(b)
+/** An invoice and its receipt or reminder: exactly one of them is one, with the number and sum of the other, and not from before it. */
 function isReceiptOf(a: Facts, b: Facts): boolean {
-  const [paid, bill] = a.receipt ? [a, b] : [b, a]
-  return !!paid.receipt && !bill.receipt && !!plainNumber(a.number) && samePaper(a, b) !== 'twin' && plainNumber(a.number) === plainNumber(b.number) && !(paid.date && bill.date && paid.date < bill.date)
+  const [paid, bill] = aboutOne(a) ? [a, b] : [b, a]
+  return aboutOne(paid) && !aboutOne(bill) && !!plainNumber(a.number) && samePaper(a, b) !== 'twin' && plainNumber(a.number) === plainNumber(b.number) && !(paid.date && bill.date && paid.date < bill.date)
 }
 /** On the line of a paper that does not count, about the one that does. `month`: when that is another one. */
 export function besideWords(is: Facts, o: Facts, sure: boolean, month?: string): string {

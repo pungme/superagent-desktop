@@ -2,7 +2,7 @@ import { app, nativeImage } from 'electron'
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { cleanCompany, openDoubts, type Doubt, type Facts } from '../shared/invoice-facts'
+import { cleanCompany, openDoubts, REMARK, type Doubt, type Facts } from '../shared/invoice-facts'
 import {
   addressDoubt,
   type Sited,
@@ -243,7 +243,7 @@ const money = (c: number | undefined): number | undefined => (c === undefined ? 
 
 const leftBy = (id: string, row: string, page: Map<string, Page>): boolean => { const o = rowsOf(id, row.slice(0, 7)).find((x) => x.id === row); return isOut(page.get(row), o?.mark) }
 /** What stands for this one now: the paper's word, and the person's over it. */
-export interface Known { rec: Rec; name: string; date?: string; amount?: number; cur?: string; tax?: number; number?: string; doubts: Doubt[]; state: RowState }
+export interface Known { rec: Rec; name: string; date?: string; amount?: number; cur?: string; tax?: number; number?: string; doubts: Doubt[]; /** Said, and nothing to ask: see `REMARK`. */ remark: string; state: RowState }
 /** `outToo`: also those the person left out. */
 export function known(id: string, month: string, outToo = false): Known[] {
   const page = onPage(id)
@@ -257,7 +257,7 @@ export function known(id: string, month: string, outToo = false): Known[] {
       const date = own('date', f?.date)
       // Corrected into another month: it may be booked there too. The page has the same rule.
       const strays: Doubt[] = rec.state === 'found' && mine.has('date') && date && date.slice(0, 7) !== month ? [{ of: 'month', say: `Its day is in ${monthWords(date.slice(0, 7))}. It counts there once you look for that month’s invoices.` }] : []
-      return { rec, state: rec.state, name: cleanCompany(own('name', rec.name)) || rec.name, date, amount: own('amount', money(f?.amount)), cur: own('cur', f?.cur), tax: own('tax', money(f?.tax)), number: own('number', f?.number), doubts: openDoubts([...(f?.doubts ?? []).filter((d) => !d.by || !leftBy(id, d.by, page)), ...strays], p) }
+      return { rec, state: rec.state, name: cleanCompany(own('name', rec.name)) || rec.name, date, amount: own('amount', money(f?.amount)), cur: own('cur', f?.cur), tax: own('tax', money(f?.tax)), number: own('number', f?.number), remark: rec.state === 'found' && f?.remark && !(f.remark === 'name' && (mine.has('amount') || p?.seen?.includes('remark'))) ? REMARK[f.remark] : '', doubts: openDoubts([...(f?.doubts ?? []).filter((d) => !d.by || !leftBy(id, d.by, page)), ...strays], p) }
     })
 }
 export const tallyOf = (rows: Known[]): Tally => tally(rows.map((k) => ({ ...k, doubts: k.doubts.map((d) => d.say) })))
@@ -368,6 +368,9 @@ export function putRow(id: string, month: string, r: Rec, picture?: Buffer | nul
     doubts: f?.doubts.map((d) => d.say) ?? [],
     about: f?.doubts.map((d) => d.of) ?? [],
     near: f?.doubts.map((d) => d.by ?? '-') ?? [],
+    remark: f?.remark ? REMARK[f.remark] : '',
+    // That it is a reminder stays true, whatever the person checked.
+    remarkStays: f?.remark === 'reminder',
     // The page offers "This address is theirs" with it.
     address: (r.strange || r.note?.includes(NOT_OPENED)) && ownable(r.via ?? r.site) ? (r.via ?? r.site) : ''
   }
@@ -543,7 +546,7 @@ export function fileInvoice(g: Grip, j: Job, x: { key: string; company: string; 
     doubts: [
       ...to.doubts,
       // That month may have gone to the accountant already.
-      ...wasIn.filter((r) => !r.moved).slice(0, 1).map((r) => ({ of: 'second' as const, say: `It was counted in ${monthWords(r.month!)} by its receipt, and is not any more. If you sent that month already, send it again.` })),
+      ...wasIn.filter((r) => !r.moved).slice(0, 1).map((r) => ({ of: 'second' as const, say: `It was counted in ${monthWords(r.month!)} by ${r.facts?.remark === 'reminder' ? 'a reminder of it' : 'its receipt'}, and is not any more. If you sent that month already, send it again.` })),
       ...to.over.filter((r) => r.strange).slice(0, 1).map((r) => ({ of: 'second' as const, say: second(x.facts, r.facts!) })),
       ...x.facts.doubts
     ]

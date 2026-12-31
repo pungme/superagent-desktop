@@ -20,7 +20,7 @@ describe('money back or money spent (W1)', () => {
     ['Gutschriftsanzeige', 'Gutschriftsanzeige\nGutschriftsdatum: 05.12.2026', 'sure'],
     ['Bon d’avoir', 'Bon d’avoir n° 4\nDate d’avoir : 15/12/2026', 'sure'],
     ['refund receipt', 'Refund receipt\nReceipt date: 2026-12-05', 'asks'],
-    ['Storno zur Rechnung', 'Storno zur Rechnung 77\nDatum: 05.12.2026', 'asks'],
+    ['Storno zur Rechnung', 'Storno zur Rechnung 77\nDatum: 05.12.2026', 'sure'],
     ['Facture d’annulation', 'Facture d’annulation\nDate de facture : 2026-12-05', 'asks']
   ])('%s is taken off, with and without the printed minus', (_, lines, day) => {
     for (const total of ['Total amount 300.00 EUR', ...MINUS]) expect([total, ...read(lines, total, '2026-12-16')]).toEqual([total, -300, day])
