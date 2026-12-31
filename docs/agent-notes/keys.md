@@ -34,9 +34,11 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   edit. The words of a wide yes (`wideHash`) plus the key ids and the ONE conversation. In memory only, never made longer, ended by either of
   two clocks (wall and monotonic), Remove, a quit, the key replaced or deleted, the chat closed, archived or deleted. A command is cut at
   its end, and looked at again before each one of a batch. Its answer is a channel of its own (`keys:allow-hour` -> `resolveKeyHour`, the
-  app's own window, with the text the card drew), never the `trustRest` flag. Agents are not told of it by `keys_list`.
+  app's own window, with the text the card drew), never the `trustRest` flag. Agents are not told of it by `keys_list`. It is given AT the
+  press, and only when the program, code, files and keys are still those of the card (`same`); else nothing is allowed, not even once, and the
+  chats say so (`how: 'changed'`), also for a press after the call had ended. For a wide command only what `commandHash` reads can be compared.
 - **Three gaps closed after the review of the wide Always** (2026-12-31): inline code is also refused behind `--import` / `--require` / `-r`,
-  as `--eval=…` and as a `data:` address (`beforeScript`); an Always taken back while a batch runs stops the commands that have not started
+  as `--eval=…` and as a `data:` address (`inlineCode`); an Always taken back while a batch runs stops the commands that have not started
   (`stands`; a yes for this once runs to its end); one Always for two keys, removed at either, goes from both (`disallow` = `drop`).
 - **After the review of the hour** (2026-12-31): a yes counts only for the key its card was drawn for, by id and `updatedAt` (a key pasted
   over keeps its id), also when it comes after the call had ended (`Question.void`). Archiving a chat or project and closing an agent drop

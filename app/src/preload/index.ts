@@ -474,9 +474,10 @@ export interface CalendarEvent {
 
 /** How a held request ended; none of it for one whose time ran out. */
 export interface GuardrailEnd {
-  outcome?: 'approved' | 'denied'
+  outcome?: 'approved' | 'denied' | 'expired'
   by?: 'desktop' | 'ios'
-  how?: 'always' | 'hour' | 'turn' | 'auto'
+  /** 'changed': "Allow for 1 hour" for code that was no longer there; it allowed nothing. */
+  how?: 'always' | 'hour' | 'changed' | 'turn' | 'auto'
 }
 
 export interface ConductorState {

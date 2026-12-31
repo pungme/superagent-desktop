@@ -710,7 +710,15 @@ export function registerKeyTools(
       }
       // The words of the command and nothing of its code, as a wide Always, but for this conversation.
       const hourOf = { chatId: ctx.chatId, keys: ids, mark: wideHash(found, uses, cwd) }
-      const hour = (): void => {
+      // At the press, and only for the code its card was drawn for: what changes after that is the hour's to cover.
+      const hour = (): boolean => {
+        if (!same()) {
+          audit(
+            ctx.chatId,
+            `🔑 The key ${names}: “Allow for 1 hour” did not count for ${short}: its program, code or files, or the key, changed while the card was open`
+          )
+          return false
+        }
         giveHour({
           ...hourOf,
           workspaceId: ctx.workspaceId,
@@ -720,6 +728,7 @@ export function registerKeyTools(
           ctx.chatId,
           `🔑 The key ${names}: for one hour ${short} runs without asking in this conversation, also when its code or files change`
         )
+        return true
       }
       const always = (): boolean => {
         const what = createHash('sha256').update(preview).digest('hex')
@@ -771,12 +780,11 @@ export function registerKeyTools(
               mark: `key ${'no' in standing ? hash : standing.hash} ${ids.map((id, i) => `${id}@${saved[i]}`).join(',')} ${preview}`,
               refs: ids,
               open: (signal, life) =>
-                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, life),
+                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, { ...life, onHour: hour }),
               about: `the use of ${names} in ${short}`,
               thenCall: 'Call run_with_key again with exactly the same keys and commands.',
               signed: true,
               onAlways: always,
-              onHour: hour,
               still: same,
               void: () => !sameKeys()
             },
@@ -796,19 +804,18 @@ export function registerKeyTools(
           `Not run: the person said no. Do not ask again for this; carry on without it or ask them what to do.`
         )
       }
+      const swapped =
+        'Not run: the program changed while the question was open, or a file the command names or the key did. Call again.'
+      if (answer === 'changed') return text(swapped)
       // Which files run, for a yes nobody is there to give: compared again after each command.
       const pinned = answer === 'always' && !widely && !('no' in standing) ? standing : null
       const stamp = (): Stamp | null => pinned && stampOf(found, cwd, pinned)
       const stamped = stamp()
       // What they said yes to is what runs: a program swapped while the card was open is another program.
-      if (!same())
-        return text(
-          'Not run: the program changed while the question was open, or a file the command names or the key did. Call again.'
-        )
+      if (!same()) return text(swapped)
       if (extra.signal.aborted) return text('Not run: the call was cancelled.')
       // One that could not be kept is a yes for this once, and those run to their end.
       const byAlways = before || (answer === 'always' && always())
-      if (answer === 'hour' && !inHour) hour()
       const values = ids.map((id, i) => {
         const r = vault().find(ctx.workspaceId, uses[i].key)
         return r?.id === id ? r.value : null

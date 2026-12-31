@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest'
  * Whose window an answer comes from: a yes to a saved login, and any answer on the Conductor's card, only from
  * the app's own window, its top frame. Through the real handlers and store.
  */
-const h = vi.hoisted(() => ({ dir: '', ipc: new Map<string, (...a: unknown[]) => unknown>() }))
+const h = vi.hoisted(() => ({ dir: '', ipc: new Map<string, (...a: unknown[]) => unknown>(), notices: [] as string[] }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   const set = (c: string, f: (...a: unknown[]) => unknown): void => void h.ipc.set(c, f)
@@ -36,6 +36,10 @@ vi.mock('./transcripts', async (actual) => ({
   ...(await actual<object>()),
   initTranscripts: () => undefined,
   transcriptRequest: async () => undefined
+}))
+vi.mock('./util', async (actual) => ({
+  ...(await actual<object>()),
+  broadcastToWindows: (channel: string, x: { text: string }) => void (channel === 'chat:notice' && h.notices.push(x.text))
 }))
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -124,4 +128,19 @@ it('the Conductor’s card and "guardrail:resolve" never answer a key’s card, 
   // The card's own channel, as drawn, is what answers it: here for once.
   expect(hooks.answerKeyUse(id, 'Use the key “Made up” in:\nnode x.js', true, false)).toBe('ok')
   expect(await p).toBe('once')
+})
+
+it('the Conductor’s chat says what became of an hour: given, or not for code that had changed', async () => {
+  const shown = 'Use the key “Made up” in:\nnode x.js'
+  const card = { hour: 'for an hour' } as unknown as Parameters<typeof hooks.requestKeyUseApproval>[3]
+  for (const [same, answer, line] of [
+    [true, 'hour', 'You: Allowed for 1 hour'],
+    [false, 'changed', 'You: “Allow for 1 hour” did not count: the code or the key had changed']
+  ] as const) {
+    h.notices.length = 0
+    const p = hooks.requestKeyUseApproval(ws, agent, shown, card, new AbortController().signal, { onHour: () => same })
+    expect(hooks.resolveKeyHour(newest(), shown)).toBe('ok')
+    expect(await p).toBe(answer)
+    expect(h.notices).toEqual([expect.stringContaining(line)])
+  }
 })

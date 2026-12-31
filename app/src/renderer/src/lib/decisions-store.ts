@@ -213,7 +213,7 @@ export function watchDecisions(ws: string): () => void {
     const soon = (): void => {
       timer ??= setTimeout(() => void load(), 30)
     }
-    const words = (id: string, allow: boolean, how?: 'always' | 'hour' | 'turn' | 'auto'): string => {
+    const words = (id: string, allow: boolean, how?: 'always' | 'hour' | 'changed' | 'turn' | 'auto'): string => {
       const a = get(ws).walk.items[`a:${id}`]?.approval
       return answerWords(allow, a?.toolName, how, a?.kind)
     }

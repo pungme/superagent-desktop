@@ -16,8 +16,8 @@ export const GRANT_MS = 10 * 60_000
 export const AGAIN_MS = 24 * 60 * 60_000
 export const QUESTIONS_PER_CHAT = 3
 
-type Answer = 'once' | 'hour' | 'always' | 'deny' | 'expired'
-export type AskResult = 'once' | 'hour' | 'always' | 'deny' | 'waiting' | 'cancelled' | 'full'
+type Answer = 'once' | 'hour' | 'changed' | 'always' | 'deny' | 'expired'
+export type AskResult = 'once' | 'hour' | 'changed' | 'always' | 'deny' | 'waiting' | 'cancelled' | 'full'
 
 export interface Question {
   chatId: string
@@ -32,8 +32,6 @@ export interface Question {
   thenCall: string
   /** "Always", chosen on the Mac after the call had ended: keeps it, and says whether it is kept. */
   onAlways?: () => boolean
-  /** The same for "Allow for 1 hour" (keys only): its hour starts with the press. */
-  onHour?: () => void
   /** What it uses (key ids): an unused yes goes when one of them is replaced, deleted or taken back. */
   refs?: string[]
   /** Only a phone that can sign its answer may bring it back (keys, logins). */
@@ -81,13 +79,13 @@ function raise(q: Question): Open {
       }
       if (o.waiter) return o.waiter(a)
       // The call that asked is over: the yes waits for the next one, the agent is told either way.
-      if (a !== 'deny' && q.void?.()) {
-        const late = `The person allowed ${q.about}, but what it was for was replaced meanwhile, so that yes does not count. ${q.thenCall}`
+      if (a === 'changed' || (a !== 'deny' && q.void?.())) {
+        const late = `The person allowed ${q.about}, but what it was for was ${a === 'changed' ? 'changed or ' : ''}replaced meanwhile, so that yes does not count. ${q.thenCall}`
         void tell(q.chatId, `[Superagent] ${late}`).catch(() => undefined)
         return
       }
-      const hour = a === 'hour' && !!q.onHour
-      if (hour) q.onHour?.()
+      // Given at the press already (`resolveKeyHour`).
+      const hour = a === 'hour'
       const kept = hour || (a === 'always' && !!q.onAlways?.())
       // A kept Always answers the next call by itself. A spare yes beside it would outlive taking it back.
       if (a !== 'deny' && !kept)

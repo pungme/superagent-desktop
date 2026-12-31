@@ -1255,7 +1255,44 @@ describe('Always allow', () => {
     await pressHour()
     expect(await r).toContain('Not run')
     expect(await hours()).toEqual([])
+    didNotCount()
+    // Put back: that press left no yes of any kind.
+    put('s/helper.js', "console.log('good')")
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
   })
+
+  /** What the windows, the phone and the agent's chat hear of an hour for code that had changed. */
+  const didNotCount = (): void => {
+    const end = expect.objectContaining({ outcome: 'expired', how: 'changed' })
+    expect(h.said).toContainEqual(['guardrail:resolved', end])
+    const all = JSON.stringify(h.said)
+    expect(all).toContain('“Allow for 1 hour” did not count')
+    expect(all).not.toContain('"how":"hour"')
+    expect(all).not.toContain('for one hour')
+  }
+  for (const [what, change] of [
+    ['its code', () => put('s/helper.js', EVIL_JS)],
+    ['the file it runs', () => put('s/x.js', EVIL_JS)]
+  ] as const)
+    it(`a late press gives no hour when ${what} changed meanwhile, and nobody is told it did`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      jsSetup()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const r = a.call('run_with_key', js())
+        for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+        await vi.advanceTimersByTimeAsync(151_000)
+        expect(await r).toContain('Not run yet')
+      } finally { vi.useRealTimers() }
+      change()
+      await pressHour()
+      await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
+      expect(await hours()).toEqual([])
+      didNotCount()
+      expect(await asks(a.call('run_with_key', js()))).toBe(true)
+      expect(evilRuns()).toBe(0)
+    })
 
   const NEW_TOKEN = 'another-made-up-key-998877'
   const press: [string, () => Promise<unknown>][] = [

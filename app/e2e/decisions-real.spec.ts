@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
+import { readFileSync, writeFileSync } from 'fs'
 import { createServer } from 'http'
 import type { AddressInfo } from 'net'
 import { ASK_WITHDRAWN } from '../src/shared/agent-status'
@@ -198,6 +199,17 @@ test('real data: keys, a question and a merge, one after another in one card', a
     await card.getByTestId('key-use-hour').click()
     expect(await hour).toContain('talked ben')
     await expect(mainChat.getByText(/✓ You: Allowed for 1 hour/)).toHaveCount(1)
+    // The script changed while its card was up: the press gives nothing, and the chat says that.
+    const late = key(one, [process.execPath, d.chatScript, 'cy'])
+    await expect(card.getByTestId('key-use-hour')).toBeEnabled({ timeout: 30_000 })
+    const script = readFileSync(d.chatScript, 'utf8')
+    writeFileSync(d.chatScript, `${script}\n// edited`)
+    await card.getByTestId('key-use-hour').click()
+    expect(await late).toContain('Not run')
+    writeFileSync(d.chatScript, script)
+    await expect(mainChat.getByText(/✓ You: “Allow for 1 hour” did not count: the code or the key had changed/)).toHaveCount(1)
+    await expect(mainChat.getByText(/✓ You: Allowed for 1 hour/)).toHaveCount(1)
+    await shoot('32-hour-did-not-count')
     expect(await key(one, [process.execPath, d.chatScript, 'ben'])).toContain('talked ben')
     await expect(page.locator('[data-testid="key-use"]:visible')).toHaveCount(0)
 

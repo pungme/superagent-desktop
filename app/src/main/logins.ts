@@ -369,13 +369,13 @@ export function registerLoginTools(
             return text(
               "Not signed in yet: nobody has answered. The question stays open on the Mac and on the person's phone. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that."
             )
-          if (answer === 'deny') {
+          if (answer === 'deny' || answer === 'changed') {
             audit(ctx.chatId, auditLine(meta, origin!, 'once', 'denied'))
             return text(
               `Not signed in: the person said no to using “${meta.name}”. Don't ask again for this; carry on without it or ask them what to do.`
             )
           }
-          // 'hour' is a key's answer only: no card of a login offers it (`resolveKeyHour`).
+          // 'hour' and 'changed' are a key's answers only: no card of a login offers the hour (`resolveKeyHour`).
           how = answer === 'always' ? 'always' : 'once'
           if (answer === 'always') vault().allow(meta.id, project, pageAt)
         }

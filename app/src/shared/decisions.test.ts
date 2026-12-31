@@ -262,6 +262,7 @@ it('the line an answer leaves', () => {
   expect(answerLine({ text: answerWords(false, 'Bash'), phone: true })).toBe('✓ You, on your phone: Not allowed')
   expect(answerWords(true, 'Bash', 'turn')).toBe('Allowed for this turn')
   expect(answerWords(true, 'mcp__cove-browser__run_with_key', 'hour')).toBe('Allowed for 1 hour')
+  expect(answerWords(false, 'mcp__cove-browser__run_with_key', 'changed')).toBe('“Allow for 1 hour” did not count: the code or the key had changed')
   expect([true, false].map((y) => answerWords(y, 'browser', undefined, 'handoff'))).toEqual(['Done', 'Skipped'])
   expect([true, false].map((y) => answerWords(y, 'Brave', undefined, 'browser'))).toEqual(['Use Brave', 'Stay here'])
   expect([true, false].map((y) => answerWords(y, 'mcp__cove-browser__ask_for_key'))).toEqual(['Saved', 'No key given'])

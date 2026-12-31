@@ -148,9 +148,9 @@ interface PendingGate {
   /** A yes is for this one thing, never for the turn (ApprovalCard.once). */
   once?: true
   /** The card offers "Allow for 1 hour". */
-  hour?: () => void
-  /** That was the yes (`resolveKeyHour`): said in the window as such. */
-  forHour?: true
+  hour?: () => boolean
+  /** That was the yes (`resolveKeyHour`). 'changed': it was for code that is no longer there, and allowed nothing. */
+  forHour?: 'hour' | 'changed'
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -317,8 +317,8 @@ export interface CardLife {
   outlives?: boolean
   /** Its id, the moment it is up. */
   onOpen?: (requestId: string) => void
-  /** "Allow for 1 hour" was the yes: told just before the card is answered (`resolveKeyHour`). */
-  onHour?: () => void
+  /** "Allow for 1 hour" was pressed (`resolveKeyHour`): gives the hour now, or false when what the card showed changed. */
+  onHour?: () => boolean
 }
 
 /**
@@ -333,9 +333,9 @@ export function requestKeyUseApproval(
   card: ApprovalCard,
   signal: AbortSignal,
   life?: CardLife
-): Promise<'once' | 'hour' | 'always' | 'deny' | 'expired'> {
+): Promise<'once' | 'hour' | 'changed' | 'always' | 'deny' | 'expired'> {
   let rest = false
-  let hour = false
+  let hour: 'hour' | 'changed' | undefined
   return requestApprovalOutcome(
     workspaceId,
     sessionId,
@@ -348,10 +348,18 @@ export function requestKeyUseApproval(
     false,
     signal,
     card,
-    { ...life, onHour: () => (hour = true) }
+    {
+      ...life,
+      onHour: () => {
+        const given = life?.onHour?.() ?? false
+        hour = given ? 'hour' : 'changed'
+        return given
+      }
+    }
   ).then((o) => {
+    if (hour) return hour
     if (o !== 'yes') return o === 'no' ? 'deny' : 'expired'
-    return hour ? 'hour' : rest && card.always ? 'always' : 'once'
+    return rest && card.always ? 'always' : 'once'
   })
 }
 
@@ -703,9 +711,11 @@ export function resolveGate(
   else if (approve && trustRest) trustTurn(p.sessionId)
   p.resolve(!!approve)
   // Whoever didn't answer sees it settle.
-  const outcome = approve ? 'approved' : 'denied'
-  const kept = p.forHour ? 'hour' : trustRest ? (p.login ? 'always' : 'turn') : undefined
-  const how = auto ? 'auto' : approve ? kept : undefined
+  // An hour for code that changed is neither a yes nor a no of the person's.
+  const changed = p.forHour === 'changed'
+  const outcome = changed ? 'expired' : approve ? 'approved' : 'denied'
+  const kept = p.forHour ? p.forHour : trustRest ? (p.login ? 'always' : 'turn') : undefined
+  const how = auto ? 'auto' : approve || changed ? kept : undefined
   broadcastToWindows('guardrail:resolved', { requestId, outcome, by, how })
   hookBus.emit('approval-end', { requestId, outcome, by, ...(how ? { how } : {}) })
   if (p.macOnly && approve && by !== 'desktop') phoneAllowedMac()
@@ -715,15 +725,15 @@ export function resolveGate(
 /**
  * "Allow for 1 hour", pressed on a key's card in the app's own window (keys.ts `keys:allow-hour`, which checks
  * that): an answer of its own, so no other yes can become one. `shown`: the text that card drew. Only where
- * the card offered it, for what waits here now. The same words back as from `answerKeyUse`.
+ * the card offered it, for what waits here now. The same words back as from `answerKeyUse`: 'ok' is answered,
+ * also when the code had changed and it allowed nothing (`how: 'changed'` says so).
  */
 export function resolveKeyHour(requestId: string, shown: string): 'ok' | 'gone' | 'no' {
   const p = pendingGates.get(requestId)
   if (!p) return 'gone'
   if (!p.hour || !p.login || p.preview !== shown || Date.now() >= p.expiresAt) return 'no'
-  p.hour()
-  p.forHour = true
-  return resolveGate(requestId, true, false, 'desktop') ? 'ok' : 'no'
+  p.forHour = p.hour() ? 'hour' : 'changed'
+  return resolveGate(requestId, p.forHour === 'hour', false, 'desktop') ? 'ok' : 'no'
 }
 
 /**

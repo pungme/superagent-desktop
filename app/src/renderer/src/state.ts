@@ -1237,8 +1237,9 @@ export const useStore = create<CoveState>((set, get) => ({
           : {}
       )
     })
-    window.cove.onGuardrailResolved((requestId) => {
+    window.cove.onGuardrailResolved((requestId, end) => {
       endedAsks.add(requestId)
+      if (end?.how === 'hour' || end?.how === 'changed') announceAnswered(requestId, end.how === 'hour', end.how)
       set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
     })
   },
@@ -1251,14 +1252,21 @@ export const useStore = create<CoveState>((set, get) => ({
   },
   answerKeyUse: (ask, yes, how) => {
     const id = ask.requestId
-    announceAnswered(id, yes, how)
+    // The hour has a way of its own to main, with the text this card drew: no other yes can become one. Main
+    // looks at the code first, so nothing says "Allowed" before `onGuardrailResolved` tells what came of it.
+    if (yes && how === 'hour') {
+      void window.cove
+        .keysAllowHour(id, ask.preview)
+        .catch(() => 'no' as const)
+        .then((r) => {
+          if (r === 'gone') set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
+        })
+      return
+    }
+    announceAnswered(id, yes, how === 'always' ? how : undefined)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
-    // The hour has a way of its own to main, with the text this card drew: no other yes can become one.
-    void (
-      yes && how === 'hour'
-        ? window.cove.keysAllowHour(id, ask.preview)
-        : window.cove.keyUseAnswer(id, ask.preview, yes, how === 'always')
-    )
+    void window.cove
+      .keyUseAnswer(id, ask.preview, yes, how === 'always')
       .catch(() => 'no' as const)
       .then((r) => {
         if (r !== 'no') return

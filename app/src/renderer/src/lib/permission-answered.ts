@@ -10,13 +10,13 @@ export const PERMISSION_ANSWERED = 'cove:permission-answered'
 export interface PermissionAnswered {
   requestId: string
   allow: boolean
-  /** Pressed as "Always allow", as "Allow for 1 hour", or for the rest of the turn. */
-  how?: 'always' | 'hour' | 'turn'
+  /** "Always allow", the rest of the turn, or "Allow for 1 hour" once main said what came of it ('changed': nothing). */
+  how?: 'always' | 'hour' | 'changed' | 'turn'
 }
 
-export function announceAnswered(requestId: string, allow: boolean, how?: 'always' | 'hour' | 'turn'): void {
+export function announceAnswered(requestId: string, allow: boolean, how?: PermissionAnswered['how']): void {
   window.dispatchEvent(
-    new CustomEvent<PermissionAnswered>(PERMISSION_ANSWERED, { detail: { requestId, allow, ...(allow && how ? { how } : {}) } })
+    new CustomEvent<PermissionAnswered>(PERMISSION_ANSWERED, { detail: { requestId, allow, ...((allow || how === 'changed') && how ? { how } : {}) } })
   )
 }
 

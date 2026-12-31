@@ -4355,7 +4355,8 @@ export function watchConductor(
   }) as never)
   hookBus.on('approval-end', (({ requestId, outcome, by, how }: ApprovalEnd) => {
     const card = approvals.get(requestId)
-    if (card && (outcome === 'approved' || outcome === 'denied')) noteAnswer(card, outcome, by, how)
+    if (card && (outcome === 'approved' || outcome === 'denied' || how === 'changed'))
+      noteAnswer(card, outcome === 'approved', by, how)
     const tool = card?.toolName ?? ''
     const step = `${tool} ${card?.preview ?? ''}`
     const chat = approvals.end(requestId)
@@ -4372,8 +4373,8 @@ type ApprovalEnd = {
   requestId: string
   outcome?: string
   by?: 'desktop' | 'ios'
-  /** 'always', 'hour' and 'turn' as the person pressed; 'auto': Auto-allow, no answer of the person's. */
-  how?: 'always' | 'hour' | 'turn' | 'auto'
+  /** 'always', 'hour' and 'turn' as the person pressed; 'changed': an hour that allowed nothing; 'auto': Auto-allow. */
+  how?: 'always' | 'hour' | 'changed' | 'turn' | 'auto'
 }
 
 /**
@@ -4382,13 +4383,13 @@ type ApprovalEnd = {
  */
 function noteAnswer(
   card: PendingApproval,
-  outcome: 'approved' | 'denied',
+  allow: boolean,
   by: ApprovalEnd['by'],
   how: ApprovalEnd['how']
 ): void {
   if (how === 'auto' || /__ask_for_key$/.test(card.toolName ?? '')) return
   try {
-    const words = answerWords(outcome === 'approved', card.toolName, how, card.kind)
+    const words = answerWords(allow, card.toolName, how, card.kind)
     if (conductorOfMain(getDb(), card.chatId)) {
       if (isKeyTool(card.toolName)) return
       const text = answerLine({ text: words, phone: by === 'ios' })

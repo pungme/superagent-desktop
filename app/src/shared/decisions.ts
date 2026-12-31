@@ -63,9 +63,10 @@ export const isKeyTool = (tool = ''): boolean => /__(run_with_key|ask_for_key|si
 export function answerWords(
   allow: boolean,
   tool = '',
-  how?: 'always' | 'hour' | 'turn' | 'auto',
+  how?: 'always' | 'hour' | 'changed' | 'turn' | 'auto',
   kind?: 'handoff' | 'browser'
 ): string {
+  if (how === 'changed') return '“Allow for 1 hour” did not count: the code or the key had changed'
   if (how === 'auto') return 'Allowed by Auto-allow'
   if (kind === 'handoff') return allow ? 'Done' : 'Skipped'
   if (kind === 'browser') return allow ? `Use ${tool}` : 'Stay here'
