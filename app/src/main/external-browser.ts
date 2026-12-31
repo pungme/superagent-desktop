@@ -1,5 +1,4 @@
-import { rememberLogin } from './seen-logins'
-import { bareAddress, bareText } from '../shared/bare-address'
+import { bareAddress, bareText, hasLogin } from '../shared/bare-address'
 import {
   CLOUDFLARE_COOKIE,
   checkNeedsPerson,
@@ -338,7 +337,7 @@ export class BrowserConnection {
   readonly tabs = new Map<string, { title: string; url: string }>()
   /** Tabs we opened. Only these are ever cleared: in the person's own, Back is theirs. */
   readonly ours = new Set<string>()
-  /** Tabs that had an address with a login in them since they were last cleared. */
+  /** Tabs that had an address with a login in them since they were last cleared. No agent reads anything there. */
   readonly withLogin = new Set<string>()
   /** A tab has been open at some point: with none left, the user closed the last window. */
   hadTabs = false
@@ -876,7 +875,7 @@ function watchTabs(id: BrowserId, conn: BrowserConnection): void {
       watchEmbeddedCheck(id, conn, info.parentFrameId)
     if (!info?.targetId || info.type !== 'page') return
     const url = info.url ?? ''
-    if (rememberLogin(url)) conn.withLogin.add(info.targetId)
+    if (hasLogin(url)) conn.withLogin.add(info.targetId)
     // The browser's own pages (DevTools, extension pages) aren't tabs to offer.
     if (/^(devtools|chrome-extension):/.test(url)) conn.tabs.delete(info.targetId)
     else {
@@ -1255,6 +1254,11 @@ export class CdpSession {
   private children = new Map<string, CdpSession>()
 }
 
+const LOGIN_HERE =
+  'This tab has just come to an address with a name and password in it, so nothing of the page was given to you. What you did there was done: do not repeat it. Read the page again (browser_read_page): it is opened afresh without them first.'
+const LOGIN_POSTED =
+  'This page is the answer to a form whose address has a name and password in it, so you cannot see it. The form was sent: do not send it again. browser_navigate to another page to go on, or ask the user what this one says.'
+
 /** One tab in the external browser, driven for one chat. */
 export class ExternalPage {
   constructor(
@@ -1262,17 +1266,42 @@ export class ExternalPage {
     readonly session: CdpSession,
     readonly targetId: string,
     private conn: BrowserConnection
-  ) {}
+  ) {
+    session.on((method, params) => {
+      if (method !== 'Network.requestWillBeSent' || params.type !== 'Document') return
+      if (params.frameId === targetId)
+        this.posted = (params.request as { method?: string }).method === 'POST'
+    })
+  }
+  /** The page is the answer to a form: loaded again, it would be another page, or the form would be sent twice. */
+  private posted = false
+  private shedding: Promise<void> | null = null
+
+  /** Its address, or one it came from, has a login in it. */
+  get hasLogin(): boolean {
+    return this.conn.withLogin.has(this.targetId)
+  }
+  get isOurs(): boolean {
+    return this.conn.ours.has(this.targetId)
+  }
+
+  /**
+   * Nothing of a page whose address has a login in it goes to an agent: a script there can spell the password in
+   * any way, so no answer can be cleaned of it. Asked after each step too: the page may have gone there meanwhile.
+   */
+  private refuse(): void {
+    if (this.hasLogin) throw new Error(this.posted ? LOGIN_POSTED : LOGIN_HERE)
+  }
 
   /**
    * Load an address as typed. A name and password in it are kept out of the page, which would read them back
    * (document.URL, navigation.entries(), the browser's own error page): they answer its site's question instead.
    */
   async loadURL(url: string): Promise<void> {
-    const bare = bareAddress(url)
-    const done = rememberLogin(url) ? await this.answerOnce(url) : null
+    if (this.hasLogin) await this.empty()
+    const done = hasLogin(url) ? await this.answerOnce(url) : null
     try {
-      await this.go(bare)
+      await this.go(bareAddress(url))
     } finally {
       await done?.()
     }
@@ -1327,41 +1356,63 @@ export class ExternalPage {
     }
   }
 
+  /** By way of an empty page: the next one is told of the addresses beside it when it opens. */
+  private async empty(): Promise<void> {
+    await this.go('about:blank')
+    await this.session.send('Page.resetNavigationHistory')
+    this.conn.withLogin.delete(this.targetId)
+  }
+
   /**
    * Before an agent's step: a tab of ours that had an address with a login in it (a link, or typed there by
-   * hand) starts afresh on the page it is on, without what came before. Never a tab the person opened.
+   * hand) starts afresh on the page it is on, without what came before. Never a tab the person opened (ownCopy),
+   * and not the answer to a form: that one is refused (refuse), and left by going elsewhere.
    */
-  async shedLogin(): Promise<void> {
-    const { ours, withLogin, tabs } = this.conn
-    if (!ours.has(this.targetId) || !withLogin.delete(this.targetId)) return
-    const at = tabs.get(this.targetId)?.url ?? ''
-    try {
-      // By way of an empty page: the next one is told of the addresses beside it when it opens.
-      await this.go('about:blank')
-      await this.session.send('Page.resetNavigationHistory')
-      if (/^https?:/.test(at)) await this.loadURL(at)
-      await this.session.send('Page.resetNavigationHistory')
-    } catch {
-      // The page did not open again: the agent is told by its own step.
-    }
+  shedLogin(): Promise<void> {
+    if (this.shedding) return this.shedding
+    if (!this.isOurs || !this.hasLogin || this.posted) return Promise.resolve()
+    const at = this.conn.tabs.get(this.targetId)?.url ?? ''
+    this.shedding = (async () => {
+      try {
+        await this.empty()
+        if (/^https?:/.test(at)) await this.loadURL(at)
+        await this.session.send('Page.resetNavigationHistory')
+      } catch {
+        // The page did not open again: the agent is told by its own step.
+      } finally {
+        this.shedding = null
+      }
+    })()
+    return this.shedding
   }
 
   private async go(url: string): Promise<void> {
-    const loaded = new Promise<void>((resolve) => {
-      const off = this.session.on((method) => {
-        if (method === 'Page.loadEventFired') {
-          off()
-          resolve()
-        }
-      })
-      setTimeout(() => {
-        off()
-        resolve()
-      }, 20000)
+    // This load's own end. The page before it can still say it has loaded, and an agent would read that one.
+    let arrived = ''
+    let ended = ''
+    let mine: string | undefined
+    let resolve = (): void => {}
+    const loaded = new Promise<void>((r) => (resolve = r))
+    const off = this.session.on((method, params) => {
+      const frame = params.frame as { parentId?: string; loaderId?: string } | undefined
+      if (method === 'Page.frameNavigated' && frame && !frame.parentId) arrived = frame.loaderId ?? ''
+      else if (method === 'Page.loadEventFired') ended = arrived
+      if (mine && ended === mine) resolve()
     })
-    const res = await this.session.send<{ errorText?: string }>('Page.navigate', { url })
-    if (res.errorText) throw new Error(`Couldn't open ${bareAddress(url)}: ${res.errorText}`)
-    await loaded
+    const timer = setTimeout(resolve, 20000)
+    try {
+      const res = await this.session.send<{ errorText?: string; loaderId?: string }>('Page.navigate', {
+        url
+      })
+      if (res.errorText) throw new Error(`Couldn't open ${bareAddress(url)}: ${res.errorText}`)
+      // None: a move inside the page that is there.
+      if (!res.loaderId) return
+      mine = res.loaderId
+      if (ended !== mine) await loaded
+    } finally {
+      clearTimeout(timer)
+      off()
+    }
   }
 
   /** Its address with a typed name and password still in it: only to take those out of what a script read. */
@@ -1374,10 +1425,12 @@ export class ExternalPage {
   }
 
   async executeJavaScript(expression: string): Promise<unknown> {
+    this.refuse()
     const res = await this.session.send<{
       result?: { value?: unknown }
       exceptionDetails?: { text?: string; exception?: { description?: string } }
     }>('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    this.refuse()
     if (res.exceptionDetails) {
       throw new Error(
         res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? 'Script error'
@@ -1386,8 +1439,12 @@ export class ExternalPage {
     return res.result?.value
   }
 
-  sendCommand<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-    return this.session.send<T>(method, params)
+  async sendCommand<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    this.refuse()
+    const out = await this.session.send<T>(method, params)
+    // A click or key says nothing, and was made: what is asked next is refused.
+    if (!method.startsWith('Input.')) this.refuse()
+    return out
   }
 
   /**
@@ -1481,7 +1538,7 @@ async function attach(
   const past = await session
     .send<{ entries?: { url: string }[] }>('Page.getNavigationHistory')
     .catch(() => null)
-  for (const e of past?.entries ?? []) if (rememberLogin(e.url)) conn.withLogin.add(targetId)
+  for (const e of past?.entries ?? []) if (hasLogin(e.url)) conn.withLogin.add(targetId)
   pages.set(paneId, page)
   for (const l of pageListeners) l(paneId, page)
   return page
@@ -1491,6 +1548,7 @@ async function attach(
 export async function externalPage(paneId: string, id: BrowserId): Promise<ExternalPage> {
   const have = existingExternalPage(paneId)
   if (have && have.browser === id) {
+    if (have.hasLogin && !have.isOurs) return ownCopy(paneId, have)
     await have.shedLogin()
     return have
   }
@@ -1507,6 +1565,26 @@ export async function externalPage(paneId: string, id: BrowserId): Promise<Exter
   // The blank tab it started with is ours from here on: there is nothing in it to go back to.
   conn.ours.add(targetId)
   return attach(paneId, id, conn, targetId)
+}
+
+/**
+ * A tab the person opened whose address, or an earlier one, has a login in it. Cleared, it would lose their Back,
+ * and what a script there answers cannot be cleaned: so the pane's tools get the same page, without the login,
+ * in a tab of ours, and theirs stays as it is.
+ */
+const copying = new Map<string, Promise<ExternalPage>>()
+function ownCopy(paneId: string, theirs: ExternalPage): Promise<ExternalPage> {
+  const now = copying.get(paneId)
+  if (now) return now
+  const at = theirs.fullURL
+  const making = (async () => {
+    const page = await openExternalTab(paneId, theirs.browser)
+    // One that does not open shows the browser's own page saying so, as theirs does.
+    if (/^https?:/.test(at)) await page.loadURL(at).catch(() => undefined)
+    return page
+  })().finally(() => copying.delete(paneId))
+  copying.set(paneId, making)
+  return making
 }
 
 /** A tab in the external browser, as the agent's tab tools list it. */
@@ -1632,7 +1710,7 @@ export async function switchExternalTab(
   const page = await attach(paneId, id, conn, targetId)
   if (was)
     void conn.send('Target.detachFromTarget', { sessionId: was.session.sessionId }).catch(() => {})
-  return page
+  return page.hasLogin && !page.isOurs ? ownCopy(paneId, page) : page
 }
 
 /** Open a new tab and move the pane's tools to it. */

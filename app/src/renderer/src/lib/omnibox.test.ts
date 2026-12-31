@@ -14,8 +14,45 @@ describe('interpretOmnibox', () => {
       target: 'http://made-up:pw-1@localhost:80/x'
     })
     expect(interpretOmnibox('made-up:pw-1@example.test')?.kind).toBe('url')
-    for (const s of ['open made-up:pw-1@server now', 'a made-up:pw-1@example.test'])
-      expect(decodeURIComponent(interpretOmnibox(s)!.target)).not.toContain('pw-1')
+  })
+  it.each([
+    'open made-up:pw-1@server now',
+    'joe:12345/pw@host',
+    'joe:my pw@host',
+    'joe: pw@host',
+    'joe :pw @host',
+    'joe:pw%40host',
+    'joe:pw@',
+    'CORP/joe:pw@host',
+    '//joe:pw@host',
+    'http//joe:pw@host',
+    'http ://joe:pw@host',
+    '://joe:pw@host',
+    // Not logins, but not to be told from one: a click searches for them, as they were typed.
+    'npm:react@18',
+    'npm:react@18.2.0',
+    'docker nginx:1.25@sha256:abc',
+    'error: cannot import @scope/name'
+  ])('does not search by itself for what may be a login: %s', (typed) => {
+    const to = interpretOmnibox(typed)!
+    expect(to.kind).toBe('held')
+    expect(new URL(to.target).searchParams.get('q')).toBe(typed)
+    expect(enterTarget(typed, { forValue: '', targets: [], index: -1 })).toBeNull()
+  })
+  it.each(['mailto:a@b.test', 'https://medium.test/@me what is this'])('opens %s as before', (typed) => {
+    expect(interpretOmnibox(typed)!.kind).toBe('url')
+  })
+  it.each([
+    'mail a@b.test',
+    '@joe on github',
+    'site:x.com @bob',
+    '10:30 @ cafe',
+    'error: file not found',
+    'vite localhost:5173/@fs/x',
+    'bob@b.test: who is this'
+  ])('searches for %s', (typed) => {
+    const to = interpretOmnibox(typed)!
+    expect([to.kind, new URL(to.target).searchParams.get('q')]).toEqual(['search', typed])
   })
   it('adds https to bare domains', () => {
     expect(interpretOmnibox('producthunt.com')).toEqual({

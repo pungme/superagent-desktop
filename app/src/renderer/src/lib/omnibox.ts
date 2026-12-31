@@ -1,8 +1,9 @@
-import { bareSearch, typedLogin } from '../../../shared/bare-address'
+import { maybeLogin, typedLogin } from '../../../shared/bare-address'
 
 /** How the omnibar interprets a typed string: navigate to a URL, or web-search it. */
 export interface Omnibox {
-  kind: 'url' | 'search'
+  /** 'held': the words may hold a login, so they are searched for only when the person says so. */
+  kind: 'url' | 'search' | 'held'
   /** The full URL to load (a real page, or a Google search results URL). */
   target: string
 }
@@ -20,9 +21,10 @@ export function interpretOmnibox(raw: string): Omnibox | null {
   const login = typedLogin(s)
   if (login) return { kind: 'url', target: login }
   if (DOMAIN.test(s)) return { kind: 'url', target: `https://${s}` }
-  // Whatever it was taken for: a login does not go to a search engine.
-  const words = bareSearch(s)
-  return { kind: 'search', target: `https://www.google.com/search?q=${encodeURIComponent(words)}` }
+  return {
+    kind: maybeLogin(s) ? 'held' : 'search',
+    target: `https://www.google.com/search?q=${encodeURIComponent(s)}`
+  }
 }
 
 /** A page from history the typed text most likely means: where Enter goes. */
@@ -90,5 +92,6 @@ export function enterTarget(
   list: { forValue: string; targets: string[]; index: number }
 ): string | null {
   if (list.index >= 0 && list.forValue === value) return list.targets[list.index] ?? null
-  return interpretOmnibox(value)?.target ?? null
+  const to = interpretOmnibox(value)
+  return to && to.kind !== 'held' ? to.target : null
 }

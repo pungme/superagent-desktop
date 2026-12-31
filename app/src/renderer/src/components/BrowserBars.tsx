@@ -25,6 +25,28 @@ export function BrowserBars({
   )
 }
 
+/** What was typed may be a name and password: it went nowhere, and goes to a search only when the person says so. */
+export function HeldSearch({
+  onSearch,
+  onClose
+}: {
+  onSearch: () => void
+  onClose: () => void
+}): React.JSX.Element {
+  return (
+    <div className="browser-bar ask" role="alert" data-agent-off>
+      <div className="browser-bar-words">
+        <strong>Not searched: this looks like a name and password</strong>
+        <span>To sign in, type http:// or https:// before it.</span>
+      </div>
+      <div className="browser-bar-acts">
+        <button onClick={onSearch}>Search Google Anyway</button>
+        <Close label="Close" onClick={onClose} />
+      </div>
+    </div>
+  )
+}
+
 /** Main's word on something of this pane's: what it is now, then each change. */
 function useFromMain<T>(
   paneId: string,

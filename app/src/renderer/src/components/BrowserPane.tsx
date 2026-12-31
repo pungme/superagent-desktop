@@ -1,6 +1,6 @@
 import { bareAddress } from '../../../shared/bare-address'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { BrowserBars } from './BrowserBars'
+import { BrowserBars, HeldSearch } from './BrowserBars'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
 import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
@@ -1162,11 +1162,15 @@ export function BrowserPane({
     setZoom(await window.cove.browserZoom(paneId, action))
   }
 
+  /** A search not made, because its words may hold a login (lib/omnibox.ts). */
+  const [held, setHeld] = useState<string | null>(null)
+
   const go = (target: string): void => {
     // Show the destination immediately and hold it until the page actually loads
     // (the state.url effect clears pendingNav), so the bar doesn't blink backwards.
     // A list still on its way must not open over the page we are going to.
     suggestSeqRef.current++
+    setHeld(null)
     // A name and password typed in it are used once, not left on screen.
     pendingNavRef.current = bareAddress(target)
     setAddressInput(pendingNavRef.current)
@@ -1184,6 +1188,7 @@ export function BrowserPane({
    */
   const refreshSuggestions = async (text: string, complete = false): Promise<void> => {
     const seq = ++suggestSeqRef.current
+    setHeld(null)
     const primary = interpretOmnibox(text)
     const out: Suggestion[] = []
     const hist = text.trim() ? await window.cove.historySearch(text.trim()).catch(() => []) : []
@@ -1192,7 +1197,7 @@ export function BrowserPane({
     const hit = complete ? topHit(text, hist) : null
     if (hit)
       out.push({ kind: 'url', target: hit.target, label: hit.title || hit.host, sub: hit.host })
-    if (primary) {
+    if (primary && primary.kind !== 'held') {
       out.push(
         primary.kind === 'search'
           ? { kind: 'search', target: primary.target, label: `Search Google for “${text.trim()}”` }
@@ -1247,6 +1252,11 @@ export function BrowserPane({
         index: showSuggest ? suggestIndex : -1
       })
       if (target) go(target)
+      else {
+        const to = interpretOmnibox(e.currentTarget.value)
+        setShowSuggest(false)
+        setHeld(to?.kind === 'held' ? to.target : null)
+      }
     } else if (e.key === 'Escape') {
       // Claim it, so dismissing the omnibox does not also close a panel behind.
       e.preventDefault()
@@ -1536,6 +1546,7 @@ export function BrowserPane({
           )}
         </div>
       )}
+      {held && <HeldSearch onSearch={() => go(held)} onClose={() => setHeld(null)} />}
       <BrowserBars paneId={paneId} visible={!!visible} />
       <div
         ref={hostRef}

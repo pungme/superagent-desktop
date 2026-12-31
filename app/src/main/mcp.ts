@@ -1,4 +1,3 @@
-import { scrubSeenLogins } from './seen-logins'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
@@ -181,7 +180,6 @@ const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
   browser_upload_file: (a) => a.paths
 }
 function scrubOutputs(server: McpServer, chatId: string | null): void {
-  const scrub = (t: string): string => scrubSeenLogins(scrubForAgent(t))
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
@@ -198,12 +196,12 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
           noteActing(chatId, String(args[0]), h, () => handler(...h))
         )) as typeof out
       } catch (e) {
-        if (e instanceof Error) e.message = scrub(e.message)
+        if (e instanceof Error) e.message = scrubForAgent(e.message)
         throw e
       }
       if (out && Array.isArray(out.content))
         for (const c of out.content)
-          if (c.type === 'text' && typeof c.text === 'string') c.text = scrub(c.text)
+          if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
       return out
     }
     return register(...args.slice(0, -1), wrapped)
@@ -2303,7 +2301,11 @@ function buildServer(
           if (!tab) return said(`There is no tab ${index} — there are ${list.length}.`)
           if (tab.taken)
             return said(`Tab ${index} is another chat's: its agent is working in it. Pick another.`)
-          await switchExternalTab(browserPane(), external, tab.targetId)
+          const page = await switchExternalTab(browserPane(), external, tab.targetId)
+          if (page.targetId !== tab.targetId)
+            return said(
+              `Tab ${index} has had an address with a name and password in it, which you may not see. The same page, ${tab.url}, is open in a new tab that is yours now; the user's own tab is as they left it.`
+            )
           return said(`Switched to tab ${index}: ${tab.title || tab.url}. It is yours now.`)
         }
         const tab = tabByNumber(PANE_ID, index)

@@ -21,6 +21,24 @@ function store(): { db: Database.Database; dir: string } {
 const PASS = 'made-up-password'
 
 describe('addresses saved with a name and password, before we took them out', () => {
+  it.each(['joe:12345/PW@host', 'joe:PW%40host', 'CORP/joe:PW@host', 'http//joe:PW@host', 'joe:PW@', 'joe:PW@host.test'])(
+    'a saved search for %s loses it in the address and in the title',
+    (typed) => {
+      const { db } = store()
+      const words = typed.replace('PW', PASS)
+      db.prepare('INSERT INTO history VALUES (?, ?, 3, 4)').run(
+        `https://www.google.com/search?q=${encodeURIComponent(words)}`,
+        `${words} - Google Search`
+      )
+      expect(stripStoredPasswords(db)).toBe(1)
+      const row = db.prepare('SELECT * FROM history').get()
+      expect(JSON.stringify(row)).not.toContain(PASS)
+      expect(row).toMatchObject({ title: expect.stringContaining('Google Search'), visitCount: 3, lastVisit: 4 })
+      expect(stripStoredPasswords(db)).toBe(0)
+      db.close()
+    }
+  )
+
   it('loses only the name and password: every row, count and date stays', () => {
     const { db } = store()
     const add = db.prepare('INSERT INTO history VALUES (?, ?, ?, ?)')

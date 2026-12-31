@@ -22,7 +22,7 @@ let port = 0
 let mcpUrl = ''
 let ids: string[] = []
 /** What the server was asked: host, path and the login that came with it. */
-let asked: { host: string; url: string; login: string }[] = []
+let asked: { host: string; url: string; login: string; method: string }[] = []
 
 const leaks = (s: string): boolean => s.includes(PASS) || s.includes(USER)
 
@@ -36,6 +36,18 @@ async function tool(name: string, args: object = {}, chat = ids[1]): Promise<str
   return r.text()
 }
 
+/** ADDRESS_SHOTS=<dir>: pictures of the window's own part, light and dark. */
+async function shot(name: string): Promise<void> {
+  const dir = process.env.ADDRESS_SHOTS
+  if (!dir) return
+  mkdirSync(dir, { recursive: true })
+  for (const theme of ['light', 'dark']) {
+    await window.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+    await window.waitForTimeout(400)
+    await window.screenshot({ path: join(dir, `${name}-${theme}.png`) })
+  }
+}
+
 async function go(address: string): Promise<void> {
   const bar = window.locator('.browser-address:visible')
   await bar.fill(address)
@@ -45,7 +57,7 @@ async function go(address: string): Promise<void> {
 test.beforeAll(async () => {
   server = createServer((q, r) => {
     const login = Buffer.from((q.headers.authorization ?? '').replace('Basic ', ''), 'base64').toString()
-    asked.push({ host: q.headers.host ?? '', url: q.url ?? '', login })
+    asked.push({ host: q.headers.host ?? '', url: q.url ?? '', login, method: q.method ?? '' })
     const right = login === `${USER}:${PASS}`
     // A page anyone may read, with links that have a login in them, as another site might have.
     if (q.url === '/links') {
@@ -54,6 +66,12 @@ test.beforeAll(async () => {
         .writeHead(200, { 'content-type': 'text/html' })
         .end(`<title>Links</title><a href="${to}/here">same tab</a> <a target="_blank" href="${to}/beside">new tab</a>`)
     }
+    const open = (body: string): void => void r.writeHead(200, { 'content-type': 'text/html' }).end(body)
+    if (q.url === '/form')
+      return open(`<form method="post" action="http://${USER}:${PASS}@localhost:${port}/sent"><button>Send</button></form>`)
+    if (q.url === '/late-picture') return open('<title>Late</title><img src="/picture">')
+    if (q.url === '/picture') return void setTimeout(() => r.writeHead(404).end(), 700)
+    if (q.url === '/slow') return void setTimeout(() => open('<title>Slow</title>slow'), 1500)
     if (q.url === '/away')
       return void r.writeHead(302, { location: `http://127.0.0.1:${port}/other-site` }).end()
     if (q.url === '/never')
@@ -134,7 +152,8 @@ test.afterAll(async () => {
   await app?.close()
   server?.closeAllConnections()
   server?.close()
-  for (const d of [dataDir, projectDir]) if (d) rmSync(d, { recursive: true, force: true })
+  // The browsers the app closed can still be writing for a moment.
+  for (const d of [dataDir, projectDir]) if (d) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 })
 
 test('a page saved by an older version is cleaned when the window starts', async () => {
@@ -229,13 +248,21 @@ test('typed without http:// it is an address, and never goes to a search', async
     expect(await tool('browser_read_page')).toContain('signed in')
     expect(asked.at(-1)!.login).toBe(`${USER}:${PASS}`)
   }).toPass({ timeout: 20_000 })
-  // Not even one that cannot be an address.
-  await go(`open ${USER}:${PASS}@server please`)
+  const went = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { went: string[] }).went)
+  // What only may be one goes nowhere by itself, and the person is told.
+  const bar = window.locator('.browser-bar[role="alert"]:visible')
+  for (const typed of [`open ${USER}:${PASS}@server please`, `${USER}:my ${PASS}@server`, `${USER}:12345/${PASS}@server`, `CORP/${USER}:${PASS}@`]) {
+    await go(typed)
+    await expect(bar).toContainText('Not searched')
+  }
+  await shot('not-searched')
   await window.waitForTimeout(1500)
-  const went = await app.evaluate(() => (globalThis as unknown as { went: string[] }).went)
-  expect(went.some((u) => u.includes('google') && u.includes('server'))).toBe(true)
-  expect(went.filter((u) => u.includes('google') && leaks(u))).toEqual([])
-  expect(leaks(await window.locator('.browser-address:visible').inputValue())).toBe(false)
+  expect((await went()).filter((u) => u.includes('google'))).toEqual([])
+  // Other words go as they were typed, once the person says so.
+  await go('npm:react@18')
+  await bar.getByRole('button', { name: 'Search Google Anyway' }).click()
+  await expect.poll(async () => (await went()).filter((u) => u.includes('google'))).toEqual(['https://www.google.com/search?q=npm%3Areact%4018'])
+  await expect(bar).toHaveCount(0)
   expect(leaks(await tool('browser_tabs'))).toBe(false)
   expect(leaks(await window.evaluate(async () => JSON.stringify(await window.cove.historySearch(''))))).toBe(false)
   expect(leaks(await window.evaluate(() => JSON.stringify({ ...localStorage })))).toBe(false)
@@ -290,31 +317,59 @@ test.describe('in the other browser', () => {
     expect(await tool('browser_read_page', {}, chat)).toContain('signed in')
   })
 
-  test('a tab we did not open keeps its Back, and no answer has the login', async () => {
+  test('a tab we did not open stays as it is: the agent gets the page in a tab of its own', async () => {
     await tool('browser_navigate', { url: `http://localhost:${port}/links` }, chat)
     await tool('browser_click', { text: 'new tab' }, chat)
     await window.waitForTimeout(1000)
-    const list = await tool('browser_tabs', {}, chat)
-    const index = Number(/(\d+)[^\n\\]*\/beside/.exec(list.replace(/\\n/g, '\n'))?.[1])
-    expect(await tool('browser_switch_tab', { index }, chat)).toContain('yours now')
-    await tool('browser_evaluate', { expression: 'void (location.href = "/after")' }, chat)
+    const tabs = async (): Promise<string[]> =>
+      (await tool('browser_tabs', {}, chat)).replace(/\\n/g, '\n').split('\n').filter((l) => /^\d+: /.test(l))
+    const before = await tabs()
+    const index = before.findIndex((l) => l.includes('/beside'))
+    expect(await tool('browser_switch_tab', { index }, chat)).toContain('in a new tab that is yours now')
+    const after = await tabs()
+    expect(after).toHaveLength(before.length + 1)
+    expect(after[index]).toContain('/beside')
+    expect(after[index]).not.toContain('yours')
+    expect(after.at(-1)).toMatch(/\/beside.*yours/)
+    // Asked of the page in every way a script could spell it: there is nothing to spell.
+    expect(await inPage()).toContain('0/0/1')
+    expect(await tool('browser_evaluate', { expression: '"pw " + new URL(document.URL).password.split("").join(" ") + " end"' }, chat)).toContain('pw  end')
+    expect(await tool('browser_read_page', {}, chat)).toContain('signed in')
+  })
+
+  test('the answer to a form sent to such an address is not loaded again, and not shown', async () => {
+    await tool('browser_navigate', { url: `http://localhost:${port}/form` }, chat)
+    asked = []
+    await tool('browser_click', { text: 'Send' }, chat)
     await window.waitForTimeout(1000)
-    // Not cleared: the page still has it, and Back works.
-    expect(await inPage()).toMatch(/\d+\/[12]\/2/)
-    for (const expression of [
-      'navigation.entries().map(e => e.url)',
-      'new URL(navigation.entries()[0].url).password',
-      '"it is " + new URL(navigation.entries()[0].url).password + " there"',
-      'encodeURIComponent(navigation.entries()[0].url)'
-    ]) {
-      const said = await tool('browser_evaluate', { expression }, chat)
-      expect(leaks(said), `${expression}: ${said}`).toBe(false)
+    for (const name of ['browser_read_page', 'browser_screenshot']) {
+      const said = await tool(name, {}, chat)
+      expect(said).toContain('The form was sent')
+      expect(leaks(said)).toBe(false)
     }
-    await tool('browser_back', {}, chat)
-    await window.waitForTimeout(700)
-    const read = await tool('browser_read_page', {}, chat)
-    expect(read).toContain('/beside')
-    expect(leaks(read)).toBe(false)
+    expect(asked.filter((a) => a.url === '/sent' && a.login).map((a) => a.method)).toEqual(['POST'])
+    await tool('browser_navigate', { url: `http://localhost:${port}/after-form` }, chat)
+    expect(await tool('browser_read_page', {}, chat)).toContain('signed in')
+    expect(await inPage()).toContain('0/0/')
+  })
+
+  test('browser_navigate waits for its own page when the one before is still loading', async () => {
+    await tool('browser_navigate', { url: `http://localhost:${port}/links` }, chat)
+    // Loaded in 700 ms, while the next one takes 1500 to begin.
+    await tool('browser_evaluate', { expression: 'void (location.href = "/late-picture")' }, chat)
+    await window.waitForTimeout(250)
+    await tool('browser_navigate', { url: `http://localhost:${port}/slow` }, chat)
+    expect(await tool('browser_evaluate', { expression: 'location.pathname' }, chat)).toContain('/slow')
+  })
+
+  test('words are hidden from no one: not a name in an address, nor a guess at a password', async () => {
+    await tool('browser_navigate', { url: `http://studio-name@localhost:${port}/links` }, chat)
+    await nav('/one')
+    const list = JSON.stringify(['123456', 'studio-name', 'qwerty-Password-1'])
+    for (const c of [chat, ids[1]]) {
+      const said = await tool('browser_evaluate', { expression: `${list}.join(" | ")` }, c)
+      expect(said).toContain('123456 | studio-name | qwerty-Password-1')
+    }
   })
 })
 

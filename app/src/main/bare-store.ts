@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import { bareKept, bareSaved, bareSearch, bareText } from '../shared/bare-address'
+import { bareKept, bareSaved, bareTitle, bareText } from '../shared/bare-address'
 
 /** An address with a login, or a Google search for one (its @ as %40, or %2540 inside another address). */
 const maybe = (column: string): string =>
@@ -31,7 +31,7 @@ export function stripStoredPasswords(db: Database.Database): number {
           let bare = bareKept(url)
           // The title of a search is the words searched for.
           const searched = bare !== url && /google\./.test(url)
-          const name = title && (searched ? bareSearch(title) : bareText(title))
+          const name = title && (searched ? bareTitle(title) : bareText(title))
           if (bare === url && name === title) continue
           if (bare !== url) while (taken.get(bare)) bare += '#'
           put.run(bare, name, url)
