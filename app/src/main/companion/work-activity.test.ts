@@ -33,7 +33,8 @@ vi.mock('./log', () => ({
 }))
 vi.mock('../conductor-tools', () => ({
   conductorOverview: () => [],
-  agentsAtWork: () => []
+  agentsAtWork: () => [],
+  finishedAt: () => true
 }))
 vi.mock('./devices', () => ({ listDevices: () => [{ id: 'p1' }] }))
 vi.mock('./identity', () => ({ protect: (b: Buffer) => b, unprotect: (b: Buffer) => b }))
@@ -484,7 +485,10 @@ describe('what counts as working', () => {
   it('a chat held at a permission needs you, it does not work', () => {
     h.busy = [['solo', 'x']]
     h.gates.add('solo')
-    expect(countWork(tools([]))).toEqual({ needsYou: 1, working: 0, ready: 0, chat: 'solo' })
+    const items: WorkItem[] = []
+    const t = { ...(tools([]) as object), promptSince: () => T } as never
+    expect(countWork(t, items)).toEqual({ needsYou: 1, working: 0, ready: 0, chat: 'solo' })
+    expect(items).toMatchObject([{ state: 'ask', kind: 'permission', at: T }])
   })
   it('a tap opens the agent that needs you, with its request', () => {
     const c = countWork(
@@ -509,9 +513,19 @@ const item = (chat: string, state: 'ask' | 'work', o: Partial<WorkItem> = {}): W
   ...o
 })
 
+/** Everybody who leaves the list finished, unless said otherwise. */
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+const spans = (finished: (c: string) => boolean = () => true) => {
+  const s = new WorkSpans()
+  return {
+    more: () => s.more(),
+    see: (items: WorkItem[], now: number) => s.see(items, now, finished)
+  }
+}
+
 describe('the summary under the counts', () => {
   it('who asks first, who is longest at work, who finished last', () => {
-    const s = new WorkSpans()
+    const s = spans()
     s.see([item('a', 'work', { at: T - 9 * MIN }), item('b', 'work', { project: 'q' })], T)
     s.see(
       [
@@ -543,7 +557,8 @@ describe('the summary under the counts', () => {
     expect(s.more()).not.toHaveProperty('questions')
   })
   it('a pause between two turns keeps "since"; an answered question is not "finished"', () => {
-    const s = new WorkSpans()
+    const s = spans()
+    s.see([], T - 1000)
     s.see([item('a', 'work'), item('b', 'ask')], T)
     s.see([], T + 5000)
     s.see([item('a', 'work')], T + 10_000)
@@ -552,7 +567,7 @@ describe('the summary under the counts', () => {
     expect(s.more()).not.toHaveProperty('last')
   })
   it('a kind that is not known leaves the breakdown out rather than count wrong', () => {
-    const s = new WorkSpans()
+    const s = spans()
     s.see([item('a', 'ask', { kind: 'question' }), item('b', 'ask')], T)
     expect(s.more()).not.toHaveProperty('questions')
     expect(s.more()).not.toHaveProperty('permissions')
@@ -618,6 +633,147 @@ describe('the summary under the counts', () => {
     }
     expect(len(1)).toBe(len(40))
   })
+})
+
+describe('the summary says only what is known', () => {
+  /** A card whose Mac works on `s.items`. */
+  // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+  const card = () => {
+    const x = setup()
+    const live = { items: [item('a', 'work'), item('b', 'work')] }
+    const d = (x.w as unknown as { d: Record<string, unknown> }).d
+    d.items = () => live.items
+    d.finished = () => true
+    const pass = (ms: number): void => {
+      // As the slow tick looks.
+      for (let t = 0; t < ms; t += MIN) {
+        x.s.now += Math.min(MIN, ms - t)
+        x.w.look()
+      }
+    }
+    return { ...x, live, pass }
+  }
+  it('seen while it happened: the time is right', () => {
+    const { s, w, live, pass } = card()
+    w.register(phone)
+    pass(3 * MIN)
+    live.items = [item('b', 'work')]
+    pass(3 * MIN)
+    expect(w.facts().more!.last).toBe(s.now - 2 * MIN)
+  })
+  it('card, gap, new card: who ended in between is not "last finished", nor what came before', () => {
+    const { s, w, live, pass } = card()
+    w.register(phone)
+    pass(MIN)
+    live.items = [item('b', 'work')]
+    pass(2 * MIN)
+    expect(w.facts().more).toHaveProperty('last')
+    w.forget('p1')
+    s.now += 4 * 60 * MIN
+    live.items = [item('c', 'work')]
+    w.register(phone)
+    pass(2 * MIN)
+    expect(w.facts().more).not.toHaveProperty('last')
+    // From here on it is seen again.
+    live.items = [item('d', 'work')]
+    pass(2 * MIN)
+    expect(w.facts().more!.last).toBe(s.now - MIN)
+  })
+  it.each([
+    ['said', true],
+    ['not said', false]
+  ])('the Mac slept four hours (%s): the same', (_, told) => {
+    const { s, w, live, pass } = card()
+    w.register(phone)
+    pass(MIN)
+    if (told) w.leaving()
+    s.now += 4 * 60 * MIN
+    live.items = [item('b', 'work')]
+    if (told) w.back()
+    else w.jumped()
+    pass(3 * MIN)
+    const { more } = w.facts()
+    expect(more).not.toHaveProperty('last')
+    // Nobody knows since when b works: its row says no time either.
+    expect(more).not.toHaveProperty('longest')
+    expect(more!.rows).toEqual([{ title: 'Title b', state: 'work' }])
+  })
+  it('an ask nobody looked at has no time; one that came while looking has', () => {
+    const { s, w, live, pass } = card()
+    live.items = [item('x', 'ask', { kind: 'permission' })]
+    s.count = { needsYou: 1, working: 0, ready: 0 }
+    w.register(phone)
+    w.forget('p1')
+    s.now += 4 * 60 * MIN
+    expect(w.facts().more).toMatchObject({ permissions: 1, questions: 0 })
+    expect(w.facts().more).not.toHaveProperty('asked')
+    live.items = []
+    w.register(phone)
+    pass(2 * MIN)
+    live.items = [item('x', 'ask', { kind: 'permission' })]
+    pass(MIN)
+    expect(w.facts().more!.asked).toBe(s.now)
+  })
+  it('gone to wait for CI, stopped or closed is not finished', () => {
+    const s = spans((c) => c !== 'ci')
+    const all = [item('ci', 'work'), item('ok', 'work'), item('b', 'work')]
+    s.see(all, T)
+    s.see(all.slice(1), T + MIN)
+    s.see(all.slice(1), T + 2 * MIN)
+    expect(s.more()).not.toHaveProperty('last')
+    expect(JSON.stringify(s.more().rows)).not.toContain('Title ci')
+    s.see(all.slice(2), T + 3 * MIN)
+    s.see(all.slice(2), T + 4 * MIN)
+    expect(s.more().rows).toContainEqual({ title: 'Title ok', state: 'done', at: T + 3 * MIN })
+  })
+  it('one works, three wait in three other projects: at work in one', () => {
+    const s = spans()
+    const wait = ['q', 'r', 's'].map((p) => item(p, 'ask', { project: p, kind: 'question' }))
+    s.see([item('a', 'work'), ...wait], T)
+    expect(s.more()).toMatchObject({ projects: 1, questions: 3 })
+    // A chat outside any project works in none.
+    s.see([item('a', 'work'), item('z', 'work', { project: '' }), ...wait], T + 1000)
+    expect(s.more().projects).toBe(1)
+    s.see(wait, T + 2000)
+    expect(s.more().projects).toBe(0)
+  })
+  it('finished and at work again: listed once', () => {
+    const s = spans()
+    const [a, b] = [item('a', 'work'), item('b', 'work')]
+    s.see([a, b], T)
+    s.see([b], T + 1000)
+    s.see([b], T + 30_000)
+    expect(s.more().rows!.map((r) => r.state)).toEqual(['work', 'done'])
+    s.see([a, b], T + MIN)
+    expect(
+      s
+        .more()
+        .rows!.map((r) => r.title)
+        .sort()
+    ).toEqual(['Title a', 'Title b'])
+    expect(s.more().last).toBe(T + 1000)
+  })
+  it.each(['no relay link', 'just awake', 'inside the gap after a change'])(
+    'titles switched off (%s), then the Mac goes: none leaves it any more',
+    (when) => {
+      const { s, w, live, last } = card()
+      w.register({ ...phone, titles: true })
+      expect(JSON.stringify(last())).toContain('Title')
+      s.now += when === 'inside the gap after a change' ? 5000 : MIN
+      if (when === 'no relay link') s.up = false
+      if (when === 'just awake') w.jumped()
+      if (when.startsWith('inside')) {
+        live.items = []
+        s.count = { needsYou: 0, working: 0, ready: 1 }
+      }
+      w.register(phone)
+      s.up = true
+      s.now += 1000
+      w.leaving()
+      expect(last().away).toBe(true)
+      expect(JSON.stringify(last())).not.toContain('Title')
+    }
+  )
 })
 
 describe('on this Mac', () => {

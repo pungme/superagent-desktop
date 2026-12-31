@@ -40,16 +40,16 @@ export interface WorkFacts {
 
 /** The summary under the counts. Without titles it names nobody. */
 export interface WorkMore {
-  /** In how many projects something runs or waits. */
+  /** In how many projects something runs now. A chat outside any project is in none. */
   projects: number
   /** What waits for the person, when every one of them is known. */
   questions?: number
   permissions?: number
-  /** Since when the first of them waits (ms). */
+  /** Since when the first of them waits (ms). Absent when not known. */
   asked?: number
-  /** Since when the one that is longest at work runs (ms). */
+  /** Since when the one that is longest at work runs (ms). Absent when not known. */
   longest?: number
-  /** When an agent last stopped working without asking anything (ms). */
+  /** When an agent last finished (ms): ready or done, or an ordinary chat whose turn ended by itself. */
   last?: number
   /** The few that matter most, only for a phone with titles on. */
   rows?: WorkRow[]
@@ -70,7 +70,7 @@ export interface WorkItem {
   title: string
   state: 'ask' | 'work'
   kind?: 'question' | 'permission'
-  /** Since when, where it is known (ms). Otherwise from the first look that saw it. */
+  /** Since when, where it is known (ms). Otherwise from the look that saw it begin. */
   at?: number
   done?: number
   total?: number
@@ -81,15 +81,29 @@ const TITLE = 60
 
 /** Follows who works and who waits from look to look: since when, and who finished last. */
 export class WorkSpans {
-  private seen = new Map<string, { item: WorkItem; at: number; gone?: number }>()
-  private last: { at: number; title: string } | undefined
+  /** `sure`: the time is known, not just that of the first look after a while. */
+  private seen = new Map<string, { item: WorkItem; at: number; sure: boolean; gone?: number }>()
+  private last: { at: number; chat: string; title: string } | undefined
+  private looked: number | undefined
 
-  see(items: WorkItem[], now: number): void {
+  /** `finished`: did this chat's work really end, asked once it is off the list for good. */
+  see(items: WorkItem[], now: number, finished: (chat: string, since: number) => boolean): void {
+    // Nobody looked for a while (no card up, the Mac slept): what happened in between has no time.
+    const blind = this.looked === undefined || now < this.looked || now - this.looked > WORK.blindMs
+    this.looked = now
+    if (blind) {
+      this.seen.clear()
+      this.last = undefined
+    }
     const here = new Set(items.map((i) => i.chat))
     for (const item of items) {
       const old = this.seen.get(item.chat)
       const same = old?.item.state === item.state
-      this.seen.set(item.chat, { item, at: Math.min(item.at ?? (same ? old!.at : now), now) })
+      this.seen.set(item.chat, {
+        item,
+        at: Math.min(item.at ?? (same ? old!.at : now), now),
+        sure: item.at !== undefined || (same ? old!.sure : !blind)
+      })
     }
     for (const [chat, s] of this.seen) {
       if (here.has(chat)) continue
@@ -97,8 +111,9 @@ export class WorkSpans {
       // A pause between two turns is not an end.
       if (now - s.gone < WORK.settleMs) continue
       this.seen.delete(chat)
-      if (s.item.state === 'work' && s.gone >= (this.last?.at ?? 0))
-        this.last = { at: s.gone, title: s.item.title }
+      // Off the list is also who waits for CI, was stopped or was closed.
+      if (s.item.state === 'work' && s.gone >= (this.last?.at ?? 0) && finished(chat, s.gone))
+        this.last = { at: s.gone, chat, title: s.item.title }
     }
   }
 
@@ -108,25 +123,31 @@ export class WorkSpans {
       here.filter((s) => s.item.state === state).sort((a, b) => a.at - b.at)
     const asks = of('ask')
     const work = of('work')
+    // The first of them is only known when each one's time is.
+    const first = (l: typeof here): number | undefined =>
+      l.length && l.every((s) => s.sure) ? l[0].at : undefined
+    const asked = first(asks)
+    const longest = first(work)
     const kinds = (k: WorkItem['kind']): number => asks.filter((s) => s.item.kind === k).length
     const questions = kinds('question')
     const permissions = kinds('permission')
     const row = (s: (typeof here)[number]): WorkRow => ({
       title: short(s.item.title),
       state: s.item.state,
-      at: s.at,
+      ...(s.sure ? { at: s.at } : {}),
       ...(s.item.total && s.item.done !== undefined
         ? { done: s.item.done, total: s.item.total }
         : {})
     })
     const rows = [...asks, ...work].slice(0, ROWS).map(row)
-    if (this.last && rows.length < ROWS)
+    // At work again: once is enough.
+    if (this.last && rows.length < ROWS && !here.some((s) => s.item.chat === this.last!.chat))
       rows.push({ title: short(this.last.title), state: 'done', at: this.last.at })
     return {
-      projects: new Set(here.map((s) => s.item.project)).size,
+      projects: new Set(work.map((s) => s.item.project).filter(Boolean)).size,
       ...(asks.length && questions + permissions === asks.length ? { questions, permissions } : {}),
-      ...(asks.length ? { asked: asks[0].at } : {}),
-      ...(work.length ? { longest: work[0].at } : {}),
+      ...(asked !== undefined ? { asked } : {}),
+      ...(longest !== undefined ? { longest } : {}),
       ...(this.last ? { last: this.last.at } : {}),
       rows
     }
@@ -208,6 +229,8 @@ export const WORK = {
   freshMs: 10 * 60_000,
   /** A pause this short between two turns is not "finished" (the Conductor hands work on). */
   settleMs: 20_000,
+  /** Looked at once a minute at least while a card is up: after a longer silence nothing is dated. */
+  blindMs: 90_000,
   /** How long a finished card stays in the Dynamic Island, ready to go on; then it ends. */
   keepFinishedMs: 10 * 60_000,
   /** And after that on the Lock Screen. */
@@ -275,6 +298,8 @@ export interface WorkActivityDeps {
   count(): WorkCount
   /** Who works and who waits, as of the last count(). */
   items?(): WorkItem[]
+  /** This chat stopped working then: did it finish (and not wait, fail, or get stopped or closed)? */
+  finished?(chat: string, at: number): boolean
   /** False when it could not leave (no relay link): it is tried again at the next look. */
   push(p: WorkPush): boolean
   /** Still paired? A removed phone hears nothing more. */
@@ -334,7 +359,7 @@ export class WorkActivity {
     if (!c.needsYou && this.waiting) this.waitEnded = now
     this.waiting = c.needsYou > 0
     const items = this.d.items?.()
-    if (items) this.spans.see(items, now)
+    if (items) this.spans.see(items, now, (c, at) => this.d.finished?.(c, at) ?? false)
     return {
       ...c,
       ...(items ? { more: this.spans.more() } : {}),
@@ -354,6 +379,7 @@ export class WorkActivity {
       if (!!old.titles === !!r.titles) return
       // Titles turned on or, above all, off: the card is told now.
       old.titles = r.titles
+      if (old.sent) old.sent = forPhone(old.sent, r.titles)
       old.unsure = true
       this.save()
       this.look()
@@ -454,7 +480,7 @@ export class WorkActivity {
     for (const r of this.regs.values()) {
       if (!this.d.paired(r.device)) continue
       // What it last knew, not a fresh count: the agents are being stopped as this runs.
-      const last = r.sent ?? forPhone(this.facts(), r.titles)
+      const last = forPhone(r.sent ?? this.facts(), r.titles)
       const facts: WorkFacts = { ...last, at: now, until: now + WORK.freshMs, away: true }
       if (this.d.push(workPush(r, facts, 'update', 10))) {
         r.sent = facts

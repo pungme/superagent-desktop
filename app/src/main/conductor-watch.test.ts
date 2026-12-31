@@ -25,7 +25,7 @@ vi.mock('./store', () => ({
   setChatTitle: () => undefined
 }))
 
-const { agentsAtWork, failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
+const { agentsAtWork, finishedAt, promptSince, setStoppedProbe, failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
 const { mainEditNote } = await import('./main-edits')
 const { enableConductor, connectChat, getConductor } = await import('./conductor-store')
 
@@ -93,7 +93,40 @@ describe('conductor: what the workers say without being asked', () => {
     expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'working' }])
     hookBus.emit('approval', { requestId: 'r1', sessionId: 'wk', toolName: 'Run', preview: 'Run: ls' })
     expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'needs-you', request: 'r1' }])
+    expect(promptSince('wk')).toBeGreaterThan(Date.now() - 5000)
     hookBus.emit('approval-end', { requestId: 'r1' })
+    expect(promptSince('wk')).toBeUndefined()
+  })
+
+  it('finished, for the Live Activity: ready or done; not waiting, put off, idle, stopped, closed or failed', () => {
+    const now = Date.now()
+    const db = h.db as InstanceType<typeof Database>
+    const put = (state: string): void =>
+      void db.prepare("UPDATE chats SET conductorState = ?, conductorStateBy = 'person', conductorStateAt = ? WHERE id = 'wk'").run(state, now)
+    const got = ['done', 'ready', 'waiting', 'later', 'idle', 'needs-you'].map((s) => {
+      put(s)
+      return [s, sessions()[0].state, finishedAt('wk', now)]
+    })
+    for (const [, shown, fin] of got) expect([shown, fin]).toEqual([shown, shown === 'done' || shown === 'ready'])
+    expect(got.map((g) => g[2])).toContain(true)
+    put('done')
+    setStoppedProbe(() => false, () => now - 2000)
+    expect(finishedAt('wk', now)).toBe(false)
+    expect(finishedAt('solo', now)).toBe(false)
+    setStoppedProbe(() => false, () => now - 60 * 60_000)
+    expect(finishedAt('wk', now)).toBe(true)
+    db.prepare("UPDATE chats SET conductorClosedAt = ? WHERE id = 'wk'").run(now)
+    expect(finishedAt('wk', now)).toBe(false)
+    // An ordinary chat: its turn ended by itself.
+    const end = (o: object): void => void logBus.emit('event', { event: { chatId: 'solo', data: { kind: 'turn_end', ...o } } })
+    end({})
+    expect(finishedAt('solo', now)).toBe(true)
+    end({ ok: false })
+    expect(finishedAt('solo', now)).toBe(false)
+    logBus.emit('event', { event: { chatId: 'solo', data: { kind: 'assistant', text: "You've hit your usage limit · resets 3pm" } } })
+    end({})
+    expect(finishedAt('solo', now)).toBe(false)
+    setStoppedProbe(() => false, () => 0)
   })
 
   it("a Conductor's file edits are counted from the turn's end and from the person's words, not a notice's", () => {

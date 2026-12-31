@@ -57,7 +57,8 @@ function noteStarted(now: number): void {
  * (a project's own chat, the Conductor itself). An incognito chat is never spoken of.
  */
 export function countWork(
-  tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork'>,
+  tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork'> &
+    Partial<Pick<ConductorTools, 'promptSince'>>,
   /** Filled with who they are, for the taller card. */
   items: WorkItem[] = []
 ): WorkCount {
@@ -96,7 +97,7 @@ export function countWork(
       project: workspace ?? '',
       title: conductorOfMain(getDb(), chat) ? 'Conductor' : getChat(chat)?.title || 'Chat',
       ...(waits
-        ? { state: 'ask' as const, kind: 'permission' as const }
+        ? { state: 'ask' as const, kind: 'permission' as const, at: tools.promptSince?.(chat) }
         : { state: 'work' as const, at: started.get(chat)?.at })
     })
     if (waits) {
@@ -142,6 +143,7 @@ export function startWorkActivity(
     {
       count: () => countWork(tools!, (items = [])),
       items: () => items,
+      finished: (chat, at) => tools!.finishedAt(chat, at),
       push,
       paired: (id) => listDevices().some((d) => d.id === id),
       save: (regs) =>

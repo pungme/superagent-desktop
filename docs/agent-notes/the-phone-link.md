@@ -251,8 +251,11 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
 - `WorkFacts.more` is for the taller card: projects, questions and permissions, since when, who finished last. Only counts and
   times. `more.rows` (three at most, with agent titles) goes ONLY to a phone that registered with `titles: true`, and
   `activity.facts` says them only for the same flag. Turned off, the card is told at once. `forPhone` is the one gate.
-- `WorkSpans` keeps "since" from look to look; a pause under `settleMs` is no end. "Finished last" is known only since a card
-  is up or the phone asked, and is gone after a restart.
+- `WorkSpans` keeps "since" from look to look; a pause under `settleMs` is no end. It dates only what it saw: after
+  `blindMs` without a look (no card up, the Mac slept, a restart) it forgets everything, and a time nobody knows is left out.
+- "Finished last" is an agent that is ready or done, or an ordinary chat whose turn ended by itself (`finishedAt` in
+  conductor-tools), asked `settleMs` after it left the list. Waiting for CI, put off, stopped, closed, an error or a limit is not.
+- `projects` counts only where somebody works now; who waits elsewhere is not "at work" there.
 - With `more` a blob is padded to 1 KB, so its length does not tell one agent from forty. Apple allows 4 KB in all.
 - An older phone ignores `more`; an older Mac never sends it. Both then show the small card. `workActivity` stays 1.
 - Shared fixture: `work-activity-more.json` (superagent-ios has a copy).

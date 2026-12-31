@@ -712,6 +712,8 @@ const routeRefusals = new Map<string, { at: number; personAt: number | null; ids
 const REFUSAL_MEMORY_MS = 10 * 60 * 1000
 /** How each agent's last turn ended in this run of the app (for honestDone). */
 const lastTurnEnd = new Map<string, 'ok' | 'error' | 'limit' | 'stopped'>()
+/** Any chat whose last turn ended on an error or a usage limit. */
+const badTurns = new Set<string>()
 const lastWordsAt = new Map<string, number>()
 /** When the person (not Superagent, not a nudge) last wrote to an agent, in this run of the app. */
 const askedAt = new Map<string, number>()
@@ -4242,6 +4244,8 @@ export function watchConductor(
       try {
         // The limit line is not where the work stands: the agent moves on and carries on.
         const isLimit = !!text && isLimitReply(text)
+        if (isLimit || data.ok === false) badTurns.add(chatId)
+        else badTurns.delete(chatId)
         // Never Done after a turn that failed, hit a limit or said nothing: an older Done must not
         // outlive the turn that followed it.
         if (conductorOfWorker(getDb(), chatId) && !getHandMark(getDb(), chatId)) {
@@ -9930,6 +9934,23 @@ export function decisionsFor(workspaceId: string, st = cachedStateOf(workspaceId
 export function phoneDecisionsFor(workspaceId: string, state: ConductorState): PhoneDecisions | null {
   const feed = decisionsFor(workspaceId, state)
   return feed && phoneFeed(feed)
+}
+
+/** Since when a chat's first open prompt waits (ms). */
+export const promptSince = (chatId: string): number | undefined => approvals.allOf(chatId)[0]?.at
+
+/**
+ * A chat's work was over at `at`: did it finish? An agent when it is ready or done, another chat when its
+ * turn ended by itself. Not one that waits (CI, a review), was put off, stopped, closed, or hit an error or a limit.
+ */
+export function finishedAt(chatId: string, at: number): boolean {
+  // A stop comes a moment before the turn is over.
+  if (stoppedAtProbe(chatId) >= at - 30_000 || badTurns.has(chatId)) return false
+  const info = conductorOfWorker(getDb(), chatId)
+  if (!info) return !!getChat(chatId)
+  const row = listSessions(getDb(), info.workspaceId, { includeClosed: false }).find((r) => r.chatId === chatId)
+  const state = row && stateOfRow(row)
+  return state === 'ready' || state === 'done'
 }
 
 /**
