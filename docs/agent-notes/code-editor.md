@@ -1,4 +1,4 @@
-# The file viewer's code editor (2027: "can we have code editor as well with colored stuff")
+# The file viewer's code editor (2026-12-31, "can we have code editor as well with colored stuff")
 
 `components/FileViewer.tsx` owns reading, autosave, the "changed on disk" choice and the header; `CodeView.tsx`
 (CodeMirror 6, MIT, a lazy chunk) is View and Edit of every text file, and Source of Markdown. Rendered Markdown,
