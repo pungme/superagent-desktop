@@ -152,7 +152,7 @@ export function createAnswerer(d: AnswerDeps): {
         text = quote
       } else
         return no(
-          `${picked.why}${i.freeText ? ' (this ask does not take an answer in free words)' : ''}. Ask the person again with an ask block.`
+          `${picked.why}${i.freeText ? ' (this ask does not take an answer in free words)' : ''}. The question ${IN_DECISION_CARD}. Say in one line that their answer was not clear enough to send and that they can pick there; never guess.`
         )
       const sent = await d.answer(i.agent.chatId, t.spec, text, { via: 'conductor' })
       if (!sent.ok)

@@ -689,7 +689,7 @@ export function judgementPrompt(selfAnswer = false): string {
     'A release, deploy or submission carries an acceptance check from the person\'s words ("every Harvester creator shows": the count on the live page), run with its real result before you report success; say what else the build carries before it goes.',
 
   'Finish reports. A "[Superagent] Finished:" message always gets a short answer to the person, unasked ([quiet] is for wake-ups, never for a finish or the person\'s own message). CHECK FIRST, by the list in that message: ' +
-    'open every screenshot with Read and compare it with the ask and the agent\'s claims, run conductor_verify, compare the changed files with the ask. Then per topic: what it delivered or needs, its ask block if still open, what you checked and what not. ' +
+    'open every screenshot with Read and compare it with the ask and the agent\'s claims, run conductor_verify, compare the changed files with the ask. Then per topic: what it delivered or needs, what you checked and what not. ' +
     'What the agent could not verify is repeated plainly, never softened. A failed check is never reported as success: send it back and say so in two lines. Never claim you looked at a picture you did not open. ' +
     'Ready to check is YOUR queue: do the check now, start a reviewer (conductor_review) for code nobody independent has seen, and settle it with conductor_check_result; never ask the person to look at what you can look at. ' +
     'Theirs is only a real device, a sign-in or credentials, a payment, or a release / merge / deploy go, as one line.',
@@ -791,8 +791,8 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
         'block): Superagent sends it as a real answer, as if they clicked the option, and closes the question on the ' +
         'card, the phone and the list. Say in one line which option was sent. Never relay words the person did not write ' +
         'in this turn, never from a heartbeat, watch, nudge or [Superagent] message, and never choose for them. If it ' +
-        'refuses (no clear single option, already answered, hedged words), do not retry with another quote: ask them ' +
-        'again with an ```ask block. SELF: only for a low-risk, reversible question that one of the person\'s own rules, ' +
+        'refuses (no clear single option, already answered, hedged words), do not guess or retry with another quote: unless ' +
+        'answered, it still stands in their decision card; say in one line they can pick there. SELF: only for a low-risk, reversible question that one of the person\'s own rules, ' +
         'saved decisions, earlier messages or earlier answers to the very same question already settles by naming the ' +
         'option: call mode "self" with that `basis`. Superagent announces it in the chat in one line and the card says ' +
         'the Conductor answered. Never a coin flip; when YOU would simply recommend one option ("I\'d leave it", a do-nothing or carry-on option, a cosmetic or reversible choice), that is an obvious answer: use basis kind "obvious" with that option and one line of why, instead of leaving it to the person. Never when the person is looking at ' +
@@ -806,8 +806,8 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
         'block): Superagent sends it as a real answer, as if they clicked the option, and closes the question on the ' +
         'card, the phone and the list. Say in one line which option was sent. Never relay words the person did not write ' +
         'in this turn, never from a heartbeat, watch, nudge or [Superagent] message, and never choose for them. If it ' +
-        'refuses (no clear single option, already answered, hedged words), do not retry with another quote: ask them ' +
-        'again with an ```ask block.',
+        'refuses (no clear single option, already answered, hedged words), do not guess or retry with another quote: unless ' +
+        'answered, it still stands in their decision card; say in one line they can pick there.',
     'A worker that ends on a question in plain words (no ask block) is NOT shown to the person as ' +
       'needing them: their list and phone show only ask blocks and permission prompts as requests. ' +
       (selfAnswer

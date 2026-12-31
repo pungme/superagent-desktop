@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { EMPTY_WALK, show, sync, toDecision, type Decision, type DecisionFeed, type DecisionSource } from '../../../shared/decisions'
+import type { ConductorSession } from '../../../shared/conductor'
+import { EMPTY_WALK, decisionFeed, show, sync, toDecision, type Decision, type DecisionFeed, type DecisionSource } from '../../../shared/decisions'
 
 vi.mock('../state', () => ({ useStore: { getState: () => ({}) } }))
 vi.mock('./open-conductor', () => ({ openConductor: async () => undefined }))
@@ -80,5 +81,19 @@ describe('Decide before the list came', () => {
   it('over by then: no card is put in front', async () => {
     await load(open, () => endedAsks.add('a2'))
     expect(now()).toEqual({ cur: null, mode: 'bar', flash: 0 })
+  })
+})
+
+describe('Decide on an agent the person marked by hand', () => {
+  it.each(['later', 'waiting', 'idle', 'done'] as const)('%s: its own question comes up', (state) => {
+    const of = (id: string, over: Partial<ConductorSession>): ConductorSession =>
+      ({ chatId: id, title: id, ticket: null, summary: '', status: 'needs-you', updatedAt: 1, ask: { question: `${id}?`, options: [{ label: 'Yes' }, { label: 'No' }] }, ...over }) as ConductorSession
+    const f = decisionFeed('main', [of('B', {}), of('A', { status: 'idle', state })])
+    const w = sync(EMPTY_WALK, f.open.map(toDecision).filter((d): d is Decision => !!d), 1)
+    useDecisionStore.setState({ of: { w: { feed: f, walk: w, flash: 0 } } })
+    expect(decide('w', 'A')).toBe(true)
+    expect(now()).toMatchObject({ mode: 'card', flash: 1 })
+    const { walk } = useDecisionStore.getState().of.w
+    expect(walk.items[walk.cur!].chatId).toBe('A')
   })
 })

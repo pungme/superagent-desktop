@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { createServer } from 'http'
 import type { AddressInfo } from 'net'
+import { ASK_WITHDRAWN } from '../src/shared/agent-status'
 import { startDecisions, type DecisionApp } from './decisions-app'
 
 /**
@@ -542,6 +543,59 @@ test('real data: a request after web content says why it waits; a login card tha
     expect(await signIn).toContain('said no')
   } finally {
     site.close()
+    await d.close()
+  }
+})
+
+test('real data: an agent marked by hand keeps its question in the card; Decide brings it up; an answered one stays away', async () => {
+  test.setTimeout(300_000)
+  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT, quiet: true })
+  const { page, agents, tool, shoot } = d
+  const marks = ['later', 'idle', 'done', 'waiting'] as const
+  const shown = { later: 'later', idle: 'waiting', done: 'done', waiting: 'waiting' }
+  const question = (m: string): string => `Which header should the ${m} page get?`
+  type Seen = { chatId: string; state?: string; ask?: { question: string } }
+  const seen = (i: number): Promise<Seen | undefined> =>
+    page.evaluate(async ([w, c]) => (await window.cove.conductorGet(w))!.sessions.find((s) => s.chatId === c) as Seen | undefined, [d.ws, agents[i]] as const)
+  const waits = (): Promise<string[]> =>
+    page.evaluate(async (w) => (await window.cove.conductorDecisions(w))!.open.map((s) => s.ask?.question ?? '').sort(), d.ws)
+  try {
+    await d.show(d.main)
+    const card = page.locator('[data-testid="conductor-escalations"]:visible')
+    for (const [i, m] of marks.entries()) {
+      await d.ask(agents[i], { ...HEADER, question: question(m) })
+      await expect.poll(async () => (await seen(i))?.ask?.question, { timeout: 60_000 }).toBe(question(m))
+    }
+    for (const [i, m] of marks.entries()) {
+      if (m === 'waiting') await tool(d.main, 'conductor_mark_session', { chatId: agents[i], state: m, why: 'CI' })
+      else expect(await page.evaluate(([w, c, s]) => window.cove.conductorMark(w, c, s as 'done'), [d.ws, agents[i], m] as const)).toBe(true)
+      await expect.poll(async () => (await seen(i))?.state, { timeout: 15_000 }).toBe(shown[m])
+    }
+    expect(await waits()).toEqual(marks.map(question).sort())
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    for (const [i, m] of marks.entries()) {
+      const decide = page.locator(`[data-testid="conductor-session"][data-chat="${agents[i]}"]:visible`).getByTestId('conductor-decide').first()
+      await decide.scrollIntoViewIfNeeded()
+      await decide.click()
+      await expect(card).toContainText(question(m))
+      await page.waitForTimeout(900)
+      await shoot(`marked-${m}`)
+      expect((await seen(i))?.state).toBe(shown[m])
+    }
+    // Answered in the card, and withdrawn by the agent: neither comes back, the others stay.
+    await card.getByRole('button', { name: /The short one/ }).click()
+    await expect.poll(waits, { timeout: 15_000 }).toEqual(marks.slice(0, 3).map(question).sort())
+    await expect.poll(d.said).toContain('The short one')
+    const gone = `SAY ${Buffer.from(ASK_WITHDRAWN).toString('base64')}`
+    expect((await page.evaluate(([c, x]) => window.cove.conductorSend(c, x), [agents[0], gone] as const)).ok).toBe(true)
+    await expect.poll(waits, { timeout: 15_000 }).toEqual([question('done'), question('idle')])
+    await expect.poll(async () => (await seen(0))?.state, { timeout: 30_000 }).not.toBe('working')
+    // Marked again: the mark brings nothing back.
+    await page.evaluate(([w, c]) => window.cove.conductorMark(w, c, 'later'), [d.ws, agents[0]] as const)
+    await expect.poll(async () => (await seen(0))?.state, { timeout: 15_000 }).toBe('later')
+    await page.waitForTimeout(2000)
+    expect(await waits()).toEqual([question('done'), question('idle')])
+  } finally {
     await d.close()
   }
 })

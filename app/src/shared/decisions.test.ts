@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConductorSession } from './conductor'
+import { agentStatus, legacyStatus, type StateInput } from './conductor-state'
 import {
   EMPTY_WALK,
   answerLine,
@@ -188,6 +189,33 @@ describe('the feed', () => {
     ])
     expect(f.open.map((x) => x.ticket)).toEqual([1])
     expect(f.agents).toEqual(['c1', 'c2', 'c4', 'c5'])
+  })
+  // A mark by hand sorts the list; it answers nothing. What waits is asked here only, so it is never left out.
+  const marks: [string, StateInput['saved'], string][] = [
+    ['Later', { state: 'later', by: 'person' }, 'later'],
+    ['Waiting', { state: 'waiting', why: 'CI', by: 'conductor' }, 'waiting'],
+    ['Not finished', { state: 'idle', by: 'person' }, 'waiting'],
+    ['Not finished: unsaved work', { state: 'idle', by: 'conductor', note: 'Not finished: unsaved work' }, 'idle'],
+    ['Done', { state: 'done', by: 'person' }, 'done']
+  ]
+  describe.each(marks)('an agent marked %s', (_n, saved, state) => {
+    /** As main builds it: the mark is the state, the question stands beside it. */
+    const marked = (over: Partial<ConductorSession>, input: Partial<StateInput> = {}): ConductorSession => {
+      const st = agentStatus({ closed: false, approval: false, ask: !!over.ask, generating: false, background: 0, saved, ...input })
+      return s(1, { state: st.state, status: legacyStatus(st.state), askAt: 7, ...over })
+    }
+    it('keeps its open question in the card and on the phone, and keeps its mark', () => {
+      const a = marked({ ask: ask('Which blue?', 'Light', 'Dark') })
+      const f = decisionFeed('main', [a, s(2, { ask: ask('B?'), askAt: 9 })])
+      expect(f.open.map((x) => x.ticket)).toEqual([1, 2])
+      expect(phoneFeed(f).open.map((x) => [x.chatId, x.ask?.question])).toEqual([['c1', 'Which blue?'], ['c2', 'B?']])
+      expect([a.state, a.status]).toEqual([state, legacyStatus(state as NonNullable<ConductorSession['state']>)])
+    })
+    it('has nothing there once it is answered, withdrawn or closed', () => {
+      const f = decisionFeed('main', [marked({}), { ...marked({ ask: ask('Old?') }, { closed: true }), chatId: 'c3' }])
+      expect(f.open).toEqual([])
+      expect(phoneFeed(f).open).toEqual([])
+    })
   })
   it('every open request of an agent and of the Conductor itself is in it, once, under its own id', () => {
     const req = (requestId: string, toolName: string, preview = 'x'): NonNullable<ConductorSession['approval']> => ({ requestId, toolName, preview })

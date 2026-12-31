@@ -125,7 +125,9 @@ export function decisionFeed(
 ): DecisionFeed {
   const open: DecisionSource[] = []
   for (const s of sessions) {
-    if (s.status !== 'needs-you' || s.signIn || (!s.approval && !s.ask)) continue
+    // Never by "needs you": a mark by hand (Later, Waiting, Not finished, Done) takes that state's place, and the
+    // question stands open all the same. Answered, withdrawn or closed, it is no longer in the state.
+    if (s.status === 'closed' || s.status === 'working' || s.signIn || (!s.approval && !s.ask)) continue
     const who = {
       chatId: s.chatId,
       title: s.title,
