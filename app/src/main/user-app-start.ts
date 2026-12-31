@@ -31,7 +31,7 @@ const keyOf = (id: string): string => `appJob:${id}`
 
 /** One app's entries, read again only when they changed on disk. */
 const seen = new Map<string, { at: number; size: number; data: Record<string, string> }>()
-type Kept = { lists: (list: string) => Record<string, unknown>[]; picked: unknown; next: unknown; shown: unknown; blank: boolean }
+type Kept = { lists: (list: string) => Record<string, unknown>[]; picked: unknown; next: unknown; blank: boolean }
 export function keptIn(p: AppPaths): Kept {
   let data: Record<string, string> = {}
   try {
@@ -56,7 +56,6 @@ export function keptIn(p: AppPaths): Kept {
     },
     picked: one('picked'),
     next: one('next'),
-    shown: one('check'),
     blank: !Object.keys(data).some((k) => k.startsWith('d:') && !/^d:(taken|came|aside)$/.test(k) && Array.isArray(one(k.slice(2))) && (one(k.slice(2)) as unknown[]).length)
   }
 }

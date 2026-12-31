@@ -113,8 +113,7 @@ function agentState(a: AppRow, working: boolean): AppAgentState {
   let step = shipStep(undefined)
   try {
     if (working) step = shipStep(tailChatEvents(a.chatId, 6).at(-1))
-    const { lists, shown } = keptIn(p)
-    r = shipResult(lists, shown, waiting(p))
+    r = shipResult(keptIn(p).lists, waiting(p))
   } catch (e) {
     console.error('[user-apps] could not read the result of a check', a.id, e)
   }

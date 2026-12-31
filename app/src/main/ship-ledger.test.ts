@@ -98,6 +98,10 @@ it('only the very thing that was pressed, in that state, counts as tried', async
     ['<h1>Notes</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+n+" notes</p><button id=s onclick=n++,d()>Add</button><button id=o onclick=d()>Sort</button>"}d()</script>', ['#s', '#o', '#s'], {}],
     // Its press makes the list beside it longer, and the tab is drawn anew later.
     ['<h1>Desk</h1><div id=a></div><button id=t onclick="d()">Notes</button><script>let l="Milk";function d(){a.innerHTML="<button id=s onclick=add()>Add</button><b>"+l+"</b>"}function add(){l+=" Tea";document.querySelector("b").textContent=l}d()</script>', ['#s', '#t'], {}],
+    // Sign-up without headings: the "Next" of the second step is another button. A calendar's "Next" is not asked for for ever.
+    ['<h1>Sign up</h1><div id=a><p>Your name</p><button id=s onclick="a.innerHTML=\'<p>Your address</p><button id=s>Next</button>\'">Next</button></div>', ['#s'], { press: ['Next'] }],
+    ['<h1>Dates</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+["May","June","July","August"][n]+"</p><button id=s onclick=n++,d()>Next</button>"}d()</script>', ['#s'], { press: ['Next'] }],
+    ['<h1>Dates</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+["May","June","July","August"][n]+"</p><button id=s onclick=n++,d()>Next</button>"}d()</script>', ['#s', '#s'], {}],
     // A row of tabs counts once: each press brings up something else, and the buttons stay.
     ['<h1>Desk</h1><button id=x onclick="go(0)">Mail</button><button id=y onclick="go(1)">Notes</button><button id=z onclick="go(2)">Files</button><main id=m></main><script>function go(i){m.innerHTML="<h2>"+["Mail","Notes","Files"][i]+"</h2>"}go(0)</script>', ['#y', '#z', '#x'], {}],
     ['<nav><button id=x>Mail</button><button id=y onclick="document.querySelector(\'h1\').textContent=\'Notes\'">Notes</button></nav><h1>Mail</h1>', ['#x', '#y'], {}],
@@ -164,4 +168,15 @@ it('what an answer and a console line mean', () => {
   expect(JSON.stringify(answerFault({ url: 'http://127.0.0.1:3000/api/x?key=SECRET', type: 'xhr', method: 'GET', own: true, status: 500 }))).not.toContain('SECRET')
   expect([consoleFault('Uncaught ReferenceError: x')?.kind, consoleFault('Uncaught (in promise) x')?.kind, consoleFault('Could not save')?.kind, consoleFault('Failed to load resource: 500')]).toEqual(['script', 'script', 'console', null])
   expect(consoleFault('Uncaught at http://a.example/x?key=SECRET')?.says).not.toContain('SECRET')
+})
+it('one press is one thing, also when the button is drawn anew', async () => {
+  const p = await open('<h1>Notes</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+n+" notes</p><button id=s onclick=n++,d()>Add</button>"}d()</script>')
+  const l = newLedger()
+  sawPage(l, await p.see())
+  for (let i = 0; i < 2; i++) {
+    const t = await p.at('#s')
+    await p.js("document.querySelector('#s').click()")
+    wasTried(l, t, await p.see())
+  }
+  expect(new Set(l.tried.map((t) => t.as)).size).toBe(1)
 })

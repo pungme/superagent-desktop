@@ -62,7 +62,8 @@ type Entry = Thing & { page: string; sig: string; els: Map<string, string> }
 export interface Ledger {
   things: Map<string, Entry>
   /** `tab`: the press brought up what it is called: "Notes" the heading "Notes". "Next" is another button on every step. */
-  tried: (Target & { tab: boolean })[]
+  /** `as`: the element it was when it was first pressed: drawn anew by its own press it is still one thing. */
+  tried: (Target & { tab: boolean; as?: string })[]
   /** Buttons that were grey when they were seen. */
   grey: Map<string, Entry>
   /** Pages that still said they were loading after the wait, by page and state. */
@@ -117,20 +118,25 @@ export function sawPage(l: Ledger, s: Shown): void {
   for (const b of s.blind) l.blind.set(`${s.page}\n${b}`, b)
   if (s.more) l.more.set(pathOf(s.page), s.more)
 }
+/** The words beside it only count on, or a list there grew or shrank. */
+const kin = (a: string, b: string): boolean => digits(a) === digits(b) || (!!a && !!b && (a.includes(b) || b.includes(a)))
 /** It was pressed, sent or filled in, there and in that state. */
 export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   const say = t.words.toLowerCase()
   const tab = !!after && (after.page !== t.page || after.sig !== t.sig) && after.sig.toLowerCase().split('|').some((h) => h === say) && !t.sig.toLowerCase().split('|').includes(say)
-  l.tried.push({ ...t, tab })
+  const as = l.tried.find((x) => x.el && x.el === t.el)?.as ?? t.el
+  // Pressed before, as another element: what its press brings up again and again ("Next" of a calendar) was tried enough.
+  const twice = l.tried.some((x) => x.as !== as && x.sig === t.sig && same(x, t))
+  l.tried.push({ ...t, tab, as })
   // "Likes 1" that says "Likes 2" after its own press is the button that was pressed.
   const now = after?.page === t.page && !after.things.some((x) => same({ ...x, page: t.page, sig: t.sig }, t)) ? after.things.find((x) => x.kind === t.kind && x.n === t.n && digits(x.words) === digits(t.words)) : undefined
-  if (now) l.tried.push({ ...t, words: now.words, sig: after!.sig, tab })
+  if (now) l.tried.push({ ...t, words: now.words, sig: after!.sig, tab, as })
   // What its own press put beside it stands beside it from then on: "Add", and the list that grew.
   const beside = after?.page === t.page ? after.things.find((x) => x.el === t.el && x.kind === t.kind) : undefined
-  if (t.el && beside && beside.by !== t.by) l.tried.push({ ...t, by: beside.by, sig: after!.sig, tab })
-  // Drawn anew by its own press: the button that was pressed.
+  if (t.el && beside && beside.by !== t.by) l.tried.push({ ...t, by: beside.by, sig: after!.sig, tab, as })
+  // Drawn anew by its own press: the button that was pressed. Beside other words it may be the one of the next step.
   const anew = !now && after?.page === t.page && after.sig === t.sig ? after.things.find((x) => same({ ...x, page: t.page, sig: t.sig }, t) && x.el !== t.el) : undefined
-  if (anew) l.tried.push({ ...t, el: anew.el, by: anew.by, tab })
+  if (anew && (twice || kin(t.by ?? '', anew.by ?? ''))) l.tried.push({ ...t, el: anew.el, by: anew.by, tab, as })
 }
 /** Fields that hold something else than before the tool: the tool filled them in. */
 export function wasFilled(l: Ledger, before: Shown | undefined, after: Shown | undefined): void {

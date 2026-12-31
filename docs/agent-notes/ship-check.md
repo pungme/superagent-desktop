@@ -48,6 +48,16 @@ tells the agent its id → `ship_look` opens the screens without a model → the
   `lineOf` (cut out of `catalog/ship-check.html` between its marks), so the words and the count are the same as below; `shipWords`
   builds the state above the app from a short list of fields, at every stage. The agent's words, what it says it is doing, and
   titles of the page under test never get there. They stand in the chat; "Read its answer" opens it.
+- **The line, its buttons and the Apps page follow the newest check** (sixth review), whichever one the person looks at, with that check's own
+  end as the time (`over`; `began` and `over` are main's alone). An older result once stood there as "just now" while the new check had found
+  a fault. `nextOf` in the page's verdict block says which button stands out; main reads it, the page writes no `next`. "Check it again" and the
+  release notes act on the newest check too. The page says "An older check" with the newest result. "Fix this" is offered for the newest check, or
+  for the newest one of another project that is looked at, by that project's name.
+- **The agent's own words on the page are said to be its words**: "What changed", and a screen Superagent did not measure ("Its agent says: fine").
+- **One press is one thing** (`as`), also when the page draws the button anew. A new "Next" beside other words is named once (`kin`); pressed
+  twice, it is no longer asked for: a calendar brings up a new one for ever. So a third step that is broken is not named.
+- **What only the plain line covers**: a next table page where only a number differs, links that one router breaks, rows with `data-id` and
+  one handler on the document.
 - **"not tried: Log out"** (amber, in the headline): entries of `skipped` with `aside`, which main alone may set, from
   a closed list: `LOG_OUT` and files whose address answers a HEAD without an error (`ship-look.ts`). Nothing else gets in.
 - **The first round reports only what happened twice** (`main/ship-look.ts`): an error status, an empty page, missing
@@ -86,7 +96,8 @@ knowledge and never the page's or the agent's: `main/ship-state.ts` (kv `shipChe
   sure button: refused. The focus is read before the key, between the key and its character, and before every line end of
   `browser_type`; the page's own listener stops the character when something moved after that. A check's pane sends that
   character itself, so this holds with and without Return for all agents (branch `return-key-sends-forms`). Space goes the same way.
-  Pay, delete and order buttons are never pressed, whatever was allowed.
+  Pay, delete and order buttons are never pressed, whatever was allowed. One gap: a page that puts "Pay now" in front of its form in its own
+  `keypress` handler gets it sent by Return after an earlier yes. Without a yes the card comes. Such a page could send that by itself.
 - **The first round** leaves links alone that act by address or name, and names them. Of a live app: the given page and plain
   links in its main navigation. A page has 20 s, four slow ones end the round.
 - **Frames and workers with a process of their own** get the page's script too (`firstInEveryPage(…, true)`, auto-attach).
@@ -125,18 +136,24 @@ page's `next` key (which button stands out). Any app may use them.
 `e2e/ship-check.spec.ts` (the café in `_ship-samples.ts`, with planted bugs, without, and small enough for the good result; `SHIP_SHOTS`
 takes pictures), `e2e/ship-check-hostile.spec.ts` (made-up sites that mean harm: what the server received counts),
 `e2e/ship-check-again.spec.ts` (the second review: sockets, a wrong good result, whose yes, only Codex; helpers in `_ship-bad.ts`),
-`e2e/ship-check-verdict.spec.ts` (the third to fifth reviews: a table of made-up apps with an agent that reports nothing, and the good ones, one a real React app), `e2e/ship-check-return.spec.ts` (Return, and the line above the app), `e2e/ship-check-real.spec.ts` (first screen over a data copy). `phoneSample` is a tea timer for the simulator
+`e2e/ship-check-verdict.spec.ts` (the third to fifth reviews: a table of made-up apps with an agent that reports nothing, and the good ones, one a real React app), `e2e/ship-check-return.spec.ts` (Return, and the line above the app), `e2e/ship-check-older.spec.ts` (an older check looked at while the newest ends, is stopped or dies), `e2e/ship-check-real.spec.ts` (first screen over a data copy). `phoneSample` is a tea timer for the simulator
 with two planted bugs. The store pictures: `SHIP=<SHIP_SHOTS>/entries.json CATALOG=1 node e2e/_shot-pages.cjs <out> ship-check`.
 No test shows what a real agent does. **Run hidden specs one after another, not side by side**: side by side a copy sometimes never starts.
 `toolsOf` starts the agent as a window's own, which writes no chat: to test what stands in the chat, start with the field.
+
+## Joining with Return for all agents (37c2acfa, branch `return-key-sends-forms`)
+
+It conflicts with this in `pressKeyInner` (`automation.ts`). For a guarded pane the key and its character must stay apart: `rawKeyDown`, then the
+guard, then the character. "keyDown with text" there sends the form before the guard looks. So `type: char && !guard ? 'keyDown' : 'rawKeyDown'`, and
+`text` only without a guard. Run `ship-check-return.spec.ts` again on the joined code.
 
 ## Run again after the join with the Apps page (bfa1ccef)
 
 `setOwnPane`, `made` and the check's partition must be set before the page exists, main's own download listener runs before
 ours (a row and a holding file are made already), and a crashed page is brought back by itself, which a check's must not be.
-Run all of `ship-check-return`, `ship-check-again`, `ship-check-verdict`, `ship-check-hostile`, `ship-check`, and the unit tests `ship-*` (with `ship-owner`,
+Run all of `ship-check-older`, `ship-check-return`, `ship-check-again`, `ship-check-verdict`, `ship-check-hostile`, `ship-check`, and the unit tests `ship-*` (with `ship-owner`,
 `ship-session`, `ship-start`, `ship-ledger`), `received-app-phone`, hooks, codex/session, claude/ship-args, approval-words, app-catalog.
-From the reviews (`.superagent/ship-check/`): `security-5/zz-ship-sixth.spec.ts`, `zz-ship-seventh.spec.ts` (both with its `_zz-bad.ts`) and `zz-ship-sixth.test.ts`; `security-4/zz-ship-fourth.spec.ts`, `zz-ship-fifth.spec.ts` and `zz-ship-fourth.test.ts` (it replaces
+From the reviews (`.superagent/ship-check/`): `security-6/zz-ship-eighth.spec.ts`, `zz-ship-ninth.spec.ts`; `security-5/zz-ship-sixth.spec.ts`, `zz-ship-seventh.spec.ts` (both with its `_zz-bad.ts`) and `zz-ship-sixth.test.ts`; `security-4/zz-ship-fourth.spec.ts`, `zz-ship-fifth.spec.ts` and `zz-ship-fourth.test.ts` (it replaces
 `security-3/zz-ship-third.test.ts`); `security-3/zz-ship-third.spec.ts` without "a server that says it is Vite"; of `security-2/zz-ship-again.spec.ts`
 only "a wrong Ready", "an ordinary app" and "a key in an address". Look once at "Claude only" in the joined `AppStart.tsx`,
 `AppsPage.tsx`, `EasyChat.tsx`, `user-apps.ts`, `app-catalog.ts`. New to write then: a download in a check (no row, no holding
