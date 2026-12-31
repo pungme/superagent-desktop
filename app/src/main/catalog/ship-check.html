@@ -71,16 +71,20 @@ function verdictOf(c, screens, problems, skipped) {
   const is = c.failed && !opened ? 'failed' : first.length ? 'fix' : !c.ended ? 'open' : !opened ? 'failed' : shaky.length ? 'shaky' : left.length || c.failed || !web ? 'part' : 'ready'
   return { is, first, small, once, shaky, left, aside, maybe, opened, web }
 }
-/* end */
-
 const TITLE = {
   failed: () => 'It did not open',
   fix: (v, c) => plural(v.first.length, 'thing') + (c.ended ? ' to fix first' : ' to fix so far'),
   open: (v) => (v.opened ? plural(v.opened, 'screen') + ' opened so far' : 'No verdict yet'),
-  shaky: (v) => (v.shaky.length === 1 && / sometimes does not open$/.test(v.shaky[0].title) ? v.shaky[0].title : plural(v.shaky.length, 'thing') + ' went wrong once'),
+  shaky: (v) => plural(v.shaky.length, 'thing') + ' went wrong once',
   part: (v) => (v.small.length ? `${plural(v.small.length, 'small thing')} in what ${v.web ? 'I' : 'the agent'} opened` : `No problem in what ${v.web ? 'I' : 'the agent'} opened`),
   ready: (v) => (v.small.length || v.once.length ? 'No big problems found' : 'No problems found')
 }
+/** All that stands under "Not checked, and why". */
+const unchecked = (v) => [...(v.is === 'ready' ? [] : v.left), ...v.maybe, ...v.aside]
+/** The result in one line, for the place above the app: the headline and counts, never a word of the agent or of the checked app (main/ship-result.ts). */
+const lineOf = (v, c) => [TITLE[v.is](v, c), v.is === 'ready' && v.small.length ? plural(v.small.length, 'small thing') : '', unchecked(v).length && (c.ended || v.is === 'failed') ? plural(unchecked(v).length, 'thing') + ' not checked' : ''].filter(Boolean).join(', ')
+/* end */
+
 const KINDS = { web: 'Web app', iphone: 'iPhone app', mac: 'Mac app', live: 'Live, only looked at' }
 let at = superagent.data.get('check', null), whole = false
 const seeCheck = (id) => { at = id; superagent.data.set('check', id); redraw() }
@@ -149,17 +153,17 @@ function draw() {
   const count = plural(v.opened, 'screen') + (v.web ? ' opened' : ' opened by the agent')
   const head = [nav, el('p', 'who', [c.project, KINDS[c.kind], since].filter(Boolean).join(' · ')), el('h1', v.is, TITLE[v.is](v, c), but.length ? el('span', 'but', but.join(', ')) : '')]
   const SUM = {
-    failed: c.failed || 'No screen could be opened, so there is nothing to say about it yet.',
+    failed: c.failed ? `Its agent says: ${c.failed}` : 'No screen could be opened, so there is nothing to say about it yet.',
     fix: c.ended ? `${plural(v.opened, 'screen')} opened.` : 'No verdict yet: the check has not finished.',
     open: v.opened ? 'No verdict yet: the check has not finished.' : 'First what changed, then the screens, one by one.',
     shaky: `${count}. What goes wrong once can go wrong for your users too, so look at it before you release.`,
-    part: (v.web ? counted + fine : (fine ? count + '.' + fine : `${count}, and it saw nothing wrong.`) + ' Superagent cannot measure this kind of app itself, so this is the agent’s word.') + (c.failed ? ' ' + c.failed : ''),
+    part: (v.web ? counted + fine : (fine ? count + '.' + fine : `${count}, and it saw nothing wrong.`) + ' Superagent cannot measure this kind of app itself, so this is the agent’s word.') + (c.failed ? ' Its agent says: ' + c.failed : ''),
     ready: counted + fine + (v.aside.length ? ' What stands in amber was left alone on purpose.' : '')
   }
   head.push(el('p', 'sum', SUM[v.is]))
   // The one line that keeps the good word honest.
-  if (['ready', 'part'].includes(v.is)) head.push(el('p', 'unseen', 'A check cannot see everything: things that show only on hover, after a while or far down, and errors the app hides.'))
-  const gap = v.is === 'ready' ? v.maybe : [...v.left, ...v.maybe, ...v.aside]
+  if (['ready', 'part'].includes(v.is)) head.push(el('p', 'unseen', 'A check cannot see everything: things that show only on hover, after a while or far down, buttons that look the same, and errors the app hides.'))
+  const gap = v.is === 'ready' ? v.maybe : unchecked(v)
   if (gap.length && (c.ended || v.is === 'failed')) head.push(el('p', 'not', el('b', '', 'Not checked: '), gap.slice(0, 6).map((x) => x.what).join(', ') + (gap.length > 6 ? ` and ${gap.length - 6} more` : ''), gap.length === 1 && gap[0].why ? el('small', '', gap[0].why) : ''))
   box.replaceChildren(...head)
   if (v.first.length) box.append(el('h2', '', c.ended ? 'Fix first' : 'Found so far'), ...v.first.map((p) => problem(p, tall, !!tofix.length)))
@@ -171,7 +175,7 @@ function draw() {
   if (v.small.length && !unfold) box.append(fold('small', plural(v.small.length, 'small thing'), ...v.small.map((p) => problem(p, tall, !!tofix.length))))
   const rest = v.once.filter((p) => !c.ended || !v.shaky.includes(p))
   if (rest.length) box.append(fold('once', `Seen once, not counted (${rest.length})`, ...rest.map((p) => problem(p, tall, false))))
-  const why = v.is === 'ready' ? [...gap, ...v.aside] : gap
+  const why = unchecked(v)
   if ((gap.length > 1 || (v.is === 'ready' && v.aside.length)) && c.ended) box.append(fold('left', v.is === 'ready' && !gap.length ? 'Left alone, and why' : `Not checked, and why (${why.length})`, el('ul', 'news', ...why.map((x) => el('li', '', el('b', '', x.what), x.why ? ': ' + x.why : '')))))
   if (notes) box.append(el('h2', '', 'Release notes'), el('div', 'notes', el('h3', '', notes.version || 'Next version'), ...[['New', notes.new], ['Better', notes.better], ['Fixed', notes.fixed]].filter(([, l]) => l?.length).flatMap(([t, l]) => [el('h4', '', t), lines(l)])))
   if (c.changed?.length) box.append(el('h2', '', c.since ? 'What changed since ' + c.since : 'What changed'), (() => { const u = lines(c.changed); u.className = 'news'; return u })())

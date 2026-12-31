@@ -1,0 +1,83 @@
+/**
+ * The line above a Ship check: Superagent's own result, in the words and counts of the page, worked out by the
+ * very code of the page (`verdictOf`, `lineOf` in catalog/ship-check.html) from the entries. Nothing its agent
+ * wrote and no word of the checked app gets into it, at no stage: what the agent says stays in the chat.
+ */
+import type { AppAgentState } from '../shared/user-apps'
+import page from './catalog/ship-check.html?raw'
+
+type Row = Record<string, unknown>
+type Lists = (list: string) => Row[]
+const { verdictOf, lineOf } = new Function('plural', `${/\/\* verdict \*\/([\s\S]*?)\/\* end \*\//.exec(page)![1]}; return { verdictOf, lineOf }`)(
+  (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`
+) as { verdictOf: (c: Row, screens: Row[], problems: Row[], skipped: Row[]) => object; lineOf: (v: object, c: Row) => string }
+
+export interface ShipResult {
+  text: string
+  /** The check ended: without it there is no verdict. */
+  over: boolean
+}
+/** `came`: hand-ins the page has not taken in yet, because it is not open. */
+export function shipResult(lists: Lists, shown: unknown, came: { put: Record<string, unknown> }[] = []): ShipResult | undefined {
+  const all = (list: string): Row[] => {
+    const rows = new Map(lists(list).map((x) => [String(x.id), x]))
+    for (const { put } of came) for (const x of (Array.isArray(put[list]) ? put[list] : []) as Row[]) if (x?.id) rows.set(String(x.id), { ...rows.get(String(x.id)), ...x })
+    return [...rows.values()]
+  }
+  const checks = all('checks')
+  // A new one is shown at once, whatever was looked at before.
+  const c = checks.length > lists('checks').length ? checks.at(-1) : (checks.find((x) => x.id === shown) ?? checks.at(-1))
+  if (!c) return undefined
+  const mine = (list: string): Row[] => all(list).filter((x) => x.check === c.id)
+  return { text: lineOf(verdictOf(c, mine('screens'), mine('problems'), mine('skipped')), c), over: !!c.ended }
+}
+
+/** What it is on, by the tool alone: never what it reads there, nor its own words for it. */
+export function shipStep(event: { kind: string; data: string } | undefined): string {
+  let name = ''
+  try {
+    if (event?.kind === 'tool') name = String((JSON.parse(event.data) as { name?: string }).name ?? '').replace(/^mcp__[^_]+(?:-[^_]+)*__/, '')
+  } catch {
+    // Nothing to say of it, then.
+  }
+  if (name === 'ship_look') return 'Opening the screens'
+  if (/^(browser_(click|type|press_key|select_option|drag)|sim_(tap|type|swipe|press))$/.test(name)) return 'Trying it out'
+  if (/^(browser_|sim_|ship_picture)/.test(name)) return 'Looking at a screen'
+  if (/^(Read|Grep|Glob|Bash)$/.test(name)) return 'Looking at the project'
+  return 'On the check'
+}
+
+/** The message that began a check, or its release notes, names the check: anything else was a question. */
+const BEGAN = /with the id c-[0-9a-f]{8}\b/
+
+/** The whole state above the app, rebuilt from what is ours: a field that is not named here does not get there. */
+export function shipWords(g: AppAgentState, r: ShipResult | undefined, step: string, asked: string | undefined): AppAgentState {
+  const { needs, since, blank, next, open, job } = g
+  const working = g.now !== undefined
+  const at = g.last?.at ?? g.stopped
+  const trouble = job?.trouble && { ...job.trouble, ...(job.trouble.why === 'limit' ? { text: 'Your agent has used up its allowance.' } : {}) }
+  return {
+    ...(needs ? { needs } : {}),
+    ...(working ? { now: step } : {}),
+    ...(since ? { since } : {}),
+    ...(blank ? { blank } : {}),
+    ...(next ? { next } : {}),
+    ...(open ? { open } : {}),
+    ...(job
+      ? {
+          job: {
+            what: job.what,
+            at: job.at,
+            ...(job.item ? { item: job.item } : {}),
+            ...(job.waits ? { waits: job.waits } : {}),
+            ...(working && job.found ? { found: job.found } : {}),
+            ...(trouble ? { trouble, ...(r ? { result: r.text } : {}) } : {})
+          }
+        }
+      : {}),
+    // The last thing that was asked was a question of the person's: its answer is in the chat, and this says so.
+    ...(!needs && !working && at
+      ? { last: { text: r?.text ?? 'No check is kept here', at, ...(r?.over === false ? { open: true as const } : {}), ...(!job || !asked || !BEGAN.test(asked) ? { answer: true as const } : {}) } }
+      : {})
+  }
+}

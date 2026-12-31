@@ -53,7 +53,7 @@ export const SHIP_CHECK: CatalogApp = {
       choose: ['project', 'pages', 'folder'],
       tiles: 'release',
       found: { list: 'screens', one: 'screen found', many: 'screens found' },
-      open: { list: 'tofix', text: 'text', done: 'done', button: 'Fix this', apart: true }
+      open: { list: 'tofix', text: 'text', done: 'done', before: 'To fix:', button: 'Fix this', apart: true }
     },
     actions: [
       { label: 'Check it again', say: 'Check it again.' },

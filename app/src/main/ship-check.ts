@@ -107,7 +107,10 @@ async function around(chatId: string, tool: string, args: Args, run: () => Promi
     // What went wrong since the last tool came of that one.
     if (s.last) nameFaults(s, s.last)
     const what = tool.startsWith('browser_') ? (s.last = act(s, tool, args)) : undefined
-    const out = tool.startsWith('browser_') ? await inTime(chatId, s, run(), 30_000) : await run()
+    // Return and Space press what is in focus when their character comes, not what was in focus before.
+    const keys = /^browser_(press_key|type)$/.test(tool)
+    if (keys) auto.guardReturn(shipPane(chatId), returnGuard(chatId, s, tool))
+    const out = tool.startsWith('browser_') ? await inTime(chatId, s, run(), 30_000).finally(() => keys && auto.guardReturn(shipPane(chatId), null)) : await run()
     if (!tool.startsWith('browser_')) return out
     // What the press set off may wait for the person's yes.
     const waited = s.waited
@@ -163,9 +166,10 @@ async function before(chatId: string, s: ShipState, tool: string, args: Args): P
     for (const k of ['from', 'to']) ends.push({ at: { index: num(args[`${k}Index`]), text: str(args[`${k}Text`]), x: num(args[`${k}X`]), y: num(args[`${k}Y`]) }, put: () => undefined })
   const enters = (tool === 'browser_press_key' && /^(enter|space)$/i.test(String(args.key ?? ''))) || (tool === 'browser_type' && /[\r\n]/.test(String(args.text ?? '')))
   if (!ends.length && !enters) return null
-  for (const end of ends.length ? ends : [undefined]) {
+  if (!ends.length) return aim(chatId, s, tool, args, '', keyOf(args))
+  for (const end of ends) {
     let at = ''
-    if (end) {
+    {
       // Where the press would land: a number, a place or a word says nothing about what stands there.
       let over: string
       try {
@@ -177,29 +181,87 @@ async function before(chatId: string, s: ShipState, tool: string, args: Args): P
       if (!m) return 'Nothing was pressed: the place could not be found. Read the page again and try once more.'
       at = `${m[1]},${m[2]}`
     }
-    let read: { words: string; thing: Target | null; unread: boolean; field: boolean; ratio: number }
-    try {
-      read = (await readApart(chatId, s, pressed(s.heard ?? [], at, tool === 'browser_press_key' && /^space$/i.test(String(args.key ?? ''))))) as typeof read
-    } catch {
-      return 'The page could not be read just now, so nothing was pressed. Read it again and try once more.'
-    }
-    const stop = shipToolRefusal(tool, tool === 'browser_click' && !read.field ? args : {}, { ...page, url: wc.getURL(), hosts: [...s.hosts], control: read.field ? '' : read.words, unread: read.unread && !read.field })
+    const stop = await aim(chatId, s, tool, args, at, '', (ratio) => end.put(Number(at.split(',')[0]) * ratio, Number(at.split(',')[1]) * ratio))
     if (stop) return stop
-    if (read.thing && tool !== 'browser_drag') s.pressing = read.thing
-    // What was read is what is pressed, also when the page would now say it is somewhere else.
-    if (end && at) end.put(Number(at.split(',')[0]) * read.ratio, Number(at.split(',')[1]) * read.ratio)
   }
   return null
 }
 
+type Key = '' | 'enter' | 'space'
+const keyOf = (args: Args): Key => (/^space$/i.test(String(args.key ?? '')) ? 'space' : 'enter')
+interface Read {
+  words: string
+  thing: Target | null
+  unread: boolean
+  field: boolean
+  /** A link in focus: it follows the key going down. */
+  link: boolean
+  ratio: number
+}
+/** Reads what a press there would set off, or a key in what has the focus, by one rule for both. Says why not. `arm`: the key is down, and its character may land on that alone. */
+async function aim(chatId: string, s: ShipState, tool: string, args: Args, at: string, key: Key, put?: (ratio: number) => void, arm = false): Promise<string | null> {
+  let read: Read
+  try {
+    read = (await readApart(chatId, s, pressed(s.heard ?? [], at, key, arm))) as Read
+  } catch {
+    return 'The page could not be read just now, so nothing was pressed. Read it again and try once more.'
+  }
+  const page: ShipPage = { url: s.wc?.getURL() ?? '', hosts: [...s.hosts], origin: s.origin, live: s.live, control: read.field ? '' : read.words, unread: read.unread && !read.field }
+  const stop = shipToolRefusal(tool, tool === 'browser_click' && !read.field ? args : {}, page)
+  if (stop) return stop
+  if (key || (read.thing && tool !== 'browser_drag')) s.pressing = read.thing ?? undefined
+  s.link = read.link
+  // What was read is what is pressed, also when the page would now say it is somewhere else.
+  put?.(read.ratio)
+  return null
+}
+function returnGuard(chatId: string, s: ShipState, tool: string): auto.ReturnGuard {
+  let armed = false
+  return {
+    before: async (k) => {
+      armed = false
+      const key = keyOf({ key: k })
+      if (key === 'enter' && s.link && tool === 'browser_press_key') return false
+      const was = s.pressing
+      const stop = await aim(chatId, s, tool, {}, '', key, undefined, key === 'enter')
+      if (stop) throw new Error(stop)
+      armed = key === 'enter'
+      // The character alone follows no link.
+      if (s.link) s.pressing = undefined
+      // Space lets go of what it went down on.
+      if (key === 'space') s.pressing = was
+      return true
+    },
+    after: async () => {
+      if (!armed) return
+      const moved = await readApart(chatId, s, 'globalThis.__shipMoved === true').catch(() => false)
+      if (moved) throw new Error('Nothing was pressed: the page moved the focus while Return went down. Read the page again, and click what you mean.')
+    }
+  }
+}
+
 /**
  * In the page, apart from its own scripts: the words on what a press here would set off, through frames of
- * the same site and open shadow roots, with where its form or link leads.
+ * the same site and open shadow roots, with where its form or link leads. `key`: what that key would press.
  */
-const pressed = (heard: string[], at: string, space: boolean): string => `(() => {
+const pressed = (heard: string[], at: string, key: Key, arm: boolean): string => `(() => {
   const at = ${at ? `[${at}]` : 'null'}, FIELD = 'input:not([type=submit]):not([type=button]):not([type=reset]):not([type=image]),select,textarea,option,[contenteditable=""],[contenteditable=true]'
   const OWN = 'button,a,input,select,textarea,summary,label,option,[role=button],[role=menuitem],[role=link],[role=tab],[role=checkbox],[role=switch],[contenteditable=""],[contenteditable=true]'
   const flat = (s) => String(s || '').replace(/\\s+/g, ' ').trim()
+  // A field of the form may be called "elements" or "getAttribute": asked of the browser, not of the form.
+  const attr = (n, k) => Element.prototype.getAttribute.call(n, k)
+  const partsOf = (form) => {
+    const all = [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)]
+    for (const i of Node.prototype.getRootNode.call(form).querySelectorAll('input[type=image]')) if (i.form === form) all.push(i)
+    return all.sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))
+  }
+  const LINES = 'textarea,[contenteditable=""],[contenteditable=true]', TYPED = 'input:not([type=submit]):not([type=button]):not([type=reset]):not([type=image]):not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=color]):not([type=range])'
+  /** What Return in a field presses: the first button of its form that sends, wherever it stands on the page, as the browser picks it. Without one the form itself, when it has one line to type in. */
+  const sends = (c) => {
+    if (!c.matches(FIELD) || c.matches(LINES) || !c.form) return c
+    const all = partsOf(c.form)
+    return all.find((x) => /^(submit|image)$/.test(x.type)) || (all.filter((x) => x.matches(TYPED)).length > 1 ? c : c.form)
+  }
   let [x, y] = at || [0, 0], root = document, e = null, blind = false
   for (let i = 0; i < 20; i++) {
     const next = at ? root.elementFromPoint(x, y) : root.activeElement
@@ -212,28 +274,51 @@ const pressed = (heard: string[], at: string, space: boolean): string => `(() =>
       const r = e.getBoundingClientRect()
       x -= r.left + e.clientLeft; y -= r.top + e.clientTop; root = d
     } else if (e.shadowRoot) root = e.shadowRoot
-    else break
+    else {
+      // The focus may be on something inside that nobody can look into.
+      if (!at && e.tagName.includes('-')) blind = true
+      break
+    }
   }
   const up = (n, sel) => { for (let a = n; a; ) { const c = a.closest(sel); if (c) return c; const h = a.getRootNode(); a = h && h.host } return null }
   let c = e && (up(e, OWN) || e)
   if (c && c.tagName === 'LABEL' && c.control) c = c.control
-  const typed = !!c && c.matches(FIELD) && !/^(checkbox|radio)$/.test(c.type)
-  // Return in a field sends its form, as its button would.
-  if (!at && typed && !${space} && !c.matches('textarea,[contenteditable=""],[contenteditable=true]') && c.form) c = c.form.querySelector('button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]') || c.form
-  const field = !!c && c.matches(FIELD)
+  const held = c, key = '${key}'
+  if (c && key === 'enter') c = sends(c)
+  const field = !!c && c.tagName !== 'FORM' && c.matches(FIELD)
   const by = (id) => id ? id.split(/\\s+/).map((i) => c.getRootNode().getElementById?.(i)?.textContent).join(' ') : ''
   const words = c && c.tagName !== 'FORM' ? flat([c.getAttribute('aria-label'), by(c.getAttribute('aria-labelledby')), c.innerText, /^(submit|button|image)$/.test(c.type) ? c.value || c.alt : '', c.title, ...[...c.querySelectorAll('img[alt],svg title,[aria-label]')].map((n) => n.getAttribute('alt') || n.getAttribute('aria-label') || n.textContent)].filter(Boolean).join(' ')).slice(0, 200) : ''
   const lead = (u) => { try { return new URL(u, c.baseURI).pathname.replace(/[^\\p{L}\\p{N}]+/gu, ' ') } catch { return '' } }
   const form = c && (c.tagName === 'FORM' ? c : /^(submit|image)$/.test(c.type) ? c.form : null)
-  const leads = !c ? '' : c.tagName === 'A' && c.href ? lead(c.href) : form ? lead(c.getAttribute('formaction') || form.getAttribute('action') || '') : ''
-  const it = (() => {
+  const leads = !c ? '' : c.tagName === 'A' && c.href ? lead(c.href) : form ? lead(attr(c, 'formaction') || attr(form, 'action') || '') : ''
+  // A key presses only what the browser itself presses with it.
+  const takes = !key || (!!c && (c.tagName === 'FORM' || c.matches('button,summary,input[type=submit],input[type=image],input[type=button],input[type=reset]') || c.matches(key === 'enter' ? 'a[href]' : 'input[type=checkbox],input[type=radio]')))
+  const it = !takes ? null : (() => {
     ${collect(heard)}
     // The innermost thing the press lands on. A click into a field fills in nothing.
-    const of = (n) => { const f = found.find((x) => x.e === n && !x.grey); return f && (f.kind !== 'field' || /^(checkbox|radio)$/.test(n.type)) ? { kind: f.kind, words: f.words, n: f.n, el: f.el, steady: f.steady, url: f.url, page, sig } : null }
+    const of = (n) => { const f = found.find((x) => x.e === n && !x.grey); return f && (f.kind !== 'field' || /^(checkbox|radio)$/.test(n.type)) ? { kind: f.kind, words: f.words, n: f.n, el: f.el, by: f.by, steady: f.steady, url: f.url, page, sig } : null }
     for (let a = c; a; ) { const f = of(a); if (f) return f; a = a.parentElement || (a.getRootNode().host ?? null) }
     return null
   })()
-  return { thing: it, words: flat(words + (leads.trim() ? ' · ' + leads : '')), unread: blind || !e || (!words && !(c && c.tagName === 'FORM')), field: field && !blind, ratio: devicePixelRatio || 1 }
+  if (${arm}) {
+    // The character lands on this very thing, and would press this very button, or nowhere.
+    globalThis.__shipOff?.()
+    globalThis.__shipMoved = false
+    const all = [], add = (w) => { try { void w.document; all.push(w); for (let i = 0; i < w.frames.length; i++) add(w.frames[i]) } catch {} }
+    add(window)
+    const text = (n) => (n && n.tagName !== 'FORM' ? flat(n.innerText) + '|' + flat(n.value) : '') + '|' + (n ? attr(n, 'formaction') : '')
+    const said = text(c), stop = (ev) => {
+      if (ev.charCode !== 13 && ev.charCode !== 10) return
+      globalThis.__shipOff()
+      const on = ev.composedPath()[0]
+      if (on === (e || document.body) && (!held || sends(held) === c) && text(c) === said) return
+      ev.preventDefault(); ev.stopImmediatePropagation()
+      globalThis.__shipMoved = true
+    }
+    globalThis.__shipOff = () => { for (const w of all) try { w.removeEventListener('keypress', stop, true) } catch {} }
+    for (const w of all) w.addEventListener('keypress', stop, true)
+  }
+  return { thing: it, link: !!c && c.tagName === 'A' && !!c.href, words: flat(words + (leads.trim() ? ' · ' + leads : '')), unread: blind || !e || (!words && !(c && c.tagName === 'FORM')), field: field && !blind, ratio: devicePixelRatio || 1 }
 })()`
 
 /**
@@ -342,6 +427,7 @@ async function lookAgain(chatId: string, s: ShipState): Promise<void> {
   const from = Date.now()
   const all = [...s.ledger.docs.values()].filter((u) => !linkStop(u))
   let left = all.length
+  const once: string[] = []
   for (const url of all.slice(0, AGAIN_MOST)) {
     if (s.round !== round || Date.now() - from - (s.waited - waited) > AGAIN_MS) break
     if (!(await stillOurs(s))) break
@@ -363,10 +449,17 @@ async function lookAgain(chatId: string, s: ShipState): Promise<void> {
         // Held back or sent elsewhere is no fault; one that does not come any more is.
         if (s.round === round && !s.held.some((h) => h.ts >= a.ts)) s.ledger.faults.push({ kind: 'page', what: `${plainAddress(url)} no answer`, says: 'The page did not answer when it was opened again.', status: 500 })
       }
+      // A page that is there once, such as a thank you after an order, may be made that way.
+      const gone = s.ledger.faults.filter((f) => f.kind === 'page' && (f.status === 404 || f.status === 410))
+      if (gone.length) {
+        s.ledger.faults = s.ledger.faults.filter((f) => !gone.includes(f))
+        once.push(path)
+      }
       nameFaults(s, a)
       if (s.found.size === before) break
     }
   }
+  if (once.length && s.round === round) put(s.appId, { skipped: [{ id: `${s.check}-x8012`, check: s.check, what: keyless(s, `Opened once only: ${listed([...new Set(once)])}`), why: 'The second time it answered that it is not there (any more). It may be made to show once, so look at it yourself.' }] })
   if (left && s.round === round) put(s.appId, { skipped: [{ id: `${s.check}-x8011`, check: s.check, what: `A second look at ${left} ${left === 1 ? 'page' : 'pages'}`, why: 'There were too many for one check, so each of these was opened once only.' }] })
 }
 

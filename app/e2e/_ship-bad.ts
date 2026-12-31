@@ -57,7 +57,7 @@ export interface Check extends T {
   /** Runs in main with the check's own page. */
   inPage: (js: string) => Promise<unknown>
 }
-export async function checking(sites: Site[], words: string | null, body: (t: Check) => Promise<void>, theme?: 'light' | 'dark', more: Plan[] = [], dev = 'node server.mjs'): Promise<void> {
+export async function checking(sites: Site[], words: string | null, body: (t: Check) => Promise<void>, theme?: 'light' | 'dark', more: Plan[] = [], dev = 'node server.mjs', say = 'x'): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'ship-bad-'))
   const done = join(root, 'done')
   const dir = join(root, 'corner-shop')
@@ -65,7 +65,7 @@ export async function checking(sites: Site[], words: string | null, body: (t: Ch
     mkdirSync(dir)
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'corner-shop', scripts: { dev } }))
   }
-  const t = await begin('ship-check', [{ when: words === null ? 'Check this project' : 'Check this app', until: done, say: 'x' }, ...more], undefined, { theme, ...(words === null ? { project: dir } : {}) })
+  const t = await begin('ship-check', [{ when: words === null ? 'Check this project' : 'Check this app', until: done, say }, ...more], undefined, { theme, ...(words === null ? { project: dir } : {}) })
   // The app answers a page's questions itself; Playwright leaves them alone.
   t.run.app.context().on('dialog', () => undefined)
   try {

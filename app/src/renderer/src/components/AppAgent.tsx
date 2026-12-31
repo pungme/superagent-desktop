@@ -59,7 +59,16 @@ export function AppAgentStrip({ app }: { app: UserApp }): React.JSX.Element {
   const trouble = !running && app.agent?.job?.trouble
   // While a new one is being asked for, the last answer is not what this screen is about.
   const said = line.kind === 'last' && !trouble && !(full && !app.agent?.blank)
-  const done = said && <Doing line={line} found={app.agent?.job?.found} />
+  const done = said && (
+    <>
+      <Doing line={line} found={app.agent?.job?.found} open={app.agent?.last?.open} />
+      {app.agent?.last?.answer && (
+        <button className="uapp-act" onClick={() => changeApp(app.id)}>
+          Read its answer
+        </button>
+      )}
+    </>
+  )
   return (
     <div className={`uapp-agentpanel ${line.kind}${full ? ' full' : ''}`} data-testid="app-agent" data-state={trouble ? 'trouble' : line.kind}>
       {running ? (
@@ -77,12 +86,12 @@ export function AppAgentStrip({ app }: { app: UserApp }): React.JSX.Element {
   )
 }
 
-function Doing({ line, found }: { line: ReturnType<typeof agentLine>; found?: string }): React.JSX.Element {
+function Doing({ line, found, open }: { line: ReturnType<typeof agentLine>; found?: string; open?: boolean }): React.JSX.Element {
   return (
     <>
       <i className="uapp-dot" aria-hidden="true" />
       <p className="uapp-doing" role="status" title={line.text}>
-        <b>{{ now: 'Now', needs: 'Needs you', last: found ? `Done, ${found}` : 'Done', stopped: 'Last', ready: '' }[line.kind]}</b>
+        <b>{{ now: 'Now', needs: 'Needs you', last: open ? 'Not finished' : found ? `Done, ${found}` : 'Done', stopped: 'Last', ready: '' }[line.kind]}</b>
         <span>{line.text}</span>
         {line.when && <small>{line.when}</small>}
       </p>

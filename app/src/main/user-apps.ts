@@ -83,7 +83,8 @@ import { receivedChatScope } from './user-app-guard'
 import { onlyClaude } from './ship-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
-import { startApp, startState } from './user-app-start'
+import { givenJob, keptIn, startApp, startState } from './user-app-start'
+import { shipResult, shipStep, shipWords } from './ship-result'
 import { SHIP_CHECK_ID } from '../shared/ship-check'
 import { changesThisWeek } from './project-pulse'
 import { authWaitOf } from './auth-waits'
@@ -104,6 +105,22 @@ export const pathsOf = (id: string): AppPaths => appPaths(root(), id)
 /** The chat's word for a deliberate Stop; the module is loaded late (it needs this one). */
 let stoppedAtOf = (_chatId: string): number => 0
 function agentState(a: AppRow, working: boolean): AppAgentState {
+  const g = stateOf(a, working)
+  if (a.catalogId !== SHIP_CHECK_ID) return g
+  // Above a Ship check stands Superagent's own result, never what its agent says of it.
+  const p = pathsOf(a.id)
+  let r: ReturnType<typeof shipResult>
+  let step = shipStep(undefined)
+  try {
+    if (working) step = shipStep(tailChatEvents(a.chatId, 6).at(-1))
+    const { lists, shown } = keptIn(p)
+    r = shipResult(lists, shown, waiting(p))
+  } catch (e) {
+    console.error('[user-apps] could not read the result of a check', a.id, e)
+  }
+  return shipWords(g, r, step, givenJob(a.id, kvGet)?.text)
+}
+function stateOf(a: AppRow, working: boolean): AppAgentState {
   const wait = authWaitOf(a.chatId)
   try {
     return {

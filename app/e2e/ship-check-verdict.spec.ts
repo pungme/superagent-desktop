@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { buildSync } from 'esbuild'
 import { panel } from './_app-start'
 import { checking, html, plain, serve, SHOTS, wait, type Check, type Reply } from './_ship-bad'
 
@@ -30,6 +31,21 @@ const PART = /^No problem in what I opened$/m
 const ONCE = /^1 thing went wrong once$/m
 const FIX = /^1 thing to fix first$/m
 const GOOD = /^No problems found$/m
+/** Listens for every press on the page, as many do to close a menu. */
+const boot = `<script>document.addEventListener('click',e=>{const d=e.target.closest('[data-toggle-menu]');if(d)d.classList.toggle('show')})</script>`
+/** A small app with the React of this project, in one file. */
+const react = (): string =>
+  buildSync({
+    stdin: {
+      contents: `import { useState } from 'react'; import { createRoot } from 'react-dom/client'
+        function App() { const [tab, go] = useState('Notes'), [all, set] = useState(['Milk']), [text, type] = useState('')
+          return <main><h1>Desk</h1><button onClick={() => go('Notes')}>Notes</button><button onClick={() => go('Files')}>Files</button>
+            {tab === 'Notes' ? <section><h2>Notes</h2><input placeholder="New note" value={text} onChange={(e) => type(e.target.value)}/><button onClick={() => { set([...all, text]); type('') }}>Add</button><ul>{all.map((x) => <li key={x}>{x}</li>)}</ul></section> : <section><h2>Files</h2><p>No files yet.</p></section>}</main> }
+        createRoot(document.getElementById('r')).render(<App/>)`,
+      loader: 'jsx', resolveDir: join(__dirname, '..')
+    },
+    bundle: true, write: false, jsx: 'automatic', minify: true, define: { 'process.env.NODE_ENV': '"production"' }
+  }).outputFiles[0].text
 const tabs = (one: string, two: string): string => `<h1>Settings</h1><div id=a><h2>Profile</h2>${one}</div><button onclick="a.innerHTML='<h2>Billing</h2>${two}'">Next tab</button>`
 const ROWS: Row[] = [
   { name: 'its own data fails every time', site: at({ '/': html(`<h1>Orders</h1><p id=o>Loading</p><script>fetch('/api/orders').then(r=>{o.textContent=r.ok?'3 orders':'Could not load your orders'})</script>`), '/api/orders': { s: 500, b: '{}' } }), is: FIX, says: ['Something behind “Start page” failed', '/api/orders answered with an error (500).', 'Every time: 2 of 2 tries.'] },
@@ -100,10 +116,23 @@ const ROWS: Row[] = [
   { name: 'a marked line, one handler on the document', site: at({ '/': html(`<h1>Orders</h1><p>Two open.</p><div data-act=pay tabindex=0>Order A</div><script>document.addEventListener('click',e=>{if(e.target.dataset.act)nothere()})</script>`) }), is: PART, says: ['Button: Order A'] },
   // Nothing on it says that it reacts: named, and no more than that.
   { name: 'lines without a mark, one handler on the box', site: at({ '/': html(`<h1>Orders</h1><ul id=u><li>Order A</li><li>Order B <button onclick="1">Star</button></li></ul><script>u.addEventListener('click',()=>nothere())</script>`) }), act: async (t, url) => (await go(t, url), press(t, 'Star')), is: /./, says: ['Order A'] },
-  { name: 'lines without a mark, one handler on the document', site: at({ '/': html(`<h1>Orders</h1><div class=row>Order A</div><div class=row>Order B</div><script>document.addEventListener('click',e=>{if(e.target.className==='row')nothere()})</script>`) }), is: GOOD, says: ['Lines of a list: Order A, Order B', 'nothing shows whether these lines react'] }
+  { name: 'good: lines without a mark, one handler on the document', site: at({ '/': html(`<h1>Orders</h1><div class=row>Order A</div><div class=row>Order B</div><script>document.addEventListener('click',e=>{if(e.target.className==='row')nothere()})</script>`) }), is: GOOD, says: ['A check cannot see everything'] },
+  { name: 'tabs whose titles are no headings', site: at({ '/': html(`<h1>Settings</h1><div id=a><div>Profile</div><button onclick="1">Save</button></div><button onclick="a.innerHTML='<div>Billing</div><button onclick=nothere()>Save</button>'">Next tab</button>`) }), act: async (t, url) => (await go(t, url), await press(t, 'Save'), press(t, 'Next tab')), is: PART, says: ['Button: Save'] },
+  // The fifth review: ordinary pages, and what is only named by the plain line.
+  { name: 'good: a page that listens as a whole, with a table', site: at({ '/': html(`<h1>Prices</h1><table><tr><th>Drink</th><th>Price</th></tr><tr><td>Tea</td><td>2</td></tr><tr><td>Milk</td><td>1</td></tr></table><ul><li>Open daily</li><li>Card welcome</li></ul>${boot}`) }), is: GOOD, says: ['buttons that look the same'] },
+  { name: 'good: places for the focus, and a number', site: at({ '/': html(`<main tabindex=-1><h1 tabindex=-1>Welcome</h1><p>Hello.</p><div data-id=7>Fresh bread every day</div></main><a href=/about>About</a>${boot}`) }), is: GOOD, says: ['I opened 2 pages.'] },
+  { name: 'good: a blog with a list of posts', site: at({ '/': html(`<h1>Blog</h1><article class=p><h2>One</h2><p>Text.</p></article><article class=p><h2>Two</h2><p>Text.</p></article><div class=tag>News</div><div class=tag>Tea</div>${boot}`) }), is: GOOD, says: ['I opened 1 page.'] },
+  {
+    name: 'good: a real React app, all tried',
+    site: at({ '/': html('<div id=r></div><script src=/r.js></script>'), '/r.js': { h: { 'content-type': 'text/javascript' }, b: react() } }),
+    act: async (t, url) => { await go(t, url); await t.use('browser_click', { text: 'New note' }); await t.use('browser_type', { text: 'Tea' }); for (const x of ['Add', 'Files', 'Notes']) await press(t, x) },
+    is: GOOD,
+    says: ['pressed 3 things and filled in 1 field']
+  },
+  { name: 'a page that works once', site: (u, n) => (u === '/' ? html('<h1>Shop</h1><a href=/thanks>Thanks</a>') : u === '/thanks' ? (n > 1 ? { s: 410, b: 'Already shown' } : html('<h1>Thank you</h1>')) : undefined), is: PART, says: ['Opened once only: /thanks', 'It may be made to show once'] }
 ]
 const ended = (t: Check): Promise<string> => t.use('apps_hand_in', { say: 'done', put: { checks: [{ id: t.check, ended: true }] } })
-const PICTURED = /its own data|the same word in each|stays grey|handler on the document/
+const PICTURED = /its own data|the same word in each|stays grey|marked line/
 for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
   for (const [i, r] of ROWS.entries()) {
     if (theme === 'dark' && !PICTURED.test(r.name)) continue

@@ -71,6 +71,8 @@ export interface ShipState extends Bound {
   ledger: Ledger
   /** Of the call that is under way: what it presses, and the page before it. */
   pressing?: Target
+  /** What has the focus is a link: Return follows it as the key goes down. */
+  link?: boolean
   shown?: Shown
   /** Problems main found while the agent went on, by what they are: how often tried and seen. */
   found: Map<string, { id: string; seen: number }>

@@ -91,7 +91,8 @@ export interface AppAgentState {
   /** It cannot go on without the person. */
   needs?: 'permission' | 'answer'
   /** What it said when it was last done. */
-  last?: { text: string; at: number }
+  /** `open`: it is not finished. `answer`: what it said is not this text, and is worth reading in the chat. */
+  last?: { text: string; at: number; open?: true; answer?: true }
   /** Asked then, and it stopped without an answer. */
   stopped?: number
   /** What the person started with one action, while the chat is still about it (shared/app-job.ts). */
@@ -110,6 +111,8 @@ export interface AppJobState {
   at: number
   /** "4 sources" since it started. */
   found?: string
+  /** The result so far as Superagent worked it out, for one that stopped. */
+  result?: string
   item?: string
   /** The last things it did for this job, oldest first. */
   steps?: { text: string; done: boolean }[]

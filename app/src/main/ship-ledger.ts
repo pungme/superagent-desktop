@@ -20,6 +20,8 @@ export interface Thing {
   val?: number
   /** The very element, as long as its page stays loaded. */
   el?: string
+  /** The words beside it, without numbers: another button of the same name stands beside others. */
+  by?: string
   /** It stands in a menu or a row of tabs: the same thing whatever the page shows beside it. */
   steady?: boolean
   /** A link that does something of its own when it is pressed: its address says nothing about that. */
@@ -43,7 +45,7 @@ export interface Shown {
   loading?: boolean
 }
 /** What a press would land on. */
-export type Target = Pick<Thing, 'kind' | 'words' | 'n' | 'el' | 'steady' | 'url'> & { page: string; sig: string }
+export type Target = Pick<Thing, 'kind' | 'words' | 'n' | 'el' | 'by' | 'steady' | 'url'> & { page: string; sig: string }
 
 /** `page`: the page itself answered with an error. `data`: something behind it did. `script`: an error nobody caught. `maybe`, `console`: it may be meant. */
 export interface Fault {
@@ -56,7 +58,7 @@ export interface Fault {
   /** Nothing answered, or a script stopped: that can come of what the check held back. */
   soft?: boolean
 }
-type Entry = Thing & { page: string; sig: string; els: Set<string> }
+type Entry = Thing & { page: string; sig: string; els: Map<string, string> }
 export interface Ledger {
   things: Map<string, Entry>
   /** `tab`: the press brought up what it is called: "Notes" the heading "Notes". "Next" is another button on every step. */
@@ -108,8 +110,8 @@ export function sawPage(l: Ledger, s: Shown): void {
     const had = all.get(key)
     if (had) {
       had.shown ||= x.shown
-      if (x.el) had.els.add(x.el)
-    } else if (all.size < 5000) all.set(key, { ...x, page: s.page, sig: s.sig, els: new Set(x.el ? [x.el] : []) })
+      if (x.el) had.els.set(x.el, x.by ?? '')
+    } else if (all.size < 5000) all.set(key, { ...x, page: s.page, sig: s.sig, els: new Map(x.el ? [[x.el, x.by ?? '']] : []) })
     else l.more.set('all pages', 1)
   }
   for (const b of s.blind) l.blind.set(`${s.page}\n${b}`, b)
@@ -123,6 +125,12 @@ export function wasTried(l: Ledger, t: Target, after?: Shown): void {
   // "Likes 1" that says "Likes 2" after its own press is the button that was pressed.
   const now = after?.page === t.page && !after.things.some((x) => same({ ...x, page: t.page, sig: t.sig }, t)) ? after.things.find((x) => x.kind === t.kind && x.n === t.n && digits(x.words) === digits(t.words)) : undefined
   if (now) l.tried.push({ ...t, words: now.words, sig: after!.sig, tab })
+  // What its own press put beside it stands beside it from then on: "Add", and the list that grew.
+  const beside = after?.page === t.page ? after.things.find((x) => x.el === t.el && x.kind === t.kind) : undefined
+  if (t.el && beside && beside.by !== t.by) l.tried.push({ ...t, by: beside.by, sig: after!.sig, tab })
+  // Drawn anew by its own press: the button that was pressed.
+  const anew = !now && after?.page === t.page && after.sig === t.sig ? after.things.find((x) => same({ ...x, page: t.page, sig: t.sig }, t) && x.el !== t.el) : undefined
+  if (anew) l.tried.push({ ...t, el: anew.el, by: anew.by, tab })
 }
 /** Fields that hold something else than before the tool: the tool filled them in. */
 export function wasFilled(l: Ledger, before: Shown | undefined, after: Shown | undefined): void {
@@ -141,12 +149,26 @@ export function wasFilled(l: Ledger, before: Shown | undefined, after: Shown | u
  * link in the menu of every page. What is covered or in a closed menu now was tried where it could be reached.
  */
 const triedOf = (l: Ledger, e: Entry): boolean =>
-  (e.kind === 'link' && (e.own && l.docs.has(bare(e.url ?? '')) ? false : l.opened.has(bare(e.url ?? '')))) ||
+  !another(l, e) &&
+  ((e.kind === 'link' && (e.own && l.docs.has(bare(e.url ?? '')) ? false : l.opened.has(bare(e.url ?? '')))) ||
   l.tried.some((t) =>
     same(t, e)
       ? t.sig === e.sig || !e.shown || (!!t.el && e.els.has(t.el) && (t.tab || !!e.steady))
       : t.kind === e.kind && counts(t.words) === counts(e.words) && ((!!t.el && e.els.has(t.el) && (t.tab || !!e.steady)) || (!!t.steady && !!e.steady && !!t.url && bare(t.url) === bare(e.url ?? '')))
-  )
+  ))
+/**
+ * A new element with the words of one that was pressed is another button when it stands beside other words: "Save"
+ * in the next tab, whose title is no heading. A page that only draws itself anew has the same words around it.
+ */
+function another(l: Ledger, e: Entry): boolean {
+  if (e.kind !== 'press' && e.kind !== 'field') return false
+  const doc = (el: string): string => el.split(':')[0]
+  const here = l.tried.filter((t) => t.el && t.sig === e.sig && same(t, e))
+  return here.length > 0 && [...e.els].some(([el, by]) => {
+    const those = here.filter((t) => doc(t.el!) === doc(el))
+    return those.length > 0 && !those.some((t) => t.el === el || (t.by ?? '') === by)
+  })
+}
 
 export interface Rest {
   press: string[]
@@ -182,7 +204,7 @@ export function restOf(l: Ledger): Rest {
   const names = (kind: Thing['kind']): string[] => sorted(left.filter((e) => e.kind === kind && !clicked(e)))
   const clicked = (e: Entry): boolean => e.kind === 'link' && !!e.own && l.docs.has(bare(e.url ?? ''))
   // Grey once, and pressable later in the same place: that one is looked for among the others.
-  const grey = [...l.grey.values()].filter((g) => !all.some((e) => e.kind === 'press' && e.page === g.page && ([...g.els].some((x) => e.els.has(x)) || (e.sig === g.sig && e.n === g.n && counts(e.words) === counts(g.words)))))
+  const grey = [...l.grey.values()].filter((g) => !all.some((e) => e.kind === 'press' && e.page === g.page && ([...g.els.keys()].some((x) => e.els.has(x)) || (e.sig === g.sig && e.n === g.n && counts(e.words) === counts(g.words)))))
   return {
     press: names('press'),
     links: names('link'),
@@ -273,6 +295,8 @@ export const collect = (heard: string[]): string => `
     if (e.tagName === 'CANVAS' && seen(e) && size(e).width * size(e).height > innerWidth * innerHeight * 0.4) blind.push('a drawing that fills the page')
   }
   const strong = new Map(), grey = new Set()
+  // Asked of the browser: a field called "elements" stands in the form's own way.
+  const partsIn = (f) => [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(f)]
   const place = (e, h) => { const t = h.replace(/^#/, ''); try { return e.getRootNode().getElementById?.(decodeURIComponent(t)) || document.getElementsByName(t)[0] } catch { return null } }
   for (const e of every) {
     if (e.closest('[inert]')) continue
@@ -285,7 +309,7 @@ export const collect = (heard: string[]): string => `
     else if (raw !== null) { if (raw === '#' || raw === '#!' || (raw !== '#top' && !place(e, raw)) || e.matches('${IS_PRESSED}')) strong.set(e, 'press') }
     else if (e.matches('${IS_FIELD}')) { if (!e.readOnly || e.matches('[type=checkbox],[type=radio]')) strong.set(e, 'field') }
     else if (e.matches('${IS_PRESSED}')) strong.set(e, 'press')
-    else if (e.tagName === 'FORM' && [...e.elements].some((x) => x.matches('${IS_FIELD}')) && ![...e.elements, ...e.querySelectorAll('input[type=image]')].some((x) => /^(submit|image)$/.test(x.type))) strong.set(e, 'form')
+    else if (e.tagName === 'FORM' && partsIn(e).some((x) => x.matches('${IS_FIELD}')) && ![...partsIn(e), ...e.querySelectorAll('input[type=image]')].some((x) => /^(submit|image)$/.test(x.type))) strong.set(e, 'form')
   }
   const up = (e) => e.parentElement || (e.getRootNode().host ?? null)
   const within = (e) => { for (let a = up(e); a; a = up(a)) if (strong.has(a) && strong.get(a) !== 'form') return true; return false }
@@ -293,6 +317,8 @@ export const collect = (heard: string[]): string => `
   // What only looks or listens like something to press. One that holds others listens for them.
   const holds = new Set()
   for (const e of [...strong.keys(), ...heard]) for (let a = up(e); a; a = up(a)) { if (holds.has(a)) break; holds.add(a) }
+  // So does a list of plain lines: it is no button named with all its words.
+  for (const e of heard) if (!strong.has(e) && e.querySelectorAll('li,tr,article,[role=row],[role=listitem]').length > 1) holds.add(e)
   // A menu item that is only the box around a link is pressed as that link.
   for (const e of [...strong.keys()]) if (holds.has(e) && strong.get(e) === 'press' && !e.matches('${IS_BUTTON}') && !e.matches('[onclick],[onmousedown],[onpointerdown]')) strong.delete(e)
   const page = location.origin + location.pathname + location.search + (/^#!?\\//.test(location.hash) ? location.hash : '')
@@ -304,19 +330,23 @@ export const collect = (heard: string[]): string => `
   }
   // A box or the page itself listens for what is in it: lines that are marked count as buttons, the others may be.
   const boxes = [...(paths.has('top') ? [document.documentElement] : []), ...[...heard].filter((e) => holds.has(e) || e === document.body || e === document.documentElement)]
+  const lists = boxes.filter((b) => b !== document.body && b !== document.documentElement && !(b.parentElement === document.body && b.contains(document.querySelector('h1'))))
   if (boxes.length) for (const e of every) {
     if (kinds.has(e) || holds.has(e) || within(e) || !flat(e.textContent) || !boxes.some((b) => b !== e && b.contains(e)) || !seen(e)) continue
-    const marked = e.hasAttribute('tabindex') || [...e.attributes].some((a) => /^data-(id|act|action|click|href|url|open|target|toggle|go|to|key|index|row|item)$/.test(a.name))
-    const alike = (e.matches('li,tr,article,[role=row],[role=listitem]') || (e.tagName === 'DIV' && e.className)) && [...(e.parentElement?.children || [])].filter((x) => x.tagName === e.tagName && x.className === e.className).length > 1
+    // A number to find it by, or a place for the focus, says nothing about a press.
+    const marked = e.tabIndex >= 0 && e.hasAttribute('tabindex') || [...e.attributes].some((a) => /^data-(act|action|click|href|url|open|target|toggle|go|to)$/.test(a.name))
+    // Where only the page as a whole listens, such as to close a menu, a line is a line. So is the head of a table.
+    const alike = lists.some((b) => b !== e && b.contains(e)) && !(e.querySelector('th') && !e.querySelector('td')) && !e.closest('thead') && (e.matches('li,tr,article,[role=row],[role=listitem]') || (e.tagName === 'DIV' && e.className)) && [...(e.parentElement?.children || [])].filter((x) => x.tagName === e.tagName && x.className === e.className).length > 1
     if ((marked || alike) && !(() => { for (let a = up(e); a; a = up(a)) if (kinds.has(a) && kinds.get(a) !== 'form') return true })() && !e.querySelector('h1,h2,h3,li,tr,article')) kinds.set(e, marked ? 'press' : 'row')
   }
   const labelled = (e) => flat(e.getAttribute('aria-label') || (e.getAttribute('aria-labelledby') || '').split(/\\s+/).map((i) => i && e.getRootNode().getElementById?.(i)?.textContent).filter(Boolean).join(' ') || [...(e.labels || [])].map((l) => { const c = l.cloneNode(true); for (const x of c.querySelectorAll('input,select,textarea')) x.remove(); return c.textContent }).join(' ') || e.placeholder || e.title || e.name || e.id || (e.type && e.type !== 'text' ? 'a field for ' + e.type : 'a field without a name')).slice(0, 40)
   const hash = (s) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h }
   const count = new Map(), found = []
+  const beside = (e, own) => { for (let a = up(e), i = 0; a && i < 4 && a !== document.body; a = up(a), i++) { const t = digits(flat(a.innerText)).split(digits(own)).join('').trim(); if (t) return t.slice(0, 80) } return '' }
   for (const e of every) {
     const kind = kinds.get(e)
     if (!kind) continue
-    const words = kind === 'field' ? labelled(e) : kind === 'form' ? labelled([...e.elements].find((x) => x.matches('${IS_FIELD}')) || e) : kind === 'link' ? flat(e.innerText || e.textContent || e.getAttribute('aria-label') || e.querySelector('img[alt]')?.alt || new URL(e.getAttribute('href') || '', e.baseURI).pathname).slice(0, 60) : /^(VIDEO|AUDIO)$/.test(e.tagName) ? (e.title || e.tagName.toLowerCase()) : nameOf(e)
+    const words = kind === 'field' ? labelled(e) : kind === 'form' ? labelled(partsIn(e).find((x) => x.matches('${IS_FIELD}')) || e) : kind === 'link' ? flat(e.innerText || e.textContent || e.getAttribute('aria-label') || e.querySelector('img[alt]')?.alt || new URL(e.getAttribute('href') || '', e.baseURI).pathname).slice(0, 60) : /^(VIDEO|AUDIO)$/.test(e.tagName) ? (e.title || e.tagName.toLowerCase()) : nameOf(e)
     const key = kind + '|' + digits(words), n = (count.get(key) || 0) + 1
     count.set(key, n)
     let shown = seen(e)
@@ -328,7 +358,7 @@ export const collect = (heard: string[]): string => `
     let url
     if (kind === 'link') try { url = new URL(e.getAttribute('href') ?? e.getAttribute('xlink:href'), e.baseURI).href } catch { url = '' }
     const menu = e.closest('nav,[role=navigation],[role=tablist],[role=menubar]')
-    found.push({ e, kind, words, key: counts(words), n, shown, url, el: idOf(e), grey: grey.has(e) || undefined, own: (kind === 'link' && (heard.has(e) || e.matches('[onclick],[onmousedown],[onpointerdown]'))) || undefined, steady: e.matches('[role=tab],[aria-selected],[aria-current]') || (menu && !menu.querySelector('h1,h2,h3,h4,input,select,textarea')) || undefined, val: kind === 'field' ? hash(/^(checkbox|radio)$/.test(e.type) ? String(e.checked) : e.tagName === 'SELECT' ? [...e.options].map((o) => +o.selected).join('') : e.files ? String(e.files.length) : String(e.value ?? e.textContent)) : undefined })
+    found.push({ e, kind, words, key: counts(words), n, shown, url, el: idOf(e), by: kind === 'press' || kind === 'field' ? beside(e, words) : undefined, grey: grey.has(e) || undefined, own: (kind === 'link' && (heard.has(e) || e.matches('[onclick],[onmousedown],[onpointerdown]'))) || undefined, steady: e.matches('[role=tab],[aria-selected],[aria-current]') || (menu && !menu.querySelector('h1,h2,h3,h4,input,select,textarea')) || undefined, val: kind === 'field' ? hash(/^(checkbox|radio)$/.test(e.type) ? String(e.checked) : e.tagName === 'SELECT' ? [...e.options].map((o) => +o.selected).join('') : e.files ? String(e.files.length) : String(e.value ?? e.textContent)) : undefined })
   }
   // "Order 2" is another one than "Order 1"; "Cart (2)" is the same page.
   const sig = [...every.filter((e) => e.matches('h1,h2,h3,h4,legend,[role=heading],dialog[open],[role=dialog],[aria-current=step]') && seen(e)).map((e) => counts(flat(e.getAttribute('aria-label') || (/dialog/i.test(e.tagName + e.getAttribute('role')) ? 'dialog' : e.innerText)).slice(0, 60))), ...found.filter((f) => f.kind === 'field' && f.shown).map((f) => '·' + f.key)].join('|').replace(/\\n/g, ' ').slice(0, 1200)

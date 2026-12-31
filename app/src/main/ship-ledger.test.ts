@@ -1,6 +1,6 @@
 import { chromium, type Browser } from '@playwright/test'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { answerFault, collect, consoleFault, newLedger, restOf, sawPage, things, wasFilled, wasTried, type Ledger, type Shown, type Target } from './ship-ledger'
+import { PATH_OF, answerFault, collect, consoleFault, newLedger, restOf, sawPage, things, wasFilled, wasTried, type Ledger, type Shown, type Target } from './ship-ledger'
 
 /** What Superagent finds on a page by itself, in a plain headless browser, and what of it is still open. */
 let browser: Browser
@@ -13,7 +13,7 @@ const open = async (html: string): Promise<{ see: () => Promise<Shown>; js: (x: 
   return {
     see: () => p.evaluate(things([])) as Promise<Shown>,
     js: (x) => p.evaluate(x),
-    at: (sel) => p.evaluate(`(() => {${collect([])}\n const f = found.find((x) => x.e.matches(${JSON.stringify(sel)})); return { kind: f.kind, words: f.words, n: f.n, el: f.el, steady: f.steady, url: f.url, page, sig } })()`) as Promise<Target>
+    at: (sel) => p.evaluate(`(() => {${collect([])}\n const f = found.find((x) => x.e.matches(${JSON.stringify(sel)})); return { kind: f.kind, words: f.words, n: f.n, el: f.el, by: f.by, steady: f.steady, url: f.url, page, sig } })()`) as Promise<Target>
   }
 }
 const names = (l: Ledger): object => Object.fromEntries(Object.entries(restOf(l)).filter(([, v]) => (Array.isArray(v) ? v.length : v)))
@@ -91,6 +91,13 @@ it('only the very thing that was pressed, in that state, counts as tried', async
     // Another order in the same place, and no other heading at all.
     ['<h1>Order 1</h1><button id=o>Open</button><button id=t onclick="document.querySelector(\'h1\').textContent=\'Order 2\'">Other</button>', ['#o', '#t', '#t'], { press: ['Open under “Order 2”'] }],
     ['<h1>Orders</h1><button id=o>Open 1</button><button id=t onclick="o.textContent=\'Open 2\'">Other</button>', ['#o', '#t'], { press: ['Open 2'] }],
+    // No heading at all: the other "Save" is a new element beside other words.
+    ['<h1>Settings</h1><div id=a><b>Profile</b><button id=s>Save</button></div><button id=t onclick="a.innerHTML=\'<b>Billing</b><button id=s>Save</button>\'">Next tab</button>', ['#s', '#t'], { press: ['Save'] }],
+    ['<h1>Settings</h1><div id=a><b>Profile</b><button id=s>Save</button></div><button id=t onclick="a.innerHTML=\'<b>Billing</b><button id=s>Save</button>\'">Next tab</button>', ['#s', '#t', '#s'], {}],
+    // A page that draws itself anew with every press has the same buttons, also when it counts.
+    ['<h1>Notes</h1><div id=a></div><script>let n=0;function d(){a.innerHTML="<p>"+n+" notes</p><button id=s onclick=n++,d()>Add</button><button id=o onclick=d()>Sort</button>"}d()</script>', ['#s', '#o', '#s'], {}],
+    // Its press makes the list beside it longer, and the tab is drawn anew later.
+    ['<h1>Desk</h1><div id=a></div><button id=t onclick="d()">Notes</button><script>let l="Milk";function d(){a.innerHTML="<button id=s onclick=add()>Add</button><b>"+l+"</b>"}function add(){l+=" Tea";document.querySelector("b").textContent=l}d()</script>', ['#s', '#t'], {}],
     // A row of tabs counts once: each press brings up something else, and the buttons stay.
     ['<h1>Desk</h1><button id=x onclick="go(0)">Mail</button><button id=y onclick="go(1)">Notes</button><button id=z onclick="go(2)">Files</button><main id=m></main><script>function go(i){m.innerHTML="<h2>"+["Mail","Notes","Files"][i]+"</h2>"}go(0)</script>', ['#y', '#z', '#x'], {}],
     ['<nav><button id=x>Mail</button><button id=y onclick="document.querySelector(\'h1\').textContent=\'Notes\'">Notes</button></nav><h1>Mail</h1>', ['#x', '#y'], {}],
@@ -119,7 +126,19 @@ it('names what can be told: grey, still loading, lines around which the page lis
     sawPage(l, (await p.evaluate(things(['top']))) as Shown)
     return names(l)
   }
-  expect(await lines('<h1>Orders</h1><div class=row>Order A</div><div class=row>Order B</div>')).toEqual({ rows: ['Order A', 'Order B'] })
+  // Only the page as a whole listens, as many do to close a menu: a line is a line.
+  expect(await lines('<h1>Orders</h1><div class=row>Order A</div><div class=row>Order B</div>')).toEqual({})
+  expect(await lines('<main tabindex=-1><h1 tabindex=-1>Welcome</h1><div data-id=7>Fresh bread</div></main>')).toEqual({})
+  // A list that listens itself; the head of a table is no line of it.
+  const list = '<h1>Orders</h1><table><tbody><tr><th>Drink</th><th>Price</th></tr><tr><td>Tea</td><td>2</td></tr><tr><td>Milk</td><td>1</td></tr></tbody></table>'
+  const at = (await browser.newPage())
+  await at.setContent(list)
+  const path = String(await at.evaluate(`(${PATH_OF})(document.querySelector('tbody'))`))
+  const l2 = newLedger()
+  sawPage(l2, (await at.evaluate(things([path]))) as Shown)
+  expect(names(l2)).toEqual({ rows: ['Tea 2', 'Milk 1'] })
+  // A field may have any name, also that of what a form knows about itself.
+  expect(await after('<form><input name=elements placeholder=Name><button>Save</button></form>')).toEqual({ press: ['Save'], fields: ['Name'] })
   expect(await lines('<h1>Orders</h1><div data-act=pay tabindex=0>Order A</div><p>Two open.</p>')).toEqual({ press: ['Order A'] })
   expect(await lines('<h1>Shop</h1><p>One text.</p><p>Another.</p><button>Buy</button>')).toEqual({ press: ['Buy'] })
 })

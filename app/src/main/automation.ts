@@ -1908,12 +1908,28 @@ export async function history(
   }, paneId)
 }
 
+/**
+ * A pane whose Return is looked at first (Ship check, main/ship-check.ts): `before` runs after the key went down and
+ * before its character, reads what is in focus then, and throws to stop it; false: the key is done already. `after`
+ * throws when the page moved the focus in the last moment and nothing was pressed. Without one nothing changes.
+ */
+export interface ReturnGuard {
+  before: (key: string) => Promise<boolean>
+  after: () => Promise<void>
+}
+const returnGuards = new Map<string, ReturnGuard>()
+export const guardReturn = (paneId: string, guard: ReturnGuard | null): void =>
+  void (guard ? returnGuards.set(paneId, guard) : returnGuards.delete(paneId))
+
 export async function typeText(paneId: string, text: string): Promise<string> {
   return withoutStealingFocus(async () => {
     const page = await driver(paneId)
     agentInputAt.set(paneId, Date.now())
     for (const char of text) {
+      const guard = /[\r\n]/.test(char) ? returnGuards.get(paneId) : undefined
+      if (guard && !(await guard.before('Enter'))) continue
       await page.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: char })
+      await guard?.after()
     }
     return withDialogs(paneId, `typed ${text.length} characters`, 0)
   }, paneId)
@@ -1943,34 +1959,41 @@ async function pressKeyInner(paneId: string, key: string): Promise<string> {
   }
   const k = codes[key]
   if (!k) throw new Error(`Unsupported key "${key}" (supported: ${Object.keys(codes).join(', ')})`)
-  // These two also write a character: without it a page sends no form on Return, and no button hears it.
-  const text = { Space: ' ', Enter: '\r' }[key]
+  // Space is the one key here that also writes a character.
   const name = key === 'Space' ? ' ' : key
+  const guard = key === 'Enter' || key === 'Space' ? returnGuards.get(paneId) : undefined
   // Those two press the button in focus.
   if (key === 'Enter' || key === 'Space') await holdFileWindows(paneId, page)
   await asAgent(
     paneId,
     () =>
       page.sendCommand('Input.dispatchKeyEvent', {
-        type: text ? 'keyDown' : 'rawKeyDown',
+        type: key === 'Space' && !guard ? 'keyDown' : 'rawKeyDown',
         windowsVirtualKeyCode: k.keyCode,
         code: k.code,
         key: name,
-        ...(text ? { text, unmodifiedText: text } : {})
+        ...(key === 'Space' && !guard ? { text: ' ' } : {})
       }),
     'keydown'
   )
-  await asAgent(
-    paneId,
-    () =>
-      page.sendCommand('Input.dispatchKeyEvent', {
-        type: 'keyUp',
-        windowsVirtualKeyCode: k.keyCode,
-        code: k.code,
-        key: name
-      }),
-    'keyup'
-  )
+  try {
+    // Its character, which presses what is in focus, only once that was looked at after the key went down.
+    if (guard && (await guard.before(key)))
+      await page.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: key === 'Space' ? ' ' : '\r' })
+  } finally {
+    await asAgent(
+      paneId,
+      () =>
+        page.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          windowsVirtualKeyCode: k.keyCode,
+          code: k.code,
+          key: name
+        }),
+      'keyup'
+    )
+  }
+  await guard?.after()
   return withDialogs(paneId, `pressed ${key}`)
 }
 

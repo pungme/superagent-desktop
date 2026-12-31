@@ -41,6 +41,10 @@ it('shows what stands in the other package, and does not offer what would deploy
   there('vercel --prod')
   expect(startOf(dir)).toBeUndefined()
 })
+it('what comes from the web by a name, or stands behind a $, asks', () => {
+  for (const dev of ['deno run -A npm:evil', 'deno run -A jsr:@a/evil', 'bun x evil', 'node $HOME/x.mjs', 'node ${INIT_CWD}/x.mjs', 'deno run -A http://localhost:80@other.invalid/x.ts']) expect(is({ dev }), dev).toBe('asks')
+  expect(is({ dev: 'node server.mjs --proxy http://localhost:4000' })).toBe('goes')
+})
 it('nodemon with commands in its settings asks, and Next and Vite are known by the start command alone', () => {
   writeFileSync(join(dir, 'nodemon.json'), '{"exec":"sh all.sh"}')
   expect(is({ dev: 'nodemon server.js' })).toBe('asks')

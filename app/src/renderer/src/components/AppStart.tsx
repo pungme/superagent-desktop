@@ -165,7 +165,7 @@ function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starti
       {shown.map((x) => (
         <p key={x.id} className="uapp-open" data-testid="app-open-item">
           <span>
-            <b>{x.text}</b> {!open?.button && <small>Not started yet</small>}
+            {open?.before} <b>{x.text}</b> {!open?.button && <small>Not started yet</small>}
           </span>
           <button className="uapp-stop" disabled={s.busy} onClick={() => void s.go({ item: x.id })}>
             {open?.button ?? button}
@@ -313,7 +313,7 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
       <div className="uapp-first-in">
         <AppTile app={app} size={68} />
         <h1>{start.title ?? line}</h1>
-        {!needs && g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} again={() => void s.go({ again: true })} busy={s.busy} />}
+        {!needs && g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} result={g.job.result} again={() => void s.go({ again: true })} busy={s.busy} />}
         {needs && <NeedsClaude app={app} />}
         {children && (
           <div className="uapp-answered">
@@ -415,7 +415,7 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
   return (
     <div className={`uapp-start${over ? ' over' : ''}`} data-testid="app-start" {...dropping(ways.length > 0 && !needs, setOver, give)}>
       {needs && <NeedsClaude app={app} />}
-      {!needs && g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} again={() => void s.go({ again: true })} busy={s.busy} />}
+      {!needs && g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} result={g.job.result} again={() => void s.go({ again: true })} busy={s.busy} />}
       {(done || children) && (
         <div className="uapp-done">
           {done}
@@ -467,7 +467,7 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
 }
 
 /** Why it stopped, in plain words, and the one button that helps. */
-function Trouble({ trouble, what, found, again, busy }: { trouble: AppTrouble; what: string; found?: string; again: () => void; busy: boolean }): React.JSX.Element {
+function Trouble({ trouble, what, found, result, again, busy }: { trouble: AppTrouble; what: string; found?: string; result?: string; again: () => void; busy: boolean }): React.JSX.Element {
   const [nobody, setNobody] = useState(false)
   const [signing, setSigning] = useState(false)
   // An agent that never began may be one that was never signed in: only then is it worth asking.
@@ -488,6 +488,7 @@ function Trouble({ trouble, what, found, again, busy }: { trouble: AppTrouble; w
     <p className="uapp-trouble" role="alert" data-why={why}>
       <span>
         <b>{what}</b> {nobody ? 'No agent is signed in.' : trouble.text}
+        {result && <small> {result}.</small>}
         {found && <small> What it found so far is kept: {found}.</small>}
       </span>
       {why === 'signin' && (

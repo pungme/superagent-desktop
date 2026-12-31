@@ -35,7 +35,7 @@ const CALLS_PLAIN = /^(-s|--silent|--if-present|--loglevel(=.*)?|--color|--no-co
 /** Words that make any program run or load something more, wherever they stand. */
 const MORE = /(^|[\s"'=])(--?(exec|import|require|loader|experimental-loader|on-?success|on-?failure|on-?error|script-shell|node-options|prefix|workspaces?|filter|recursive|cwd|dir|eval|print)(?![\w-])|-r\s)|\b(PATH|BASH_ENV|ENV|SHELL|PYTHONSTARTUP|PYTHONPATH|RUBYOPT|npm_config_\w+|DYLD_\w+|LD_\w+)=/i
 /** A place outside the project, or on the web: what stands there is not the app's. This Mac's own addresses are. */
-const OUTSIDE = /^(\.\.(\/|$)|\/|~)|^\w+:\/\/(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(:|\/|$))/i
+const OUTSIDE = /^(\.\.(\/|$)|\/|~)|^\w+:\/\/[^/]*@|^\w+:\/\/(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(:|\/|$))/i
 const outside = (w: string): boolean => [w, ...w.split(/[=,]/)].some((x) => OUTSIDE.test(x.replace(/^["']+/, '')) || /(^|\/)\.\.(\/|$)/.test(x))
 /** What nodemon starts: a file that is not JavaScript is a program of its own. */
 const oddFile = (rest: string[]): boolean => {
@@ -75,7 +75,8 @@ export function startOf(at: string): Start | undefined {
     for (const x of [`pre${n}`, `post${n}`]) if (has(x)) read(x, false)
     const words = String(scripts[n])
     all.push(words)
-    if (/[`<>]|\$\(/.test(words) || MORE.test(words)) asks = true
+    // What stands behind a $ is only known when it runs.
+    if (/[`<>$]/.test(words) || MORE.test(words)) asks = true
     // Quotes hold commands of their own: concurrently "npm:a" "next dev".
     const parts = words.split(/&&|\|\||[;&|"']/).map((p) => p.trim()).filter(Boolean)
     const files = parts.filter((p) => RUNS_FILE.test(verb(p)[0] ?? ''))
@@ -90,7 +91,8 @@ export function startOf(at: string): Start | undefined {
       const plain = PLAIN[v.replace(/3$/, '')]
       if (plain && (v === 'nodemon' ? rest : rest.slice(0, file < 0 ? undefined : file)).some((x) => x.startsWith('-') && !plain.test(x) && !(v === 'python3' || v === 'python' ? x === '-m' && /^(http\.server|flask|uvicorn|django|streamlit)$/.test(args[0] ?? '') : false))) asks = true
       if (v === 'nodemon' && (watched || oddFile(rest))) asks = true
-      if (v === 'deno' && args[0] === 'task') asks = true
+      // A package from the web, by its name.
+      if ((v === 'deno' && (args[0] === 'task' || args.some((x) => /^(npm|jsr|https?):/i.test(x) && !/^https?:\/\/(localhost|127\.0\.0\.1)\b/i.test(x)))) || (v === 'bun' && args[0] === 'x')) asks = true
       const called = /^npm:/.test(v)
         ? [v.slice(4)]
         : /^(npm|pnpm|yarn|bun)$/.test(v) && args[0] === 'run'
