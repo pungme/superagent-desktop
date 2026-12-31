@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test'
 import { join } from 'path'
-import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from 'fs'
+import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { createServer, Server } from 'http'
 import type { AddressInfo } from 'net'
@@ -289,8 +289,8 @@ test("after a restart the person's zoom is kept and said; a frame's is not", asy
 })
 
 /** Opens in the pane's own width: the default is the Desktop frame. */
-const responsiveChat = async (): Promise<string> => {
-  const id = await newChat()
+const responsiveChat = async (incognito = false): Promise<string> => {
+  const id = incognito ? await window.evaluate((w) => window.cove.chatCreate(w, undefined, true), wsId) : await newChat()
   await window.evaluate((k) => localStorage.setItem(k, 'none'), `viewport:${wsId}::${id}`)
   return id
 }
@@ -402,4 +402,61 @@ test('the zoom buttons zoom a PDF, and the toolbar says no number there', async 
   // Another PDF, sent by the site under a name that does not say so.
   await tool('browser_navigate', { url: siteUrl + 'invoice' })
   await expect.soft.poll(says, { timeout: 8000 }).toBe('Fit')
+})
+
+/** Is this in the database files on disk? A zoom is kept as `"host":1.2`. */
+const onDisk = (text: string): boolean =>
+  readdirSync(userDataDir)
+    .filter((f) => /\.db(-wal)?$/.test(f))
+    .some((f) => readFileSync(join(userDataDir, f)).includes(text))
+
+test("an incognito chat's zoom is never written down and ends with the chat; it starts from the saved one", async () => {
+  test.setTimeout(90_000)
+  const known = siteUrl.replace('127.0.0.1', 'known.localhost') + 'x'
+  const secret = siteUrl.replace('127.0.0.1', 'secret.localhost') + 'x'
+  const photo = join(projectDir, 'private.svg')
+  writeFileSync(photo, readFileSync(picture))
+  const [plain, hidden] = [await responsiveChat(), await responsiveChat(true)]
+  await show(plain)
+  await tool('browser_navigate', { url: known })
+  await settled(known)
+  await press('Zoom in')
+  await press('Zoom in')
+  await expect.poll(seen).toEqual(at(known, 1.2))
+
+  await show(hidden)
+  await tool('browser_navigate', { url: known })
+  expect.soft(await settled(known), 'incognito, the saved zoom').toEqual(at(known, 1.2))
+  await press('Reset zoom')
+  await expect.poll(seen, { message: 'its own 100% over the saved 120%' }).toEqual(at(known, 1))
+  await tool('browser_navigate', { url: secret })
+  await settled(secret)
+  for (let i = 0; i < 4; i++) await press('Zoom in')
+  await expect.poll(seen).toEqual(at(secret, 1.4))
+  await tool('open_file', { path: photo })
+  await settled(`file://${encodeURI(photo)}`)
+  await press('Zoom in')
+  // Kept for the chat while it is open, also when it was left for another one.
+  await show(plain)
+  expect.soft(await settled(known), 'the ordinary chat').toEqual(at(known, 1.2))
+  await tool('browser_navigate', { url: secret })
+  expect.soft(await settled(secret), 'the ordinary chat on the other site').toEqual(at(secret, 1))
+  await show(hidden)
+  await tool('browser_navigate', { url: secret })
+  expect.soft(await settled(secret), 'incognito, back').toEqual(at(secret, 1.4))
+
+  // As closing the chat does it (state.ts), and then the same pane again: nothing is left of its zoom.
+  await show(plain)
+  await window.evaluate((p) => window.cove.browserDestroyWorkspace(p), `${wsId}::${hidden}`)
+  await show(hidden)
+  await tool('browser_navigate', { url: secret })
+  expect.soft(await settled(secret), 'after it was closed').toEqual(at(secret, 1))
+  await press('Zoom in')
+  await expect.soft.poll(seen).toEqual(at(secret, 1.1))
+
+  await app.close()
+  expect(onDisk('"known.localhost":1.2'), 'the ordinary zoom is saved').toBe(true)
+  expect.soft(onDisk('"secret.localhost":1.'), "the incognito chat's site").toBe(false)
+  expect.soft(onDisk('private.svg":1.'), "the incognito chat's file").toBe(false)
+  await launch()
 })

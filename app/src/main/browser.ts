@@ -44,7 +44,7 @@ import { appendFileSync, renameSync, statSync, writeFileSync } from 'fs'
 import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
-import { getRecentHistory, kvGet, kvSet } from './store'
+import { getRecentHistory, isIncognitoChat, kvGet, kvSet } from './store'
 import { parseZooms, withZoom, zoomSite, type Zooms } from '../shared/page-zoom'
 import { isPdfPage, pdfZoom, pdfZoomReady } from './pdf-zoom'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
@@ -1637,6 +1637,13 @@ function bigPaneOf(id: string): boolean {
 const frameScale = new Map<string, number>()
 const ZOOMS_KEY = 'browser:zooms'
 let zooms: Zooms | undefined
+/** What an incognito chat zoomed, by its base pane: never written down, gone with the chat. It reads the saved ones. */
+const incognitoZooms = new Map<string, Zooms>()
+function isIncognitoPane(id: string): boolean {
+  const base = tabBase(id)
+  const chat = base.split('::')[1]
+  return incognitoZooms.has(base) || (!!chat && isIncognitoChat(chat))
+}
 
 /** The site a pane's zoom belongs to; also for a sleeping page, which the window asks about before it wakes. */
 function zoomSiteOf(id: string): string {
@@ -1644,7 +1651,8 @@ function zoomSiteOf(id: string): string {
 }
 function meantZoom(id: string): number {
   zooms ??= parseZooms(kvGet(ZOOMS_KEY))
-  return frameScale.get(id) ?? zooms[zoomSiteOf(id)] ?? 1
+  const site = zoomSiteOf(id)
+  return frameScale.get(id) ?? incognitoZooms.get(tabBase(id))?.[site] ?? zooms[site] ?? 1
 }
 
 /** The pane fills its place: its frame's scale goes, the person's zoom for the site is back. Returns the zoom on the page. */
@@ -1687,8 +1695,13 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
     return next
   }
   const site = zoomSiteOf(id)
-  zooms = withZoom(zooms ?? {}, site, next)
-  kvSet(ZOOMS_KEY, JSON.stringify(zooms))
+  if (isIncognitoPane(id)) {
+    // 100% too: it may differ from the saved one.
+    incognitoZooms.set(tabBase(id), { ...incognitoZooms.get(tabBase(id)), [site]: next })
+  } else {
+    zooms = withZoom(zooms ?? {}, site, next)
+    kvSet(ZOOMS_KEY, JSON.stringify(zooms))
+  }
   for (const other of panes.keys()) if (zoomSiteOf(other) === site) holdZoom(other)
   return next
 }
@@ -1893,6 +1906,7 @@ export function destroyWorkspacePanes(workspaceId: string): void {
   for (const id of [...panes.keys(), ...sleeping.keys()]) {
     if (id === workspaceId || id.startsWith(prefix)) destroyBrowserPane(id)
   }
+  for (const id of incognitoZooms.keys()) if (id === workspaceId || id.startsWith(prefix)) incognitoZooms.delete(id)
   closeBrowserDownloads(workspaceId)
 }
 

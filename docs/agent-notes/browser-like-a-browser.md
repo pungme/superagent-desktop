@@ -21,7 +21,8 @@ fills its place again drops that (`browserLeaveFrameZoom`). Pages are in no wind
 
 **Zoom.** The person's is one per site (host, or one local file), kept by main (kv `browser:zooms`, `shared/page-zoom.ts`): a tab that moves takes
 the next site's, every chat on it says the same. A screen frame's scale is noted per pane (`frameScale`) and never becomes the person's.
-Never read zoom back from Chromium: it has one per site, frames included. `holdZoom` puts the meant one on a page when it is shown, navigates
+An incognito chat reads that list but its own
+zooms stay in memory (`incognitoZooms`) and go with the chat. Never read zoom back from Chromium: it has one per site, frames included. `holdZoom` puts the meant one on a page when it is shown, navigates
 or another page goes; never on a hidden page, which would change the one on screen. Two pages of one site on screen AT ONCE (split), one of them
 framed, still share it: Electron has no zoom per page. A PDF is zoomed by Chromium's own viewer: the buttons call it (`main/pdf-zoom.ts`),
 the toolbar says Fit and no number (it changes inside the viewer too), and shows no zoom when the viewer does not answer. Test: `e2e/browser-zoom.spec.ts`.
