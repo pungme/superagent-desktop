@@ -12,6 +12,8 @@ import { progressUpdates } from '../shared/progress-update'
 export class OwedAnswer {
   /** The messages without words yet, in the order sent. `read`: the agent has it. `shows`: a picture or a file is part of it. */
   private owing = new Map<string, { read: boolean; shows: boolean }>()
+  /** What was said while these messages wait (shared/quick-reply.ts `waitingWords`). */
+  readonly told = new Set<string>()
   /** How often words of the turn paid. */
   answers = 0
   /** The message being said, or said last. */
@@ -23,6 +25,8 @@ export class OwedAnswer {
 
   /** `midTurn`: it is read only once a step has come back. */
   asked(midTurn: boolean, id: string, shows = false): void {
+    // Nobody waited: what was said for earlier messages is over.
+    if (!this.owing.size) this.told.clear()
     this.owing.set(id, { read: false, shows })
     if (!midTurn) this.readable()
   }
@@ -44,6 +48,11 @@ export class OwedAnswer {
       if (m.shows && (makingRoom || !m.read)) return true
     }
     return false
+  }
+
+  /** How many messages the agent has not read yet. */
+  get unread(): number {
+    return [...this.owing.values()].filter((m) => !m.read).length
   }
 
   /** Somebody waits for words. */

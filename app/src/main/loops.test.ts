@@ -207,6 +207,11 @@ describe('loops', () => {
       text: expect.stringMatching(/interrupted/)
     })
 
+    // The phone's Stop between two runs: there is no turn to interrupt.
+    loopCommand('c4', '/loop 1m d')
+    h.agentBus.emit('stopped-idle', { chatId: 'c4' })
+    expect(loopFor('c4')).toBeNull()
+
     // No cap: a loop runs until it is stopped.
     loopCommand('c3', '/loop 1s c')
     await vi.advanceTimersByTimeAsync(300 * 1000 + 500)

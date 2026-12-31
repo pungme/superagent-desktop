@@ -65,14 +65,126 @@ export function shownText(q: Quick, now: { compacting: boolean; step: boolean })
   return now.compacting ? ORDER_ROOM_LINE : now.step ? ORDER_STEP_LINE : ORDER_LINE
 }
 
+/**
+ * One line of ours while messages wait together. Each waiting message used to get its own, so the person read
+ * "Got it. I take this up next." four times and no answer (2026-12-30). After the first one: what goes on and
+ * how many messages go in with it, once per thing that goes on; else nothing. `told`: the keys said so far.
+ */
+export function waitingWords(
+  q: Quick,
+  now: { compacting: boolean; step: boolean; what?: string },
+  told: ReadonlySet<string>,
+  waiting: number
+): { text: string; key?: string } | null {
+  if (q.kind === 'answer') return { text: q.text }
+  if (!told.size) return { text: shownText(q, now), key: 'got-it' }
+  const key = now.compacting ? 'room' : now.step ? 'step' : 'request'
+  if (told.has(key)) return null
+  const all = waiting > 1 ? `Your ${waiting} messages go in together` : 'Your message goes in'
+  if (key === 'room') return { key, text: `I am still tidying up my memory. ${all} right after that.` }
+  if (key === 'request') return { key, text: `A request to Claude is still running. ${all} next.` }
+  const what = (now.what ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)
+  return { key, text: `A step still runs${what ? `: ${what}` : ''}. ${all} right after it.` }
+}
+
+/** The request the messages waited for had no word from Claude: it was ended, and made again with them. */
+export const askedAgainLine = (seconds: number, waiting: number): string =>
+  `Claude gave no answer for ${seconds} seconds, so I asked again, with your ${waiting > 1 ? `${waiting} messages` : 'message'}.`
+
+/** In front of what goes into the new request: the turn's own order may not be among it, and nobody stopped the work. */
+export const silentNote = (seconds: number): string =>
+  `[Superagent] Claude gave no answer to your last request for ${seconds} seconds, so Superagent ended that request and makes it again with what the person wrote meanwhile. ` +
+  'Nobody stopped your work and no step was cut. Answer the messages below first, then go on with what you were doing, from where it stood, unless they change it. ' +
+  'None of this is a yes to anything you asked the person.'
+
+/** The same after a stop, written or pressed, that still stands (re-check of 30259a54, R1): here nothing may say "go on". */
+export const silentAfterStop = (seconds: number): string =>
+  `[Superagent] Claude gave no answer to your last request for ${seconds} seconds, so Superagent ended that request and makes it again with what the person wrote meanwhile. ` +
+  'Before that the person stopped your work, and that stands: do not take up again what they stopped. Answer the messages below. What they asked for after the stop still holds: finish that, and do nothing else. ' +
+  'None of this is a yes to anything you asked the person.'
+
+export const STOPPED_FOR_YOU_LINE = 'Stopped what I was doing. I read your message now.'
+/** A merge or an order that had begun is finished by Superagent itself, a tool perhaps: "stopped" alone could be untrue. */
+export const STOPPED_BUT_LINE = 'Stopped, but a step that had already begun may still finish. I read your message now.'
+
+const SAY = new Set('i u you we said sad say told tell'.split(' '))
+const STOP_FILLER = new Set(
+  'i u you we it this that all everything now just please pls plz ok okay hey no can could the fuck fucking fucks fckn wtf omg dude bro man god damn already immediately right again and are doing'.split(' ')
+)
+/** The usual ways to say it in German, French, Thai and Chinese; whole messages only. */
+const STOP_WORDS = new Set(
+  [
+    'halt', 'halt stopp', 'stopp das', 'anhalten', 'aufhören', 'aufhoeren', 'hör auf', 'hoer auf', 'hör auf damit', 'hoer auf damit',
+    'arrête', 'arrete', 'arrêtez', 'arretez', 'arrête ça', 'arrete ca', 'arrête tout', 'arrete tout', 'stop ça',
+    'หยุด', 'หยุดก่อน', 'หยุดเลย', 'หยุดนะ', 'หยุดเดี๋ยวนี้',
+    '停', '停下', '停下来', '停下來', '停止', '停一下', '快停', '快停下'
+  ].map((w) => w.normalize('NFC'))
+)
+const POLITE = /(^| )(bitte|sofort|jetzt|s il te plaît|s il vous plaît|maintenant|ครับ|ค่ะ|请|現在|现在)(?= |$)/g
+/**
+ * "stop", "i said stop!!", "stop it now": nothing else is asked for. "Stop the deploy" is an order like any other,
+ * and so is one with a number in it ("stop #720", "stop 14:30"): that names what to stop.
+ */
+export function saysStop(text: string): boolean {
+  if (/\p{N}/u.test(text)) return false
+  const plain = text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\s]/gu, ' ').replace(/\s+/g, ' ').trim()
+  const words = plain.split(' ')
+  if (!plain || words.length > 8) return false
+  const bare = plain.replace(POLITE, ' ').replace(/\s+/g, ' ').trim()
+  if (STOP_WORDS.has(bare) || /^停+$/.test(bare)) return true
+  // "Can this stop?", "can we stop this?" ask about something else; "tell it stop" is for somebody else.
+  if (/^(what|(can|could) (this|that|it|we|i))\b/.test(plain)) return false
+  if (/\b(tell|told) (it|this|that|all|everything)\b/.test(plain)) return false
+  const at = words.findIndex((w) => /^sto+p+$/.test(w))
+  return at >= 0 && words.every((w, i) => /^sto+p+$/.test(w) || STOP_FILLER.has(w) || (i < at && SAY.has(w)))
+}
+
+/** One call that was open at the stop. `ended`: a command of the turn itself, over with it. `may`: it ran, and may go on. */
+export type StoppedCall = { what: string; may?: boolean; ran: 'ended' | 'done' | 'failed' | 'began' | 'never' | 'unknown'; answer?: string }
+const plainText = (s: string, max: number): string => s.replace(/\]/g, ')').replace(/\s+/g, ' ').trim().slice(0, max)
+const STOPPED_SAYS: Record<StoppedCall['ran'], [string, string]> = {
+  ended: ['Ended in the middle, not finished', ''],
+  done: ['Finished before the stop, so it did happen', ''],
+  failed: ['Ran and failed', ''],
+  began: ['Had already begun and still finishes by itself, the stop does not undo it', ' Look what came of it.'],
+  never: ['Never started', ''],
+  unknown: ['May have gone through, that is not known', ' Look before you say so.']
+}
+export const stoppedLine = (calls: StoppedCall[]): string => (calls.some((c) => c.ran === 'began' || c.may) ? STOPPED_BUT_LINE : STOPPED_FOR_YOU_LINE)
+
+/** In front of the message that said stop. No `]` before its end. `asked`: a question to the person was open, and what became of it. */
+export function stopNote(calls: StoppedCall[] = [], asked?: 'closed' | 'open'): string {
+  const lines = calls.slice(0, 8).map((c) => {
+    const [before, after] = STOPPED_SAYS[c.ran]
+    return `${before}: ${plainText(c.what, 200)}${c.answer ? ` (answer: ${plainText(c.answer, 160)})` : ''}.${after} `
+  })
+  if (calls.length > 8) lines.push(`${calls.length - 8} more calls were open: look what came of them. `)
+  return (
+    `${INTERJECTION_OPENING} They said stop, so Superagent ended your turn and showed them: "${stoppedLine(calls)}" ${lines.join('')}` +
+    (asked === 'closed'
+      ? 'A question to them was open. It was taken back, and they did not say yes. '
+      : asked
+        ? 'A question to them is still open, and they did not say yes. '
+        : '') +
+    'A stop is never a yes to anything. Do not go on with the work and do not start any of it again unless they ask. ' +
+    'If their messages mean work of your agents too, stop that now. ' +
+    'Then answer them in one or two short sentences: what stopped, and what still runs.]\n\n'
+  )
+}
+
 const SAME_TURN = ' Then carry on in this same turn.'
+const GO_ON = ' Then go on with your work.'
+const OR_QUIET = ' If nothing is left to say or do after that, reply exactly [quiet] and nothing else.'
 export const PASSED_ON = '[Sent before you were interrupted.'
 /** The same note for a run that takes over, or a turn that starts with the message: there is no "same turn". */
-export function quickPassedOn(note: string): string {
+export function quickPassedOn(note: string, workGoesOn = false): string {
   return note
     .replace(INTERJECTION_OPENING, PASSED_ON)
-    .replace(SAME_TURN, ' If nothing is left to say or do after that, reply exactly [quiet] and nothing else.')
+    .replace(SAME_TURN, workGoesOn ? GO_ON : OR_QUIET)
 }
+/** Passed on once with "go on", and since then the person said stop. */
+export const withoutGoOn = (text: string): string =>
+  text.startsWith(PASSED_ON) ? text.replace(`${GO_ON}]\n\n`, `${OR_QUIET}]\n\n`) : text
 
 /** A picture or a file is not seen on the side: an answer would be a guess (EasyChat writes the list). */
 export const namesFiles = (text: string): boolean => /(^|\n)Attached files:\n/.test(text)
