@@ -44,3 +44,11 @@ describe.each(Object.keys(prompts))('the start prompt of %s', (agent) => {
     expect(prompts[agent]('plain')).toContain('Zorvexquill home — https://plain.example/zorvexquill')
   })
 })
+
+it('in Chats, an incognito chat is told of its own pane, not of the Computer it cannot use', () => {
+  const of = (chatId: string): string => agyBriefing({ workspaceId: '__desktop_chat__', chatId })
+  expect(of('secret')).not.toContain('You are the agent of this computer')
+  expect(of('secret')).not.toContain('computer_browser_open')
+  expect(of('secret')).toContain("Superagent's built-in browser pane")
+  expect(of('plain')).toContain('You are the agent of this computer')
+})

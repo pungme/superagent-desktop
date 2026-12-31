@@ -210,11 +210,19 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
   }
 }
 
+/**
+ * Whether this conversation drives the Computer: its windows and its tabbed browser, which is the ordinary one.
+ * Every chat in Chats does (they live in the Computer's workspace) but an incognito one: that has a signed-out
+ * pane of its own beside it, as in a project, and must neither use nor read the Computer's.
+ */
+const drivesComputer = (workspaceId: string, chatId: string | null | undefined): boolean =>
+  workspaceId === DESKTOP_WORKSPACE_ID && !namesIncognito(chatId)
+
 /** The page an upload would go to, for the approval card: the one browser_upload_file acts on. */
 setUploadLook((workspaceId, chatId, input) => {
   const base = chatId ? `${workspaceId}::${chatId}` : workspaceId
   const pane =
-    workspaceId === DESKTOP_WORKSPACE_ID ? (activeDesktopTab() ?? base) : agentChatTab(base)
+    drivesComputer(workspaceId, chatId) ? (activeDesktopTab() ?? base) : agentChatTab(base)
   return auto.lookAtUpload(pane, input as auto.UploadPick)
 })
 
@@ -268,7 +276,7 @@ function buildServer(
    */
   // PANE_ID may now carry a chat suffix (workspace::chat) so each conversation
   // drives its own browser view — so compare the workspace part, not the raw id.
-  const isDesktop = workspaceIdFromPane(PANE_ID) === DESKTOP_WORKSPACE_ID
+  const isDesktop = drivesComputer(workspaceIdFromPane(PANE_ID), CHAT_ID)
 
   /**
    * Which browser the browser_* tools drive.
@@ -2564,7 +2572,7 @@ export function startMcpServer(): Promise<{ url: string }> {
       // own tabbed browser, so it stays on the bare workspace id. workspaceIdFrom-
       // Pane() strips the chat suffix wherever the workspace itself is needed
       // (board cards, reveal broadcasts).
-      const paneId = chatId && ws !== DESKTOP_WORKSPACE_ID ? `${ws}::${chatId}` : ws
+      const paneId = chatId && !drivesComputer(ws, chatId) ? `${ws}::${chatId}` : ws
       // Stateless mode: fresh server+transport per request, no session tracking.
       // Every address this app hands an agent carries the token for its own
       // workspace and chat (workspaceMcpUrl). One that names them without it

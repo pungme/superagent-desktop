@@ -39,7 +39,8 @@ const ROWS: [db: string, what: string, query: string][] = [
   ['cove.db', 'chat_data', 'SELECT id, data FROM %.chat_data'],
   ['cove.db', 'chat_events', 'SELECT * FROM %.chat_events'],
   ['cove.db', 'drafts', 'SELECT chatId, text FROM %.drafts'],
-  ['cove.db', 'history', 'SELECT url, title FROM %.history'],
+  // Addresses only: an ordinary page that loads with the internet blocked gets the title "Couldn't load …".
+  ['cove.db', 'history', 'SELECT url FROM %.history'],
   ['cove.db', 'kv keys', 'SELECT key FROM %.kv'],
   ['cove.db', 'workspaces', 'SELECT id, name FROM %.workspaces'],
   ['cove.db', 'todos', 'SELECT id, title FROM %.cards'],

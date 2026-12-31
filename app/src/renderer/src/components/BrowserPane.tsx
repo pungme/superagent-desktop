@@ -1158,12 +1158,13 @@ export function BrowserPane({
   // one navigated last, and restore them all to it on a cold start.
   useEffect(() => {
     if (closable) return // closable === true means a code project (not browser)
+    if (incognito) return // the project's next chat would open an incognito chat's page
     if (!/^https?:\/\//i.test(state.url)) return
     const t = setTimeout(() => {
       window.cove.updateWorkspace(workspaceId, { browserUrl: state.url })
     }, 1000)
     return () => clearTimeout(t)
-  }, [state.url, paneId, closable, workspaceId])
+  }, [state.url, paneId, closable, workspaceId, incognito])
 
   const doZoom = async (action: 'in' | 'out' | 'reset'): Promise<void> => {
     setZoom(await window.cove.browserZoom(paneId, action))

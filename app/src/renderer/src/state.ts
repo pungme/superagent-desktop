@@ -15,7 +15,7 @@ import {
 } from './lib/split'
 import { useEffect } from 'react'
 import { defaultChat } from './lib/default-chat'
-import { noteIncognito } from './lib/incognito-storage'
+import { namesIncognito, noteIncognito } from './lib/incognito-storage'
 import type { TreeGroup, Routine, Chat, GuardrailAsk, SpacesState, Workspace } from '../../preload'
 import { clashWords, keepErrorText } from '../../shared/keep-words'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
@@ -1649,7 +1649,7 @@ export const useStore = create<CoveState>((set, get) => ({
       // The agent is driving the in-app browser — reveal the preview pane if it's
       // hidden (e.g. a code project) so the user can watch what it's doing.
       const s = get()
-      const known = s.tree.some((g) => g.workspaces.some((w) => w.id === workspaceId))
+      const known = namesIncognito(paneId) || s.tree.some((g) => g.workspaces.some((w) => w.id === workspaceId))
       // Reveal for the SPECIFIC chat whose agent is browsing (its own view), not
       // whichever chat happens to be active.
       const key = chatId ?? workspaceId
@@ -1692,7 +1692,8 @@ export const useStore = create<CoveState>((set, get) => ({
       const workspaceId = paneId.split('::')[0]
       const chatId = paneId.split('::')[1]
       const s = get()
-      if (!s.tree.some((g) => g.workspaces.some((w) => w.id === workspaceId))) return
+      // Chats is in no group of the tree; only an incognito chat there has a pane of its own to open.
+      if (!namesIncognito(paneId) && !s.tree.some((g) => g.workspaces.some((w) => w.id === workspaceId))) return
       // Reveal the pane in ITS OWN session so the page is ready when the user
       // looks — but never switch the active session for them. A background
       // session's agent opening a page must not yank you off the session you're
