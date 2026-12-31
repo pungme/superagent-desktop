@@ -9939,6 +9939,14 @@ export function phoneDecisionsFor(workspaceId: string, state: ConductorState): P
 /** Since when a chat's first open prompt waits (ms). */
 export const promptSince = (chatId: string): number | undefined => approvals.allOf(chatId)[0]?.at
 
+/** Every agent that waits here waits for CI or a review, by the short reason its card gives. */
+export function waitsForChecks(workspaceId: string): boolean {
+  const waits = listSessions(getDb(), workspaceId, { includeClosed: false })
+    .map((r) => statusOfRow(r))
+    .filter((s) => s.state === 'waiting')
+  return waits.length > 0 && waits.every((s) => /^(?:CI|(?:the |Apple |Google Play )?review)(?=$|,| \()/.test(s.why ?? ''))
+}
+
 /**
  * A chat's work was over at `at`: did it finish? An agent when it is ready or done, another chat when its
  * turn ended by itself. Not one that waits (CI, a review), was put off, stopped, closed, or hit an error or a limit.

@@ -256,6 +256,10 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
 - "Finished last" is an agent that is ready or done, or an ordinary chat whose turn ended by itself (`finishedAt` in
   conductor-tools), asked `settleMs` after it left the list. Waiting for CI, put off, stopped, closed, an error or a limit is not.
 - `projects` counts only where somebody works now; who waits elsewhere is not "at work" there.
+- `rest` goes along only when nothing runs and nobody asks: how many agents wait, `checks` when every one of them waits for CI or a
+  review (`waitsForChecks`; the reason itself never leaves the Mac), and `finished` (ms) only when the last work was seen to finish.
+  The phone says "Finished" for that alone, else "Nothing running". The Conductor's own turn does not count over an agent's end.
+  `finishedAt` is unchanged: it is what an older phone reads.
 - With `more` a blob is padded to 1 KB, so its length does not tell one agent from forty. Apple allows 4 KB in all.
 - An older phone ignores `more`; an older Mac never sends it. Both then show the small card. `workActivity` stays 1.
 - Shared fixture: `work-activity-more.json` (superagent-ios has a copy).

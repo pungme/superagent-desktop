@@ -36,6 +36,18 @@ export interface WorkFacts {
   request?: string
   /** For the taller card. An older phone ignores it and shows its small card. */
   more?: WorkMore
+  /** Only when nothing runs and nobody asks. An older phone ignores it and says "Finished" as it always did. */
+  rest?: WorkRest
+}
+
+/** Nothing runs: is it finished? */
+export interface WorkRest {
+  /** Agents that wait for something other than the person. */
+  waits: number
+  /** Every one of them waits for CI or a review. */
+  checks?: true
+  /** Since when it is finished (ms). Absent when the last work was stopped, failed or left open, or nobody saw it. */
+  finished?: number
 }
 
 /** The summary under the counts. Without titles it names nobody. */
@@ -74,6 +86,8 @@ export interface WorkItem {
   at?: number
   done?: number
   total?: number
+  /** The Conductor's own chat: it answers every agent's end, so its good end says nothing of theirs. */
+  main?: true
 }
 
 export const ROWS = 3
@@ -85,6 +99,8 @@ export class WorkSpans {
   private seen = new Map<string, { item: WorkItem; at: number; sure: boolean; gone?: number }>()
   private last: { at: number; chat: string; title: string } | undefined
   private looked: number | undefined
+  /** How the last work of this stretch ended; several in one look count as one. */
+  private ended: { at: number; chats: string[]; main: boolean; ok: boolean } | undefined
 
   /** `finished`: did this chat's work really end, asked once it is off the list for good. */
   see(items: WorkItem[], now: number, finished: (chat: string, since: number) => boolean): void {
@@ -94,7 +110,10 @@ export class WorkSpans {
     if (blind) {
       this.seen.clear()
       this.last = undefined
+      this.ended = undefined
     }
+    // Work begins after a rest: how the time before ended says nothing about it.
+    if (items.length && !this.seen.size) this.ended = undefined
     const here = new Set(items.map((i) => i.chat))
     for (const item of items) {
       const old = this.seen.get(item.chat)
@@ -112,9 +131,32 @@ export class WorkSpans {
       if (now - s.gone < WORK.settleMs) continue
       this.seen.delete(chat)
       // Off the list is also who waits for CI, was stopped or was closed.
-      if (s.item.state === 'work' && s.gone >= (this.last?.at ?? 0) && finished(chat, s.gone))
+      const ok = finished(chat, s.gone)
+      if (ok && s.item.state === 'work' && s.gone >= (this.last?.at ?? 0))
         this.last = { at: s.gone, chat, title: s.item.title }
+      this.end(chat, s.gone, !!s.item.main, ok)
     }
+    // What waited for CI may be ready by now. A yes stays: a finished agent may be closed later.
+    const e = this.ended
+    if (e && !e.ok && !this.seen.size) e.ok = e.chats.every((c) => finished(c, e.at))
+  }
+
+  private end(chat: string, at: number, main: boolean, ok: boolean): void {
+    const e = this.ended
+    if (e && (main !== e.main ? main : at < e.at)) return
+    if (e && main === e.main && at === e.at) {
+      e.chats.push(chat)
+      e.ok &&= ok
+    } else this.ended = { at, chats: [chat], main, ok }
+  }
+
+  /** Somebody left the list a moment ago: a pause or an end is not known yet. */
+  get settling(): boolean {
+    return [...this.seen.values()].some((s) => s.gone !== undefined)
+  }
+  /** The last work was seen to finish. */
+  get finished(): boolean {
+    return !this.seen.size && !!this.ended?.ok
   }
 
   more(): WorkMore {
@@ -175,7 +217,7 @@ export function forPhone(f: WorkFacts, titles: boolean | undefined): WorkFacts {
 export type WorkCount = Pick<
   WorkFacts,
   'needsYou' | 'working' | 'ready' | 'done' | 'total' | 'chat' | 'request'
->
+> & { waits?: Omit<WorkRest, 'finished'> }
 
 export interface WorkRegistration {
   device: string
@@ -320,6 +362,9 @@ export class WorkActivity {
   /** Somebody was waited for at the last look; and when a look first saw that this was over. */
   private waiting = false
   private waitEnded = 0
+  /** Agents waited for CI or the like at the last look. */
+  private resting = false
+  private restEnded = 0
   private linkedAt = 0
   private asleep = false
   private awakeFrom = 0
@@ -353,13 +398,18 @@ export class WorkActivity {
   /** What is true now. */
   facts(): WorkFacts {
     const now = this.now()
-    const c = this.d.count()
+    const { waits, ...c } = this.d.count()
     this.note(c.working > 0)
     // Work stops when an agent begins to wait, but nothing is finished before the person answered.
     if (!c.needsYou && this.waiting) this.waitEnded = now
     this.waiting = c.needsYou > 0
+    // Nor before what an agent waited for is through. `finishedAt` stays what older phones know.
+    if (!waits?.waits && this.resting) this.restEnded = now
+    this.resting = !!waits?.waits
     const items = this.d.items?.()
     if (items) this.spans.see(items, now, (c, at) => this.d.finished?.(c, at) ?? false)
+    const finishedAt = Math.max(this.idleSince ?? now, this.waitEnded)
+    const finished = !waits?.waits && this.spans.finished
     return {
       ...c,
       ...(items ? { more: this.spans.more() } : {}),
@@ -367,7 +417,17 @@ export class WorkActivity {
       until: now + WORK.freshMs,
       ...(c.working > 0 && this.since !== undefined ? { since: this.since } : {}),
       ...(c.working === 0 && c.needsYou === 0
-        ? { finishedAt: Math.max(this.idleSince ?? now, this.waitEnded) }
+        ? {
+            finishedAt,
+            ...(waits && items
+              ? {
+                  rest: {
+                    ...waits,
+                    ...(finished ? { finished: Math.max(finishedAt, this.restEnded) } : {})
+                  }
+                }
+              : {})
+          }
         : {})
     }
   }
@@ -425,7 +485,11 @@ export class WorkActivity {
         else again = true
         continue
       }
-      if (phase === 'finished' && was !== 'finished' && idleFor < WORK.settleMs) {
+      if (
+        phase === 'finished' &&
+        was !== 'finished' &&
+        (idleFor < WORK.settleMs || this.spans.settling)
+      ) {
         again = true
         continue
       }
@@ -452,13 +516,15 @@ export class WorkActivity {
         (['needsYou', 'working', 'ready', 'done', 'total', 'chat', 'request'] as const).some(
           (k) => r.sent![k] !== facts[k]
         )
+      // "Finished" or "Nothing running", and who waits: the words at the top, so like a number.
+      const rested = !!r.sent && JSON.stringify(r.sent.rest) !== JSON.stringify(facts.rest)
       const told = !!r.sent && JSON.stringify(r.sent.more) !== JSON.stringify(facts.more)
       if (
         !r.unsure &&
         !moved &&
         !asks &&
         !other &&
-        !(counted && quiet >= WORK.countGapMs) &&
+        !((counted || rested) && quiet >= WORK.countGapMs) &&
         !(told && quiet >= WORK.moreGapMs) &&
         quiet < WORK.heartbeatMs
       )

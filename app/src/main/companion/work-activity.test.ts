@@ -431,7 +431,7 @@ describe('Live Activity from the Mac', () => {
     expect(sealWork(key, f).length).toBe(blob.length)
   })
 
-  it.each(['work-activity', 'work-activity-more'])(
+  it.each(['work-activity', 'work-activity-more', 'work-activity-rest'])(
     'the fixture the phone opens too: %s',
     (name) => {
       const v = JSON.parse(
@@ -472,7 +472,7 @@ describe('what counts as working', () => {
         ready: 2
       })
     )
-    expect(c).toEqual({ needsYou: 0, working: 3, ready: 2, chat: 'agent' })
+    expect(c).toEqual({ needsYou: 0, working: 3, ready: 2, chat: 'agent', waits: { waits: 0 } })
   })
   it('steps only for the one agent that works', () => {
     const c = countWork(
@@ -487,8 +487,28 @@ describe('what counts as working', () => {
     h.gates.add('solo')
     const items: WorkItem[] = []
     const t = { ...(tools([]) as object), promptSince: () => T } as never
-    expect(countWork(t, items)).toEqual({ needsYou: 1, working: 0, ready: 0, chat: 'solo' })
+    expect(countWork(t, items)).toMatchObject({ needsYou: 1, working: 0, ready: 0, chat: 'solo' })
     expect(items).toMatchObject([{ state: 'ask', kind: 'permission', at: T }])
+  })
+  it('who waits for something else, and whether all of it is CI or a review', () => {
+    const count = (waiting: number, checks?: boolean): WorkCount['waits'] =>
+      countWork({
+        ...(tools([], { waiting }) as object),
+        ...(checks === undefined ? {} : { waitsForChecks: () => checks })
+      } as never).waits
+    expect(count(0, true)).toEqual({ waits: 0 })
+    expect(count(2, true)).toEqual({ waits: 2, checks: true })
+    expect(count(2, false)).toEqual({ waits: 2 })
+    expect(count(2)).toEqual({ waits: 2 })
+  })
+  it('the Conductor itself is marked: its end says nothing of the agents', () => {
+    h.busy = [
+      ['main', 'w'],
+      ['solo', 'x']
+    ]
+    const items: WorkItem[] = []
+    countWork(tools([]), items)
+    expect(items.map((i) => i.main)).toEqual([true, undefined])
   })
   it('a tap opens the agent that needs you, with its request', () => {
     const c = countWork(
@@ -774,6 +794,135 @@ describe('the summary says only what is known', () => {
       expect(JSON.stringify(last())).not.toContain('Title')
     }
   )
+})
+
+describe('nothing runs: finished or not', () => {
+  // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+  const card = () => {
+    const x = setup()
+    const live = { items: [item('a', 'work')], waits: 0, bad: new Set<string>() }
+    const d = (x.w as unknown as { d: Record<string, unknown> }).d
+    const count = (): void =>
+      void (x.s.count = {
+        needsYou: live.items.filter((i) => i.state === 'ask').length,
+        working: live.items.filter((i) => i.state === 'work').length,
+        ready: 0,
+        waits: { waits: live.waits, ...(live.waits ? { checks: true as const } : {}) }
+      })
+    d.items = () => live.items
+    d.finished = (c: string) => !live.bad.has(c)
+    const pass = (ms: number): void => {
+      for (let t = 0; t < ms; t += 5000) {
+        x.s.now += 5000
+        count()
+        x.w.look()
+      }
+    }
+    count()
+    x.w.register(phone)
+    pass(MIN)
+    return { ...x, live, pass }
+  }
+  it('it finished and nobody waits: since when', () => {
+    const { s, live, pass, last } = card()
+    expect(last()).not.toHaveProperty('rest')
+    live.items = []
+    pass(MIN)
+    expect(last().rest).toEqual({ waits: 0, finished: s.now - MIN + 5000 })
+    // The words an older phone reads are as they were.
+    expect(last()).toMatchObject({ needsYou: 0, working: 0, finishedAt: s.now - MIN + 5000 })
+  })
+  it('it waits for CI: not finished; through and ready: finished from then on', () => {
+    const { s, live, pass, last } = card()
+    const stopped = s.now + 5000
+    live.items = []
+    live.waits = 1
+    live.bad.add('a')
+    pass(2 * MIN)
+    expect(last().rest).toEqual({ waits: 1, checks: true })
+    expect(last().finishedAt).toBe(stopped)
+    live.waits = 0
+    live.bad.clear()
+    pass(MIN)
+    expect(last().rest).toEqual({ waits: 0, finished: s.now - MIN + 5000 })
+    expect(last().finishedAt).toBe(stopped)
+  })
+  it('another one finished while one waits: not finished either', () => {
+    const { live, pass, last } = card()
+    live.items = []
+    live.waits = 1
+    pass(MIN)
+    expect(last().rest).toEqual({ waits: 1, checks: true })
+  })
+  it('stopped or failed: nothing is said to be finished; closed after it finished: it stays', () => {
+    const { live, pass, last } = card()
+    live.bad.add('a')
+    live.items = []
+    pass(MIN)
+    expect(last().rest).toEqual({ waits: 0 })
+    live.bad.clear()
+    live.items = [item('b', 'work')]
+    pass(MIN)
+    live.items = []
+    pass(MIN)
+    const { finished } = last().rest!
+    expect(finished).toBeDefined()
+    live.bad.add('b')
+    pass(5 * MIN)
+    expect(last().rest).toEqual({ waits: 0, finished })
+  })
+  it('the last one counts; two in one look only when both finished', () => {
+    for (const [first, then, ok] of [
+      [['b'], ['a'], true],
+      [['a'], ['b'], false],
+      [['a', 'b'], [], false],
+      [['a', 'c'], [], true]
+    ] as [string[], string[], boolean][]) {
+      const { live, pass, last } = card()
+      live.bad.add('b')
+      const by = (l: string[]): WorkItem[] => l.map((c) => item(c, 'work'))
+      live.items = by([...first, ...then])
+      pass(MIN)
+      live.items = by(then)
+      pass(MIN)
+      live.items = []
+      pass(MIN)
+      expect(['finished' in last().rest!, first, then]).toEqual([ok, first, then])
+    }
+  })
+  it("the Conductor answers a stopped agent's end: still not finished; alone, its own end counts", () => {
+    const { live, pass, last } = card()
+    const main = { ...item('m', 'work'), main: true as const }
+    live.bad.add('a')
+    live.items = [main]
+    pass(MIN)
+    live.items = []
+    pass(MIN)
+    expect(last().rest).toEqual({ waits: 0 })
+    live.items = [main]
+    pass(MIN)
+    live.items = []
+    pass(MIN)
+    expect(last().rest).toHaveProperty('finished')
+  })
+  it('nobody saw it end (the Mac slept, a restart): not said to be finished', () => {
+    const { s, w, live, pass, last } = card()
+    w.leaving()
+    s.now += 4 * 60 * MIN
+    live.items = []
+    w.back()
+    pass(MIN)
+    expect(last().away).toBeUndefined()
+    expect(last().rest).toEqual({ waits: 0 })
+    const again = card()
+    again.live.items = []
+    const d = (again.w as unknown as { d: ConstructorParameters<typeof WorkActivity>[0] }).d
+    const fresh = new WorkActivity({
+      ...d,
+      count: () => ({ needsYou: 0, working: 0, ready: 1, waits: { waits: 0 } })
+    })
+    expect(fresh.facts().rest).toEqual({ waits: 0 })
+  })
 })
 
 describe('on this Mac', () => {

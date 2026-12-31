@@ -58,11 +58,13 @@ function noteStarted(now: number): void {
  */
 export function countWork(
   tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork'> &
-    Partial<Pick<ConductorTools, 'promptSince'>>,
+    Partial<Pick<ConductorTools, 'promptSince' | 'waitsForChecks'>>,
   /** Filled with who they are, for the taller card. */
   items: WorkItem[] = []
 ): WorkCount {
   const c: WorkCount = { needsYou: 0, working: 0, ready: 0 }
+  let waits = 0
+  let checks = true
   let needs: { chat: string; request?: string } | undefined
   let busy: { chat: string } | undefined
   let steps: { done: number; total: number } | undefined
@@ -70,6 +72,10 @@ export function countWork(
     c.needsYou += p.needsYou
     c.working += p.working
     c.ready += p.ready ?? 0
+    if (p.waiting) {
+      waits += p.waiting
+      checks &&= !!tools.waitsForChecks?.(p.workspaceId)
+    }
     if (!p.needsYou && !p.working) continue
     for (const a of tools.agentsAtWork(p.workspaceId)) {
       items.push({
@@ -95,7 +101,9 @@ export function countWork(
     items.push({
       chat,
       project: workspace ?? '',
-      title: conductorOfMain(getDb(), chat) ? 'Conductor' : getChat(chat)?.title || 'Chat',
+      ...(conductorOfMain(getDb(), chat)
+        ? { title: 'Conductor', main: true as const }
+        : { title: getChat(chat)?.title || 'Chat' }),
       ...(waits
         ? { state: 'ask' as const, kind: 'permission' as const, at: tools.promptSince?.(chat) }
         : { state: 'work' as const, at: started.get(chat)?.at })
@@ -111,6 +119,7 @@ export function countWork(
   const open = needs ?? busy
   return {
     ...c,
+    waits: { waits, ...(waits && checks ? { checks: true as const } : {}) },
     ...(c.working === 1 && steps ? steps : {}),
     ...(open ? { chat: open.chat } : {}),
     ...(needs?.request ? { request: needs.request } : {})

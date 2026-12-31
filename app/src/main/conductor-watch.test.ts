@@ -25,7 +25,7 @@ vi.mock('./store', () => ({
   setChatTitle: () => undefined
 }))
 
-const { agentsAtWork, finishedAt, promptSince, setStoppedProbe, failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
+const { agentsAtWork, waitsForChecks, finishedAt, promptSince, setStoppedProbe, failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
 const { mainEditNote } = await import('./main-edits')
 const { enableConductor, connectChat, getConductor } = await import('./conductor-store')
 
@@ -96,6 +96,23 @@ describe('conductor: what the workers say without being asked', () => {
     expect(promptSince('wk')).toBeGreaterThan(Date.now() - 5000)
     hookBus.emit('approval-end', { requestId: 'r1' })
     expect(promptSince('wk')).toBeUndefined()
+  })
+
+  it('"for CI or a review" only when that is what every waiting agent waits for', () => {
+    const db = h.db as InstanceType<typeof Database>
+    const put = (why: string, id = 'wk'): void =>
+      void db.prepare("UPDATE chats SET conductorState = 'waiting', conductorStateWhy = ?, conductorStateBy = 'agent' WHERE id = ?").run(why, id)
+    expect(waitsForChecks('w1')).toBe(false)
+    const got = ['CI', 'review', 'CI, checks every 5 min', 'Apple review (+1 more)', 'deploy', 'a reply', 'review fixes', 'not on main yet', 'asks you: ship it?'].map((why) => {
+      put(why)
+      return waitsForChecks('w1')
+    })
+    expect(got).toEqual([true, true, true, true, false, false, false, false, false])
+    put('CI')
+    db.prepare("INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('w2', 'w1', 'Other', 3)").run()
+    connectChat(h.db as never, 'w1', 'w2')
+    put('a reply', 'w2')
+    expect(waitsForChecks('w1')).toBe(false)
   })
 
   it('finished, for the Live Activity: ready or done; not waiting, put off, idle, stopped, closed or failed', () => {
