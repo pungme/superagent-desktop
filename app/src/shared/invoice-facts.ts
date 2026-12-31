@@ -10,6 +10,8 @@ export interface Facts {
   date?: string
   /** The paper itself calls that day its invoice date, and no other. Else it may be when it is due, or was ordered. */
   dated?: true
+  /** The months it could be of, when its own day is in doubt: it is asked about in each. */
+  maybe?: string[]
   /** It calls itself a receipt: the invoice it is for may be here too, also in the month before. */
   receipt?: true
   /** In cents. */
@@ -27,6 +29,8 @@ export interface Doubt {
   of: 'amount' | 'cur' | 'date' | 'name' | 'scan' | 'unread' | 'part' | 'second' | 'month'
   /** A short sentence for the person. */
   say: string
+  /** The line it speaks of: left out by the person, there is nothing to ask any more. */
+  by?: string
 }
 /** A doubt goes with the correction of its own field, or once the person said they checked that one. The page has the same rule (catalog/invoices.html). */
 export const openDoubts = (d: Doubt[] = [], p?: { mine?: string[]; seen?: string[] }): Doubt[] => d.filter((x) => !p?.mine?.includes(x.of) && !p?.seen?.includes(x.of))
@@ -123,11 +127,43 @@ export function datesIn(line: string): Dated[] {
 }
 const MONTH_NAME = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join('|')
 const DATED = /invoice date|date of (issue|invoice)|issue date|issued|billing date|receipt date|date paid|paid on|payment date|rechnungsdatum|belegdatum|ausgestellt|date de (la )?facture|date d['’]émission|fecha( de (la )?(factura|emisión))?|data (fattura|di emissione|documento)|factuurdatum|számla kelte|kiállítás|^\W*(date|datum|data)\b/i
-/** Of those, the ones that say nothing else than when the invoice was made; not when it was paid, and no "Date of order". */
-const DATED_SURE = new RegExp(`${/invoice date|date of (issue|invoice)|issue date|billing date|receipt date|rechnungsdatum|belegdatum|date de (la )?facture|date d['’]émission|fecha de (la )?(factura|emisión)|data (fattura|di emissione)|factuurdatum|számla kelte/.source}|^\\W*(date|datum|data|fecha|issued|issued on|ausgestellt am)\\s*[:.]?\\s*(?=\\d|(${MONTH_NAME})\\.? \\d|$)`, 'iu')
-/** "Rechnung Nr. 5 vom 28.11.2026", and nothing else on the line. Such a line may also name an older one: it is the paper's own only when no other day but a due one is on it, and it takes nothing back or off. */
-const RECHNUNG_VOM = /^\W*rechnung\s*(?:(?:nr|no|nummer)\b)?[.:#\s]*(?:[\w/.-]*\d[\w/.-]*)?\s*vom\s+\d{1,2}\.\s?(?:\d{1,2}\.|\p{L}+)\s?\d{2,4}\W*$/iu
-const OF_ANOTHER = /storn|gutschrift|abzgl|abzüglich|mahnung|erinnerung|(?<!\p{L})(zu|zur|zum|für|betr\p{L}*)\W*$/imu
+/** The labels that name an invoice's own day, and those of a credit note's. */
+const CREDIT_DAY = /credit (?:note |memo )?date|date of (?:the |this )?credit note|gutschrifts?datum|datum der gutschrift|stornodatum|date (?:de l['’]|d['’])avoir/i
+const INVOICE_DAY = new RegExp(`invoice date|date of (?:issue|invoice)|issue date|billing date|receipt date|rechnungsdatum|belegdatum|date de (?:la )?facture|date d['’]émission|fecha de (?:la )?(?:factura|emisión)|data (?:fattura|di emissione)|factuurdatum|számla kelte|${CREDIT_DAY.source}`, 'i')
+const PLAIN_DAY = new RegExp(`^\\W*(date|datum|data|fecha|issued|issued on|ausgestellt am)\\s*[:.]?\\s*(?=\\d|(${MONTH_NAME})\\.? \\d|$)`, 'iu')
+/** "Rechnung Nr. 5 vom 28.11.2026", and nothing else on the line. */
+const RECHNUNG_VOM = /^\W*\p{L}*rechnung\s*(?:(?:nr|no|nummer)\b)?[.:#\s]*(?:[\w/.-]*\d[\w/.-]*)?\s*vom\s+\d{1,2}\.\s?(?:\d{1,2}\.|\p{L}+)\s?\d{2,4}\W*$/iu
+/** Papers about another invoice, by what they call themselves on top. Not "reminders cost 5 EUR". */
+const CREDITS = /^\W*(?:\p{L}+\s+){0,2}?(?:storno(?!datum)\p{L}*|gutschrift(?!s?datum)|credit (?:note|memo|invoice)|refund(?! polic)|rechnungskorrektur|korrekturrechnung|correct(?:ed|ion) invoice|cancel\p{L}* invoice|cancellation|facture (?:d['’]avoir|rectificative|d['’]annulation)|note de crédit|nota di credito|creditnota|nota de crédito)(?!\p{L})|^\W*avoir(?!\p{L})(?=\s*(?:$|\W|n\W?[°oº]|\d))/iu
+const REMINDS = /^\W*(?:[\p{L}\d]+\W+){0,2}?(?:\p{L}*mahnung|\p{L}*erinnerung|reminder(?! fee)|overdue|rappel|relance|mise en demeure|recordatorio|sollecito)(?!\p{L})/iu
+/** "Less invoice 76", "abzgl. Anzahlung": another invoice is taken off. Not a discount. */
+const TAKES_OFF = /(?<!\p{L})(?:abzgl|abzüglich|less|minus|deduct\p{L}*|moins|déduction|déduire|déduit\p{L}*)(?!\p{L}).{0,40}(?:rechnung|invoice|facture|anzahlung|abschlag|deposit|down payment|advance|acompte|gutschrift|credit note)|(?<!\p{L})(?:anzahlung|abschlagszahlung|down payment|acompte)\W*$/iu
+const TAKES_END = /(?:abzgl|abzüglich|less|minus|moins)\W*$/iu
+/** Said before a label or a number: the day is that one's. */
+const ANOTHERS = /original|ursprüngl|urspr\.|initial|d['’]origine|previous|vorherig|précédent|(?<!\p{L})(?:zu|zur|bezug|relating to|refers? to|reference to|concern\p{L}*|relative? à)(?!\p{L})/iu
+/** What says of the day after it that it is another day than the invoice's. */
+const OTHER_DAY = /\b(?:paid|pay|payments?|orders?|ordered|purchased?|deliver\w*|ship\w*|services?|subscription|until|by|valid|expir\w*|renew\w*|starts?|starting|ends?|ending|from|since|charged?|debit\w*|booking|travel|stay|arrival|departure|warranty|contract|auto-?pay|scheduled|check-?(?:in|out)|events?|takes place|appointment|printed)\b|termin|veranstaltung|gedruckt|rendez-vous|imprimé|bezahlt|gezahlt|zahlung|überweis|bestell|liefer|versand|leistung|gültig|verläng|abgebucht|abbuch|lastschrift|einzug|vertrag|(?<!\p{L})(?:bis|ab|seit)(?!\p{L})|payé|paiement|règlement|commande|livraison|expédi|prestation|valable|jusqu|prélev|abonnement|(?<!\p{L})avant(?!\p{L})/iu
+const DONE_THEN = /^[\d.\p{L} /-]*(?<!\p{L})(?:abgebucht|eingezogen|belastet|fällig|überwiesen|geliefert|versandt)/iu
+const RANGE = /(?:[–—-]|(?<!\p{L})(?:to|bis|until|through|au|à))\s*$/iu
+/** The invoices a line names, "1 of 2" and a day apart. */
+function namedOn(line: string): { at: number; no: string }[] {
+  const days = datesIn(line)
+  return [...line.matchAll(/(?:invoice|\p{L}*rechnungs?|facture|factura|fattura)[ -]*(?:no|number|nr|nummer|numéro|núm|n[°º])?\s*[.:#°º]*\s*((?=[\w/-]*\d)[A-Z0-9][\w/-]*)(?!\s*(?:of|von|de|sur|\/)\s*\d)/giu)]
+    .map((m) => ({ at: m.index + m[0].length - m[1].length, no: m[1].toLowerCase() }))
+    .filter((m) => !days.some((d) => d.at === m.at))
+}
+/** Every day on the paper that nothing calls another day: due, paid, ordered, delivered, a time it is for. */
+function couldBeOwn(lines: string[]): Dated[] {
+  return lines.flatMap((l, i) => {
+    const all = datesIn(l)
+    return all.filter((d, n) => {
+      const before = l.slice(n ? all[n - 1].at + 6 : 0, d.at)
+      const after = l.slice(d.at, all[n + 1]?.at)
+      const label = /\p{L}/u.test(before) || !i || datesIn(lines[i - 1]).length ? before : lines[i - 1]
+      return !DATED_NOT.test(label) && !OTHER_DAY.test(label) && !DONE_THEN.test(after) && !(n && RANGE.test(before)) && !(all[n + 1] && RANGE.test(after)) && !RANGE.test(label)
+    })
+  })
+}
 /** What stands for a receipt on its top. */
 const RECEIPT = /^\W*((your|payment|sales|official)\s+)*(receipt|quittung|zahlungsbeleg|zahlungsbestätigung|kassenbon|reçu|recibo|ricevuta|kvitto|kvittering|kwitancja|betaalbewijs)(?!\p{L})/iu
 export const DATED_NOT = /\bdue\b|fällig|zahlbar|échéance|vencimiento|scadenza|verval|period|zeitraum|next|nächste|\blast\b|letzte|previous|pay by|payable|határid|order date|service date|leistungsdatum/i
@@ -178,6 +214,7 @@ export function cleanCompany(raw: unknown): string {
     .trim()
 }
 
+const dayName = (d: string): string => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
 /** Money in cents as a person reads it on a line about a doubt. */
 const said = (c: number): string => (c / 100).toFixed(2)
 
@@ -195,7 +232,7 @@ export const mayBeInvoice = (text: string): boolean => hasAmount(text) || noTong
 const noTongue = (text: string): boolean => (text.match(COMMON)?.length ?? 0) < 2
 /** Words enough to say something, and in no tongue these rules know: what they say is anybody's guess. */
 export const unknownTongue = (text: string): boolean => (text.match(/\p{L}{2,}/gu)?.length ?? 0) > 5 && noTongue(text)
-export const isCreditNote = (text: string): boolean => /\bcredit note\b|\bgutschrift\b|\bnota di credito\b|\bcreditnota\b|\bnota de crédito\b/i.test(linesOf(text).slice(0, 25).join('\n'))
+export const isCreditNote = (text: string): boolean => /\bcredit note\b|\bgutschrift\b|\bnota di credito\b|\bcreditnota\b|\bnota de crédito\b|\bnote de crédit\b|^\W*(facture d['’])?avoir\W*($|n\W?[°oº]|\d)/im.test(linesOf(text).slice(0, 25).join('\n'))
 
 /** The two readings against the paper. `mailed`: the day it came, only ever to settle which of two readings of "03/04/2026" is meant. */
 export function settle(text: string, p: Proposal | null, mailed?: string): Facts {
@@ -244,34 +281,56 @@ export function settle(text: string, p: Proposal | null, mailed?: string): Facts
     return { date: off(d.other) < off(d.date) ? d.other : d.date, unsure: true }
   }
   const named: Dated[] = []
-  const sure = new Set<string>()
-  const vom = lines.filter((l) => RECHNUNG_VOM.test(l))
-  const itsVom = vom.length === 1 && !OF_ANOTHER.test(lines.join('\n')) && lines.every((l) => l === vom[0] || !datesIn(l).length || DATED_NOT.test(l)) ? vom[0] : undefined
+  /** The labels that name the paper's own day; `other`: that one is of another invoice, by its own line. */
+  const own: { date: string; rank: number; other: boolean }[] = []
+  const ownNo = lines.flatMap(namedOn)[0]?.no
+  let last = ownNo
   lines.forEach((l, i) => {
-    const m = l === itsVom ? RECHNUNG_VOM.exec(l) : DATED.exec(l)
-    if (!m) return
-    const here = datesIn(l).filter((d) => d.at >= m.index)
-    // "Invoice date 28.11.2026  Due date 12.12.2026" on one line: the first is its own.
-    const no = DATED_NOT.exec(l)
-    if (no && !(no.index > m.index && here[0] && here[0].at < no.index)) return
-    const its = here.length ? here.slice(0, 1) : datesIn(lines[i + 1] ?? '').filter((d) => d.at < 3).slice(0, 1)
-    if (l === itsVom || DATED_SURE.test(l)) for (const d of its) sure.add(pick(d).date)
-    named.push(...its)
+    const m = RECHNUNG_VOM.exec(l) ?? CREDIT_DAY.exec(l) ?? DATED.exec(l)
+    const on = namedOn(l)
+    if (m) {
+      const here = datesIn(l).filter((d) => d.at >= m.index)
+      // "Invoice date 28.11.2026  Due date 12.12.2026" on one line: the first is its own.
+      const no = DATED_NOT.exec(l)
+      if (!no || (no.index > m.index && here[0] && here[0].at < no.index)) {
+        const its = here.length ? here.slice(0, 1) : datesIn(lines[i + 1] ?? '').filter((d) => d.at < 3).slice(0, 1)
+        const rank = CREDIT_DAY.test(l) ? 3 : INVOICE_DAY.test(l) || RECHNUNG_VOM.test(l) ? 2 : PLAIN_DAY.test(l) ? 1 : 0
+        const near = on.filter((x) => !its[0] || x.at < its[0].at || !here.length).at(-1)?.no ?? last
+        const other = rank < 3 && (near !== ownNo || ANOTHERS.test(l.slice(0, its[0] && here.length ? its[0].at : l.length)) || /(?<!\p{L})(?:zu|zur|zum|für|betr\p{L}*)\W*$/iu.test(lines[i - 1] ?? ''))
+        if (rank) for (const d of its) own.push({ date: pick(d).date, rank, other })
+        named.push(...its)
+      }
+    }
+    last = on.at(-1)?.no ?? last
   })
   const by = [...new Map(named.map((d) => [pick(d).date, d])).values()]
   const only = [...new Map(every.map((d) => [pick(d).date, d])).values()]
   const claimed = p?.date ? every.find((d) => d.date === p.date || d.other === p.date) : undefined
+  // The clearest label says it, and one that is another invoice's only when there is no better one.
+  const clean = own.some((o) => !o.other) ? own.filter((o) => !o.other) : own
+  const rank = Math.max(0, ...clean.map((o) => o.rank))
+  const sure = new Set(clean.filter((o) => o.rank === rank).map((o) => o.date))
   // Its own invoice date is the one, whatever else is on it.
   const its = sure.size === 1 ? by.find((d) => sure.has(pick(d).date)) : undefined
   const chosen = its ?? (by.length === 1 ? by[0] : by.length > 1 ? by.find((d) => d === claimed || pick(d).date === p?.date) : only.length === 1 ? only[0] : claimed)
-  if (chosen) {
+  // One guard for every label: the day is certain only when nothing on the paper speaks against it.
+  const top = lines.slice(0, 12)
+  const end = mailed ? new Date(Date.parse(mailed) + 7 * 864e5).toISOString().slice(0, 10) : '9'
+  const later = its ? [...new Set(couldBeOwn(lines).map((d) => pick(d).date))].filter((d) => d.slice(0, 7) > pick(its).date.slice(0, 7) && d <= end) : []
+  const about = rank === 3 ? '' : isCreditNote(text) || top.some((l) => CREDITS.test(l)) ? 'the invoice this one takes back' : top.some((l) => REMINDS.test(l)) ? 'the invoice this one reminds of' : clean.some((o) => o.other) || lines.some((l, i) => TAKES_OFF.test(l) || (TAKES_END.test(l) && TAKES_OFF.test(`${l} ${lines[i + 1]}`))) ? 'another invoice it names' : ''
+  const against = !its ? '' : about ? `${dayName(pick(its).date)} may be the day of ${about}.` : later.length ? `${dayName(pick(its).date)} and ${dayName(later[0])} could both be its day.` : ''
+  if (against || sure.size > 1) f.maybe = [...new Set([...sure, ...later].map((d) => d.slice(0, 7)))]
+  // Then it stays with the month it came in, and is asked about there and in the month it names.
+  if (against && mailed && !mailed.startsWith(pick(its!).date.slice(0, 7))) doubt('date', `${against} Check the day.`)
+  else if (chosen) {
     const r = pick(chosen)
     f.date = r.date
-    if (!r.unsure && sure.size === 1 && sure.has(r.date)) f.dated = true
+    if (!r.unsure && !against && sure.size === 1 && sure.has(r.date)) f.dated = true
     if (r.unsure) doubt('date', 'Its date can be read two ways. Check the day.')
+    else if (against) doubt('date', `${against} Check the day.`)
     else if (!by.length && only.length > 1) doubt('date', 'More than one date is on it. Check the day.')
     else if (!f.dated) doubt('date', 'It does not call this its invoice date. Check the day.')
-  } else doubt('date', 'Its date could not be read.')
+  } else doubt('date', sure.size > 1 ? `${[...sure].map(dayName).join(' and ')} could both be its day. Check the day.` : 'Its date could not be read.')
 
   if (lines.slice(0, 12).some((l) => RECEIPT.test(l))) f.receipt = true
 

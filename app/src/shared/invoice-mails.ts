@@ -48,6 +48,8 @@ export interface OpenMail {
   late?: string
   /** It came in the month after and does not say that it is of this one: named on the page, not for the accountant. */
   after?: true
+  /** The marks of papers in it that could be of this month, by a day that may be another invoice's. */
+  papers?: string[]
   /** It keeps nothing open: "Belongs to November 2026". */
   quiet?: string
 }
@@ -199,7 +201,7 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
   const goes = alike.every((h) => h.certain && goesFirst(x.facts, h.r.facts!))
   const over = goes ? [...alike.map((h) => h.r), ...shaky(own)] : []
   const first = goes ? undefined : (alike.find((h) => h.certain) ?? alike[0])
-  const beside = first && { line: first.r, sure: first.certain }
+  const beside = first && { line: first.r, sure: alike.every((h) => h.certain) }
   // The line it had, or one that waits for a paper. A line whose own paper has gone waits for that one, not for another,
   // and one of a company that is known by its address does not take a paper from elsewhere: it is still missing.
   const waits = own.filter((r) => r.state !== 'found' && !(address && r.site !== via))
@@ -211,7 +213,8 @@ export function place(x: Coming, lines: Line[], known: Sited[], around: Line[] =
     address,
     // Nobody could read it at all: that doubt says it already.
     x.facts.doubts.some((d) => d.of === 'unread') ? undefined : nameDoubt(x.text, x.facts.company, { name, site: site || x.site }, x.from),
-    ...(beside ? [] : [...new Set([...shaky(theirs).map((r) => twinIn(r.month)), ...how.filter((h) => !alike.includes(h) && (h.is !== 'maybe' || !h.r.month || Math.abs(monthsTo(h.r.month, x.facts.date)) < 3)).map((h) => twinIn(h.r.month))])].slice(0, 1).map((say) => ({ of: 'second' as const, say })))
+    // One the person left out does not count: nothing to ask about it.
+    ...(beside ? [] : [...shaky(theirs), ...how.filter((h) => !alike.includes(h) && (h.is !== 'maybe' || !h.r.month || Math.abs(monthsTo(h.r.month, x.facts.date)) < 3)).map((h) => h.r)].filter((r) => !r.out).slice(0, 1).map((r) => ({ of: 'second' as const, say: twinIn(r.month), by: r.id })))
   ].filter((d) => !!d)
   return { end: 'filed', over, ...(beside ? { beside } : {}), ...(old ? { old } : {}), key: old?.key ?? (apart ? `${x.key}@${via || 'unknown'}` : x.key), site, doubts, ...(via === undefined ? {} : { via }), ...(address ? { strange: true as const } : {}) }
 }

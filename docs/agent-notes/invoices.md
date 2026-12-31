@@ -45,12 +45,19 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
     Same number with another sum, or a receipt of that sum with no invoice number ('maybe'): both count, with a doubt.
   - `restsOn` asks it anew each time: when the counted one is gone, the other counts again; left out by the person, it is asked about.
     `stepBack` changes the other month, and so does `putRow` when a line another month leans on goes or returns: `changed`, its table is old.
+  - **One guard for every date label** (`settle`): a labelled day is certain only when nothing on the paper speaks against it: a credit note, a reminder,
+    another invoice taken off (`CREDITS`, `REMINDS`, `TAKES_OFF`), a label that names another invoice or says "original", or another day in a later month
+    that could be its own (`couldBeOwn`; `OTHER_DAY` and `DATED_NOT` list what is no own day: due, paid, stay, delivery…). "Credit note date" and
+    "Gutschriftsdatum" are own days. In doubt the paper is filed in the month it came, and `Facts.maybe` names it in the other month too (`OpenMail.papers`);
+    the answer on its line settles both. An unknown word asks once too often, never too little: add ordinary ones to `OTHER_DAY` (`invoice-days.test.ts`).
+  - A hint about a like paper goes when that paper is left out (`Doubt.by`, `near` on the page).
+  - Known and left: "It is the same", then "Leave out" on the counted one: the expense counts nowhere. Both are the person's presses, the page says so.
   - **The month of a paper** is proven only by its own invoice date (`Facts.dated`). Any other day (due, ordered, paid) has the doubt "Check the day"
     when filed. Mailed in another month, before or after, such a paper is never filed, but named (`OpenMail.after`: not for the accountant, never
     Missing). "Rechnung … vom" is its own date only as a whole line, with no other day but due ones and no Storno, Gutschrift or abzgl. Unless it is here already (`monthOf`).
   - `endsOf` (mails): open until filed; until a line stands for that very mail (`Rec.mail`, set by `standFor`; a left-out line keeps only the
     mail it had); or
-    until the person settles it ("I have it" / "Not an invoice"). Named on the page, in the table and the draft; while one is, no month is whole.
+    until the person settles it ("I have it" / "Not an invoice"). Named on the page, in the table and the draft; while one is, the month never says "Nothing is open."
   - No mail ends without a word on the page: word lists (`FRESH`, `PAST`) only choose between "open" and a quiet line.
   - Quiet lines (`months.quiet`): of another month by its own invoice date (`Facts.dated`; a due or order day is no proof), speaks of one that is
     here (`isHere`), an advert, a mail of the next month that names none while the company has one here.
@@ -59,7 +66,9 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
   `strangeSite` keeps the app from opening one that only a mail gave under a known name. A paper from an address that is not known for its name gets a line of its own (`Rec.strange`), so the company stays missing.
   "This address is theirs" (`learnTheirs`, `Sender.theirs`) settles one site for one name for good; never for gmail or a billing service. A forwarded paper goes under its issuer (`passesOn`). Only the person removes a
   doubt: `said`, `outFor` tie `mine`/`seen`/`out` to that one paper. Doubts say what they are about (`openDoubts`).
-- The headline says "All … are here" only with no open mail, no doubt, no saved file left aside. A mail's id starts with the month of the look (`2026-12:`): the same mail can be open in two months.
+- **The headline is a count and a sum, never a promise** (`tallyWords`, the page, the draft, the agent's answer): "10 invoices found, €60.00", then what is
+  missing or to check. Never "All … are here": nobody can know that. With nothing open one quiet line says "Nothing is open."; a stopped look says
+  that it stopped, and the bar says "You stopped it." (`start.over`), not "Done". What the person is told to press is cut from the accountant's draft. A mail's id starts with the month of the look (`2026-12:`): the same mail can be open in two months.
 - **Which mails:** only those whose subject or sender speaks of an invoice (`mayBill`; `NAMED` is the one word list, for papers too). The page says so.
 - **Saved files:** every one not taken is listed by name (`takeIn`), also links, folders and pictures we cannot read.
 - **The lock:** `invoicesBeforeTool` (`main/invoices-guard.ts`) in the Claude and Antigravity hooks and in `scrubOutputs`

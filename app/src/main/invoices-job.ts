@@ -240,6 +240,7 @@ export function resting(id: string, month: string): { name: string; why: string;
 }
 const money = (c: number | undefined): number | undefined => (c === undefined ? undefined : c / 100)
 
+const leftBy = (id: string, row: string, page: Map<string, Page>): boolean => { const o = rowsOf(id, row.slice(0, 7)).find((x) => x.id === row); return isOut(page.get(row), o?.mark) }
 /** What stands for this one now: the paper's word, and the person's over it. */
 export interface Known { rec: Rec; name: string; date?: string; amount?: number; cur?: string; tax?: number; number?: string; doubts: Doubt[]; state: RowState }
 export function known(id: string, month: string): Known[] {
@@ -254,7 +255,7 @@ export function known(id: string, month: string): Known[] {
       const date = own('date', f?.date)
       // Corrected into another month: it may be booked there too. The page has the same rule.
       const strays: Doubt[] = rec.state === 'found' && mine.has('date') && date && date.slice(0, 7) !== month ? [{ of: 'month', say: `Its day is in ${monthWords(date.slice(0, 7))}. Leave it out here if it counts there.` }] : []
-      return { rec, state: rec.state, name: cleanCompany(own('name', rec.name)) || rec.name, date, amount: own('amount', money(f?.amount)), cur: own('cur', f?.cur), tax: own('tax', money(f?.tax)), number: own('number', f?.number), doubts: openDoubts([...(f?.doubts ?? []), ...strays], p) }
+      return { rec, state: rec.state, name: cleanCompany(own('name', rec.name)) || rec.name, date, amount: own('amount', money(f?.amount)), cur: own('cur', f?.cur), tax: own('tax', money(f?.tax)), number: own('number', f?.number), doubts: openDoubts([...(f?.doubts ?? []).filter((d) => !d.by || !leftBy(id, d.by, page)), ...strays], p) }
     })
 }
 export const tallyOf = (rows: Known[]): Tally => tally(rows.map((k) => ({ ...k, doubts: k.doubts.map((d) => d.say) })))
@@ -275,7 +276,20 @@ function mailEnds(id: string, month: string): ReturnType<typeof endsOf> {
   const none = new Set(said.filter((m) => m.ok === 'not').map((m) => m.id.slice(8)))
   const page = onPage(id)
   const rows = rowsOf(id, month).map((r) => (restsOn(id, r, page) ? { ...r, state: 'beside' } : r))
-  return endsOf(mailsOf(id, month).filter((m) => !none.has(m.id.slice(8))), rows, here, settled)
+  // A paper that could be of two months is asked about in both, until the person has said its day on its line.
+  const lines = new Map([0, ...AROUND].map((n) => monthAfter(month, n)).flatMap((m) => rowsOf(id, m).filter((r) => r.mark && r.state === 'found').map((r) => [r.mark!, { m, r }] as const)))
+  const settledIn = (mark: string): string | undefined => {
+    const at = lines.get(mark)
+    if (!at || isOut(page.get(at.r.id), mark)) return undefined
+    const p = saidOf(page.get(at.r.id), at.r)
+    const day = p?.mine?.includes('date') ? String(p.date ?? '') : at.r.facts?.date
+    return openDoubts(at.r.facts?.doubts, p).some((d) => d.of === 'date') || (at.m !== month && day?.startsWith(month)) ? undefined : at.m
+  }
+  const mails = mailsOf(id, month).map((m) => {
+    const at = m.papers?.map(settledIn)
+    return at?.every((x) => x) ? { ...m, quiet: `Its invoice is in ${monthWords(at[0]!)}` } : m
+  })
+  return endsOf(mails.filter((m) => !none.has(m.id.slice(8))), rows, here, settled)
 }
 /** The mails before this month in which its month's look found a paper of this one. */
 export const mailsBefore = (id: string, month: string): Set<string> => new Set(mailsOf(id, monthAfter(month, -1)).filter((m) => m.quiet && m.id.endsWith(month)).map((m) => m.id.slice(8, -7)))
@@ -295,9 +309,12 @@ export function tellMails(id: string, month: string, gone: OpenMail[] = []): voi
 }
 /** For the accountant: without mails of the month after that may be of that one. */
 export const mailsToSay = (id: string, month: string): OpenMail[] => openMails(id, month).filter((m) => !m.after)
-/** All that is still open of a month, in words. Empty is the only thing that lets anybody call it whole. */
+/** All that is still open of a month, in words. Nobody ever says that a month is whole: only that nothing is open. */
 export const leftOf = (id: string, month: string, mails = openMails(id, month)): string => [cutOf(id, month), mailWords(mails), ...resting(id, month).filter((r) => !r.sure).map((r) => `${r.name}: one more paper is not counted. ${r.why}`)].filter(Boolean).join(' ')
-export const words = (id: string, month: string): string => tallyWords(tallyOf(known(id, month)), month, leftOf(id, month))
+export const words = (id: string, month: string): string => {
+  const m = keptIn(paths(id)).lists('months').find((x) => x.id === month) as { aside?: unknown[] } | undefined
+  return tallyWords(tallyOf(known(id, month)), month, [leftOf(id, month), m?.aside?.length ? 'A file the person saved is not counted: the page says why.' : ''].filter(Boolean).join(' '))
+}
 /** Companies the person left out because there is nothing to expect: not asked about next month. */
 export const leftOut = (id: string, month: string): Rec[] => {
   const page = onPage(id)
@@ -342,6 +359,7 @@ export function putRow(id: string, month: string, r: Rec, picture?: Buffer | nul
     note: r.note ?? (r.why ? WHY[r.why] : ''),
     doubts: f?.doubts.map((d) => d.say) ?? [],
     about: f?.doubts.map((d) => d.of) ?? [],
+    near: f?.doubts.map((d) => d.by ?? '-') ?? [],
     // The page offers "This address is theirs" with it.
     address: (r.strange || r.note?.includes(NOT_OPENED)) && ownable(r.via ?? r.site) ? (r.via ?? r.site) : ''
   }
@@ -389,7 +407,7 @@ export function standFor(id: string, j: Job): void {
   const page = onPage(id)
   for (const m of openMails(id, j.month)) {
     // One of the days before, or of the month after, is named by itself: its company may owe nothing for this month.
-    if (m.day < `${j.month}-01` || m.after) continue
+    if (m.day < `${j.month}-01` || m.after || m.papers) continue
     const why = m.site ? 'site' : 'nowhere'
     const theirs = rowsOf(id, j.month).filter((r) => r.key === m.key && !restsOn(id, r, page))
     if (!theirs.length) addMissing(id, j, { key: m.key, name: m.name, site: m.site, why, note: m.note, mail: m.id })

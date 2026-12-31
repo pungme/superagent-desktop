@@ -85,12 +85,13 @@ it('its agent has no shell, no mail, no other web and no other file', () => {
 
 it('a month with something missing is never called complete, and nothing unread is added up', () => {
   const t = tally([{ name: 'A', state: 'found', amount: 10.1, cur: 'EUR' }, { name: 'B', state: 'found', amount: 20.2, cur: 'EUR' }, { name: 'C', state: 'found', doubts: ['x'] }, { name: 'D', state: 'needs' }])
-  expect(tallyWords(t, '2026-12')).toBe('December 2026: 3 of 4 invoices, EUR 30.30. Missing: D. 1 to check.')
+  expect(tallyWords(t, '2026-12')).toBe('December 2026: 3 invoices found, EUR 30.30. 1 missing: D. 1 to check.')
   expect(tallyWords(tally([]), '2026-12')).toBe('No invoices found for December 2026.')
 })
 
 it('a month of which something was left out is never told as whole (R6)', () => {
-  expect(tallyWords(tally([{ name: 'A', state: 'found', amount: 1, cur: 'EUR' }]), '2026-12', 'One mail could not be read whole.')).toBe('December 2026: 1 of 1 invoices, EUR 1.00. Still open: One mail could not be read whole.')
+  expect(tallyWords(tally([{ name: 'A', state: 'found', amount: 1, cur: 'EUR' }]), '2026-12', 'One mail could not be read whole.')).toBe('December 2026: 1 invoice found, EUR 1.00. Still open: One mail could not be read whole.')
+  expect(tallyWords(tally([{ name: 'A', state: 'found', amount: 1, cur: 'EUR' }]), '2026-12')).toBe('December 2026: 1 invoice found, EUR 1.00. Nothing is open.')
   expect(tallyWords(tally([]), '2026-12', 'Some mails were left out.')).toContain('Still open')
 })
 

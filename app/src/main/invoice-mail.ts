@@ -123,6 +123,9 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
   /** The months in which a paper of it is here already. */
   const there = new Set<string>()
   const early = m.date.slice(0, 10) < `${p.month}-01`
+  /** Papers that could be of this month and are asked about, wherever they are filed. */
+  const asked: string[] = []
+  let again = false
   let gaveUp = 0
   // The first reason is enough. `note`: the same for a company that has nothing here.
   let unread: string | undefined
@@ -197,8 +200,12 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
         const at = own ? undefined : d.where?.({ ...to, facts, text: paper.text, kind, data, mark, via: who.site })
         if (own) elsewhere.add(of)
         else if (at === p.month) kept = true
-        else if (at) there.add(at)
-        else if (!p.last) return void p.again.push(m)
+        else if (facts.maybe?.includes(p.month) && !own) {
+          asked.push(mark)
+          unread = `the day on its invoice is not clear: ${facts.doubts.find((x) => x.of === 'date')!.say.replace(/\.? Check the day\.$/, '')}`
+        } else if (at) there.add(at)
+        // The other papers of this mail are filed first: its invoice may be one of them.
+        else if (!p.last) again = true
         else not('the day on its invoice is not clear, so it may be of another month', 'The day on the invoice in their mail is not clear. Look at it yourself.')
         continue
       }
@@ -219,6 +226,7 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
     if (d.stopped()) return
     not('it did not open', 'That mail could not be read. Look again later.')
   }
+  if (again) return void p.again.push(m)
   if (elsewhere.size && !kept && alsoSpeaksOf(p.month, [...elsewhere], text)) not('it also speaks of an invoice of this month')
   const open: OpenMail = {
     // Of this month's look: the same mail may be open in the month around too.
@@ -227,6 +235,7 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
     why: unread ?? NOTHING,
     ...(note ? { note } : {}),
     ...(unread ? { unread: true as const } : {}),
+    ...(asked.length ? { papers: asked } : {}),
     ...spokenOf(m.subject, text)
   }
   const quiet = (id: string, words: string): void => void p.open.push({ ...open, id: `${open.id}${id}`, quiet: words })
@@ -244,7 +253,7 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
   for (const of of elsewhere) quiet(of, `Belongs to ${monthWords(of)}`)
   if (!unread && (kept || elsewhere.size || there.size)) return
   if (!unread && !files && !mayBill(m.subject, m.sender) && isAd(m.subject, text)) return quiet('ad', 'Read as advertising')
-  if (!mailed.startsWith(p.month) && !speaksOf(p.month, `${m.subject}\n${text}`)) open.after = true
+  if (!asked.length && !mailed.startsWith(p.month) && !speaksOf(p.month, `${m.subject}\n${text}`)) open.after = true
   if (!unread && !mailed.startsWith(p.month) && !speaksOf(p.month, `${m.subject}\n${text}`)) {
     const of = [1, 0, -1, -2].map((n) => monthAfter(mailed.slice(0, 7), n)).find((x) => x !== p.month && speaksOf(x, m.subject))
     if (of) return quiet(of, `Belongs to ${monthWords(of)}`)

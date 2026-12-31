@@ -71,7 +71,10 @@ export interface AppStart {
    * A list whose entries each wait for the agent until `done` is set: each has its button above the app
    * (`button`, else the one above), the one `picked` in the page first. `typed`: what the person types becomes one.
    */
-  open?: { list: string; text: string; done: string; button?: string; say?: string; typed?: true }
+  /** `month`: the field with its month, said beside its name. */
+  open?: { list: string; text: string; month?: string; done: string; button?: string; say?: string; typed?: true }
+  /** The app itself says that its last job did not come to its end, whatever its agent said: the field of its newest entry (`at`). */
+  over?: { list: string; field: string; is: string }
 }
 /** A job started by its button. `choose`: a folder is asked for first, such as where to save. Sending mail always asks by itself (mail_send). */
 export interface AppAction {

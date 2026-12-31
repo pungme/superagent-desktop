@@ -5,6 +5,7 @@
 import { agentOf, type AppStart } from './app-catalog'
 import { authFailureIn } from './auth-expired'
 import { stepWords } from './app-agent-words'
+import { isMonth, monthWords } from './invoices'
 import { friendlyFailure, isNetworkFailure, isOfflineBubble } from './network-failure'
 import type { AppJobState, AppOpenItem, AppTrouble } from './user-apps'
 
@@ -108,7 +109,9 @@ export function jobState(
   const asked = after.filter((e) => e.kind === 'user' && !String(read(e).text ?? '').startsWith('[Superagent]'))
   if (!start || asked.length > 1) return undefined
   const n = Math.max(0, countFound(start, lists) - job.had)
-  const trouble = o.working ? undefined : troubleOf(after, o)
+  const last = start.over && lists(start.over.list).filter((x) => Math.abs(Number(x.at) - job.at) < 10_000).sort((x, y) => Number(y.at) - Number(x.at))[0]
+  const cut = last?.[start.over!.field] === start.over?.is && last ? { why: 'stopped' as const, text: o.stopped ? 'You stopped it.' : 'It stopped before the end.' } : undefined
+  const trouble = o.working ? undefined : (troubleOf(after, o) ?? cut)
   const steps = o.working ? stepsOf(after) : []
   const waits = o.working ? waitsFor(after, o.online) : undefined
   return {
@@ -128,7 +131,7 @@ export function openItems(a: { origin: string; catalogId: string | null }, lists
   if (!open) return []
   return lists(open.list)
     .filter((x) => x && typeof x.id === 'string' && !x[open.done] && String(x[open.text] ?? '').trim())
-    .map((x) => ({ id: x.id as string, text: String(x[open.text]).replace(/\s+/g, ' ').trim().slice(0, 300) }))
+    .map((x) => ({ id: x.id as string, text: `${String(x[open.text]).replace(/\s+/g, ' ').trim().slice(0, 300)}${open.month && isMonth(x[open.month]) ? `, ${monthWords(x[open.month] as string).split(' ')[0]}` : ''}` }))
     .reverse()
     .sort((a, b) => Number(b.id === picked) - Number(a.id === picked))
 }

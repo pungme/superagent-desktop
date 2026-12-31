@@ -129,7 +129,12 @@ async function begin(box: object[], plan: Plan[], o: { width?: number; connected
   const folder = join(r.data, 'Documents', 'Invoices', M)
   return {
     r, run, id, page, folder,
-    text: async () => String(await inApp(run.app, id, 'document.body.innerText')),
+    text: async () => {
+      const text = String(await inApp(run.app, id, 'document.body.innerText'))
+      // Nobody can know that: no test may ever see it.
+      expect(text).not.toMatch(PROMISES)
+      return text
+    },
     files: () => (existsSync(folder) ? readdirSync(folder).sort() : []),
     shot: async (name) => {
       if (!SHOTS) return
@@ -160,6 +165,7 @@ async function begin(box: object[], plan: Plan[], o: { width?: number; connected
     calls: () => readFileSync(r.log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.tool)
   }
 }
+const PROMISES = /all \d* ?invoices|invoices? (is|are) here|\d of \d+ invoices/i
 const row = (_company: string, host: string): string => `${M}:${host}`
 
 test('one press: the month from the mail, filed, the missing ones on top, a table and a zip', async () => {
@@ -190,7 +196,7 @@ test('one press: the month from the mail, filed, the missing ones on top, a tabl
     await expect(panel(page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
     await expect.poll(t.text).toContain('Kestrel Mobile')
     const text = await t.text()
-    expect(text).toContain('8 of 11 invoices')
+    expect(text).toContain('8 invoices found, €1,002.29. 3 missing. 1 to check')
     expect(text).toContain('Sign in on their site')
     expect(text).toContain('Check this:')
     expect(text).toMatch(/1[.,]?002[.,]29/)
@@ -246,7 +252,7 @@ test('one press: the month from the mail, filed, the missing ones on top, a tabl
     expect(inside.join()).not.toMatch(/Lantern|Tidewater/)
     expect(drafts[0].body).toContain('6 files, together EUR 753.80')
     expect(drafts[0].body).toMatch(/Still missing: .*Lantern Print/)
-    await expect.poll(t.text).toContain('6 of 11 invoices')
+    await expect.poll(t.text).toContain('6 invoices found, €753.80. 5 missing')
     expect(await t.text()).toContain('Its file is not in the folder any more, or was changed.')
     await t.shot('9-file-missing')
   } finally {
@@ -338,7 +344,7 @@ test('a file in the folder is taken in, a site that forbids programs is left, on
     writeFileSync(join(t.folder, 'scan from harbor.pdf'), inv('Harbor Hosting', 'HH-1', 6, '10.00', '2.00', '12.00'))
     await panel(t.page).getByRole('button', { name: 'Look again' }).click()
     await expect(panel(t.page)).toContainText('It was in the folder.', { timeout: 60_000 })
-    expect(await t.text()).toContain('The one invoice is here')
+    expect(await t.text()).toMatch(/1 invoice found, €12\.00/)
     expect(t.files().filter((f) => f.endsWith('.pdf'))).toEqual(['scan from harbor.pdf'])
     await t.say(`Willow Domains ${s.at}`)
     await expect(panel(t.page)).toContainText('Looked there.', { timeout: 60_000 })
@@ -398,7 +404,7 @@ test('a mail with a damaged invoice is named, also when that company has another
     await t.go()
     await expect(panel(t.page)).toContainText('Two are here.', { timeout: 60_000 })
     await expect.poll(t.text).toContain('2 invoices found')
-    expect(await t.text()).not.toContain('invoices are here')
+    expect(await t.text()).not.toContain('Nothing is open')
     expect(await t.text()).toContain('There may be more: one mail gave no invoice for this month.')
     expect(await t.text()).toMatch(/Mail of 20 \w+: a PDF in it is damaged/)
     expect(t.calls().at(-1)?.said).toContain('Still open: One mail gave no invoice')
@@ -432,8 +438,8 @@ test('every invoice mail ends where the person can see it, and a forwarded paper
     // The reminder's invoice is here by its number.
     expect(text).not.toMatch(/Mail of 15/)
     expect(text).toMatch(/3 invoices found.*1 to check/)
-    expect(text).not.toContain('invoices are here')
-    expect(t.calls().map((c) => c.said).join()).not.toContain('Nothing is missing')
+    expect(text).not.toContain('Nothing is open')
+    expect(t.calls().map((c) => c.said).join()).not.toContain('No company is marked missing')
     expect(sheet().match(/Mail of \d+ \w+:/g)).toHaveLength(2)
     // Passed on by a person: of who issued it. Sent by another company: the doubt.
     expect(t.files()).toContain(`${day(M, 14)} Willow Domains WD-1.pdf`)
@@ -450,19 +456,19 @@ test('every invoice mail ends where the person can see it, and a forwarded paper
     await expect.poll(t.text).toContain('Mails you settled')
     expect(await t.text()).not.toContain('gave no invoice')
     await inApp(t.run.app, t.id, `checked(DB.invoices.find((x) => x.name === 'Kestrel Mobile'), 'name')`)
-    await expect.poll(t.text).toContain('All 3 invoices are here')
+    await expect.poll(t.text).toMatch(/3 invoices found[^]*Nothing is open\./)
     await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Show again'))?.click()`)
     await expect.poll(t.text).toContain('There may be more: one mail gave no invoice for this month.')
     await press('Not an invoice: Northwind Cloud, 9')
-    await expect.poll(t.text).toContain('All 3 invoices are here')
+    await expect.poll(t.text).toMatch(/3 invoices found[^]*Nothing is open\./)
     await t.shot('15-settled')
     await page.waitForTimeout(1200)
     // It stays settled when it is looked through again, and leaves the table.
     await panel(page).getByRole('button', { name: 'Look again' }).click()
     await expect(panel(page)).toContainText('Looked again.', { timeout: 60_000 })
-    await expect.poll(t.text).toContain('All 3 invoices are here')
+    await expect.poll(t.text).toMatch(/3 invoices found[^]*Nothing is open\./)
     expect(sheet()).not.toMatch(/Mail of/)
-    expect(t.calls().at(-2)?.said).toContain('Nothing is missing')
+    expect(t.calls().at(-2)?.said).toContain('No company is marked missing')
   } finally {
     await t.run.app.close()
   }
@@ -680,7 +686,7 @@ for (const order of ['in order', 'the other way round'] as const)
       soft(now, 'T1 inside the month').toContain('It does not call this its invoice date. Check the day.')
       soft(now, 'T2').toContain(said)
       soft(now, 'the sum').toContain('2 invoices found, €16.00')
-      soft(now).not.toContain('invoices are here')
+      soft(now).not.toContain('Nothing is open')
       soft(now, 't1').toMatch(/Harbor Hosting\s+Mail of 29/)
       soft(now, 't1').toMatch(/Duo Studio\s+Mail of 29 \w+: a PDF in it is damaged/)
       const name = order === 'in order' ? '25-T1-T2' : '28-T2-other-way'
@@ -730,13 +736,13 @@ test('a receipt before its invoice, and two real ones with one number: which cou
     expect(tableOf(t)).toMatch(new RegExp(`"${day(M, 3)}","Northwind Cloud","NW-1","24.00","4.00"`))
     await t.shot('26-not-counted')
     await inApp(t.run.app, t.id, `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || '').startsWith('Count it too: Duo Studio')).click()`)
-    await expect.poll(t.text).toContain('All 3 invoices are here, €36.00')
+    await expect.poll(t.text).toMatch(/3 invoices found, €36\.00\s+Nothing is open\./)
     await t.page.waitForTimeout(1200)
     const n = t.calls().length
     await panel(t.page).getByRole('button', { name: 'Look again' }).click()
     await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThanOrEqual(n + 2)
     await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 60_000 })
-    await expect.poll(t.text).toContain('All 3 invoices are here, €36.00')
+    await expect.poll(t.text).toMatch(/3 invoices found, €36\.00\s+Nothing is open\./)
     expect(tableOf(t).match(/"4711"/g)).toHaveLength(2)
   } finally {
     await t.run.app.close()
@@ -761,7 +767,7 @@ const KESTREL = 'Kestrel Mobile <billing@kestrel.example>'
 const GMAIL = 'Kestrel Mobile <kestrel.billing@gmail.com>'
 const NORTH = 'Northwind Cloud <billing@northwind.example>'
 const known = (): object[] => [2, 3].map((b) => letter(KESTREL, 'Invoice', day(monthAfter(M, -b), 6)))
-const WHOLE = /invoices? (is|are) here/
+const WHOLE = /Nothing is open\./
 
 test('a paper from an unknown address never pushes the real one out, also after Leave out (U1, u1)', async () => {
   const box = [...known(), letter(KESTREL, 'Invoice KM-1', day(M, 10), [inv('Kestrel Mobile', 'KM-1', 10, '20.00', '4.00', '24.00')]), letter(GMAIL, 'Invoice KM-1', day(M, 11), [inv('Kestrel Mobile', 'KM-1', 1, '20.00', '4.00', '24.00')]),
@@ -814,13 +820,13 @@ test('a mail of this month does not change a finished one, and a file that goes 
   try {
     await startMonth(t, before)
     const was = await rowsAndSum()
-    soft(was).toMatch(/2 invoices are here, €48\.00/)
+    soft(was).toMatch(/2 invoices found, €48\.00\s+Nothing is open\./)
     await startMonth(t, M)
     soft(await rowsAndSum(), 'the finished month').toBe(was)
     await t.shot('32-U1-finished-month')
     const now = await showMonth(t, M)
     soft(now).not.toMatch(WHOLE)
-    soft(now).toMatch(/1 of 2 invoices, €6\.00/)
+    soft(now).toMatch(/1 invoice found, €6\.00\. 1 missing/)
     await lookAt(t, 'Not counted')
     await t.shot('32-U1-this-month')
     const { body, inside } = await draftOf(t, 'U1, a finished month before')
@@ -918,6 +924,119 @@ test('an order day, and an unclear mail of the month after, are named once and n
   }
 })
 
+/** #830's probe P, with a German and a French one: papers that print the day of an older invoice. */
+test('a day that may be another invoice’s is asked about in both months, and settled on its line (V1)', async () => {
+  const before = monthAfter(M, -1)
+  const [o, n] = [day(before, 28), day(M, 5)]
+  const de = (d: string): string => d.split('-').reverse().join('.')
+  const t = await begin([letter(NORTH, 'Your invoice NW-1', day(M, 2), [inv('Northwind Cloud', 'NW-1', 2, '20.00', '4.00', '24.00')]), letter(NORTH, 'Your invoice', day(before, 20), [inv('Northwind Cloud', 'NW-20', 20, '20.00', '4.00', '24.00', 'EUR', [], before)]),
+    letter('Willow Domains <billing@willow.example>', 'Credit note for your invoice', n, [pdf(['Willow Domains', 'Credit note CN-4', `Credit note date: ${n}`, `Original invoice date: ${o}`, 'Total amount 300.00 EUR'])]),
+    letter('Tidewater Phone <billing@tidewater.example>', 'Credit note for your invoice', n, [pdf(['Tidewater Phone', 'Credit note CN-5', `Original invoice date: ${o}`, `London, ${n}`, 'Total amount 30.00 EUR'])]),
+    letter('Harbor Hosting <billing@harbor.example>', 'Final invoice', n, [pdf(['Harbor Hosting', 'Final invoice 90', `Less invoice 76, invoice date ${o}`, `London, ${n}`, 'Total amount 500.00 EUR'])]),
+    letter('Lantern Print <billing@lantern.example>', 'Ihre Schlussrechnung', n, [pdf(['Lantern Print', 'Schlussrechnung Nr. 91', `abzgl. Rechnung 77, Rechnungsdatum ${de(o)}`, `Hamburg, den ${de(n)}`, 'Gesamtbetrag 50,00 EUR'])]),
+    letter('Quarry Coworking <billing@quarry.example>', 'Votre facture', n, [pdf(['Quarry Coworking', 'Facture finale n° 92', `Date de la facture : ${de(o).replaceAll('.', '/')}`, `Paris, le ${de(n).replaceAll('.', '/')}`, 'Total TTC 5,00 EUR'])])], ROUND, { reads: true })
+  const soft = expect.configure({ soft: true })
+  const asked = ['Harbor Hosting', 'Lantern Print', 'Quarry Coworking', 'Tidewater Phone']
+  try {
+    await startMonth(t, M)
+    const now = await showMonth(t, M)
+    soft(now).toContain('6 invoices found, €249.00. 4 to check')
+    soft(now, 'its own credit note date').toMatch(/5 Dec\s+Willow Domains\s+CN-4/)
+    soft(now, 'the credit note').toMatch(/Tidewater Phone\s+Check this: 28 \w+ \d+ may be the day of the invoice this one takes back/)
+    soft(now, 'the final invoice').toMatch(/Harbor Hosting\s+Check this: 28 \w+ \d+ may be the day of another invoice it names/)
+    soft(now, 'French').toMatch(/Quarry Coworking\s+Check this: 28 \w+ \d+ and 5 \w+ \d+ could both be its day/)
+    await t.shot('40-V1-this-month')
+    const { body } = await draftOf(t, 'V1')
+    soft(body).toContain('6 files, together EUR 249.00')
+    soft(body).toContain('I still have to check 4 of them')
+    await startMonth(t, before)
+    const old = await showMonth(t, before)
+    soft(old, 'only the November one counts there').toContain('1 invoice found, €24.00')
+    soft(old).not.toMatch(WHOLE)
+    for (const c of asked) soft(old, c).toMatch(new RegExp(`${c}\\s+Mail of 5 \\w+: the day on its invoice is not clear: 28 `))
+    soft(old, 'Willow is of December').toMatch(/Belongs to \w+ \d+: .*Willow Domains/)
+    soft(tableOf(t, before)).toMatch(/Harbor Hosting.*the day on its invoice is not clear: 28 /)
+    soft(t.calls().at(-1)?.said).toContain('4 mails gave no invoice for this month')
+    await t.shot('40-V1-month-before')
+    // Looked at again it is the same, and the answer on its line in December is the answer for both.
+    await startMonth(t, before)
+    soft(await showMonth(t, before)).toContain('There may be more: 4 mails')
+    await inApp(t.run.app, t.id, `for (const x of DB.invoices.filter((x) => x.month === '${M}' && (x.about || []).includes('date'))) checked(x, 'date')`)
+    await t.page.waitForTimeout(1200)
+    await startMonth(t, before)
+    const then = await showMonth(t, before)
+    soft(then).toContain('1 invoice found, €24.00')
+    soft(then).toMatch(WHOLE)
+    soft(then).toMatch(/Its invoice is in \w+ \d+: .*Harbor Hosting/)
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/** #830's probe Q. */
+test('a stopped search says how many it found and that it stopped, on the page and in the bar (V2)', async () => {
+  const many = Array.from({ length: 36 }, (_, i) => letter(`Firm${i} Works <billing@firm${i}.example>`, 'Invoice', day(M, 1 + (i % 27)), [inv(`Firm${i} Works`, `F-${i}00`, 1 + (i % 27), '5.00', '1.00', '6.00')]))
+  const t = await begin(many, ROUND, { reads: true })
+  const soft = expect.configure({ soft: true })
+  try {
+    mkdirSync(join(t.folder, '..'), { recursive: true })
+    await t.page.evaluate(([id, month, folder]) => window.cove.userApps.start(id, { month, paths: [folder] }), [t.id, M, join(t.folder, '..')] as const)
+    await expect.poll(async () => Number(await inApp(t.run.app, t.id, `DB.invoices.filter((x) => x.state === 'found').length`)), { timeout: 60_000, intervals: [50] }).toBeGreaterThan(4)
+    await panel(t.page).getByRole('button', { name: 'Stop' }).click()
+    await expect.poll(t.text, { timeout: 20_000 }).toContain('It stopped before the end')
+    const text = await t.text()
+    soft(text).toMatch(/\d+ invoices found, €\d+\.00\s+It stopped before the end/)
+    soft(text).not.toMatch(WHOLE)
+    await expect(panel(t.page)).toHaveAttribute('data-state', 'trouble', { timeout: 20_000 })
+    soft(await panel(t.page).innerText()).toContain('You stopped it.')
+    soft(await panel(t.page).innerText()).not.toContain('Done')
+    await t.shot('41-V2-stopped')
+    // The panel offers only "Start again" now. A draft asked for another way still says that it was cut.
+    const n = t.calls().length
+    await t.page.waitForTimeout(1200)
+    await t.page.evaluate((id) => window.cove.userApps.start(id, { follow: true, words: 'Send it to books@ledger.example' }), t.id)
+    await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThan(n)
+    await expect.poll(() => existsSync(join(t.r.tmp, 'mail.json.drafts')), { timeout: 30_000 }).toBe(true)
+    const { body } = JSON.parse(readFileSync(join(t.r.tmp, 'mail.json.drafts'), 'utf8').trim()) as { body: string }
+    console.log(`draft, V2:\n${body}\n`)
+    soft(body).toContain('The mail was not gone through to the end.')
+    soft(body).not.toContain('Look again')
+    await expect(panel(t.page)).not.toHaveAttribute('data-state', 'now', { timeout: 60_000 })
+    await startMonth(t, M)
+    await expect.poll(t.text).toMatch(/36 invoices found, €216\.00\s+Nothing is open\./)
+    await t.shot('42-nothing-open')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+/** #830's probe O2. */
+test('the bar says which month it is about, and a hint goes with the paper it is about (n1, n2)', async () => {
+  const before = monthAfter(M, -1)
+  const paper = (m: string, d: number): Buffer => inv('Kestrel Mobile', 'KM-1', d, '20.00', '4.00', '24.00', 'EUR', [], m)
+  const t = await begin([...known(), letter(GMAIL, 'Invoice KM-1', day(before, 11), [paper(before, 11)]), letter(KESTREL, 'Invoice KM-1', day(M, 10), [paper(M, 10)])], ROUND, { reads: true })
+  const soft = expect.configure({ soft: true })
+  const hint = `Another paper of theirs in ${monthWords(before)} looks like this one.`
+  try {
+    await startMonth(t, before)
+    await expect.poll(() => panel(t.page).innerText()).toContain(`Kestrel Mobile, ${monthWords(before).split(' ')[0]}`)
+    await startMonth(t, M)
+    soft(await showMonth(t, M)).toContain(hint)
+    await t.shot('43-one-doubt')
+    await inApp(t.run.app, t.id, `leaveOut(DB.invoices.find((x) => x.month === '${before}' && x.state === 'found'))`)
+    soft(await showMonth(t, M)).not.toContain(hint)
+    await t.page.waitForTimeout(1200)
+    await startMonth(t, M)
+    soft(await showMonth(t, M)).toMatch(WHOLE)
+    soft(t.calls().at(-1)?.said).toContain('1 invoice found, EUR 24.00. Nothing is open.')
+    // Taken back in, it is asked about again.
+    await inApp(t.run.app, t.id, `leaveOut(DB.invoices.find((x) => x.month === '${before}' && x.state === 'found'), false)`)
+    soft(await showMonth(t, M)).toContain(hint)
+  } finally {
+    await t.run.app.close()
+  }
+})
+
 test('the site of a stranger who writes under a known name is never opened (R3)', async () => {
   const ready = (host: string, d: number): object => letter(`Kestrel Mobile <billing@${host}>`, 'Your invoice is ready', day(M, d))
   const t = await begin([...[1, 2].map((b) => letter('Kestrel Mobile <billing@kestrel.example>', 'Invoice', day(monthAfter(M, -b), 6))), ready('kestrel-pay.example', 5)], [
@@ -976,7 +1095,7 @@ test('a paper that comes back keeps its doubt, saved or fetched, and a new one o
     renameSync(join(t.folder, 'Kestrel Mobile willow.pdf'), join(t.folder, 'december.pdf'))
     renameSync(join(t.folder, t.files().find((f) => f.includes('QP-1'))!), join(t.folder, 'fetched.pdf'))
     await again('Update the table')
-    await expect.poll(t.text).toContain('0 of 2 invoices')
+    await expect.poll(t.text).toMatch(/No invoice found.*2 missing/)
     await again('Look again')
     await expect.poll(t.text).toMatch(/2 invoices found.*2 to check/)
     expect(await t.text()).toContain(KESTREL)
@@ -1016,7 +1135,7 @@ test('a good copy of a damaged invoice is taken, and the mail is settled by it (
     writeFileSync(join(t.folder, 'download (3).pdf'), good)
     await panel(t.page).getByRole('button', { name: 'Look again' }).click()
     await expect(panel(t.page)).toContainText('Looked again.', { timeout: 60_000 })
-    await expect.poll(t.text).toContain('All 2 invoices are here')
+    await expect.poll(t.text).toMatch(/2 invoices found[^]*Nothing is open\./)
     expect(await t.text()).not.toContain('gave no invoice')
     expect(execFileSync('/usr/bin/zipinfo', ['-1', join(t.folder, `Invoices ${M}.zip`)], { encoding: 'utf8' })).toContain(`${day(M, 20)} Northwind Cloud NW-2292.pdf`)
   } finally {
@@ -1199,7 +1318,7 @@ test('a mailbox too large to go through is never called whole', async () => {
     await expect.poll(t.text).toContain('There may be more: not everything was looked at.')
     await inApp(t.run.app, t.id, `leaveOut(DB.invoices.find((x) => x.name === 'Harbor Hosting'))`)
     await expect.poll(t.text).toContain('7 invoices found')
-    expect(await t.text()).not.toContain('invoices are here')
+    expect(await t.text()).not.toContain('Nothing is open')
     expect(readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')).toContain('Not everything was looked at')
     await t.shot('10-large-mailbox')
   } finally {
