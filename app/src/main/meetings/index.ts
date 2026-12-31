@@ -176,7 +176,7 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
   })
   on('get', (m, _w, id: string) => {
     const x = m.view(id)
-    return x ? { meeting: x, lines: m.store.lines(id) } : null
+    return x ? { meeting: x, lines: m.words(id) ?? [] } : null
   })
   on('search', (m, _w, q: string) => m.store.search(String(q).slice(0, 200)))
   on('set', (_m, _w, o: { lang?: string; agent?: string; call?: boolean }) => {
@@ -310,7 +310,7 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
     const w = getWorkspace(String(workspaceId))
     const words = String(title).trim()
     if (!t || !w || !words) return { why: 'That project is gone.' }
-    addCard(w.id, words, { body: todoContext(t.x, t.i, m.store.lines(id)), status: 'todo' })
+    addCard(w.id, words, { body: todoContext(t.x, t.i, m.words(id) ?? []), status: 'todo' })
     announceBoard(w.id)
     m.point(id, 'todos', item, { went: { kind: 'board', name: w.name } })
     return { ok: true as const }
@@ -324,7 +324,7 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
     markPendingBranch(chatId)
     broadcastToWindows('projects:changed', {})
     const { askFromDot } = await import('../companion/rpc')
-    const sent = await askFromDot(chatId, `${words}\n\n${todoContext(t.x, t.i, m.store.lines(id))}`)
+    const sent = await askFromDot(chatId, `${words}\n\n${todoContext(t.x, t.i, m.words(id) ?? [])}`)
     if (!sent.ok) return { why: `The chat was made, but its agent did not start: ${sent.error}`, chatId, workspaceId: w.id }
     m.point(id, 'todos', item, { went: { kind: 'agent', name: w.name } })
     return { ok: true as const, chatId, workspaceId: w.id }

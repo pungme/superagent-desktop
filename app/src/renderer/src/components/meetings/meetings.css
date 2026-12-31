@@ -67,6 +67,7 @@
 .mt .mt-seg button { height: 30px; padding: 0 16px; border-radius: 8px; font-size: 13px; font-weight: 550; color: var(--mt-quiet); }
 .mt .mt-seg button[aria-checked='true'] { background: var(--card); color: var(--text-primary); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
 .mt-hero .mt-small { margin-top: 9px; }
+.mt-right { max-width: 520px; text-wrap: pretty; }
 .mt-ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; margin-top: 16px; }
 .mt .mt-ways > button, .mt-lang { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border-radius: 9px; font-size: 13px; color: var(--mt-quiet); }
 .mt .mt-ways > button:hover, .mt-lang:hover { background: var(--hover); color: var(--text-primary); }

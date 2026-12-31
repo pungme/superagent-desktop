@@ -194,7 +194,7 @@ export function MeetingPage({ app, id, st }: { app: string; id: string; st: Meet
           )}
         </div>
         <div className="mt-words" ref={words} data-testid="meeting-words">
-          {!lines.length && <p className="mt-none">{busy ? 'The words appear here as they are written out.' : 'No words were heard.'}</p>}
+          {!lines.length && <p className="mt-none">{m.unread ? 'The transcript could not be read.' : busy ? 'The words appear here as they are written out.' : 'No words were heard.'}</p>}
           <Words lines={lines} lit={lit} saying={saying} jump={jump} notes={m.source === 'notes'} />
         </div>
       </div>
@@ -416,7 +416,7 @@ function Picture({ m, lines, at, seek, prove }: { m: Meeting; lines: Line[]; at:
     })
   }, [m.levels])
   const x = m.minutes
-  const marks = x ? (['decisions', 'todos', 'questions'] as const).flatMap((k) => x[k].map((i) => ({ k, i, s: lines[i.at[0]]?.from ?? 0 }))) : []
+  const marks = x ? (['decisions', 'todos', 'questions'] as const).flatMap((k) => x[k].flatMap((i) => (lines[i.at[0]] ? [{ k, i, s: lines[i.at[0]].from }] : []))) : []
   const done = m.seconds ? at / m.seconds : 0
   return (
     <div

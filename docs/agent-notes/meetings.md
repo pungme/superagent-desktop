@@ -15,6 +15,7 @@ other apps show `AppPane`, with the chat folded away. The old page's entries are
   signs, and only then saving. Stop, a lost window, quitting and the app going to the Trash all go that way; the Trash question says it.
 - **A failure is never "heard".** A line that could not be written, or an error from the speech engine, ends that run: a later
   `final` does not count, `heardTo` stays, and Try again goes on after the last line on disk (`from`).
+  A `words.jsonl` that is there and cannot be read throws `WordsUnread`: the page says so, and Try again only looks once more.
   Packed to `.m4a` by afconvert; the .wav goes only once that is whole. Folder: `<userData>/apps/<app>/meetings/<id>/`.
 - **Words**: `native/dictate` with `timed` (live) or `--transcribe` (a file). Without Apple's engine, Whisper in the window takes
   pieces of 14 to 26 s (`listen` / `piece` / `said`), English only.
@@ -25,7 +26,8 @@ other apps show `AppPane`, with the chat folded away. The old page's entries are
   name and the tap's API names in a shell and asks before a file with them is written. **What this does not stop:** macOS counts an
   agent's shell as part of Superagent, so once the person allowed the Mac's sound, a small program an agent builds itself, under
   names the guard does not see, may be able to hear it too (expected from how macOS assigns rights, not tried). What would: starting
-  agents' shells so that macOS holds them responsible for themselves, not Superagent.
+  agents' shells so that macOS holds them responsible for themselves, not Superagent. Until then it is said beside "On a call"
+  (`CALL_RIGHT`) and in macOS's own question (`NSAudioCaptureUsageDescription`): never promise there what agents' programs cannot do.
 - **The minutes run has no tools** (`agent.ts`, `CLAUDE_BARE`, `CODEX_BARE`). The transcript is anybody's words. Its answer is only data:
   `readMinutes` drops a point without a real line or whose quote was not said, and names and days nobody said.
   Antigravity has no way to start without tools, so it is not offered. For Codex it is a list of names; a test compares it with the

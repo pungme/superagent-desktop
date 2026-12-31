@@ -99,7 +99,7 @@ mac:
     NSAppleEventsUsageDescription: SuperAgent accesses Apple Mail only when you connect it, so your agent can search and read messages and save unsent drafts.
     NSCameraUsageDescription: SuperAgent does not use the camera.
     NSMicrophoneUsageDescription: SuperAgent hears the microphone only while you dictate or record a meeting, and turns it into text on this Mac. A website in its browser can listen only after you allow that site.
-    NSAudioCaptureUsageDescription: SuperAgent hears the others in a call only while you record a meeting with that switched on. The sound stays on this Mac.
+    NSAudioCaptureUsageDescription: Meetings uses this to hear the others in a call while you record one, and keeps that sound on this Mac. The permission covers all of SuperAgent, so a program an agent runs could use it too.
     NSSpeechRecognitionUsageDescription: SuperAgent turns your dictation into text with the speech recognition built into macOS, on this Mac.
   notarize: true
   # BOTH targets, deliberately: the DMG is what people download; the ZIP is what

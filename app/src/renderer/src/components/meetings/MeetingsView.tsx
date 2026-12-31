@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { UserApp } from '../../../../shared/user-apps'
-import { clock, lasted, SOUND_FILES, TELL_OTHERS, type MeetingHit, type MeetingRow, type MeetingsState } from '../../../../shared/meetings'
+import { CALL_RIGHT, clock, lasted, SOUND_FILES, TELL_OTHERS, type MeetingHit, type MeetingRow, type MeetingsState } from '../../../../shared/meetings'
 import { addSound, clearTrouble, loadMeetings, meetingNow, record, setPrefs, showMeeting, showRecording, stopRecording, useMeetings } from '../../lib/meetings'
 import { RecordingPage } from './RecordingPage'
 import { MeetingPage } from './MeetingPage'
@@ -91,7 +91,7 @@ function Home({ app, st }: { app: string; st: MeetingsState }): React.JSX.Elemen
               </button>
             </div>
           )}
-          {!rec && call.on && <p className="mt-small">Hears you and the others. The first time, macOS asks to record this Mac’s sound.</p>}
+          {!rec && call.on && <p className="mt-small mt-right">Hears you and the others. The first time, macOS asks to record this Mac’s sound. {CALL_RIGHT}</p>}
           {trouble && <Trouble {...trouble} onClose={clearTrouble} />}
           <div className="mt-ways">
             <button disabled={starting || !!rec} onClick={() => (/Mac/.test(navigator.platform) ? void addSound(app, null) : pick.current?.click())}>

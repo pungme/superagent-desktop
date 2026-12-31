@@ -20,6 +20,9 @@ export function sizeOf(path: string): number {
 }
 export const isMeetingId = (s: unknown): s is string => typeof s === 'string' && ID.test(s)
 
+/** The transcript is there and cannot be read: not the same as nothing said. */
+export class WordsUnread extends Error {}
+
 export class MeetingStore {
   private kept = new Map<string, Meeting>()
   private words = new Map<string, Line[]>()
@@ -88,24 +91,27 @@ export class MeetingStore {
     return names.flatMap((n) => this.get(n) ?? []).sort((a, b) => b.startedAt - a.startedAt)
   }
 
+  /** Throws `WordsUnread` rather than say that nothing was said. */
   lines(id: string): Line[] {
     const have = this.words.get(id)
     if (have) return have
     const out: Line[] = []
+    let raw = ''
     try {
-      const raw = readFileSync(this.path(id, 'words.jsonl'), 'utf8')
-      if (raw && !raw.endsWith('\n')) this.torn.add(id)
-      for (const l of raw.split('\n')) {
-        if (!l) continue
-        try {
-          const x = JSON.parse(l) as Line
-          if (typeof x.text === 'string') out.push(x)
-        } catch {
-          // The last one, cut by a crash: its words are heard again.
-        }
+      raw = readFileSync(this.path(id, 'words.jsonl'), 'utf8')
+    } catch (e) {
+      // Not there: nothing said yet. Anything else is not kept, so the next look tries again.
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new WordsUnread(String(e))
+    }
+    if (raw && !raw.endsWith('\n')) this.torn.add(id)
+    for (const l of raw.split('\n')) {
+      if (!l) continue
+      try {
+        const x = JSON.parse(l) as Line
+        if (typeof x.text === 'string') out.push(x)
+      } catch {
+        // The last one, cut by a crash: its words are heard again.
       }
-    } catch {
-      // nothing said yet
     }
     this.words.set(id, out)
     return out
@@ -168,7 +174,13 @@ export class MeetingStore {
       const found: MeetingHit[] = []
       if (has(m.title)) found.push({ ...at, text: m.minutes?.summary[0]?.text ?? '' })
       for (const k of MINUTES_LISTS) for (const i of m.minutes?.[k] ?? []) if (has([i.text, i.who, i.due].filter(Boolean).join(' '))) found.push({ ...at, text: i.text, line: i.at[0] })
-      this.lines(m.id).forEach((l, line) => {
+      let lines: Line[] = []
+      try {
+        lines = this.lines(m.id)
+      } catch {
+        // Said on its page; the other meetings are still searched.
+      }
+      lines.forEach((l, line) => {
         if (found.length < 6 && has(l.text)) found.push({ ...at, text: l.text, line })
       })
       hits.push(...found.slice(0, 6))

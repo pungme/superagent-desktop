@@ -72,6 +72,8 @@ export interface Meeting {
   sound?: string
   /** Every word up to this second is written out. */
   heardTo: number
+  /** Only for the page, never saved: the transcript is there and could not be read. */
+  unread?: true
   /** Superagent closed while it recorded. */
   cut?: true
   minutes?: Minutes
@@ -143,6 +145,9 @@ export type MeetingEvent =
 /** Who may read the words: the one the person was told, or nobody. Without one, whoever is usual now. */
 export const mayWrite = (told: MinutesAgent | undefined, usual: MinutesAgent | null, all: MeetingsState['agents']): MinutesAgent | null =>
   !told ? usual : all.some((a) => a.id === told && a.ready) ? told : null
+/** macOS gives the right to the whole app, and what the app starts counts as the app. */
+export const CALL_RIGHT =
+  'Allowing it covers what Superagent starts too, so a program an agent runs could also use the Mac’s sound. To avoid that, record “In the room”, or switch Superagent off in System Settings → Privacy & Security → Screen & System Audio Recording.'
 export const MEETING_EVENT = 'meetings:event'
 
 /** Loudness of a piece, 0-99, on a scale the eye reads: a whisper shows, a shout does not flatten the rest. */

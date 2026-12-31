@@ -7,7 +7,7 @@ import {
   type Line, type Meeting, type MeetingEvent, type MeetingRow, type Minutes, type MinutesAgent, type MinutesItem, type MinutesList, type Problem
 } from '../../shared/meetings'
 import { closedSoFar, minutesPrompt, readMinutes } from '../../shared/meeting-minutes'
-import { holdsSound, levelsOf, MeetingStore, mendWav, readWav, sizeOf, soundThere, WavFile } from './store'
+import { holdsSound, levelsOf, MeetingStore, mendWav, readWav, sizeOf, soundThere, WavFile, WordsUnread } from './store'
 import { CallSound, LiveSpeech, transcribeFile, type Heard } from './speech'
 
 /**
@@ -30,6 +30,7 @@ export interface EngineDeps {
 const newId = (): string => randomBytes(5).toString('hex')
 const run = (bin: string, args: string[], signal?: AbortSignal): Promise<boolean> =>
   new Promise((resolve) => execFile(bin, args, { signal, timeout: 20 * 60_000 }, (e) => resolve(!e)))
+const UNREAD = 'The transcript is there, but it could not be read. See that its folder may be opened, then try again.'
 const PIECE_MAX = 26
 const PIECE_MIN = 14
 
@@ -55,6 +56,8 @@ export class Meetings {
   /** What went wrong and could not even be written down (a full disk): shown until it is tried again. */
   private stuck = new Map<string, { problem: Problem; cut?: true }>()
   private closed = false
+  /** Shown with a transcript that could not be read; Try again looks once more. */
+  private unread = new Set<string>()
   constructor(readonly store: MeetingStore, private d: EngineDeps) {}
 
   get recording(): string | null {
@@ -83,7 +86,20 @@ export class Meetings {
   view(id: string): Meeting | undefined {
     const m = this.store.get(id)
     const s = m && this.stuck.get(id)
-    return s ? { ...m, step: 'ready', problem: s.problem } : m
+    const now: Meeting | undefined = s ? { ...m, step: 'ready', problem: s.problem } : m
+    if (!now || this.words(id)) return now
+    return { ...now, unread: true, ...(now.step === 'ready' ? { problem: { fix: 'words' as const, text: UNREAD } } : {}) }
+  }
+  /** What was said; null when it cannot be read. */
+  words(id: string): Line[] | null {
+    try {
+      const l = this.store.lines(id)
+      this.unread.delete(id)
+      return l
+    } catch {
+      this.unread.add(id)
+      return null
+    }
   }
   rows(): MeetingRow[] {
     return this.store.rows().map((r) => {
@@ -393,7 +409,7 @@ export class Meetings {
         // Deleted, or its folder went away: nobody to tell.
         if (!this.store.get(id) || stop.signal.aborted || !existsSync(this.store.dir(id))) return
         try {
-          this.changed(id, { step: 'ready', problem: { fix: this.store.get(id)!.step === 'words' ? 'words' : 'minutes', text: 'Something went wrong here. The recording is safe.' } })
+          this.changed(id, { step: 'ready', problem: { fix: this.store.get(id)!.step === 'words' ? 'words' : 'minutes', text: e instanceof WordsUnread ? UNREAD : 'Something went wrong here. The recording is safe.' } })
         } catch {
           this.stick(id, 'The disk is full or cannot be written to. What was recorded is kept. Free some space, then try again.')
         }
@@ -409,7 +425,7 @@ export class Meetings {
   private async steps(id: string, live: Promise<boolean>, signal: AbortSignal): Promise<void> {
     let m = this.store.get(id)
     if (m?.step === 'words') {
-      const why = (await live) ? null : await this.words(m, signal)
+      const why = (await live) ? null : await this.makeWords(m, signal)
       if (signal.aborted || !this.store.get(id)) return
       if (why) {
         this.changed(id, { step: 'ready', problem: { fix: 'words', text: `The words could not be written out: ${why.replace(/\.$/, '')}. The recording is safe.` } })
@@ -435,7 +451,7 @@ export class Meetings {
     await this.minutes(m, signal)
   }
 
-  private async words(m: Meeting, signal: AbortSignal): Promise<string | null> {
+  private async makeWords(m: Meeting, signal: AbortSignal): Promise<string | null> {
     if (this.d.speech) {
       const path = soundThere(this.store, m)
       if (!path) return 'the sound is gone'
@@ -576,6 +592,12 @@ export class Meetings {
       return
     }
     if (!m || m.step !== 'ready') return
+    // Nothing is made anew when the transcript only could not be read: it is looked at once more.
+    if (this.unread.has(id) || !this.words(id)) {
+      this.words(id)
+      this.d.tell({ t: 'meeting', id })
+      return
+    }
     if (step === 'words') {
       if (!soundThere(this.store, m)) return
     } else if (!this.store.lines(id).length) return

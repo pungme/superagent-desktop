@@ -52,6 +52,7 @@ export function RecordingPage(): React.JSX.Element {
             </div>
           )}
         </div>
+        {!onCall && st?.call.can && <p className="mt-small mt-right">macOS asks for this Mac’s sound the first time. Allowing it covers programs your agents run too; leave this off to avoid that.</p>}
         <div className="mt-warns" role="status">
           {rec.lost && <p>The microphone is gone. Connect it again; the recording goes on by itself.</p>}
           {noMic && <p>I can’t hear you. Check which microphone is on in System Settings → Sound.</p>}
