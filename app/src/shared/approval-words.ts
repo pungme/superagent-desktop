@@ -161,6 +161,42 @@ function words(cmd: string): string[] {
   return out
 }
 
+/** Off with the brackets around a group: `(set +x` → `set +x`. They hid what a command is from its name and its risk. */
+const ungroup = (cmd: string): string => cmd.replace(/^(?:\(\s*|\{\s+)+/, '')
+
+/** Inside brackets only these are passed over for the title: whatever else is there (`. some/file`) is named. */
+const GROUP_SETUP = /^(cd|set|shopt|unset|true|:)(\s|$)/
+/** Something runs, or is written, inside the word itself: `cd $(rm -rf x)`, `: > file`. */
+const DOES_MORE = /\$\(|`|[<>]/
+
+/** Without the closing brackets of `groups` opened earlier (`git push -f)`); its own pairs and quotes stay. */
+function closeGroups(cmd: string, groups: number): { cmd: string; left: number } {
+  let out = ''
+  let depth = 0
+  let q = ''
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i]
+    if (c === '\\' && q !== "'") {
+      out += c + (cmd[++i] ?? '')
+      continue
+    }
+    if (q) {
+      if (c === q) q = ''
+    } else if (c === '"' || c === "'") q = c
+    else if (c === '(') depth++
+    else if (c === ')') {
+      if (depth > 0) depth--
+      else if (groups > 0) {
+        groups--
+        out += ' '
+        continue
+      }
+    }
+    out += c
+  }
+  return { cmd: out.trim(), left: groups }
+}
+
 interface Script {
   /** The meaningful commands, in order (heredoc bodies left out, continuations joined). */
   commands: string[]
@@ -175,12 +211,20 @@ function parseScript(script: string): Script {
   const all: string[] = []
   const commands: string[] = []
   const inline = new Map<number, string>()
+  let groups = 0
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const doc = /<<-?\s*(['"]?)([A-Za-z_][\w]*)\1/.exec(line)
-    for (const cmd of splitCommands(line)) {
+    for (const raw of splitCommands(line)) {
+      const inner = ungroup(raw)
+      const opened = raw.slice(0, raw.length - inner.length)
+      groups += opened.split('(').length - 1
+      const closed = closeGroups(inner, groups)
+      groups = closed.left
+      const cmd = closed.cmd
+      if (!cmd || cmd === '}') continue
       all.push(cmd)
-      if (isSetup(cmd)) continue
+      if (opened ? GROUP_SETUP.test(cmd) && !DOES_MORE.test(cmd) : isSetup(cmd)) continue
       const c = core(cmd)
       const lang = interpreter(c, !!doc && cmd.includes('<<'))
       if (lang) inline.set(commands.length, lang)
