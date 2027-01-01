@@ -268,5 +268,23 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
 - How late a dead Mac is noticed: `freshMs`, ten minutes after its last news, when iOS turns the card to "Mac offline" by itself. Sleep and quit are said at once.
   Two heartbeats (4:00 to 4:20 apart) fit into that, so one lost push does not turn it; under nine minutes one would. Sooner would need the relay to push when the Mac's link drops.
 - With `more` a blob is padded to 1 KB, so its length does not tell one agent from forty. Apple allows 4 KB in all.
-- An older phone ignores `more`; an older Mac never sends it. Both then show the small card. `workActivity` stays 1.
+- An older phone ignores `more`; an older Mac never sends it. Both then show the small card.
 - Shared fixture: `work-activity-more.json` (superagent-ios has a copy).
+
+### A card that starts while the app is closed (`workActivity: 2`)
+
+- iOS lets an app start a card only while it is open. `activity.standby` {token, env, id, key, card?, hold?} gives the Mac ActivityKit's
+  push-to-start token and a key the phone made beforehand; kept sealed under `companion.workActivityStart`. `startPush` sends ONE start when
+  something has run for `settleMs`, no card is known, and the app is not on that phone's screen. Then `activity.register` follows as for any card.
+- A start push carries the card's attributes in the clear: only the key's `id` and a time. NEVER the key, the Mac's id or a word of the work, also
+  not in the alert (Apple wants one; it has no sound).
+- `card`: a card may be there whose address is not known (a start nobody answered, or one the app started just before it was left). No
+  other start until the phone speaks or `unheardMs` (12 h: eight until iOS ends it, four on the Lock Screen). After a force quit iOS is
+  reported not to wake the app, so such a card is never followed: it says "Last seen" after ten minutes, and `mac` is left out so that it
+  does not say "Mac offline".
+- `hold` is the `since` of work whose card was swiped away: no push for it. The Mac does not hear of a swipe while the app is closed.
+- An end after eight hours with work still running takes the card off at once and the next start follows `againMs` later.
+- Starts are `startGapMs` apart: iOS has an undocumented budget for them. The relay does not say what Apple answered, so a start is not repeated.
+- `activity.forget` {all: true} (the switch is off, the Mac was removed) drops the token and the key too. Without `all` only the card.
+- `startDue` is asked every 5 s and counts nothing; the count runs only when a start could go.
+- Shared fixture: `work-activity-start.json`.

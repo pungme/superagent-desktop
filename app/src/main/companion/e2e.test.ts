@@ -859,7 +859,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const phone = new FakePhone(secret)
     await phone.connect()
     phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
-    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { workActivity: 1 } })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { workActivity: 2 } })
     const ask = async (method: string, params: unknown): Promise<ServerFrame> => {
       phone.send({ t: 'req', id: method, method, params })
       return phone.until((x) => x.t === 'res' && x.id === method)

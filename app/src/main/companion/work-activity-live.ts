@@ -18,13 +18,16 @@ import {
   type WorkCount,
   type WorkItem,
   type WorkPush,
-  type WorkRegistration
+  type WorkRegistration,
+  type WorkStandby
 } from './work-activity'
 
 /** work-activity.ts on this Mac: what is counted, and when it is looked at. */
 
 /** Under `companion.`, which main alone writes (shared/kv-owned.ts) and test copies leave out. */
 const KEY = 'companion.workActivity'
+/** The phones that want a card when work begins. The same kind of name: it holds a key as well. */
+const START_KEY = 'companion.workActivityStart'
 /** Its first name. The window copied that one and wrote dropped card keys back. */
 const OLD_KEY = 'cove.companion.workActivity'
 /** A look is cheap when nothing changed, and only happens while a phone shows a card. */
@@ -133,18 +136,27 @@ export function countWork(
   }
 }
 
-function saved(): WorkRegistration[] {
+function saved<T>(name: string): T[] {
   try {
-    const raw = kvGet(KEY)
+    const raw = kvGet(name)
     return raw ? JSON.parse(unprotect(Buffer.from(raw, 'base64')).toString('utf8')) : []
   } catch {
     return [] // the keychain said no: the phone registers again when it is opened
   }
 }
 
+function keep(name: string, regs: unknown[]): void {
+  kvSet(
+    name,
+    regs.length ? protect(Buffer.from(JSON.stringify(regs), 'utf8')).toString('base64') : ''
+  )
+}
+
 export function startWorkActivity(
   push: (p: WorkPush) => boolean,
-  onLink: (f: () => void) => void = () => undefined
+  onLink: (f: () => void) => void = () => undefined,
+  /** The app is on that phone's screen. */
+  open: (device: string) => boolean = () => false
 ): void {
   if (work) return
   kvDel(OLD_KEY)
@@ -163,19 +175,24 @@ export function startWorkActivity(
       push,
       battery: latestBattery,
       paired: (id) => listDevices().some((d) => d.id === id),
-      save: (regs) =>
-        kvSet(
-          KEY,
-          regs.length ? protect(Buffer.from(JSON.stringify(regs), 'utf8')).toString('base64') : ''
-        )
+      open,
+      save: (regs) => keep(KEY, regs),
+      saveStandby: (regs) => keep(START_KEY, regs)
     },
-    saved()
+    saved<WorkRegistration>(KEY),
+    saved<WorkStandby>(START_KEY)
   ))
   let stamp = -1
   let sure = 0
   let dirty = true
+  let wasDue = false
   const look = (): void => {
-    if (!w.active || !tools) return
+    if (!tools) return
+    // Asked each time, also with a card up: it notes that an app is open.
+    const due = w.startDue()
+    if (due && !wasDue) dirty = true
+    wasDue = due
+    if (!w.active && !due) return
     const s = conductorChangedStamp()
     const now = Date.now()
     if (!dirty && s === stamp && now - sure < SURE_MS) return
@@ -245,7 +262,13 @@ const registerParams = z.object({
   titles: z.boolean().optional()
 })
 
-/** `activity.*` (workActivity: 1 in WireMachine): the phone's Live Activity. */
+const standbyParams = registerParams.pick({ token: true, env: true, key: true }).extend({
+  id: z.string().regex(/^[0-9A-Za-z-]{1,64}$/),
+  card: z.number().positive().optional(),
+  hold: z.number().positive().optional()
+})
+
+/** `activity.*` (`workActivity` in WireMachine): the phone's Live Activity. */
 export async function workActivityRpc(
   method: string,
   params: unknown,
@@ -255,7 +278,7 @@ export async function workActivityRpc(
   await conductor?.catch(() => undefined)
   if (!work || !tools)
     return { ok: false, error: { code: 'unavailable', message: 'not ready yet' } }
-  if (method !== 'activity.forget') await freshBattery().catch(() => undefined)
+  if (method !== 'activity.forget' && method !== 'activity.standby') await freshBattery().catch(() => undefined)
   switch (method) {
     case 'activity.facts':
       return {
@@ -272,8 +295,19 @@ export async function workActivityRpc(
       work.register({ device: phone, ...p.data })
       return { ok: true }
     }
+    case 'activity.standby': {
+      const p = standbyParams.safeParse(params)
+      if (!p.success || !phone)
+        return { ok: false, error: { code: 'bad-params', message: 'bad standby' } }
+      work.standby({ device: phone, ...p.data })
+      return { ok: true }
+    }
     case 'activity.forget':
-      work.forget(phone, z.object({ token: z.string() }).safeParse(params).data?.token)
+      work.forget(
+        phone,
+        z.object({ token: z.string() }).safeParse(params).data?.token,
+        z.object({ all: z.literal(true) }).safeParse(params).success
+      )
       return { ok: true }
     default:
       return null

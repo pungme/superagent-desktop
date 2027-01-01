@@ -252,6 +252,31 @@ export interface WorkRegistration {
   titles?: boolean
 }
 
+/**
+ * A phone whose app is closed and that wants a card when work begins (ActivityKit's push-to-start).
+ * A start push carries the card's attributes in the clear, so they never hold the key: the phone makes it
+ * beforehand, gives it here over the encrypted link, and keeps it where its card can read it. The push names `id`.
+ */
+export interface WorkStandby {
+  device: string
+  /** The push-to-start token: not a card's address. */
+  token: string
+  env: 'production' | 'sandbox'
+  /** What the phone calls the key. */
+  id: string
+  /** base64, 32 bytes */
+  key: string
+  /**
+   * A card that may be on the phone and whose address is not here, since then (ms): started by a push that nobody
+   * answered yet, or by the app just before it was left. Until it is heard of there is no other start.
+   */
+  card?: number
+  /** The person swiped the card of this run of work away (its `since`): no push brings it back. */
+  hold?: number
+  /** No start before this (ms). */
+  quiet?: number
+}
+
 const AAD = Buffer.from('sa-activity', 'utf8')
 const PAD = 256
 /** With the summary: one size for one agent and for forty, and far below the 4 KB Apple allows. */
@@ -310,6 +335,15 @@ export const WORK = {
   forgetMs: 8 * 3600_000,
   /** So the Mac ends it before that, with words that stay true on a card nothing can change any more. */
   endMs: 8 * 3600_000 - 5 * 60_000,
+  /** iOS has a budget for starts of its own (not documented; about ten in a row were reported). */
+  startGapMs: 10 * 60_000,
+  /**
+   * A card nobody answered for: eight hours until iOS ends it, four more until iOS takes it off the Lock Screen.
+   * After a force quit the app is not woken, so nobody could take the old one away.
+   */
+  unheardMs: 12 * 3600_000,
+  /** Between the last word on a card after eight hours and the start of the next: pushes may overtake each other. */
+  againMs: 30_000,
   /** What left this shortly before a new relay link may have gone into the dead one. */
   lostMs: 2 * 60_000,
   /** A link that comes and goes repeats nothing more often than this. */
@@ -336,7 +370,9 @@ export function workPush(
   reg: WorkRegistration,
   facts: WorkFacts,
   event: 'update' | 'end',
-  priority: 5 | 10
+  priority: 5 | 10,
+  /** With `end`: off the Lock Screen at once, another card follows. */
+  replaced = false
 ): WorkPush {
   const s = (ms: number): number => Math.floor(ms / 1000)
   // After this nobody corrects the card any more, and it may lie there for half an hour: nothing "online".
@@ -352,7 +388,40 @@ export function workPush(
         event,
         'content-state': { sealed: sealWork(Buffer.from(reg.key, 'base64'), facts) },
         'stale-date': s(Math.max(facts.until, facts.at)),
-        ...(event === 'end' ? { 'dismissal-date': s(facts.at + WORK.keepEndedMs) } : {})
+        ...(event === 'end'
+          ? { 'dismissal-date': s(replaced ? facts.at - 60_000 : facts.at + WORK.keepEndedMs) }
+          : {})
+      }
+    }
+  }
+}
+
+/** Swift's default coding of a Date: seconds since 2001. */
+const SWIFT_EPOCH = 978_307_200
+
+/**
+ * The push that puts a card on the phone. Apple wants the attributes and an alert with it. Readable in it: that a
+ * card starts, times, and the name of a key. The alert says the same whatever runs, and makes no sound.
+ */
+export function startPush(r: WorkStandby, facts: WorkFacts): WorkPush {
+  const s = (ms: number): number => Math.floor(ms / 1000)
+  // After a force quit nobody can follow this card: it ends as "Last seen", not as "Mac offline".
+  const first = { ...forPhone(facts, false), mac: undefined }
+  return {
+    token: r.token,
+    env: r.env,
+    pushType: 'liveactivity',
+    priority: 10,
+    payload: {
+      aps: {
+        timestamp: s(facts.at),
+        event: 'start',
+        'content-state': { sealed: sealWork(Buffer.from(r.key, 'base64'), first) },
+        'stale-date': s(facts.until),
+        'attributes-type': 'WorkActivityAttributes',
+        attributes: { ready: r.id, startedAt: s(facts.at) - SWIFT_EPOCH },
+        'input-push-token': 1,
+        alert: { title: 'Superagent', body: 'Open for the latest' }
       }
     }
   }
@@ -370,7 +439,10 @@ export interface WorkActivityDeps {
   push(p: WorkPush): boolean
   /** Still paired? A removed phone hears nothing more. */
   paired(device: string): boolean
+  /** The app is on this phone's screen: it starts its own card. */
+  open?(device: string): boolean
   save(regs: WorkRegistration[]): void
+  saveStandby?(regs: WorkStandby[]): void
   now?(): number
 }
 
@@ -380,6 +452,8 @@ export class WorkActivity {
     string,
     WorkRegistration & { sent?: WorkFacts; sentAt?: number; unsure?: boolean }
   >()
+  /** `seen`: when the app was last on that phone's screen. */
+  private waitingPhones = new Map<string, WorkStandby & { seen?: number }>()
   private spans = new WorkSpans()
   private since: number | undefined
   private idleSince: number | undefined
@@ -396,12 +470,14 @@ export class WorkActivity {
 
   constructor(
     private d: WorkActivityDeps,
-    saved: WorkRegistration[] = []
+    saved: WorkRegistration[] = [],
+    standby: WorkStandby[] = []
   ) {
     this.now = d.now ?? Date.now
     for (const r of saved) this.regs.set(r.device, { ...r })
+    for (const r of standby) this.waitingPhones.set(r.device, { ...r })
     // Just started: the agents that were cut off are only now being sent on.
-    if (saved.length) this.jumped()
+    if (saved.length || standby.length) this.jumped()
   }
 
   get active(): boolean {
@@ -464,6 +540,12 @@ export class WorkActivity {
   }
 
   register(r: Omit<WorkRegistration, 'at'>): void {
+    // The card is heard of: the next start is free once this one is over.
+    const waits = this.waitingPhones.get(r.device)
+    if (waits?.card !== undefined) {
+      delete waits.card
+      this.saveStandby()
+    }
     const old = this.regs.get(r.device)
     // The phone says it again at every sync: the same card keeps its place.
     if (old && old.token === r.token && old.key === r.key && old.env === r.env) {
@@ -482,8 +564,70 @@ export class WorkActivity {
     this.look()
   }
 
-  /** Without a token: whatever card this phone had. With one: only that card. */
-  forget(device: string, token?: string): void {
+  /** The phone wants a card when work begins. It says this at every sync, and whether a card is there now. */
+  standby(r: WorkStandby): void {
+    const old = this.waitingPhones.get(r.device)
+    this.waitingPhones.set(r.device, {
+      ...r,
+      // One that is followed already is not missing: its end is known here.
+      card:
+        r.card === undefined || this.regs.has(r.device) ? undefined : Math.min(r.card, this.now()),
+      ...(old?.quiet !== undefined ? { quiet: old.quiet } : {}),
+      // It speaks, so its app runs: a card it just started may not have its address yet.
+      seen: this.now()
+    })
+    this.saveStandby()
+  }
+
+  /** Is there a phone to start a card on now? Asked every few seconds, so nothing is counted for it. */
+  startDue(): boolean {
+    return this.toStart().length > 0
+  }
+
+  private toStart(): WorkStandby[] {
+    const now = this.now()
+    const open = new Set<string>()
+    for (const r of this.waitingPhones.values()) {
+      if (!this.d.open?.(r.device)) continue
+      r.seen = now
+      open.add(r.device)
+    }
+    if (this.asleep || now < this.awakeFrom) return []
+    // Something runs, for longer than a short turn.
+    if (this.since === undefined || this.idleSince !== undefined) return []
+    if (now - this.since < WORK.settleMs) return []
+    const due: WorkStandby[] = []
+    for (const r of [...this.waitingPhones.values()]) {
+      if (this.regs.has(r.device) || open.has(r.device) || r.hold === this.since) continue
+      if (r.card !== undefined && now - r.card < WORK.unheardMs) continue
+      if (now - (r.seen ?? 0) < WORK.settleMs || now < (r.quiet ?? 0)) continue
+      if (this.d.paired(r.device)) due.push(r)
+      else this.forget(r.device, undefined, true)
+    }
+    return due
+  }
+
+  /** True when a start could not leave. */
+  private startCards(known?: WorkFacts): boolean {
+    let again = false
+    for (const r of this.toStart()) {
+      const facts = (known ??= this.facts())
+      // The count has the last word: what runs may only wait for the person.
+      if (!facts.working || r.hold === facts.since) continue
+      if (!this.d.push(startPush(r, facts))) {
+        again = true
+        continue
+      }
+      r.card = facts.at
+      r.quiet = facts.at + WORK.startGapMs
+      this.saveStandby()
+    }
+    return again
+  }
+
+  /** Without a token: whatever card this phone had. With one: only that card. `all`: and no new one either. */
+  forget(device: string, token?: string, all = false): void {
+    if (all && this.waitingPhones.delete(device)) this.saveStandby()
     const r = this.regs.get(device)
     if (!r || (token && r.token !== token)) return
     this.regs.delete(device)
@@ -492,7 +636,7 @@ export class WorkActivity {
 
   /** True when something is still to be said: look again soon. */
   look(): boolean {
-    if (!this.regs.size || this.asleep) return false
+    if (this.asleep || (!this.regs.size && !this.startDue())) return false
     const now = this.now()
     if (now < this.awakeFrom) return true
     let again = false
@@ -510,10 +654,14 @@ export class WorkActivity {
       const idleFor = facts.finishedAt === undefined ? 0 : now - facts.finishedAt
       if (age >= WORK.endMs) {
         const done = phase === 'finished' && idleFor >= WORK.settleMs
+        const waits = this.waitingPhones.get(r.device)
+        // Work goes on and the next card can be started from here: the two do not lie there together.
+        const next = !!waits && facts.working > 0 && waits.hold !== facts.since
         // `until: 0`: over on any clock, so the card reads "Last seen" from the start.
-        if (this.d.push(workPush(r, done ? facts : { ...facts, until: 0 }, 'end', 10)))
+        if (this.d.push(workPush(r, done ? facts : { ...facts, until: 0 }, 'end', 10, next))) {
+          if (next) waits.quiet = now + WORK.againMs
           this.forget(r.device)
-        else again = true
+        } else again = true
         continue
       }
       if (
@@ -568,7 +716,7 @@ export class WorkActivity {
         r.unsure = false
       } else again = true
     }
-    return again
+    return this.startCards(all) || again
   }
 
   /** The Mac sleeps or Superagent quits: say so now, there is no later. */
@@ -621,5 +769,26 @@ export class WorkActivity {
         ...(titles ? { titles } : {})
       }))
     )
+  }
+
+  /** The phone repeats itself at every sync: only what changed is written. */
+  private savedStandby = ''
+  private saveStandby(): void {
+    const all: WorkStandby[] = [...this.waitingPhones.values()].map(
+      ({ device, token, env, id, key, card, hold, quiet }) => ({
+        device,
+        token,
+        env,
+        id,
+        key,
+        ...(card !== undefined ? { card } : {}),
+        ...(hold !== undefined ? { hold } : {}),
+        ...(quiet !== undefined ? { quiet } : {})
+      })
+    )
+    const text = JSON.stringify(all)
+    if (text === this.savedStandby) return
+    this.savedStandby = text
+    this.d.saveStandby?.(all)
   }
 }

@@ -54,13 +54,15 @@ vi.mock('../util', () => ({ conductorChangedStamp: () => 0 }))
 import {
   openWork,
   sealWork,
+  startPush,
   WORK,
   WorkActivity,
   WorkSpans,
   type WorkCount,
   type WorkItem,
   type WorkPush,
-  type WorkRegistration
+  type WorkRegistration,
+  type WorkStandby
 } from './work-activity'
 import { countWork, startWorkActivity, workActivityCards, workActivityRpc } from './work-activity-live'
 import { isMainOwnedKey } from '../../shared/kv-owned'
@@ -1056,6 +1058,295 @@ describe('the computer itself', () => {
   })
 })
 
+describe('a card that starts while the app is closed', () => {
+  const startKey = Buffer.alloc(32, 9)
+  const standby = {
+    device: 'p1',
+    token: 'ef'.repeat(40),
+    env: 'production' as const,
+    id: 'start-key-1',
+    key: startKey.toString('base64')
+  }
+  // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+  function closed(over: Partial<typeof standby & { card: number; hold: number }> = {}) {
+    const s = {
+      now: 1_900_000_000_000,
+      count: { needsYou: 0, working: 0, ready: 0 } as WorkCount,
+      up: true,
+      paired: true,
+      open: false,
+      counted: 0,
+      sent: [] as WorkPush[],
+      cards: [] as WorkRegistration[],
+      kept: [] as WorkStandby[]
+    }
+    const make = (): WorkActivity =>
+      new WorkActivity(
+        {
+          count: () => (s.counted++, s.count),
+          push: (p) => (s.up ? (s.sent.push(p), true) : false),
+          paired: () => s.paired,
+          open: () => s.open,
+          battery: () => ({ percent: 50, pluggedIn: true }),
+          save: (r) => void (s.cards = r),
+          saveStandby: (r) => void (s.kept = r),
+          now: () => s.now
+        },
+        s.cards,
+        s.kept
+      )
+    const box = { w: make() }
+    box.w.standby({ ...standby, ...over })
+    const work = (working: number): void => {
+      s.count = { needsYou: 0, working, ready: 0, chat: 'secret-chat', request: 'secret-request' }
+      box.w.note(working > 0)
+    }
+    const pass = (ms: number): void => {
+      for (const end = s.now + ms; s.now < end; ) {
+        s.now = Math.min(s.now + 5_000, end)
+        box.w.look()
+      }
+    }
+    const starts = (): WorkPush[] => s.sent.filter((p) => (p.payload.aps as { event: string }).event === 'start')
+    const card = (): void =>
+      box.w.register({ device: 'p1', token: 'cd'.repeat(40), env: 'production', key: standby.key, startedAt: s.now })
+    return { s, box, work, pass, starts, card, restart: () => (box.w = make()) }
+  }
+
+  it('work begins: one start push, and the card is followed once its address is there', () => {
+    const c = closed()
+    c.pass(10 * MIN)
+    expect(c.s.sent).toHaveLength(0) // idle
+    c.work(2)
+    c.pass(WORK.settleMs - 5_000)
+    expect(c.s.sent).toHaveLength(0) // a short turn is not worth an alert
+    c.pass(MIN)
+    expect(c.starts()).toHaveLength(1)
+    c.pass(3 * 60 * MIN)
+    expect(c.s.sent).toHaveLength(1) // no address yet: never a second one
+    c.card()
+    expect(c.s.sent).toHaveLength(2)
+    expect(c.s.sent[1]).toMatchObject({ token: 'cd'.repeat(40), priority: 10 })
+    c.pass(WORK.heartbeatMs + 5_000)
+    expect(c.s.sent).toHaveLength(3)
+    expect(c.starts()).toHaveLength(1)
+  })
+
+  it('the push has what Apple asks for, names the key by its id only, and says nothing of the work', () => {
+    const c = closed()
+    c.work(2)
+    c.pass(MIN)
+    const p = c.starts()[0]
+    const aps = p.payload.aps as Record<string, never>
+    expect(p).toMatchObject({ token: standby.token, env: 'production', pushType: 'liveactivity', priority: 10 })
+    expect(aps).toMatchObject({
+      event: 'start',
+      'attributes-type': 'WorkActivityAttributes',
+      attributes: { ready: 'start-key-1' },
+      'input-push-token': 1,
+      alert: { title: 'Superagent', body: 'Open for the latest' }
+    })
+    // Swift reads a date as seconds since 2001.
+    expect((aps.attributes as { startedAt: number }).startedAt).toBeCloseTo(
+      Number(aps.timestamp) - 978_307_200,
+      -1
+    )
+    const text = JSON.stringify(p)
+    for (const no of [standby.key, startKey.toString('hex'), 'secret', 'working', 'p1']) expect(text).not.toContain(no)
+    expect(text.length).toBeLessThan(4096)
+    const facts = openWork(startKey, (aps['content-state'] as { sealed: string }).sealed)!
+    expect(facts).toMatchObject({ working: 2, chat: 'secret-chat' })
+    // Perhaps nobody can follow it: then it must not turn into "Mac offline".
+    expect(facts).not.toHaveProperty('mac')
+  })
+
+  it('the fixture the phone opens is what this Mac sends', () => {
+    const v = JSON.parse(
+      readFileSync(join(__dirname, '../../shared/fixtures/companion/work-activity-start.json'), 'utf8')
+    )
+    const aps = startPush({ ...standby, key: v.key }, v.facts).payload.aps as Record<string, never>
+    const sealed = (x: Record<string, { sealed: string }>): string => x['content-state'].sealed
+    expect(openWork(Buffer.from(v.key, 'base64'), sealed(v.aps))).toEqual(v.facts)
+    expect({ ...aps, 'content-state': 0 }).toEqual({ ...v.aps, 'content-state': 0 })
+  })
+
+  it('not while the app is open, which starts its own, nor right after it was left', () => {
+    const c = closed()
+    c.s.open = true
+    c.work(1)
+    c.pass(10 * MIN)
+    expect(c.s.sent).toHaveLength(0)
+    c.s.open = false
+    c.pass(WORK.settleMs - 5_000)
+    expect(c.s.sent).toHaveLength(0) // the address of the card it started may still be on its way
+    c.pass(MIN)
+    expect(c.starts()).toHaveLength(1)
+  })
+
+  it('a card the phone started itself, whose address never came, gets no second one', () => {
+    const c = closed({ card: 1_900_000_000_000 })
+    c.work(1)
+    c.pass(60 * MIN)
+    expect(c.s.sent).toHaveLength(0)
+    c.box.w.standby(standby) // the phone: no card is there
+    c.pass(MIN)
+    expect(c.starts()).toHaveLength(1)
+  })
+
+  it('the phone names the followed card at every sync: its end still frees the next start', () => {
+    const c = closed()
+    c.work(1)
+    c.pass(MIN)
+    c.card()
+    c.box.w.standby({ ...standby, card: c.s.now })
+    c.work(0)
+    c.pass(20 * MIN)
+    c.work(1)
+    c.pass(MIN)
+    expect(c.starts()).toHaveLength(2)
+  })
+
+  it('swiped away: nothing for the same work, a new card for the next', () => {
+    const c = closed()
+    c.work(1)
+    const since = c.s.now
+    c.box.w.standby({ ...standby, hold: since })
+    c.pass(5 * 60 * MIN)
+    expect(c.s.sent).toHaveLength(0)
+    c.work(0)
+    c.pass(MIN)
+    c.work(1)
+    c.pass(MIN)
+    expect(c.starts()).toHaveLength(1)
+  })
+
+  it('finished and ended: the next work brings a new one', () => {
+    const c = closed()
+    c.work(1)
+    c.pass(MIN)
+    c.card()
+    c.work(0)
+    c.pass(WORK.keepFinishedMs + MIN)
+    expect((c.s.sent.at(-1)!.payload.aps as { event: string }).event).toBe('end')
+    c.pass(60 * MIN)
+    expect(c.starts()).toHaveLength(1)
+    c.work(1)
+    c.pass(MIN)
+    expect(c.starts()).toHaveLength(2)
+  })
+
+  it('work of more than eight hours: the old card goes at once and the next one follows', () => {
+    const c = closed()
+    c.work(1)
+    c.pass(MIN)
+    c.card()
+    c.pass(WORK.endMs + 2 * MIN)
+    const events = c.s.sent.map((p) => (p.payload.aps as { event: string }).event)
+    expect(events.slice(events.indexOf('end'))).toEqual(['end', 'start'])
+    const end = c.s.sent[events.indexOf('end')].payload.aps as Record<string, number>
+    expect(end['dismissal-date']).toBeLessThan(end.timestamp)
+  })
+
+  it('a card nobody can follow (force quit) blocks the next start until iOS has taken it away', () => {
+    const c = closed()
+    for (let i = 0; i < 11; i++) {
+      c.work(1)
+      c.pass(30 * MIN)
+      c.work(0)
+      c.pass(30 * MIN)
+    }
+    expect(c.starts()).toHaveLength(1)
+    c.work(1)
+    c.pass(2 * 60 * MIN)
+    expect(c.starts()).toHaveLength(2)
+  })
+
+  it('work that comes and goes does not use up what iOS allows', () => {
+    const c = closed()
+    c.work(1)
+    c.pass(MIN)
+    for (let i = 0; i < 5; i++) {
+      c.box.w.standby(standby) // the phone: no card is there (any more)
+      c.work(0)
+      c.pass(MIN)
+      c.work(1)
+      c.pass(MIN)
+    }
+    expect(c.starts().length).toBeLessThanOrEqual(2)
+  })
+
+  it('the phone repeats itself at every sync: nothing is written for it', () => {
+    const c = closed()
+    const first = c.s.kept
+    c.s.now += MIN
+    c.box.w.standby(standby)
+    expect(c.s.kept).toBe(first)
+  })
+
+  it('a question that only waits starts nothing', () => {
+    const c = closed()
+    c.s.count = { needsYou: 1, working: 0, ready: 0, chat: 'x', request: 'r' }
+    c.box.w.note(false)
+    c.pass(60 * MIN)
+    expect(c.s.sent).toHaveLength(0)
+  })
+
+  it('turned off or removed: the token and the key are forgotten', () => {
+    const off = closed()
+    off.box.w.forget('p1', undefined, true)
+    expect(off.s.kept).toEqual([])
+    off.work(1)
+    off.pass(MIN)
+    expect(off.s.sent).toHaveLength(0)
+    const removed = closed()
+    removed.s.paired = false
+    removed.work(1)
+    removed.pass(MIN)
+    expect(removed.s.sent).toHaveLength(0)
+    expect(removed.s.kept).toEqual([])
+    // Only the card is gone: the phone still wants the next one.
+    const gone = closed()
+    gone.box.w.forget('p1')
+    expect(gone.s.kept).toHaveLength(1)
+  })
+
+  it('kept over a restart of Superagent, with the start it already sent', () => {
+    const c = closed()
+    c.work(1)
+    c.pass(MIN)
+    c.restart()
+    c.work(1)
+    c.pass(30 * MIN)
+    expect(c.starts()).toHaveLength(1)
+    const d = closed()
+    d.restart()
+    d.work(1)
+    d.pass(5 * MIN)
+    expect(d.starts()).toHaveLength(1)
+  })
+
+  it('no relay link at that moment: tried again; asleep: nothing', () => {
+    const c = closed()
+    c.s.up = false
+    c.work(1)
+    c.pass(MIN)
+    c.s.up = true
+    c.pass(MIN)
+    expect(c.starts()).toHaveLength(1)
+    const z = closed()
+    z.work(1)
+    z.box.w.leaving()
+    z.pass(MIN)
+    expect(z.s.sent).toHaveLength(0)
+  })
+
+  it('a waiting phone costs nothing: no count while nothing can start', () => {
+    const c = closed()
+    c.pass(60 * MIN)
+    expect(c.s.counted).toBe(0)
+  })
+})
+
 describe('on this Mac', () => {
   const OLD = 'cove.companion.workActivity'
   beforeAll(() => void vi.useFakeTimers({ toFake: ['Date'] }))
@@ -1130,5 +1421,25 @@ describe('on this Mac', () => {
     h.power.get('resume')!()
     expect(h.batteryRead).toBe(before + 4)
     h.battery = undefined
+  })
+
+  it('a phone waits for a start: kept sealed under a main-only name, looked for only when work runs, forgotten when off', async () => {
+    const NAME = 'companion.workActivityStart'
+    const ask = (method: string, params: unknown): Promise<unknown> => workActivityRpc(method, params, 'p1')
+    const ready = { token: 'ef'.repeat(40), env: 'production', id: 'k1', key: Buffer.alloc(32, 9).toString('base64') }
+    expect(await ask('activity.standby', { ...ready, key: 'AA==' })).toMatchObject({ ok: false })
+    expect(await ask('activity.standby', { ...ready, id: '' })).toMatchObject({ ok: false })
+    expect(await ask('activity.standby', { ...ready, hold: 5 })).toMatchObject({ ok: true })
+    expect(JSON.parse(Buffer.from(h.kv.get(NAME)!, 'base64').toString('utf8'))[0]).toMatchObject({
+      device: 'p1',
+      id: 'k1',
+      hold: 5
+    })
+    expect(isMainOwnedKey(NAME)).toBe(true)
+    await ask('activity.forget', {})
+    expect(h.kv.get(NAME)).toBeTruthy()
+    expect(workActivityCards()).toBe(0) // no card is up: the battery is left alone
+    await ask('activity.forget', { all: true })
+    expect(h.kv.get(NAME)).toBe('')
   })
 })
