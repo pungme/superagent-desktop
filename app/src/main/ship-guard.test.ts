@@ -43,7 +43,7 @@ it('its page, which works out the verdict, is not changed while a check goes on'
   expect(is('Write', { file_path: join(shop, 'a.ts') })).toBe('no')
 })
 it('commands: the start goes, the unknown is asked, and of a live app there is nothing to run', () => {
-  expect(is('Bash', { command: `cd ${shop} && npm run dev` })).toBe('go')
+  expect(is('Bash', { command: `cd '${shop.replaceAll("'", "'\\''")}' && npm run dev` })).toBe('go')
   expect(is('Bash', { command: 'python3 x.py' })).toBe('ask')
   expect(is('Bash', { command: 'git push' })).toBe('no')
   expect(is('Monitor', { command: 'git push' })).toBe('no')

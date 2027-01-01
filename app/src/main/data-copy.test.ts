@@ -6,9 +6,7 @@ import Database from 'better-sqlite3'
 import { copyStores, describeCopy, REUSE_MS } from './data-copy'
 import { noteIncognito, resetIncognito } from './incognito-ids'
 
-const SQLITE = '/usr/bin/sqlite3'
-
-describe.skipIf(!existsSync(SQLITE))('a copy of the live stores, taken by the app', () => {
+describe('a copy of the live stores, taken by the app', () => {
   let dir: string, live: string, root: string
   let cove: Database.Database, tr: Database.Database
   beforeEach(() => {

@@ -38,6 +38,7 @@ vi.mock('./transcripts', async (orig) => ({
 h.dir = mkdtempSync(join(tmpdir(), 'cove-incog-store-'))
 const HOME = join(h.dir, 'home')
 vi.stubEnv('HOME', HOME)
+vi.stubEnv('USERPROFILE', HOME)
 vi.stubEnv('TMPDIR', h.dir)
 
 const store = await import('./store')

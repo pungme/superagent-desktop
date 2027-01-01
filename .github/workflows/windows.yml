@@ -25,6 +25,11 @@ on:
       - ".github/workflows/windows.yml"
       - ".github/actions/app-deps/**"
   workflow_dispatch:
+    inputs:
+      unit_only:
+        description: Run only the January 1 Windows regression tests and typecheck
+        type: boolean
+        default: false
 
 concurrency:
   # One group per commit, never cancelled: with one shared group GitHub throws away
@@ -63,18 +68,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/app-deps
+      - name: Install Chromium for headless unit tests
+        run: npx playwright install chromium
       - name: Unit tests
         # Reported, not gating yet: tests written with Mac paths are being made
         # OS-neutral. The next step says which failures are new.
         continue-on-error: true
-        run: npx vitest run --shard=${{ matrix.shard }}/3 --reporter=default --reporter=junit --outputFile.junit=win-results/vitest.xml
+        run: |
+          $files = @()
+          if ($env:WINDOWS_UNIT_ONLY -eq 'true') {
+            $files = @(
+              'src/main/data-copy.test.ts', 'src/main/browser-library.test.ts',
+              'src/main/archive-drops-cards.test.ts', 'src/main/incognito-memory.test.ts',
+              'src/main/incognito-store.test.ts', 'src/main/incognito-names.test.ts',
+              'src/main/computer-unseen.test.ts', 'src/main/quiet-electron.test.ts',
+              'src/main/ship-guard.test.ts', 'src/main/ship-ledger.test.ts',
+              'src/main/ship-look.test.ts', 'src/shared/agent-notes.test.ts'
+            )
+          }
+          npx vitest run @files --shard=${{ matrix.shard }}/3 --reporter=default --reporter=junit --outputFile.junit=win-results/vitest.xml
         env:
           # The runner's work disk is several times faster than C: for thousands of small git folders.
+          WINDOWS_UNIT_ONLY: ${{ inputs.unit_only }}
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
       - name: Failures that are new
         if: always()
-        run: node scripts/ci-new-failures.mjs win-results/vitest.xml scripts/windows-known-failures.txt
+        run: |
+          if ('${{ inputs.unit_only }}' -eq 'true') {
+            node scripts/ci-new-failures.mjs win-results/vitest.xml scripts/windows-known-failures.txt --gate
+          } else {
+            node scripts/ci-new-failures.mjs win-results/vitest.xml scripts/windows-known-failures.txt
+          }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -83,6 +108,7 @@ jobs:
           if-no-files-found: ignore
 
   e2e:
+    if: ${{ !inputs.unit_only }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -121,6 +147,7 @@ jobs:
           if-no-files-found: ignore
 
   installer:
+    if: ${{ !inputs.unit_only }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
