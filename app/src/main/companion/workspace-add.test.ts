@@ -50,6 +50,8 @@ it('older phones keep the existing Mac-workspace default', () => {
 
 it('a deleted workspace or group gives an error without adding anything', () => {
   expect(addPhoneWorkspace(ask({ spaceId: 'gone' }), '/made-up/mail')).toHaveProperty('error')
-  expect(addPhoneWorkspace(ask({ groupId: 'gone' }), '/made-up/mail')).toHaveProperty('error')
+  expect(addPhoneWorkspace(ask({ groupId: 'gone' }), '/made-up/mail')).toEqual({
+    error: 'That project group no longer exists. Choose a group and try again.'
+  })
   expect(h.created).toEqual([])
 })
