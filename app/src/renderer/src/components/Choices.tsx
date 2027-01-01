@@ -43,8 +43,11 @@ export function Choices({
   onAnswer,
   other,
   media,
+  head,
   optionMedia
 }: {
+  /** Drawn where the question stands, with the question in it (PlainQuestion). */
+  head?: React.ReactNode
   /** What goes above the question: the pictures the agent showed with it (AskImages). */
   media?: React.ReactNode
   /** Each option's own picture (AskOptionImages): it stands over its button, and never answers. */
@@ -97,11 +100,12 @@ export function Choices({
       data-agent-pending=""
     >
       {media}
-      {spec.question && (
-        <div className="easy-choices-q">
-          <LinkText text={spec.question} />
-        </div>
-      )}
+      {head ??
+        (spec.question && (
+          <div className="easy-choices-q">
+            <LinkText text={spec.question} />
+          </div>
+        ))}
       <div className={optsClass(spec, optionMedia)}>
         {spec.options.map((o, i) => {
           const button = (
@@ -270,9 +274,12 @@ export function LinkedChoices({
   onSent,
   onFailed,
   media,
+  head,
   optionMedia
 }: {
   req: AskReq
+  /** In the question's place while it is open. */
+  head?: React.ReactNode
   optionMedia?: OptionMedia
   /** The pictures the agent showed with the question, drawn above it in every state. */
   media?: React.ReactNode
@@ -313,6 +320,7 @@ export function LinkedChoices({
         spec={req.spec}
         other={other}
         media={media}
+        head={head}
         optionMedia={optionMedia}
         onAnswer={(text, question) => {
           setError(null)

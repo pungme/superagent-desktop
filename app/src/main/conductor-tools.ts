@@ -267,6 +267,7 @@ import type { WireAutoAllowRule } from '../shared/companion-protocol'
 import type { MoveResult } from './account-move'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
+import { looksTechnical, PLAIN_MAX, PLAIN_MISSING } from '../shared/ask-plain'
 import { askedIn, askSig, askThread, withAskRef } from '../shared/ask-link'
 import { askImagesIn, imagesInText, imagesInTexts, isWebPicture, withOptions, type AskImage } from '../shared/agent-images'
 import { localImagePath } from './picture-path'
@@ -7423,6 +7424,8 @@ export function digest(chatId: string, turns: number): string {
  */
 /** Worker chats that called agent_todos in this run, so agent_status can remind the ones that did not. */
 const todosKept = new Set<string>()
+/** The question each worker was last reminded of: it looked technical and had no plain words. */
+const plainAsked = new Map<string, string>()
 
 export function registerWorkerTools(server: McpServer, ctx: { chatId: string | null }): void {
   if (!ctx.chatId) return
@@ -7480,7 +7483,12 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
               .max(4)
               .describe('2-4 choices, the one you recommend first'),
             multiple: z.boolean().optional().describe('Several may be picked together'),
-            next: z.string().max(200).optional().describe('What you will do once they choose, one line')
+            next: z.string().max(200).optional().describe('What you will do once they choose, one line'),
+            plain: z
+              .string()
+              .max(PLAIN_MAX)
+              .optional()
+              .describe('Only for a technical question: one to three short sentences for somebody who does not read code')
           })
           .optional()
           .describe('For needs_you: the question the person answers with one click'),
@@ -7513,6 +7521,14 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
         return said(
           'Recorded, but with no ask the person has nothing to click: it shows as waiting for their answer. Call agent_status again with an ask (question and 2-4 options) if you need a decision.'
         )
+      if (call.state === 'needs_you' && call.ask && !call.ask.plain && looksTechnical(call.ask)) {
+        // Once for a question: what the agent makes of it is its own call.
+        const sig = askSig(call.ask)
+        if (plainAsked.get(ctx.chatId!) !== sig) {
+          plainAsked.set(ctx.chatId!, sig)
+          return said(PLAIN_MISSING)
+        }
+      }
       const noList = todosKept.has(ctx.chatId!)
         ? ''
         : ' You kept no to-do list: for your next piece of work, call agent_todos at the start and keep it current.'

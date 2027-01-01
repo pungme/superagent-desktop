@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { GuardrailAsk } from '../../../preload'
 import { agentRef, agentTopic, humanApproval, titleWithoutKey, type ConductorSession } from '../../../shared/conductor'
 import { isKeyTool, kindWord, kindsLine, openIds, type Decision, type Settled } from '../../../shared/decisions'
+import { plainOf } from '../../../shared/ask-plain'
 import type { ApprovalAction } from '../lib/approval-keys'
 import { hintOf } from '../lib/approval-keys'
 import { requestKey } from '../lib/card-answer'
@@ -21,6 +22,7 @@ import { LinkText, LinkedChoices, type OptionMedia } from './Choices'
 import { BrowserAsk, HandoffAsk, LoginAsk } from './GuardAsks'
 import { KeyCard, KeyUseCard } from './KeyCard'
 import { PermissionButtons } from './PermissionButtons'
+import { PlainQuestion } from './PlainQuestion'
 import './decision-card.css'
 
 /**
@@ -406,8 +408,20 @@ function Body({
   const [first] = useState(d.askImages)
   const srcs = (l?: AskImage[]): string => (l ?? []).map((im) => im.src).join('\n')
   const shown = (srcs(first) === srcs(d.askImages) ? first : d.askImages) ?? []
+  // What lets something out or takes something away is read as it was written, without a press.
+  const [original, setOriginal] = useState(d.kind === 'go')
   if (d.ask && !d.approval) {
     const spec = d.ask
+    const plain = plainOf(spec)
+    const head = plain && (
+      <PlainQuestion
+        plain={plain}
+        question={spec.question!}
+        by={d.main ? 'the Conductor' : 'the agent'}
+        open={original}
+        onOpen={setOriginal}
+      />
+    )
     return (
       <div data-testid="conductor-card-ask" data-agent-off="" data-agent-pending="">
         <div className="dec-who">
@@ -420,11 +434,12 @@ function Body({
         <div className="dec-ask">
           {done ? (
             // Over, whoever ended it: the question, and nothing left to press.
-            spec.question && (
+            head ||
+            (spec.question && (
               <p className="dec-was">
                 <LinkText text={spec.question} />
               </p>
-            )
+            ))
           ) : (
             <LinkedChoices
               key={d.id}
@@ -438,6 +453,7 @@ function Body({
                 if (!d.main) announceQuestionSent({ chatId: d.chatId, key: requestKey({ ask: spec })!, text })
               }}
               onFailed={(why) => decisions.failed(workspaceId, d.id, why)}
+              head={head}
               {...pictures(shown, onImage)}
             />
           )}
