@@ -576,6 +576,43 @@ describe('what counts as working', () => {
     expect(new Set(sealed.map((x) => x.length)).size).toBe(1)
     expect(JSON.stringify(sent)).not.toContain('"by"')
   })
+  it('with titles on the size never tells either, and the largest push stays under 4 KB', () => {
+    const uuid = (i: number): string => '12345678-1234-1234-1234-1234567890' + String(i).padStart(2, '0')
+    const made = (projects: number, title: string, titles = true): { raw: number; push: number; start: number } => {
+      const sent: WorkPush[] = []
+      const n = Math.max(projects, 3)
+      const w = new WorkActivity({
+        count: () => ({ needsYou: 9999, working: 9999, ready: 9999, done: 999, total: 999, chat: uuid(1), request: 'gate-' + uuid(2) }),
+        items: () => Array.from({ length: n }, (_, i) => ({ chat: uuid(i), project: uuid(i % projects), title, state: i % 2 ? 'ask' : 'work', done: 999, total: 999 }) as WorkItem),
+        needs: () => Array.from({ length: 9 }, (_, i) => ({ chat: uuid(i), project: uuid(i % projects), title, kind: i % 2 ? 'question' : 'permission', at: T }) as WorkNeed),
+        by: () => byProject(new Map(Array.from({ length: projects }, (_, i) => [uuid(i), { n: 9999, q: 9999 }]))),
+        battery: () => ({ percent: 100, pluggedIn: false }),
+        cpu: () => 100,
+        push: (x) => !!sent.push(x),
+        paired: () => true,
+        save: () => undefined,
+        now: () => T
+      })
+      w.register({ ...phone, titles })
+      const facts = openWork(key, (sent[0].payload.aps as unknown as { 'content-state': { sealed: string } })['content-state'].sealed)!
+      expect(facts.by!.list).toHaveLength(Math.min(projects, 4))
+      if (titles) expect(facts.more!.rows).toHaveLength(3)
+      const start = startPush({ device: 'p1', token: phone.token, env: phone.env, key: phone.key, id: uuid(3) }, facts)
+      const bytes = (x: unknown): number => Buffer.byteLength(JSON.stringify(x))
+      return { raw: bytes(facts), push: bytes(sent[0].payload), start: bytes(start.payload) }
+    }
+    // Plain, four bytes a letter, escaped, and what JSON writes with six bytes.
+    const all = ['x', 'a'.repeat(35), 'a'.repeat(60), '🎨'.repeat(60), '"'.repeat(60), 'a\u0001'.repeat(60), '\ud800'.repeat(60) + 'a'].flatMap((t) => [1, 2, 3, 4, 40].map((k) => made(k, t)))
+    expect(Math.max(...all.map((x) => x.raw))).toBeLessThanOrEqual(2048)
+    expect(new Set(all.map((x) => x.push)).size).toBe(1)
+    // A start never carries titles, whatever the card later may.
+    expect(new Set(all.map((x) => x.start)).size).toBe(1)
+    const off = [1, 4, 40].map((k) => made(k, 'x', false).push)
+    expect(new Set(off).size).toBe(1)
+    console.info('largest', { raw: Math.max(...all.map((x) => x.raw)), push: all[0].push, start: all[0].start, off: off[0] })
+    expect(all[0].push).toBeLessThan(4096)
+    expect(all[0].start).toBeLessThan(4096)
+  })
   it('two permissions of one chat are two', () => {
     h.busy = [['solo', 'x']]
     h.gates.add('solo')

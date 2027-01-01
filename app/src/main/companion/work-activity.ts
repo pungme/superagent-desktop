@@ -287,7 +287,8 @@ export class WorkSpans {
   }
 }
 const short = (t: string): string => {
-  const c = [...t.replace(/\s+/g, ' ').trim()]
+  // Control characters and halves of a pair take six bytes each in JSON, and show nothing.
+  const c = [...t.replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim()]
   return c.length > TITLE
     ? c
         .slice(0, TITLE - 1)
@@ -367,10 +368,12 @@ const AAD = Buffer.from('sa-activity', 'utf8')
 const PAD = 256
 /** With the summary: one size for one agent and for forty, and far below the 4 KB Apple allows. */
 const MORE_PAD = 1024
+/** With agents' titles (`rows`, also an empty list): they and the projects differ by more than a kilobyte. */
+const TITLES_PAD = 2048
 
 export function sealWork(key: Buffer, facts: WorkFacts, nonce: Buffer = randomBytes(12)): string {
   const raw = Buffer.from(JSON.stringify(facts), 'utf8')
-  const pad = facts.more ? MORE_PAD : PAD
+  const pad = facts.more?.rows ? TITLES_PAD : facts.more ? MORE_PAD : PAD
   const pt = Buffer.concat([
     raw,
     Buffer.alloc(Math.ceil(raw.length / pad) * pad - raw.length, 0x20)
