@@ -44,7 +44,8 @@ vi.mock('../conductor-tools', () => ({
   conductorOverview: () => [],
   agentsAtWork: () => [],
   finishedAt: () => true,
-  needsThePerson: () => []
+  needsThePerson: () => [],
+  promptSince: () => undefined // no chat has an open prompt here
 }))
 vi.mock('./devices', () => ({ listDevices: () => [{ id: 'p1' }] }))
 vi.mock('./identity', () => ({ protect: (b: Buffer) => b, unprotect: (b: Buffer) => b }))
@@ -537,7 +538,7 @@ describe('what counts as working', () => {
   it('a question in the phone’s list is never "finished", whatever the agent’s card says', () => {
     // Marked Waiting: no card counts as "needs you", nothing works.
     const c = countWork(tools([], {}, [{ chatId: 'marked' }]))
-    expect(c).toEqual({ needsYou: 1, working: 0, ready: 0, chat: 'marked' })
+    expect(c).toEqual({ needsYou: 1, working: 0, ready: 0, waits: { waits: 0 }, chat: 'marked' })
     const { s, w, last } = setup()
     s.count = c
     w.register(phone)
@@ -550,7 +551,14 @@ describe('what counts as working', () => {
     h.busy = [['main', 'w']]
     h.gates.add('main')
     const c = countWork(tools([], {}, [{ chatId: 'main', request: 'r' }]))
-    expect(c).toEqual({ needsYou: 1, working: 0, ready: 0, chat: 'main', request: 'r' })
+    expect(c).toEqual({
+      needsYou: 1,
+      working: 0,
+      ready: 0,
+      waits: { waits: 0 },
+      chat: 'main',
+      request: 'r'
+    })
   })
 })
 
@@ -1057,6 +1065,7 @@ describe('on this Mac', () => {
 
   it('the card key is under a name only main writes, and the old copy is gone', async () => {
     h.busy = []
+    h.gates.clear()
     h.secret.clear()
     h.kv.set(OLD, 'old')
     startWorkActivity(() => true)
