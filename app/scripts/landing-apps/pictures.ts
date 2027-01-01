@@ -169,6 +169,15 @@ for (const a of MADE)
       await expect(page.getByText(a.said.slice(0, 24)).filter({ visible: true }).first()).toBeVisible({ timeout: 30_000 })
       await quiet(page)
       await shoot(app, page, id, join(OUT, `${a.id}.png`))
+      // For a phone: the agent's own page, in a small window beside a wide sidebar, with its chat closed.
+      await page.evaluate((id) => { localStorage.setItem('cove.sidebarWidth', '440'); localStorage.setItem(`appSolo:${id}`, '1') }, id)
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 640))
+      await page.reload()
+      await page.waitForSelector('.sidebar')
+      await page.evaluate((id) => window.cove.userApps.open(id), id)
+      await page.waitForTimeout(2500)
+      await quiet(page)
+      await shoot(app, page, id, join(OUT, `${a.id}-phone.png`))
     } finally {
       await app.close()
     }

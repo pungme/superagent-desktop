@@ -1176,22 +1176,23 @@
     .wc-team .wc-t { flex: 0 0 34%; padding: 48px 0 48px 48px; }
     .wc-team h3 { font-size: 40px; line-height: 1.1; }
     .wc-team p { font-family: var(--display); font-size: 21px; line-height: 1.38; }
-    .wc-team > img, .wc-app > .apps { flex: 1; min-width: 0; margin: 40px; border-radius: 12px; box-shadow: 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
+    .wc-team > picture > img, .wc-app > .apps { flex: 1; min-width: 0; margin: 40px; border-radius: 12px; box-shadow: 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
     /* An agent just for you: three a person had made (app/scripts/landing-apps). The pictures take turns, three rounds, then rest on
        the first; hovering holds them, and reduced motion shows only the first. */
     .wc-app { background: linear-gradient(135deg, #ecfeff, #f0fdf4 55%, #fff7ed); }
     .apps { position: relative; }
+    .wc picture { display: contents; }
     .apps img { display: block; width: 100%; height: auto; }
-    .apps img + img { position: absolute; inset: 0; opacity: 0; }
+    .apps picture + picture img { position: absolute; inset: 0; opacity: 0; }
     @media (prefers-reduced-motion: no-preference) {
-      .apps.on img + img { animation: app-2 13.5s linear 3; }
-      .apps.on img + img + img { animation-name: app-3; }
+      .apps.on picture + picture img { animation: app-2 13.5s linear 3; }
+      .apps.on picture + picture + picture img { animation-name: app-3; }
       .apps:hover img { animation-play-state: paused; }
     }
     @keyframes app-2 { 0%, 31% { opacity: 0; } 34%, 67% { opacity: 1; } 67.1%, 100% { opacity: 0; } }
     @keyframes app-3 { 0%, 64% { opacity: 0; } 67%, 97% { opacity: 1; } 100% { opacity: 0; } }
     .wc-auto { grid-column: span 2; }
-    .wc-auto > img { width: calc(100% - 36px); margin: 32px 0 0 36px; border-radius: 14px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 20px 40px -24px rgba(0, 0, 0, 0.25); }
+    .wc-auto > picture > img { width: calc(100% - 36px); margin: 32px 0 0 36px; border-radius: 14px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 20px 40px -24px rgba(0, 0, 0, 0.25); }
     .wc-states > img { flex: 1 1 0px; min-height: 371px; height: 0; object-fit: cover; object-position: 50% 0; width: calc(100% - 36px); margin: 28px 0 0 36px; border-radius: 14px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
     .wc-phone { background: #1d1d1f; color: #f5f5f7; flex-direction: row; grid-column: span 1; }
     .wc-phone .wc-t { flex: 1; padding-right: 0; }
@@ -1406,8 +1407,8 @@
       .wc-states, .wc-phone { grid-column: span 1; }
       .wc-team { flex-direction: column; align-items: stretch; }
       .wc-team .wc-t { flex: none; padding: 40px 40px 0; }
-      .wc-team > img, .wc-app > .apps { margin: 32px 0 0 40px; width: calc(100% - 40px); border-radius: 12px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
-      .wc-team > img, .wc-app > .apps { flex: none; }
+      .wc-team > picture > img, .wc-app > .apps { margin: 32px 0 0 40px; width: calc(100% - 40px); border-radius: 12px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
+      .wc-team > picture > img, .wc-app > .apps { flex: none; }
       .wc-review, .wc-limits { min-height: 0; }
       .wc-phone { flex-direction: column; }
       .wc-phone .wc-t { flex: none; padding-right: 36px; }
@@ -1448,7 +1449,8 @@
       .wc-t, .wc-team .wc-t { padding: 28px 26px 0; }
       .wc h3, .wc-team h3 { font-size: 24px; }
       .wc-team p { font-size: 17px; }
-      .wc-team > img, .wc-app > .apps, .wc-auto > img, .wc-states > img { margin: 24px 0 0 26px; width: calc(100% - 26px); }
+      .wc-states > img { margin: 24px 0 0 26px; width: calc(100% - 26px); }
+      .wc-team > picture > img, .wc-auto > picture > img, .wc-app > .apps { margin: 24px 0 0; width: 100%; border-radius: 12px 12px 0 0; overflow: hidden; } /* as wide as the card, to be read */
       .wc-states > img { flex: none; height: auto; aspect-ratio: 1; }
       .wc-phone { min-height: 360px; flex-direction: row; }
       .wc-phone .wc-t { flex: 1; padding-right: 0; }
@@ -1456,6 +1458,9 @@
       .acc { margin: 22px 18px 22px; }
       .acc-row { padding: 12px 14px; font-size: 14px; }
       .shot-frame { margin-top: 40px; width: 94%; }
+      .media { max-width: 94%; }
+      .media.clip .gfx { aspect-ratio: 1 / 1.12 !important; } /* over the one written on it: a phone sees a part of the window */
+      .gfx-stage .g-graph svg.g-art { width: 100%; height: auto; } .gfx-stage .g-graph .g-gl { font-size: 23px; }
       .shot-frame img { border-radius: 8px; }
     }
   </style>
@@ -1543,11 +1548,11 @@
       <div class="why-grid">
         <article class="wc wc-team">
           <div class="wc-t"><h3>Just say what you need.</h3><p>&ldquo;Fix the failing checkout test.&rdquo; &ldquo;Make six slides for Thursday.&rdquo; Plain words in, finished work out. Big jobs get split up and done side by side.</p></div>
-          <img src="shots/deck-light-900.webp" srcset="shots/deck-light-900.webp 900w, shots/deck-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Asked for six slides for Thursday&rsquo;s board meeting, Superagent made Q4 board update: the deck is open beside the chat, the title slide reads Q4 2026: our best quarter yet, with the key numbers below." />
+          <picture><source media="(max-width: 734px)" srcset="shots/deck-phone-light-818.webp" width="818" height="1168" /><img src="shots/deck-light-900.webp" srcset="shots/deck-light-900.webp 900w, shots/deck-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Asked for six slides for Thursday&rsquo;s board meeting, Superagent made Q4 board update: the deck is open beside the chat, the title slide reads Q4 2026: our best quarter yet, with the key numbers below." /></picture>
         </article>
         <article class="wc wc-auto" id="parallel">
           <div class="wc-t"><h3>Four jobs at once. Four branches.</h3><p>One agent fixes the test while another builds dark mode. Each has its own git branch, so nobody steps on anybody.</p></div>
-          <img src="shots/build-parallel-2-light-900.webp" srcset="shots/build-parallel-2-light-900.webp 900w, shots/build-parallel-2-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1087" loading="lazy" decoding="async" alt="Asked for four things in a project called storefront, the Conductor started four agents, each on its own branch. Three are working, with their progress beside the chat; the failing checkout test is fixed and its pull request is ready." />
+          <picture><source media="(max-width: 734px)" srcset="shots/build-parallel-phone-light-845.webp" width="845" height="760" /><img src="shots/build-parallel-2-light-900.webp" srcset="shots/build-parallel-2-light-900.webp 900w, shots/build-parallel-2-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1087" loading="lazy" decoding="async" alt="Asked for four things in a project called storefront, the Conductor started four agents, each on its own branch. Three are working, with their progress beside the chat; the failing checkout test is fixed and its pull request is ready." /></picture>
         </article>
         <article class="wc wc-review" id="review">
           <div class="wc-t"><h3>A second pair of eyes.</h3><p>Ask for a review before you merge. Another agent reads the changes, runs the app, and says what&rsquo;s wrong.</p></div>
@@ -1563,7 +1568,7 @@
         </article>
         <article class="wc wc-auto">
           <div class="wc-t"><h3>Fills in the forms.</h3><p>Bookings, applications, orders, portals: it types and clicks on the sites you&rsquo;re signed in to, then shows you what it did.</p></div>
-          <img src="shots/form-light-900.webp" srcset="shots/form-light-900.webp 900w, shots/form-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="900" height="562" loading="lazy" decoding="async" alt="Asked to renew a resident parking permit, the agent filled in the council&rsquo;s five-step form beside the chat: details, address, car and documents, and left the €36 payment for the person." />
+          <picture><source media="(max-width: 734px)" srcset="shots/form-phone-light-874.webp" width="874" height="928" /><img src="shots/form-light-900.webp" srcset="shots/form-light-900.webp 900w, shots/form-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="900" height="562" loading="lazy" decoding="async" alt="Asked to renew a resident parking permit, the agent filled in the council&rsquo;s five-step form beside the chat: details, address, car and documents, and left the €36 payment for the person." /></picture>
         </article>
         <article class="wc wc-states">
           <div class="wc-t"><h3>Makes the PDF.</h3><p>Fourteen receipts in, one tidy expense report out, checked against your card statement.</p></div>
@@ -1584,14 +1589,14 @@
         </article>
         <article class="wc wc-team wc-test" id="tests">
           <div class="wc-t"><h3>Tests what it builds.</h3><p>It opens your page beside the chat, clicks through it at phone size, and fixes what broke. iPhone apps run in the iOS Simulator, in the same window.</p></div>
-          <img src="shots/build-test-2-light-900.webp" srcset="shots/build-test-2-light-900.webp 900w, shots/build-test-2-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1223" loading="lazy" decoding="async" alt="Asked to try guest checkout on a phone size, the agent placed a test order in the page beside the chat, found the Pay button below the edge of the screen, fixed it and ran it again." />
+          <picture><source media="(max-width: 734px)" srcset="shots/build-test-phone-light-878.webp" width="878" height="1000" /><img src="shots/build-test-2-light-900.webp" srcset="shots/build-test-2-light-900.webp 900w, shots/build-test-2-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1223" loading="lazy" decoding="async" alt="Asked to try guest checkout on a phone size, the agent placed a test order in the page beside the chat, found the Pay button below the edge of the screen, fixed it and ran it again." /></picture>
         </article>
         <article class="wc wc-team wc-app" id="apps">
           <div class="wc-t"><h3>Makes an agent just for you.</h3><p>&ldquo;Make an agent that reads our rivals&rsquo; pricing pages and shows me what changed.&rdquo; Superagent builds it, and it does the work each time you ask. A lease to check, crash reports to sort: say what you need.</p></div>
           <div class="apps">
-            <img src="shots/app-pricewatch-light-900.webp" srcset="shots/app-pricewatch-light-900.webp 900w, shots/app-pricewatch-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Price watch, an agent made in Superagent, with its chat beside it. It read three rivals’ pricing pages: Halden went from €24 to €31 a person, Tidewater from €22 to €19. Two more agents take turns with it: Lease check marks four points in a 14-page lease, and Crash reader finds the change that causes most crashes." />
-            <img src="shots/app-leasecheck-light-900.webp" srcset="shots/app-leasecheck-light-900.webp 900w, shots/app-leasecheck-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
-            <img src="shots/app-crashreader-light-900.webp" srcset="shots/app-crashreader-light-900.webp 900w, shots/app-crashreader-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
+            <picture><source media="(max-width: 734px)" srcset="shots/app-pricewatch-phone-light-880.webp" width="880" height="1127" /><img src="shots/app-pricewatch-light-900.webp" srcset="shots/app-pricewatch-light-900.webp 900w, shots/app-pricewatch-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Price watch, an agent made in Superagent, with its chat beside it. It read three rivals’ pricing pages: Halden went from €24 to €31 a person, Tidewater from €22 to €19. Two more agents take turns with it: Lease check marks four points in a 14-page lease, and Crash reader finds the change that causes most crashes." /></picture>
+            <picture><source media="(max-width: 734px)" srcset="shots/app-leasecheck-phone-light-880.webp" width="880" height="1127" /><img src="shots/app-leasecheck-light-900.webp" srcset="shots/app-leasecheck-light-900.webp 900w, shots/app-leasecheck-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" /></picture>
+            <picture><source media="(max-width: 734px)" srcset="shots/app-crashreader-phone-light-880.webp" width="880" height="1127" /><img src="shots/app-crashreader-light-900.webp" srcset="shots/app-crashreader-light-900.webp 900w, shots/app-crashreader-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" /></picture>
           </div>
           <script>
             (function (a) { if (!window.IntersectionObserver) return; var o = new IntersectionObserver(function (e) { if (e[0].isIntersecting) { a.classList.add('on'); o.disconnect() } }, { threshold: 0.5 }); o.observe(a) })(document.querySelector('.apps'))
@@ -1744,7 +1749,7 @@
           <p class="more"><a class="link" href="docs/#browser">Learn more</a></p>
         </div>
       </div>
-      <div class="shot-frame"><img src="shots/form-light-1800.webp" srcset="shots/form-light-900.webp 900w, shots/form-light-1800.webp 1800w" sizes="(max-width: 734px) 94vw, 1140px" width="1800" height="1125" loading="lazy" decoding="async" alt="Asked to renew the parking permit, the agent opens the council&rsquo;s site beside the chat, fills in all five steps with the person&rsquo;s details, car and documents, and stops before the €36 payment so the person can pay." /></div>
+      <div class="shot-frame"><picture><source media="(max-width: 734px)" srcset="shots/form-phone-light-874.webp" width="874" height="928" /><img src="shots/form-light-1800.webp" srcset="shots/form-light-900.webp 900w, shots/form-light-1800.webp 1800w" sizes="(max-width: 734px) 94vw, 1140px" width="1800" height="1125" loading="lazy" decoding="async" alt="Asked to renew the parking permit, the agent opens the council&rsquo;s site beside the chat, fills in all five steps with the person&rsquo;s details, car and documents, and stops before the €36 payment so the person can pay." /></picture></div>
       <div class="content">
         <div class="both">
           <div><h3>If you build software</h3><p>It opens your local site, looks at desktop and phone size side by side, reads the console, and fixes what it finds.</p></div>
@@ -1982,6 +1987,7 @@
     // copy of the drawing. With reduced motion it shows its last moment and stays still.
     (() => {
       const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const PHONE = matchMedia("(max-width: 734px)");
       const inout = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
       const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -2076,9 +2082,27 @@
       const CURSOR = '<div class="g-ptr"><svg viewBox="0 0 16 16"><path d="M3 1.5v12.2l3.1-3 2 4.6 2-.9-2-4.5h4.4z"/></svg></div>';
       const engine = (gfx, spec) => {
         const stage = gfx.querySelector(".gfx-stage");
-        const W = spec.w, H = spec.h, end = spec.end, hold = spec.hold ?? 2800;
-        stage.style.width = W + "px";
-        stage.style.height = H + "px";
+        const end = spec.end, hold = spec.hold ?? 2800;
+        // On a phone a whole window is too small to read: a scene with `phone` is drawn in a smaller window there, and the view
+        // shows a part of it at a time: [when, left, top, width, ms], in the drawing's own px.
+        let small, W, H;
+        const size = () => {
+          small = spec.phone && PHONE.matches ? spec.phone : null;
+          W = small?.w ?? spec.w; H = small?.h ?? spec.h;
+          stage.style.width = W + "px";
+          stage.style.height = H + "px";
+        };
+        size();
+        const view = () => {
+          let [, x, y, w] = small.views[0];
+          for (const [at, x1, y1, w1, ms] of small.views.slice(1)) {
+            if (t <= at) break;
+            const p = inout(Math.min(1, (t - at) / ms));
+            x += (x1 - x) * p; y += (y1 - y) * p; w += (w1 - w) * p;
+          }
+          const k = gfx.clientWidth / w;
+          if (k) stage.style.transform = `scale(${k}) translate(${-x}px, ${-y}px)`;
+        };
         let t = 0, raf = 0, last = 0, playing = false, steps = [], c, ghost = null, fade = 0;
         const advance = (to) => {
           for (const s of steps) {
@@ -2103,7 +2127,7 @@
             return { x: (r.left - s.left + r.width / 2) / z + dx, y: (r.top - s.top + r.height / 2) / z + dy };
           };
           c.place();
-          steps = spec.steps().map((s) => ({ ...s, st: {}, done: false })).sort((a, b) => a.at - b.at);
+          steps = [...spec.steps(), ...(small?.steps?.() ?? [])].map((s) => ({ ...s, st: {}, done: false })).sort((a, b) => a.at - b.at);
           t = 0;
           advance(0);
         };
@@ -2124,6 +2148,7 @@
             fade = 0;
             build();
           } else advance(t);
+          if (small) view();
           if (ghost) {
             fade += dt;
             const p = Math.min(1, fade / 800);
@@ -2141,15 +2166,16 @@
             raf = requestAnimationFrame(frame);
           },
           pause() { playing = false; cancelAnimationFrame(raf); stage.classList.add("g-paused"); },
-          seek(to) { api.pause(); unghost(); stage.classList.remove("g-paused"); build(); t = to; advance(to); },
+          seek(to) { api.pause(); unghost(); stage.classList.remove("g-paused"); build(); t = to; advance(to); if (small) view(); },
           still() { stage.classList.add("g-still"); api.seek(end); c.p.classList.remove("on"); },
           get time() { return t; },
           end,
         };
         const fit = () => {
-          const k = gfx.clientWidth / W;
+          const k = gfx.clientWidth / (small ? small.views[0][3] : W);
           if (!k) return;
-          stage.style.transform = `scale(${k})`;
+          if (small) { unghost(); view(); }
+          else stage.style.transform = `scale(${k})`;
           if (ghost) ghost.style.transform = stage.style.transform;
           gfx.style.setProperty("--k", k.toFixed(4));
         };
@@ -2159,6 +2185,14 @@
         build();
         stage.classList.add("g-paused");
         if (reduce) api.still();
+        // A phone turned on its side can be wide enough for the whole window
+        if (spec.phone) PHONE.addEventListener("change", () => {
+          const on = playing, at = t;
+          size();
+          if (reduce) api.still(); else api.seek(at);
+          fit();
+          if (on) api.play(); else stage.classList.add("g-paused");
+        });
         gfx.gfx = api;
         return api;
       };
@@ -2270,7 +2304,7 @@
       // cards: the projects with a Conductor; rows: the projects (html may follow a row, for its branches)
       const nside = (cards, rows, foot = "Claude") => `<aside class="n-side"><div class="g-tl"><i></i><i></i><i></i></div>` +
         `<div class="n-ws"><i></i><span>Default<small>${rows.length} projects</small></span>${ni.down}</div>` +
-        `<div class="n-dash"><span>${ni.sun}Today</span><span>${ni.rout}Routines</span><span>${ni.apps}Apps</span></div>` +
+        `<div class="n-dash"><span>${ni.sun}Today</span><span>${ni.rout}Routines</span><span>${ni.apps}${PHONE.matches ? "Agents" : "Apps"}</span></div>` +
         `<div class="n-sec">${ic.clock}Recents${ic.right}<em>5</em></div><div class="n-rule"></div><div class="n-sec">${ni.fork}Conductor${ni.down}</div>` +
         cards.map((c) => `<div class="n-cc${c.on ? " on" : ""}"><span class="tile">${ni.dir}</span><b>${c.name}</b><span class="tot"${K(c.k && c.k + "-n")}>${c.n ?? ""}</span><small${K(c.k && c.k + "-s")}>${c.sub ?? ""}</small><div class="ics">${c.ics ?? ""}</div></div>`).join("") +
         `<div class="n-sec big">Chats${ni.pen}${ni.ghost}</div><div class="n-new">+ New chat, no project needed</div>` +
@@ -2304,6 +2338,7 @@
       // Worktrees: a branch splits off, then you keep it (or throw it away)
       scenes.worktrees = {
         w: 1040, h: 650, end: 8000, p0: [760, 690],
+        phone: { w: 723, h: 490, views: [[0, 285, 4, 434]] },
         html: () => nside([{ name: "landing-page", k: "cc", n: "1", sub: "", ics: nic("design") }], [{ name: "landing-page", k: "lp", html: `<div class="n-br g-hide"${K("wt")}>Pricing cards<small>⎇ pricing-cards · just now</small></div>` }, { name: "mobile-app" }]) +
           napp(nbar("landing-page", "Pricing cards", `<span class="n-chip">⎇ <span${K("bn")}>main</span></span>${MORE}`), `<div class="n-chat"><div class="g-stream">${U("Try the plans as cards.", "u1")}${WORK("w")}${A("The three plans are cards now. Keep them?", "a1")}<div class="g-graph"><svg class="g-art" viewBox="0 0 640 230">
             <path d="M20 160H620" stroke="#d2d2d7" stroke-width="4" stroke-linecap="round" fill="none"/>
@@ -2429,6 +2464,7 @@
       const spine = (y) => `M430 80H437Q443 80 443 86V${y - 6}Q443 ${y} 449 ${y}H456`;
       scenes.conductor = {
         w: 1040, h: 650, end: 10400,
+        phone: { w: 1040, h: 560, views: [[0, 298, 60, 430], [4500, 690, 60, 346, 900], [8000, 298, 60, 430, 900]] },
         html: () => nside([{ name: "Northwind", on: true, k: "cc", ics: nic("bug", "i1", "g-hide") + nic("feature", "i2", "g-hide") }, { name: "mobile-app", n: "1", sub: "Working", ics: nic("design") }], [{ name: "Northwind", on: true }, { name: "mobile-app" }]) +
           napp(nbar("Northwind"), `<div class="n-cond"><div class="n-chat"><div class="n-ch"><span class="bx">${ni.dir}</span>Northwind<em>· &nbsp;Conductor</em>${ni.down}</div><div class="g-stream">${U("Fix the failing checkout test, and turn my November receipts into an expense report.", "u1")}${A("Two separate jobs, so two agents.", "a1")}${NRC("r1", "bug", "#101", "Failing checkout test")}${NRC("r2", "feature", "#102", "November expenses")}${A("<b>#101</b> is done: tax was rounded twice. 48 of 48 tests pass.", "a2")}${A("You merge only when every test passes, and they all do. Merge it?", "a3")}</div>${ncomp()}</div>` +
             `<div class="lab" style="top:45px">AGENTS<span class="c"${K("cnt")}>0</span></div><div class="all">All <span${K("all")}>0</span>${ni.down}</div>` +
@@ -2451,6 +2487,7 @@
 
       scenes.simulator = {
         w: 1040, h: 650, end: 6800, p0: [470, 690],
+        phone: { w: 1040, h: 650, views: [[0, 640, 190, 400], [2000, 222, 54, 450, 700], [5900, 640, 10, 400, 700]] },
         html: () => nside([{ name: "landing-page", n: "1", sub: "1 done", ics: nic("design", "", "idle") }, { name: "mobile-app", on: true, k: "cc", n: "1", ics: nic("feature") }], [{ name: "landing-page" }, { name: "mobile-app", on: true }]) +
           napp(nbar("mobile-app", "Confirm button", MORE), `<div class="n-sim"><div class="n-simbar"><span class="dev"><i${K("dev")}></i>iPhone 17 Pro${ni.down}</span><span>○</span><span>⏻</span><span>▤</span><span>⋯</span></div><div class="st"><div class="g-phone off"${K("ph")} style="left:83px;top:36px;width:200px;height:420px"><div class="g-island"></div><div class="g-app"><div class="g-hl" style="font-size:22px">Orders</div>${[0, 1, 2, 3].map((i) => `<div class="g-oc"${K("o" + i)}>${ln(70 + i * 12 + "px", "dk")}${ln(110 - i * 8 + "px", "", "margin-top:8px")}</div>`).join("")}</div><div class="g-sheet"${K("sheet")}><i class="grab"></i>${ln("60%", "dk", "height:10px")}${ln("85%", "", "margin-top:12px")}${ln("70%", "", "margin-top:8px")}<span class="g-btn"${K("cf")} style="display:flex;margin-top:auto">Confirm order</span></div></div></div></div>` +
             `<div class="n-chat"><div class="g-stream">${U("Check the Confirm button on iPhone.", "u1")}${WORK("w")}${STEPS("s")}${A("It works. The sheet opens and the order goes through.", "a1")}</div>${ncomp()}</div>`),
@@ -2561,12 +2598,13 @@
       const sw = (k, icon, text) => `<div class="g-sw g-hide"${K(k)}>${icon}<span>${text}</span></div>`;
       scenes.agents = {
         w: 1040, h: 650, end: 9600, hold: 3200, p0: [560, 690],
+        phone: { w: 723, h: 490, views: [[0, 0, 86, 358], [3500, 285, 4, 434, 800]], steps: () => [hide(3700, "pop")] },
         html: () => nside([{ name: "landing-page", on: true, k: "cc", n: "1", ics: nic("feature") }, { name: "mobile-app", n: "1", sub: "1 done", ics: nic("design", "", "idle") }], [{ name: "landing-page", on: true }, { name: "mobile-app" }]) +
           napp(nbar("landing-page", "Pricing page", `<span class="n-chip">⎇ main</span>${MORE}`), `<div class="n-chat"><div class="g-stream">${U("Add a yearly switch to the pricing cards.", "u1")}${WORK("w")}${STEPS("s")}` +
           `<div class="n-note g-hide"${K("sw1")}>Switched to <b>Work</b> (Personal hit its 5-hour limit until 9:00 AM)</div>` +
           `<div class="n-note g-hide"${K("sw2")}>Switched to <b>Codex</b> (Work hit its 5-hour limit until 11:00 AM)</div>` +
           `${A("Done. The cards switch between monthly and yearly, and yearly shows two months free.", "a1")}</div>${ncomp(true)}</div>`) +
-          `<div class="n-pop"><div class="hd">${nmk("claude")}Claude<em>Resets</em></div>${nacc("ac1", "Personal", 76, "2h", true)}${nacc("ac2", "Work", 39, "4h")}` +
+          `<div class="n-pop"${K("pop")}><div class="hd">${nmk("claude")}Claude<em>Resets</em></div>${nacc("ac1", "Personal", 76, "2h", true)}${nacc("ac2", "Work", 39, "4h")}` +
           `<div class="hd">${nmk("codex")}Codex</div>${nacc("ac3", "Plus", 8, "5h")}<div class="hd">${nmk("antigravity")}Antigravity</div>${nacc("ac4", "Pro", 0, "")}</div>`,
         steps: () => [
           type(200, "in", "Add a yearly switch to the pricing cards.", 44),

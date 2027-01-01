@@ -16,6 +16,15 @@
 
 The pictures agents send in the stories are drawn by `landing-hero-pictures.mjs`, and the link preview by `link-preview.mjs`. The pictures of the agents section are made by `app/scripts/landing-apps/pictures.ts`; its first lines say how to run it.
 
+## The pictures further down, on a phone
+
+Below 735 px no picture may be a whole Mac window (2027-01-01: about ten were, too small to read). Two kinds:
+
+- **Screenshots** (`<picture>` with a `*-phone-light-*.webp` source): the real app retaken in a small window, so its text is larger, and cut to what the text beside it talks about. From `app/`, after a build: `node scripts/landing-phone-shots.mjs <a>` (slides, parking form, guest checkout), `node scripts/landing-builder-shots.mjs <b>` (the agents' column), `scripts/landing-apps/pictures.ts -g "made:"` (the three agents, see its first lines; `*-phone.png` in `<c>`), then `python3 scripts/landing-phone-save.py <a> <b> <c> ../docs/shots`.
+- **Animated drawings** (conductor, worktrees, simulator, agents): `phone` on the scene in `docs/index.html`, a smaller window and `views` `[when, left, top, width, ms]` in the drawing's own px. A width over about 450 is too small to read at 320 px.
+
+`check-landing-hero.mjs` checks both at 390 and 320 px.
+
 ## Photos
 
 All six are from Unsplash, "Free to use under the Unsplash License" on each photo's own page (read 2026-12-31): free for commercial use, no credit needed. We serve our own small copies. The hotels are invented: the photos show other places.
