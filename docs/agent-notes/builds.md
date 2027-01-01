@@ -41,6 +41,7 @@ for a release stays a question in the chat. Agents read the same page with `app_
   answer, counted unpacked. Hold the timer until the body is read: `AbortSignal.timeout()` can be collected before that. A change of the key
   (`appleKeyChanged`) ends the look under way, and only the look in `reading` may write.
 - **No whole answer, no change**: the last statuses stay and the page says from when. Any part unanswered counts as no answer.
+- `AppleConnect.tsx` shows the App Store Connect connection form and status source on the Builds page. Its controls are for the person, marked `data-agent-off`; the window receives the key’s name only.
 - **The key** (`main/apple-key.ts`): the .p8 is read in main (dialog or a dropped path), the window gets its name only. Kept in `own-keys.vault`
   (`main/own-key-vault.ts`), a file of its own: an older Superagent leaves it alone, and ask_for_key's tools cannot list, name or use it. GET only, one host, no redirect, and a token per request that lives two
   minutes and names that one GET in its `scope`. Shared between projects on request (Apple gives a .p8 out once); the last project deletes it.
