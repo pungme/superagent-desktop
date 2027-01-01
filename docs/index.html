@@ -1245,20 +1245,12 @@
     .job-own { margin-top: 56px; font-size: 21px; line-height: 1.38; font-family: var(--display); }
     .job-store { display: block; width: var(--wide); max-width: 87.5%; margin: 72px auto 0; }
     .job-store img { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
-    .job-pages { width: var(--wide); max-width: 87.5%; margin: 96px auto 0; display: grid; grid-template-columns: 1fr 1fr; gap: 56px 20px; }
-    .job-pages figure { margin: 0; }
-    .job-pages img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08); }
-    .job-pages figcaption { margin-top: 14px; font-size: 14px; line-height: 1.43; color: var(--ink-2); }
-    .job-pages b { color: var(--ink); font-weight: 600; }
     @media (max-width: 734px) {
       .both { grid-template-columns: 1fr; gap: 20px; margin-top: 48px; padding-right: 0; }
       .jobs { grid-template-columns: 1fr 1fr; margin-top: 48px; gap: 40px 20px; }
       .job-icon { width: 104px; height: 104px; }
       .job h3 { margin-top: 18px; font-size: 21px; }
       .job p { font-size: 15px; line-height: 1.4; }
-      .job-pages { width: 94%; max-width: 94%; grid-template-columns: 1fr; margin-top: 64px; gap: 32px; }
-      .job-pages img { border-radius: 14px; }
-      .job-pages figcaption { padding: 0 3.25%; }
       .job small { font-size: 13px; }
       .job-own { font-size: 19px; margin-top: 40px; }
       .job-store { width: 94%; max-width: 94%; margin-top: 48px; }
@@ -1671,36 +1663,6 @@
             <h3>Bug triage</h3><p>Reads the bug reports, puts the same ones together and says what to fix first.</p><small>Answers and closes nothing.</small>
           </li>
         </ul>
-      </div>
-      <div class="job-pages">
-        <figure>
-          <picture>
-            <source media="(max-width: 734px)" srcset="shots/agent-inbox-phone-light-1000.webp" width="1000" height="1063" />
-            <img src="shots/agent-inbox-light-800.webp" srcset="shots/agent-inbox-light-800.webp 800w, shots/agent-inbox-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Inbox, headed 4 people need you. The first card is from Anna Berg, who asks which weekend you want the hall for, with a finished answer below it and buttons to send it, save it to Drafts or edit it." />
-          </picture>
-          <figcaption><b>Inbox.</b> Who needs you, and an answer ready to read.</figcaption>
-        </figure>
-        <figure>
-          <picture>
-            <source media="(max-width: 734px)" srcset="shots/agent-meetings-phone-light-1000.webp" width="1000" height="1063" />
-            <img src="shots/agent-meetings-light-800.webp" srcset="shots/agent-meetings-light-800.webp 800w, shots/agent-meetings-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Minutes of a meeting called Launch of version 3.2: a short recap, two decisions, three to-dos with the names of Mara and Jonas, and one open question, each with the minute it was said. The transcript stands beside it." />
-          </picture>
-          <figcaption><b>Meetings.</b> Every point shows the minute it was said.</figcaption>
-        </figure>
-        <figure>
-          <picture>
-            <source media="(max-width: 734px)" srcset="shots/agent-bills-phone-light-1000.webp" width="1000" height="1063" />
-            <img src="shots/agent-bills-light-800.webp" srcset="shots/agent-bills-light-800.webp 800w, shots/agent-bills-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Bills shows €4,049 going out in the next 30 days. Two yellow notes say that hosting went up and that one invoice is late. Below, the bills of each month stand on a receipt." />
-          </picture>
-          <figcaption><b>Bills.</b> What is due, and what looks odd.</figcaption>
-        </figure>
-        <figure>
-          <picture>
-            <source media="(max-width: 734px)" srcset="shots/agent-bug-triage-phone-light-1000.webp" width="1000" height="1063" />
-            <img src="shots/agent-bug-triage-light-800.webp" srcset="shots/agent-bug-triage-light-800.webp 800w, shots/agent-bug-triage-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Bug triage, headed Fix this first: 14 reports, 4 bugs. The app forgets the basket when a call comes in, reported six times, with people’s own words and where in the code it may be." />
-          </picture>
-          <figcaption><b>Bug triage.</b> 14 reports turn out to be four bugs.</figcaption>
-        </figure>
       </div>
       <div class="content">
         <div class="both">

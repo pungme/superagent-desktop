@@ -2,17 +2,14 @@ import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import DATA from './_catalog-data.cjs'
-import { begin } from './_app-start'
 import { inApp, rig, shoot, type Rig } from './_user-apps'
 
 /**
- * The landing page's pictures of the Agents page ("There's an agent for that"): the store, three ready agents with their work
- * done, and three agents a person had made (their pages are beside this file). A hidden test copy, made-up entries, a stand-in
+ * The landing page's pictures of the Agents page ("There's an agent for that"): the store, and three
+ * agents a person had made (their pages are beside this file). A hidden test copy, made-up entries, a stand-in
  * agent. Kept out of the suite: build the app, then in app/
  *   cp scripts/landing-apps/pictures.ts e2e/landing-apps.spec.ts   (and remove it after)
  *   LANDING_APPS=$PWD/scripts/landing-apps LANDING_SHOTS=<out> npx playwright test e2e/landing-apps.spec.ts
- *   INBOX_SHOTS=<out>/inbox npx playwright test e2e/inbox.spec.ts -g "one press.*light"   (Inbox: 3-result-light.png)
  * An agent more in CATALOG: take the store's picture again, and add one <li> under "There's an agent for that" in docs/index.html.
  */
 const FROM = process.env.LANDING_APPS!, OUT = process.env.LANDING_SHOTS!
@@ -58,18 +55,6 @@ const quiet = async (page: Open['page']): Promise<void> => {
   await page.waitForTimeout(900)
 }
 
-/** As wide as on a desk, and in a small window: that one is read on a phone. */
-const both = async (app: Open['app'], page: Open['page'], id: string | null, name: string): Promise<void> => {
-  await shoot(app, page, id, join(OUT, `${name}.png`))
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 700))
-  await page.waitForTimeout(1200)
-  // Side by side in a wide window, one at a time in a small one.
-  const minutes = page.getByTestId('meetings').getByText('Minutes', { exact: true })
-  if (await minutes.isVisible().catch(() => false)) await minutes.click()
-  await page.waitForTimeout(500)
-  await shoot(app, page, id, join(OUT, `${name}-small.png`))
-}
-
 test('the store', async () => {
   test.setTimeout(90_000)
   const { app, page } = await open()
@@ -86,64 +71,6 @@ test('the store', async () => {
     await app.close()
   }
 })
-
-/** Two of the ready agents with their made-up entries (the same as in the store's pictures). */
-for (const id of ['bills', 'bug-triage'])
-  test(`ready: ${id}`, async () => {
-    test.setTimeout(90_000)
-    const { run, page, id: at, close } = await begin(id, [], (DATA as Record<string, object>)[id], { theme: 'light' })
-    try {
-      await run.app.evaluate(({ nativeTheme }) => (nativeTheme.themeSource = 'light'))
-      await quiet(page)
-      await both(run.app, page, at, id)
-    } finally {
-      await close()
-    }
-  })
-
-/** Meetings with one meeting that is finished, written into its folder: nothing is recorded, and no button that records is near. */
-test('ready: meetings', async () => {
-  test.setTimeout(90_000)
-  const { app, page, r } = await open()
-  try {
-    const { id } = (await page.evaluate(() => window.cove.userApps.addOurs('meetings', false)))!
-    const at = new Date(2026, 11, 15, 10)
-    const m = '2026-12-15-launch32', dir = join(r.data, 'apps', id, 'meetings', m)
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, 'words.jsonl'), TALK.map(([from, side, text]) => JSON.stringify({ from, to: from + 9, text, side }) + '\n').join(''))
-    const item = (id: string, text: string, line: number, more: object = {}): object => ({ id, text, at: [line], ...more })
-    writeFileSync(join(dir, 'meeting.json'), JSON.stringify({
-      id: m, title: 'Launch of version 3.2', titleBy: 'person', startedAt: at.getTime(), seconds: 1125, lang: 'en-US', source: 'recorded', step: 'ready', heardTo: 1125, agent: 'claude', by: 'claude',
-      levels: Array.from({ length: 160 }, (_, i) => 22 + Math.round(34 * Math.abs(Math.sin(i * 0.9) * Math.cos(i * 0.23)))),
-      minutes: {
-        summary: [item('s1', 'Version 3.2 goes out on Thursday. Offline works, and search is twice as fast.', 1), item('s2', 'The price page stays as it is until January.', 5)],
-        decisions: [item('d1', 'Release 3.2 on Thursday at 9:00', 2), item('d2', 'No new prices before January', 5)],
-        todos: [item('t1', 'Write the email to our readers', 3, { who: 'Mara', due: 'by Wednesday' }), item('t2', 'Test offline mode on an old iPad', 7, { who: 'Jonas' }), item('t3', 'Ask the printer about the stickers', 8)],
-        questions: [item('q1', 'Who answers support on Thursday evening?', 9)], dropped: 0
-      }
-    }))
-    await page.evaluate((id) => localStorage.setItem(`appSolo:${id}`, '1'), id)
-    await page.evaluate((id) => window.cove.userApps.open(id), id)
-    await page.getByTestId('meetings').getByText('Launch of version 3.2').first().click()
-    await expect(page.getByTestId('meetings').getByText('Release 3.2 on Thursday at 9:00')).toBeVisible()
-    await quiet(page)
-    await both(app, page, null, 'meetings')
-  } finally {
-    await app.close()
-  }
-})
-const TALK: [number, 'here' | 'call', string][] = [
-  [4, 'here', 'Good morning. Today is about version 3.2 and the week after.'],
-  [38, 'call', 'Offline works now. Search is about twice as fast as before.'],
-  [71, 'here', 'Then let us release it on Thursday at nine. Everyone fine with that?'],
-  [118, 'here', 'Mara, can you write the email to our readers by Wednesday?'],
-  [140, 'call', 'Yes. I will keep it short, with one picture.'],
-  [236, 'call', 'I would leave the prices alone until January.'],
-  [262, 'here', 'Agreed, nothing changes there before January.'],
-  [415, 'here', 'Jonas, can you test offline mode on an old iPad?'],
-  [603, 'here', 'Somebody has to ask the printer about the stickers.'],
-  [811, 'call', 'And who answers support on Thursday evening? We did not say.']
-]
 
 const MADE = [
   { id: 'pricewatch', name: 'Price watch', icon: 'chart', color: 'orange', make: 'Make an agent that reads our rivals’ pricing pages and shows me what changed', made: 'It is ready. Give me the addresses, and ask me here whenever you want them read again.', ask: 'Read halden.example, orbitdesk.example and tidewater.example', said: 'I read all three. Halden went from €24 to €31, so you are the cheaper one now.' },
