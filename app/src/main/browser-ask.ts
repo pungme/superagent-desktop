@@ -76,13 +76,22 @@ const REFUSES =
 
 /**
  * Whether the user's own message asks the agent to use their browser. Plain
- * words, on purpose: a mention ("use Brave", "do it in my browser", "open it in
+ * words, on purpose: a direct request ("use Brave", "do it in my browser", "open it in
  * Chrome") counts; a refusal anywhere in the message ("don't use Brave",
  * "not in my browser") means the card shows, so the doubt goes to asking.
  */
 export function userAskedForTheirBrowser(text: string): boolean {
-  if (!ASKS_FOR.test(text)) return false
-  return !REFUSES.test(text)
+  if (!ASKS_FOR.test(text) || REFUSES.test(text)) return false
+  // Require a direct instruction or a polite request at the start. Mentions,
+  // retrospective questions and complaints never revoke a standing refusal.
+  const target = '(?:brave|chrome|chromium|(?:microsoft|ms)\\s+edge|edge(?:\\s+browser)?|my\\s+browser|(?:my\\s+)?(?:own|real|regular|normal|everyday|usual)\\s+browser)'
+  const request = new RegExp(
+    '^(?:please\\s+)?(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?)?' +
+    '(?:(?:use|try|retry|reopen)\\s+|(?:switch|connect)\\s+(?:back\\s+)?to\\s+|' +
+    'open\\s+(?:(?:it|this|that)\\s+in\\s+)?|do\\s+(?:it|this|that)\\s+in\\s+|log\\s+in\\s+(?:with|in)\\s+)' +
+    '(?:the\\s+)?' + target + '\\b[^.!?\\n]{0,100}$', 'i'
+  )
+  return request.test(text.trim().replace(/[.!?]+$/, ''))
 }
 
 /** "don't use Brave", "not in my browser": the person said to keep their browser out of it. */
@@ -147,7 +156,7 @@ export function noteUserMessage(
   const t = String(text ?? '')
   if (isSystemNotice({ text: t, source }) || !!source || fromConductor(chatId, t)) return false
   // Mentioning Brave in a question ("why did Brave fail?") is not a contrary choice.
-  if (userAskedForTheirBrowser(t) && /\b(use|open|switch|try|retry)\b[^.!?\n]{0,80}\b(brave|chrome|edge|browser)\b/i.test(t)) clearBrowserPreference(chatId)
+  if (userAskedForTheirBrowser(t)) clearBrowserPreference(chatId)
   else if (userPointedAtPane(t) || userRefusedTheirBrowser(t)) {
     browserPreferences.set(chatId, t)
     preferenceStore?.set(preferenceKey(chatId), userRefusedTheirBrowser(t) ? 'refused' : 'pane')

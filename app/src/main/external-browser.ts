@@ -266,6 +266,7 @@ export async function switchBrowser(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (id !== 'builtin' && namesIncognito(scope)) return { ok: false, error: INCOGNITO_BROWSER }
   if (!installedBrowsers().some((b) => b.id === id)) return { ok: false, error: 'Not installed' }
+  const changed = browserFor(scope) !== id
   setBrowserFor(scope, id)
   if (opts.userInitiated) {
     allowBrowserReopen(id)
@@ -273,7 +274,7 @@ export async function switchBrowser(
     if (id === 'builtin') noteBuiltinBrowserChoice(chatId)
     else clearBrowserPreference(chatId)
   }
-  forgetExternalPages(scope)
+  if (changed) forgetExternalPages(scope)
   broadcastToWindows('browsers:changed', { scope, id })
   if (id === 'builtin' || !opts.open) return { ok: true }
   try {
@@ -451,6 +452,8 @@ export class BrowserConnection {
 const running = new Map<BrowserId, BrowserConnection>()
 /** Opened for the user to sign in, with no remote control — see signInYourself. */
 const signingIn = new Map<BrowserId, ChildProcess | null>()
+/** Only an agent-requested sign-in belongs to a chat; manual windows have no owner. */
+const signInOwners = new Map<BrowserId, string>()
 
 /** Sign-in windows told to end before they had opened. */
 const endedEarly = new Set<BrowserId>()
@@ -511,14 +514,15 @@ const finishers = new Map<BrowserId, (why: string) => void>()
  *
  * Ends by itself — the user should never have to close a window to get the
  * agent going again. It finishes when the sign-in shows in the profile's
- * cookies (made or refreshed), when the user sends a message anywhere in
- * Superagent (they're back), after ten minutes, or from the pane's "I'm signed
- * in". Quitting the browser by hand ends it too. Resolves when it's gone.
+ * cookies (made or refreshed), when the user replies in the chat that requested it
+ * (manual sign-ins are never ended by chat messages), after ten minutes, or from
+ * the pane's "I'm signed in". Quitting the browser by hand ends it too. Resolves when it's gone.
  */
 export async function signInYourself(
   id: BrowserId,
   url = 'https://accounts.google.com',
   opts: {
+    requestedByScope?: string
     cookieHost?: string
     cookieNames?: readonly string[]
     saveMs?: number
@@ -533,6 +537,8 @@ export async function signInYourself(
   // Claimed before the agent's copy is closed: an agent step landing in that
   // gap would otherwise start it again and take the profile back.
   signingIn.set(id, null)
+  if (opts.requestedByScope) signInOwners.set(id, opts.requestedByScope)
+  else signInOwners.delete(id)
   endedEarly.delete(id)
   const controlled = running.get(id)
   if (controlled) signInHandovers.add(controlled)
@@ -540,10 +546,15 @@ export async function signInYourself(
     await stopBrowser(id)
   } catch (err) {
     signingIn.delete(id)
+    signInOwners.delete(id)
     throw err
   }
   // Told to end while the agent's copy was still closing: nothing opens.
-  if (endedEarly.delete(id)) return void signingIn.delete(id)
+  if (endedEarly.delete(id)) {
+    signingIn.delete(id)
+    signInOwners.delete(id)
+    return
+  }
   const profile = profileDir(id)
   mkdirSync(profile, { recursive: true })
   const cookies = join(profile, 'Default')
@@ -567,6 +578,7 @@ export async function signInYourself(
     )
   } catch (err) {
     signingIn.delete(id)
+    signInOwners.delete(id)
     throw err
   }
   signingIn.set(id, proc)
@@ -633,6 +645,7 @@ export async function signInYourself(
       if (cap) clearTimeout(cap)
       finishers.delete(id)
       signingIn.delete(id)
+      signInOwners.delete(id)
       say('off')
     }
     proc.once('exit', () => {
@@ -656,6 +669,13 @@ export function finishSignIn(id?: BrowserId): boolean {
   if (id && signingIn.get(id) === null) endedEarly.add(id)
   for (const b of ids) finishers.get(b)?.('')
   return ids.some((b) => finishers.has(b))
+}
+
+/** A human message can finish only the sign-in requested by this conversation. */
+export function finishSignInForChat(scope: string): void {
+  for (const [id, owner] of signInOwners) {
+    if (owner === scope) finishSignIn(id)
+  }
 }
 
 /** Close a sign-in window Superagent opened (on quit, or from the pane). */
@@ -730,7 +750,7 @@ export async function retryBrowserForAgent(id: BrowserId): Promise<boolean> {
   if (startupFailures.has(id)) {
     const budget = retryBudget.get(id) ?? { used: 0, failedAt: Date.now() }
     if (budget.used >= RETRY_PAUSES.length)
-      throw new Error(`${browserName(id)} still cannot start after two retries. Retries are stopped. Ask the person to resolve any browser dialog or quit the earlier Superagent browser window, then reply here.`)
+      throw new Error(`${browserName(id)} still cannot start after two retries. Retries are stopped. Ask the person to resolve any browser dialog or quit the earlier Superagent browser window, then ask for the browser by name in this chat or click it in the Browser setting.`)
     const remaining = RETRY_PAUSES[budget.used] - (Date.now() - budget.failedAt)
     if (remaining > 0)
       throw new Error(`${browserName(id)} is paused after a failed start. Wait ${Math.ceil(remaining / 1000)} seconds before calling browser_use again.`)
@@ -755,7 +775,7 @@ function rememberStartupFailure(id: BrowserId, error: Error, owner?: string | nu
 function userClosedError(id: BrowserId): Error {
   return new Error(
     `The user closed ${browserName(id)}. Do not open it again by yourself: tell them what you ` +
-      'were about to do in it and ask whether to go on. It is available again after their next message.'
+      'were about to do in it and ask whether to go on. It is available again when they ask for it by name in this chat or click it in the Browser setting.'
   )
 }
 
@@ -805,7 +825,7 @@ async function startBrowser(id: BrowserId): Promise<BrowserConnection> {
   if (signingIn.has(id))
     throw new Error(
       `The user is still signing in to ${browserName(id)} in its own window. You get the ` +
-        'browser back once they are through (or when they next send a message). Ask ' +
+        'browser back once they are through (or reply in the chat that requested this sign-in). Ask ' +
         'them to finish signing in there, then wait for their reply before trying again.'
     )
   const again = running.get(id)
@@ -891,7 +911,7 @@ async function waitForBrowser(id: BrowserId, conn: BrowserConnection): Promise<B
     // alone, and don't let tool retries launch it repeatedly if it exits.
     const error = new Error(
       `${browserName(id)} didn't answer during startup. Automatic retries are paused. ` +
-        'Resolve any browser dialog or quit an earlier Superagent browser window, then reply in this chat. ' +
+        'Resolve any browser dialog or quit an earlier Superagent browser window, then ask for the browser by name in this chat or click it in the Browser setting. ' +
         'An explicit browser_use can retry twice, with a pause; ordinary browser steps stay paused.'
     )
     rememberStartupFailure(id, error, conn.closed ? browserProfileOwner(profileDir(id)) : undefined)
@@ -1007,6 +1027,7 @@ function handOver(
   ask: { pane?: string; preview?: string } = {}
 ): void {
   const pane = ask.pane ?? paneOfTab(targetId)
+  opts = { ...opts, requestedByScope: pane ? scopeOfPane(pane) : undefined }
   if (!pane || !askHandOver) return void signInYourself(id, url, opts).catch(() => undefined)
   if (waitingForPerson.has(id)) return
   const over = new AbortController()
@@ -1180,7 +1201,7 @@ async function pageForPerson(id: BrowserId, paneId?: string): Promise<string | u
  * "Sign in yourself": the page on show, reopened without the agent, for any site. Google's own
  * sign-in when there is no page. The person says when they are through (finishSignIn).
  */
-export async function openForPerson(id: BrowserId, paneId?: string): Promise<void> {
+export async function openForPerson(id: BrowserId, paneId?: string, requestedByScope?: string): Promise<void> {
   const waiting = waitingForPerson.get(id)
   if (waiting) return waiting()
   // A start held up by a dialog stays paused (ensureRunning): only choosing the browser again retries it.
@@ -1188,9 +1209,9 @@ export async function openForPerson(id: BrowserId, paneId?: string): Promise<voi
   if (failure) throw failure
   closedByUser.delete(id)
   const url = await pageForPerson(id, paneId)
-  if (!url) return signInYourself(id)
-  if (isGoogleSignIn(url)) return signInYourself(id, signInRetryUrl(url))
-  return signInYourself(id, url, { cookieNames: [] })
+  if (!url) return signInYourself(id, undefined, { requestedByScope })
+  if (isGoogleSignIn(url)) return signInYourself(id, signInRetryUrl(url), { requestedByScope })
+  return signInYourself(id, url, { cookieNames: [], requestedByScope })
 }
 
 /**
@@ -1201,7 +1222,7 @@ export function offerWithoutAgent(id: BrowserId, paneId: string): () => void {
   if (waitingForPerson.has(id)) return () => undefined
   const open = (): void => {
     waitingForPerson.delete(id)
-    void openForPerson(id, paneId).catch(() => undefined)
+    void openForPerson(id, paneId, scopeOfPane(paneId)).catch(() => undefined)
   }
   waitingForPerson.set(id, open)
   return () => {

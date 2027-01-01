@@ -170,7 +170,8 @@ import {
   agentPidsOf,
   listSessions as listAgentSessions
 } from './agent'
-import { setBrowserPreferenceStore, noteUserMessage } from './browser-ask'
+import { setBrowserPreferenceStore } from './browser-ask'
+import { handleBrowserUserMessage } from './browser-user-message'
 import { loopFor, registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
 import { startGitReads } from './git-read'
@@ -247,13 +248,7 @@ import { ensureGit, initGitDownload } from './git-download'
 import { registerClaudeModelsIpc } from './claude/models'
 import { registerPromptLinks, promptLinksReady } from './prompt-links'
 import { agyModels } from './antigravity/exec'
-import {
-  registerExternalBrowserIpc,
-  closeExternalBrowsers,
-  finishSignIn,
-  allowBrowserReopen,
-  browserFor
-} from './external-browser'
+import { registerExternalBrowserIpc, closeExternalBrowsers } from './external-browser'
 import { registerSignInsIpc } from './sign-ins'
 import { registerResetIpc } from './reset'
 import { registerAccountsIpc } from './accounts'
@@ -991,13 +986,7 @@ app.whenReady().then(async () => {
   agentBus.on(
     'user',
     ({ chatId, workspaceId, text, source }: { chatId?: string; workspaceId?: string; text?: string; source?: string }) => {
-      // A message from the user, on the Mac or the phone, means they're back from any sign-in
-      // window: hand the browser back to the agent without being asked. Only their own: with agents
-      // running, a notice or a Conductor's send closed the window while they were still typing in it.
-      if (noteUserMessage(chatId, text, source)) {
-        finishSignIn()
-        if (workspaceId && chatId) allowBrowserReopen(browserFor(`${workspaceId}::${chatId}`))
-      }
+      handleBrowserUserMessage({ chatId, workspaceId, text, source })
       // The person's own words (not a Conductor send or a [Superagent] notice): their click on "Stop".
       if (chatId) notePersonMessage(chatId, String(text ?? ''), source)
     }

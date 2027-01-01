@@ -63,8 +63,10 @@ export async function useBrowserForChat(
   })
   if (latest === 'pane') return paneText()
   if (latest === 'refused') return refusedText(name)
-  const result = await switchBrowser(scope, id)
-  if (!result.ok) return result.error
+  if (current !== id) {
+    const result = await switchBrowser(scope, id)
+    if (!result.ok) return result.error
+  }
   if (current !== id) say(switchLine(name, site))
   else if (retried) say(`${name} is connected again`)
   return switchedText(name)
