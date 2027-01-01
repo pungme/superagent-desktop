@@ -12,7 +12,8 @@
   margin: 0 12px 8px;
   border: 1px solid rgba(224, 145, 47, 0.5);
   border-radius: 12px;
-  background: rgba(224, 145, 47, 0.1);
+  /* Opaque: a card as tall as the chat stands over the conversation's own edge, whose words showed through. */
+  background: linear-gradient(rgba(224, 145, 47, 0.1), rgba(224, 145, 47, 0.1)) var(--bg-content);
   color: var(--text-primary);
   font-size: 12.5px;
   outline: none;

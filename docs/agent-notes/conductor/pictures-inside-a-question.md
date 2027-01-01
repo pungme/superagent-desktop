@@ -6,3 +6,15 @@
 - **Tall pictures** (`isTall`, taller than 1.2 × the width): `askImages` carry `w` / `h` (`pictureSizeNow`, the file's head read once), so the tile has its height before the picture is there and no option moves under the pointer. Shown as wide as the tile, from the top, at most 300 px high, "Click to see all of it". Sizes ride only on `askImages`; the chat's own rows are unchanged.
 - The Conductor's OWN question's pictures were refused to the phone (`conductor.image` looked among the agents only): it looks in the decision list too.
 - Real app: `e2e/decision-pictures-real.spec.ts` (COVE_PERF_DATA, DECISIONS_SHOTS, PICTURES_BEFORE=1 with COVE_APP_OUT for an old build).
+
+**Nothing moves once a question is on screen (2027-01-01, review of ff2538e2: fail).** A picture that could not be shown
+was left out, and its option's button, which answers at once, jumped to where the person was about to click. In the
+decision card every tile now keeps its size and says "Picture not available"; it is no button (`AskImages` `hold`,
+`AskOptionImage`, `Tile` without `onGone`; in a chat's history a gone one still drops out). The card keeps the sizes the
+pictures had when it came (`first` in `Body`). iPhone / iPad the same (`AskPictureTile.missing`, asked for again when the
+link is back). A caption counts for an option only when it is its label or just its letter or number ("1. Before" is not
+"1. Merge"): else all stay above with their captions. Web pictures are left out (the window's policy loads none).
+`pictureSizeNow` goes by the file's time and size; `conductor.image` refuses over `PICTURE_MAX_BYTES`, as the window does.
+The card is opaque: as tall as the chat, it lies over 24 px of it, and the empty chat's words showed through.
+Tests: `e2e/decision-pictures-missing.spec.ts` (made-up store; every frame measured), `main/companion/picture-limit.test.ts`,
+iOS `DecisionsUITests.testAPictureThatCannotBeShownKeepsItsPlace` (`-decisionMissing`).

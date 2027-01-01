@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -51,6 +51,21 @@ describe('lookAtPicture', () => {
     expect(pictureSizeNow(join(dir, 'a.png'))).toEqual({ w: 640, h: 480 })
     expect(pictureSizeNow(join(dir, 'no.png'))).toBeNull()
     expect(pictureSizeNow(dir)).toBeNull()
+  })
+
+  it('a file replaced by one of another shape has its new size at once; one that has gone keeps the one it had', () => {
+    const f = join(dir, 'replaced.png')
+    writeFileSync(f, png(100, 200))
+    expect(pictureSizeNow(f)).toEqual({ w: 100, h: 200 })
+    writeFileSync(f, png(200, 100))
+    utimesSync(f, 1_900_000_000, 1_900_000_000)
+    expect(pictureSizeNow(f)).toEqual({ w: 200, h: 100 })
+    writeFileSync(f, 'no picture any more')
+    expect(pictureSizeNow(f)).toBeNull()
+    writeFileSync(f, png(30, 40))
+    expect(pictureSizeNow(f)).toEqual({ w: 30, h: 40 })
+    rmSync(f)
+    expect(pictureSizeNow(f)).toEqual({ w: 30, h: 40 })
   })
 
   it('a folder is no picture, nor is text or an empty file', async () => {

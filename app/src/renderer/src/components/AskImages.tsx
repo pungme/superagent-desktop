@@ -16,10 +16,12 @@ function Tile({
   label?: string
   base?: string
   onOpen: (src: string) => void
-  onGone: (src: string) => void
+  /** It cannot be shown, and may leave its place. Without: the tile stays as large as it is and says so. */
+  onGone?: (src: string) => void
 }): React.JSX.Element {
   const ref = useRef<HTMLButtonElement>(null)
   const [url, setUrl] = useState<string | null>(null)
+  const [missing, setMissing] = useState(false)
   const [near, setNear] = useState(false)
   useEffect(() => {
     const el = ref.current
@@ -43,16 +45,33 @@ function Tile({
     void askImageUrl(im.src, 720, base).then((u) => {
       if (!alive) return
       if (u) setUrl(u)
-      else {
+      else if (onGone) {
         noteSettling(ref.current)
         onGone(im.src)
-      }
+      } else setMissing(true)
     })
     return () => {
       alive = false
     }
   }, [near, im.src, base, onGone])
   const name = im.alt || label || im.src.split('/').pop() || 'Picture'
+  if (missing)
+    return (
+      <figure className="ask-img">
+        {/* No button: a click meant for the picture does nothing, and nothing takes its place. */}
+        <div
+          className="ask-img-frame missing"
+          role="img"
+          aria-label={`Picture not available: ${name}`}
+          title={name}
+          data-testid="ask-image-missing"
+          data-src={im.src}
+        >
+          Picture not available
+        </div>
+        {im.alt && <figcaption title={im.alt}>{im.alt}</figcaption>}
+      </figure>
+    )
   return (
     <figure className="ask-img">
       <button
@@ -68,7 +87,7 @@ function Tile({
           onOpen(im.src)
         }}
       >
-        {url && <img src={url} alt={im.alt ?? ''} draggable={false} />}
+        {url && <img src={url} alt={im.alt ?? ''} draggable={false} onError={() => setMissing(true)} />}
         {url && isTall(im) && <span className="ask-img-all">Click to see all of it</span>}
       </button>
       {im.alt && <figcaption title={im.alt}>{im.alt}</figcaption>}
@@ -76,15 +95,11 @@ function Tile({
   )
 }
 
-/** One option's own picture, over its button. Gone from the disk, it leaves the button alone. */
-export function AskOptionImage({ im, onOpen }: { im: AskImage; onOpen: (src: string) => void }): React.JSX.Element | null {
-  const [gone, setGone] = useState(() => askWasGone(im.src))
-  const onGone = useCallback((src: string): void => {
-    noteAskGone(src, undefined, true)
-    setGone(true)
-  }, [])
+/** One option's own picture, over its button. One that cannot be shown keeps its place: left out, the button that
+ *  answers would jump to where the person was about to click. */
+export function AskOptionImage({ im, onOpen }: { im: AskImage; onOpen: (src: string) => void }): React.JSX.Element {
   // The caption only says which option it is, and that is written on the button.
-  return gone ? null : <Tile im={{ ...im, alt: undefined }} label={im.alt} onOpen={onOpen} onGone={onGone} />
+  return <Tile im={{ ...im, alt: undefined }} label={im.alt} onOpen={onOpen} />
 }
 
 /**
@@ -92,14 +107,17 @@ export function AskOptionImage({ im, onOpen }: { im: AskImage; onOpen: (src: str
  * while answering: inside the question, above it. A row of up to four tiles 220-320 px wide (a
  * "+N more" tile for the rest); in a narrow column (container query) the first one full width and
  * a "+N more" line. Each tile keeps its size while it loads (no jump), loads when scrolled near, and
- * a picture whose file is gone drops out. A click opens the viewer at that picture.
+ * a picture whose file is gone drops out, unless `hold`. A click opens the viewer at that picture.
  */
 export function AskImages({
   images,
   base,
+  hold = false,
   onOpen
 }: {
   images: AskImage[]
+  /** In the decision card: every picture keeps its place, shown or not, so no answer moves under the pointer. */
+  hold?: boolean
   /** The chat's folder, for a relative path. */
   base?: string
   /** The picture clicked (its src as the agent wrote it). */
@@ -107,7 +125,7 @@ export function AskImages({
 }): React.JSX.Element | null {
   // What was gone the last time this question was drawn is left out from the first frame.
   const [gone, setGone] = useState<Set<string>>(
-    () => new Set(images.filter((im) => askWasGone(im.src, base)).map((im) => im.src))
+    () => new Set(hold ? [] : images.filter((im) => askWasGone(im.src, base)).map((im) => im.src))
   )
   const onGone = useCallback(
     (src: string): void => {
@@ -122,6 +140,7 @@ export function AskImages({
   const root = useRef<HTMLDivElement>(null)
   const srcs = images.map((im) => im.src).join('\n')
   useEffect(() => {
+    if (hold) return
     let alive = true
     const all = srcs.split('\n').filter(Boolean)
     const known = new Set(all.filter((src) => askWasGone(src, base)))
@@ -138,7 +157,7 @@ export function AskImages({
     return () => {
       alive = false
     }
-  }, [srcs, base])
+  }, [srcs, base, hold])
   const alive = images.filter((im) => !gone.has(im.src))
   if (!alive.length) return null
   const { shown, more } = askTilePlan(alive.length)
@@ -153,7 +172,7 @@ export function AskImages({
     >
       <div className="ask-imgs-grid">
         {alive.slice(0, shown).map((im) => (
-          <Tile key={im.src} im={im} base={base} onOpen={onOpen} onGone={onGone} />
+          <Tile key={im.src} im={im} base={base} onOpen={onOpen} onGone={hold ? undefined : onGone} />
         ))}
         {more > 0 && (
           <button

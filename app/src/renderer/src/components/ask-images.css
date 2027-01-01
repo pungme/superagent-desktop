@@ -38,6 +38,20 @@
 .ask-img-frame:hover {
   border-color: var(--border-strong, rgba(128, 128, 128, 0.45));
 }
+/* Cannot be shown: as large as it would have been, quiet, and nothing to press. */
+.ask-img-frame.missing {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 8px;
+  color: var(--text-secondary, #6e6e73);
+  font-size: 12px;
+  text-align: center;
+  cursor: default;
+}
+.ask-img-frame.missing:hover {
+  border-color: var(--border, rgba(128, 128, 128, 0.25));
+}
 .ask-img-frame:focus-visible {
   outline: 2px solid var(--accent, #0a84ff);
   outline-offset: 1px;

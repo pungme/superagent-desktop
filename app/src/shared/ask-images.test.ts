@@ -126,10 +126,24 @@ describe('each option with its own picture', () => {
   const of = (alts: (string | undefined)[], labels: string[]): (number | undefined)[] =>
     withOptions(alts.map((alt, i) => ({ src: `/m/${i}.png`, alt })), labels.map((label) => ({ label }))).map((im) => im.option)
 
-  it('the caption is the label, or the letter or number it goes by', () => {
-    expect(of(['B: Who asks', 'a', 'All of them'], ['A: Projects', 'B: Who asks first'])).toEqual([1, 0, undefined])
-    expect(of(['The tall one', 'The short one, dark'], ['The short one', 'The tall one'])).toEqual([1, 0])
+  it('the caption is the label, or only the letter or number it goes by', () => {
+    expect(of(['B: Who asks first', 'a', 'All of them'], ['A: Projects', 'B: Who asks first'])).toEqual([1, 0, undefined])
+    expect(of(['The tall one', 'The short one'], ['The short one', 'The tall one'])).toEqual([1, 0])
     expect(of(['Option 1', '2) Blue'], ['1. Red', '2. Blue'])).toEqual([0, 1])
+  })
+
+  it('a caption that says something else than its option is not put over it', () => {
+    const none = [undefined, undefined]
+    expect(of(['1. Before', '2. After'], ['1. Merge', '2. Wait'])).toEqual(none)
+    expect(of(['A: Keep everything', 'B: Delete all'], ['A: Delete all', 'B: Keep everything'])).toEqual(none)
+    expect(of(['A, B and C together', 'B'], ['A: Projects', 'B: Progress'])).toEqual(none)
+    expect(of(['A: Keep', 'B'], ['A: Keep nothing', 'B: Wait'])).toEqual(none)
+    expect(of(['Delete, later', 'Keep'], ['Delete', 'Keep'])).toEqual(none)
+  })
+
+  it('a web address is no option\u2019s picture: nothing can show it there', () => {
+    const images = [{ src: 'https://x.test/a.png', alt: 'A' }, { src: '/m/b.png', alt: 'B' }]
+    expect(withOptions(images, [{ label: 'A' }, { label: 'B' }])).toEqual(images)
   })
 
   it('stays above the question when an option has none or two, or the captions say nothing', () => {

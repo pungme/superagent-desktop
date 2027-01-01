@@ -268,7 +268,8 @@ import type { MoveResult } from './account-move'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { askedIn, askSig, askThread, withAskRef } from '../shared/ask-link'
-import { askImagesIn, imagesInText, imagesInTexts, withOptions, type AskImage } from '../shared/agent-images'
+import { askImagesIn, imagesInText, imagesInTexts, isWebPicture, withOptions, type AskImage } from '../shared/agent-images'
+import { localImagePath } from './picture-path'
 import { pictureSizeNow } from './picture-size'
 import {
   passOutcome,
@@ -4805,9 +4806,11 @@ function askEntry(chatId: string): {
       const cwd = getChat(chatId)?.cwd
       let found: AskImage[] = []
       for (const text of asking) if ((found = askImagesIn(text)).length) break
-      found = withOptions(found, ask.options).map((im) => {
+      // None from the web: neither the card nor the phone can show one.
+      found = withOptions(found.filter((im) => !isWebPicture(im.src)), ask.options).map((im) => {
         const src = cwd && !/^(https?:|file:|~\/|\/)/i.test(im.src) ? resolve(cwd, im.src) : im.src
-        const size = src.startsWith('/') ? pictureSizeNow(src) : null
+        const file = localImagePath(im.src, cwd ?? undefined)
+        const size = file ? pictureSizeNow(file) : null
         return { ...im, src, ...(size ?? {}) }
       })
       images = found.length ? found : undefined

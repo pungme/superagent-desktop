@@ -115,29 +115,35 @@ export function askImagesIn(message: string, max = 12): AskImage[] {
   return out
 }
 
-const plain = (s: string): string => s.toLowerCase().replace(/[`*_"“”'‘’]/g, '').replace(/\s+/g, ' ').trim()
-/** What an option goes by: "A" of "A: Projects", "Option 2" and "2)" alike. */
-const LEAD = /^(?:(?:option|version|variant) )?([a-z]|\d{1,2})(?=$|\s*[:.)\u2013\u2014]|\s-\s)/
-const leadOf = (s: string): string | undefined => LEAD.exec(s)?.[1]
+/** A web address: the window loads none (its policy) and the phone asks the Mac for files only. */
+export const isWebPicture = (src: string): boolean => /^https?:/i.test(src.trim())
 
-/** A picture's caption names this option: its whole label ("The short one, dark"), or the letter or number it goes by. */
+const plain = (s: string): string => s.toLowerCase().replace(/[`*_"“”'‘’]/g, '').replace(/\s+/g, ' ').trim()
+/** What an option goes by: "A" of "A: Projects", "Option 2" and "2)" alike; then what else it says. */
+const LEAD = /^(?:(?:option|version|variant) )?([a-z]|\d{1,2})(?:$|\s*[:.)\u2013\u2014]\s*|\s-\s)(.*)$/
+
+/** A picture's caption names this option: its whole label ("2) Blue" for "2. Blue"), or only the letter or number it
+ *  goes by. "1. Before" is not "1. Merge": over the option nobody sees the caption that says so. */
 function names(alt: string | undefined, label: string): boolean {
   const a = plain(alt ?? '')
   const l = plain(label)
   if (!a || !l) return false
-  if (a === l || (a.startsWith(l) && /^\s*[,:;.()\u2013\u2014-]/.test(a.slice(l.length)))) return true
-  const lead = leadOf(l)
-  return !!lead && leadOf(a.replace(/,/g, ':')) === lead
+  if (a === l) return true
+  const [, lead, rest] = LEAD.exec(a) ?? []
+  const [, goesBy, says] = LEAD.exec(l) ?? []
+  return !!lead && lead === goesBy && (!rest || rest === says)
 }
 
 /**
  * Each option with its own picture: then every one is marked with its option and shown there. The caption says which
  * (`![A: Projects](…)`), so the ask block stays as it is and an app that knows nothing of it shows them above the
- * question. An option without one, or with two, and all of them stay above: a half-filled row would mislead.
+ * question. An option without one, or with two, and all of them stay above with their captions: a half-filled row
+ * would mislead.
  */
 export function withOptions(images: AskImage[], options: readonly { label: string }[]): AskImage[] {
   if (options.length < 2) return images
   const of = images.map((im) => {
+    if (isWebPicture(im.src)) return -1
     const hits = options.flatMap((o, i) => (names(im.alt, o.label) ? [i] : []))
     return hits.length === 1 ? hits[0] : -1
   })

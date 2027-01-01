@@ -15,7 +15,7 @@ import { AgentIcon } from './AgentIcon'
 import { AgentRef } from './AgentRef'
 import { CommandPreview, GuardNote, HeldNote, TurnTrust } from './ApprovalAsk'
 import { AskImages, AskOptionImage } from './AskImages'
-import { isTall } from '../../../shared/agent-images'
+import { isTall, type AskImage } from '../../../shared/agent-images'
 import { AutoAllowStripButton } from './AutoAllow'
 import { LinkText, LinkedChoices, type OptionMedia } from './Choices'
 import { BrowserAsk, HandoffAsk, LoginAsk } from './GuardAsks'
@@ -348,12 +348,11 @@ export function DecisionCard({
 }
 
 /** The question's pictures: each with its option where every option has one, the others above the question. */
-function pictures(d: Decision, onOpen: (src: string) => void): { media?: React.ReactNode; optionMedia?: OptionMedia } {
-  const all = d.askImages ?? []
+function pictures(all: AskImage[], onOpen: (src: string) => void): { media?: React.ReactNode; optionMedia?: OptionMedia } {
   const above = all.filter((im) => im.option === undefined)
   const own = all.filter((im) => im.option !== undefined)
   return {
-    media: above.length ? <AskImages images={above} onOpen={onOpen} /> : undefined,
+    media: above.length ? <AskImages images={above} hold onOpen={onOpen} /> : undefined,
     optionMedia: own.length
       ? {
           tall: own.some(isTall),
@@ -403,6 +402,10 @@ function Body({
   const known = useStore((s) => s.guardrailAsksKnown)
   const resolve = useStore((s) => s.resolveGuardrailAsk)
   const who = <Who d={d} />
+  // As they were when the question came on screen: a file changed or gone since gives no tile another height.
+  const [first] = useState(d.askImages)
+  const srcs = (l?: AskImage[]): string => (l ?? []).map((im) => im.src).join('\n')
+  const shown = (srcs(first) === srcs(d.askImages) ? first : d.askImages) ?? []
   if (d.ask && !d.approval) {
     const spec = d.ask
     return (
@@ -435,7 +438,7 @@ function Body({
                 if (!d.main) announceQuestionSent({ chatId: d.chatId, key: requestKey({ ask: spec })!, text })
               }}
               onFailed={(why) => decisions.failed(workspaceId, d.id, why)}
-              {...pictures(d, onImage)}
+              {...pictures(shown, onImage)}
             />
           )}
           {!done && failed && (

@@ -9,6 +9,7 @@ import {
   keptShownImage,
   scaledAside
 } from './shown-images'
+import { PICTURE_MAX_BYTES } from './picture-size'
 import { ThumbCache } from './thumb-cache'
 
 /**
@@ -41,7 +42,7 @@ const jpeg = (bytes: Buffer): { mediaType: string; data: string } => ({
 export async function pictureThumbnail(path: string, max: number): Promise<Thumbnail> {
   const stat = await statOf(path).catch(() => null)
   // A picture the agent made is small; anything huge is not worth decoding to show at 900px.
-  if (stat && stat.size > 40_000_000) return null
+  if (stat && stat.size > PICTURE_MAX_BYTES) return null
   // Gone (often /tmp, emptied on restart): show the copy kept when it was shown.
   const kept = stat ? null : keptShownImage(path)
   // Neither the file nor a copy: say so, so the chat can tell the person
