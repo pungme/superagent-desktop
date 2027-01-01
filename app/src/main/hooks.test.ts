@@ -5,6 +5,7 @@ import {
   backgroundCapBeforeTool,
   setBackgroundCountProbe
 } from './hooks'
+import { UNTRUSTED_READ_TOOLS } from './guardrail'
 import { MAX_BACKGROUND_TASKS } from '../shared/bg-tasks'
 
 const SCRIPT = '/Users/x/Library/Application Support/SuperAgent/cove-hook.sh'
@@ -38,6 +39,12 @@ describe('mergeCoveHooks', () => {
     expect(
       new RegExp(`^(?:${pre[0].matcher})$`).test('mcp__cove-browser__browser_upload_file')
     ).toBe(true)
+    // What an invoices agent reads of a stranger's page marks the turn: classified alone, the hook never ran for it (#883).
+    const readers = [...UNTRUSTED_READ_TOOLS].filter((t) => t.includes('__invoices_'))
+    expect(readers).toEqual(expect.arrayContaining(['mcp__cove-browser__invoices_look', 'mcp__cove-browser__invoices_open']))
+    for (const tool of UNTRUSTED_READ_TOOLS) expect(new RegExp(`^(?:${pre[0].matcher})$`).test(tool), tool).toBe(true)
+    // Its other tools are not in it.
+    for (const tool of ['invoices_finish', 'invoices_openx', 'browser_click']) expect(new RegExp(`^(?:${pre[0].matcher})$`).test(`mcp__cove-browser__${tool}`), tool).toBe(false)
     // Running twice must not duplicate it.
     const twice = mergeCoveHooks(out, SCRIPT, 'darwin')
     expect((twice.hooks!.PreToolUse as unknown[]).length).toBe(1)

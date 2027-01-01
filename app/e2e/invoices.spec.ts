@@ -191,7 +191,10 @@ test('one press: the month from the mail, filed, the missing ones on top, a tabl
     await expect(page.getByTestId('app-bar')).not.toContainText('Saved on this Mac')
     await t.shot('1-start')
     // Nothing to type; Mail is asked for in place and it goes on by itself.
-    await t.go()
+    mkdirSync(join(t.folder, '..'), { recursive: true })
+    await t.run.app.evaluate(({ dialog }, p) => void (dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as never), join(t.folder, '..'))
+    await page.getByTestId('app-month').getByRole('button', { name: /^(Into|Choose a folder)/ }).click()
+    await page.getByTestId('app-month').getByRole('button', { name: 'Find my invoices' }).click()
     await expect(panel(page)).toContainText('Apple Mail is not connected yet.')
     await panel(page).getByRole('button', { name: 'Connect Apple Mail' }).click()
     const began = Date.now()
