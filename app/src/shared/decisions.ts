@@ -5,6 +5,7 @@
  * rules: what is open, in which order, and how the walk goes on. Main makes the feed (`decisionFeed`), the
  * window keeps the walk. Going on, Later, closing and folding never answer anything.
  */
+import type { AskImage } from './agent-images'
 import type { ChoiceSpec } from './ask-block'
 import { askSig, leadTicket, parseAskRef } from './ask-link'
 import type { ConductorSession } from './conductor'
@@ -19,7 +20,7 @@ export interface DecisionSource extends Pick<ConductorSession, 'chatId' | 'title
   main?: true
   approval?: NonNullable<ConductorSession['approval']>
   ask?: ChoiceSpec
-  askImages?: { src: string; alt?: string }[]
+  askImages?: AskImage[]
   /** When the message with the question was written. */
   askAt?: number
   updatedAt: number
@@ -134,7 +135,7 @@ export interface OpenRequest {
 export function decisionFeed(
   chatId: string,
   sessions: readonly ConductorSession[],
-  main?: { ask: ChoiceSpec; at?: number; images?: { src: string; alt?: string }[] },
+  main?: { ask: ChoiceSpec; at?: number; images?: AskImage[] },
   requestsOf: (chatId: string, root?: string) => OpenRequest[] = () => []
 ): DecisionFeed {
   const open: DecisionSource[] = []

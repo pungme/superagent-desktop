@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AskImage } from '../../../shared/agent-images'
+import { isTall, type AskImage } from '../../../shared/agent-images'
 import { askImageGone, askImageUrl, askTilePlan, askWasGone, noteAskGone } from '../lib/ask-images'
 import { noteSettling } from '../lib/picture-memory'
 import './ask-images.css'
 
 function Tile({
   im,
+  label,
   base,
   onOpen,
   onGone
 }: {
   im: AskImage
+  /** Its name where no caption is drawn. */
+  label?: string
   base?: string
   onOpen: (src: string) => void
   onGone: (src: string) => void
@@ -49,13 +52,13 @@ function Tile({
       alive = false
     }
   }, [near, im.src, base, onGone])
-  const name = im.alt || im.src.split('/').pop() || 'Picture'
+  const name = im.alt || label || im.src.split('/').pop() || 'Picture'
   return (
     <figure className="ask-img">
       <button
         ref={ref}
         type="button"
-        className={`ask-img-frame${url ? ' ready' : ''}`}
+        className={`ask-img-frame${url ? ' ready' : ''}${isTall(im) ? ' tall' : ''}`}
         data-testid="ask-image"
         data-src={im.src}
         title={`${name} — click to enlarge`}
@@ -66,10 +69,22 @@ function Tile({
         }}
       >
         {url && <img src={url} alt={im.alt ?? ''} draggable={false} />}
+        {url && isTall(im) && <span className="ask-img-all">Click to see all of it</span>}
       </button>
       {im.alt && <figcaption title={im.alt}>{im.alt}</figcaption>}
     </figure>
   )
+}
+
+/** One option's own picture, over its button. Gone from the disk, it leaves the button alone. */
+export function AskOptionImage({ im, onOpen }: { im: AskImage; onOpen: (src: string) => void }): React.JSX.Element | null {
+  const [gone, setGone] = useState(() => askWasGone(im.src))
+  const onGone = useCallback((src: string): void => {
+    noteAskGone(src, undefined, true)
+    setGone(true)
+  }, [])
+  // The caption only says which option it is, and that is written on the button.
+  return gone ? null : <Tile im={{ ...im, alt: undefined }} label={im.alt} onOpen={onOpen} onGone={onGone} />
 }
 
 /**
@@ -128,10 +143,11 @@ export function AskImages({
   if (!alive.length) return null
   const { shown, more } = askTilePlan(alive.length)
   const captions = alive.some((im) => im.alt)
+  const tall = alive.some(isTall)
   return (
     <div
       ref={root}
-      className={`ask-imgs${captions ? ' captions' : ''}`}
+      className={`ask-imgs${captions ? ' captions' : ''}${tall ? ' tall' : ''}`}
       data-testid="ask-images"
       data-count={alive.length}
     >

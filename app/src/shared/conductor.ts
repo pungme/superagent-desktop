@@ -4,6 +4,7 @@
  * the plan is in .superagent/cto-mode/plan.md.
  */
 
+import type { AskImage } from './agent-images'
 import { queryWords, wordsScore } from './agent-fuzzy'
 import { WORKING_RULES_PROMPT } from './conductor-capacity'
 import { WHO_BUILDS_RULE } from './who-builds'
@@ -128,7 +129,7 @@ export interface ConductorSession {
    * after shots), in the order it wrote them, with the alt text it gave. Shown inside the question
    * so the person can judge them while answering. Absent when the question has none.
    */
-  askImages?: { src: string; alt?: string }[]
+  askImages?: AskImage[]
   /** When the message with the question was written (ms): the oldest question comes first. */
   askAt?: number
   branch?: string

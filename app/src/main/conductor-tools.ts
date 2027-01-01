@@ -267,8 +267,9 @@ import type { WireAutoAllowRule } from '../shared/companion-protocol'
 import type { MoveResult } from './account-move'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
-import { askSig, askThread, withAskRef } from '../shared/ask-link'
-import { askImagesIn, imagesInText, imagesInTexts, type AskImage } from '../shared/agent-images'
+import { askedIn, askSig, askThread, withAskRef } from '../shared/ask-link'
+import { askImagesIn, imagesInText, imagesInTexts, withOptions, type AskImage } from '../shared/agent-images'
+import { pictureSizeNow } from './picture-size'
 import {
   passOutcome,
   pickReadyBatch,
@@ -4784,7 +4785,7 @@ function askEntry(chatId: string): {
   let images: AskImage[] | undefined
   let askAt: number | undefined
   try {
-    let asking = ''
+    let asking: string[] = []
     // The agent's open question by the one rule (shared/ask-link.ts `askThread`): a follow-up or a
     // question back from the person leaves it open (2026-12-01 #109: "what are the 27 columns?"
     // was taken as its answer). A newer ask, a pick, a recorded click / "Other…" or the agent
@@ -4794,16 +4795,21 @@ function askEntry(chatId: string): {
     if (last && !last.closed && !askLedger.answeredRecord(chatId, last.spec, last.at)) {
       ask = pendingAsk(last.text) ?? undefined
       if (ask) {
-        asking = last.text
+        asking = askedIn(thread)
         askAt = last.at
       }
     }
     if (ask) {
-      // Only the pictures of the message that asks: never the agent's older ones (2026-12-01, #233).
+      // Only the pictures of the message that asks: never the agent's older ones (2026-12-01, #233). Put again
+      // without any, it keeps those it was asked with (`askedIn`).
       const cwd = getChat(chatId)?.cwd
-      const found = askImagesIn(asking).map((im) =>
-        cwd && !/^(https?:|file:|~\/|\/)/i.test(im.src) ? { ...im, src: resolve(cwd, im.src) } : im
-      )
+      let found: AskImage[] = []
+      for (const text of asking) if ((found = askImagesIn(text)).length) break
+      found = withOptions(found, ask.options).map((im) => {
+        const src = cwd && !/^(https?:|file:|~\/|\/)/i.test(im.src) ? resolve(cwd, im.src) : im.src
+        const size = src.startsWith('/') ? pictureSizeNow(src) : null
+        return { ...im, src, ...(size ?? {}) }
+      })
       images = found.length ? found : undefined
     }
   } catch {

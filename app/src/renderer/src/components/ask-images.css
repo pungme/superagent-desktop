@@ -112,6 +112,79 @@
     display: inline-block;
   }
 }
+/* A phone's screen or a long sheet: as wide as its tile and from the top, so it can be read; the rest is a
+   click away. Every tile of the row is as high, and the height is known before a picture is there. */
+.ask-imgs.tall .ask-img-frame,
+.ask-imgs.tall .ask-img-more,
+.easy-choices-opts.tall .ask-img-frame {
+  aspect-ratio: auto;
+  height: min(300px, 36vh);
+}
+.ask-img-frame.tall {
+  position: relative;
+}
+.ask-img-frame.tall img {
+  object-fit: cover;
+  object-position: top;
+}
+.ask-img-all {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 26px 8px 7px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72));
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+/* Each option under its own picture: side by side while there is room to judge them. */
+.easy-choices.with-pics {
+  container-type: inline-size;
+}
+.easy-choices-opts.pics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.easy-choice-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.easy-choice-cell .easy-choice {
+  flex: 1 0 auto;
+  align-content: flex-start;
+}
+.easy-choices-opts.pics > .easy-choice-other {
+  grid-column: 1 / -1;
+}
+@container (min-width: 460px) {
+  .easy-choices-opts.pics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 690px) {
+  .easy-choices-opts.pics.n3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (min-width: 320px) {
+  .easy-choices-opts.pics.tall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 480px) {
+  .easy-choices-opts.pics.tall.n3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (min-width: 640px) {
+  .easy-choices-opts.pics.tall.n4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
 /* While a card's question is open, the agent's general picture strip (#225) is hidden: older
    pictures above a question read as part of it (2026-12-01, #233: perf shots above "Restart into
    beta.88?"). The question shows only its own. Folded, set aside or answered, the strip is back. */

@@ -1,4 +1,4 @@
-import { constants, promises as fsp } from 'fs'
+import { closeSync, constants, openSync, promises as fsp, readSync, statSync } from 'fs'
 
 /** As much of the file as is read. */
 const HEAD = 65536
@@ -85,4 +85,38 @@ async function look(path: string): Promise<PictureLook> {
   } finally {
     await f?.close().catch(() => undefined)
   }
+}
+
+/** Sizes already read, by path. What could not be read is tried again after a while. */
+const known = new Map<string, { at: number; size: { w: number; h: number } | null }>()
+const AGAIN_MS = 30_000
+const MAX_KNOWN = 500
+
+/**
+ * The same size at once, for what is sent with a question: a preview that changed its height later would move the
+ * options from under the pointer. Each picture's head is read once. Not from another disk: a dead network one would
+ * hold the whole app.
+ */
+export function pictureSizeNow(path: string): { w: number; h: number } | null {
+  const hit = known.get(path)
+  if (hit && (hit.size || Date.now() - hit.at < AGAIN_MS)) return hit.size
+  let size: { w: number; h: number } | null = null
+  if (!/^\/(?:Volumes|Network|net)\//.test(path)) {
+    let fd = -1
+    try {
+      if (statSync(path).isFile()) {
+        fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+        const head = Buffer.alloc(HEAD)
+        size = sizeFromHeader(head.subarray(0, readSync(fd, head, 0, HEAD, 0)))
+      }
+    } catch {
+      // gone or not readable: drawn without its size
+    } finally {
+      if (fd >= 0) closeSync(fd)
+    }
+  }
+  known.delete(path)
+  known.set(path, { at: Date.now(), size })
+  if (known.size > MAX_KNOWN) known.delete(known.keys().next().value!)
+  return size
 }

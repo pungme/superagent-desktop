@@ -77,10 +77,15 @@ function plainOf(md: string): string {
 export interface AskImage {
   src: string
   alt?: string
+  /** The option it shows, by its place in the question (`withOptions`). Without: it stands above them all. */
+  option?: number
+  /** Its size in pixels, where it is known: a tall one gets a taller preview, before it is loaded. */
+  w?: number
+  h?: number
 }
 
 /**
- * The pictures that go with an agent's question, from the ONE message that holds its ask block
+ * The pictures that go with an agent's question, from ONE message that holds its ask block
  * (2026-12-01: "the picture is unrelated. it should be related if it ask something"): the markdown
  * images of that message in the order written, with their alt text, then picture paths the ask
  * block itself names (in its question, options or hints). Never the agent's other or older
@@ -109,6 +114,39 @@ export function askImagesIn(message: string, max = 12): AskImage[] {
     for (const src of imagesInText(m[1].replace(/\\"/g, '"').replace(/[",]/g, ' '))) add(src)
   return out
 }
+
+const plain = (s: string): string => s.toLowerCase().replace(/[`*_"“”'‘’]/g, '').replace(/\s+/g, ' ').trim()
+/** What an option goes by: "A" of "A: Projects", "Option 2" and "2)" alike. */
+const LEAD = /^(?:(?:option|version|variant) )?([a-z]|\d{1,2})(?=$|\s*[:.)\u2013\u2014]|\s-\s)/
+const leadOf = (s: string): string | undefined => LEAD.exec(s)?.[1]
+
+/** A picture's caption names this option: its whole label ("The short one, dark"), or the letter or number it goes by. */
+function names(alt: string | undefined, label: string): boolean {
+  const a = plain(alt ?? '')
+  const l = plain(label)
+  if (!a || !l) return false
+  if (a === l || (a.startsWith(l) && /^\s*[,:;.()\u2013\u2014-]/.test(a.slice(l.length)))) return true
+  const lead = leadOf(l)
+  return !!lead && leadOf(a.replace(/,/g, ':')) === lead
+}
+
+/**
+ * Each option with its own picture: then every one is marked with its option and shown there. The caption says which
+ * (`![A: Projects](…)`), so the ask block stays as it is and an app that knows nothing of it shows them above the
+ * question. An option without one, or with two, and all of them stay above: a half-filled row would mislead.
+ */
+export function withOptions(images: AskImage[], options: readonly { label: string }[]): AskImage[] {
+  if (options.length < 2) return images
+  const of = images.map((im) => {
+    const hits = options.flatMap((o, i) => (names(im.alt, o.label) ? [i] : []))
+    return hits.length === 1 ? hits[0] : -1
+  })
+  if (!options.every((_, i) => of.filter((x) => x === i).length === 1)) return images
+  return images.map((im, i) => (of[i] < 0 ? im : { ...im, option: of[i] }))
+}
+
+/** Much taller than wide (a phone's screen, a long sheet): whole in a wide tile it would be a sliver. */
+export const isTall = (im: Pick<AskImage, 'w' | 'h'>): boolean => !!im.w && !!im.h && im.h > im.w * 1.2
 
 /** Every picture once, in order: the ask's first, then the agent's others (for the lightbox). */
 export function galleryOf(first: string[], rest: string[]): string[] {

@@ -14,9 +14,10 @@ import { useStore } from '../state'
 import { AgentIcon } from './AgentIcon'
 import { AgentRef } from './AgentRef'
 import { CommandPreview, GuardNote, HeldNote, TurnTrust } from './ApprovalAsk'
-import { AskImages } from './AskImages'
+import { AskImages, AskOptionImage } from './AskImages'
+import { isTall } from '../../../shared/agent-images'
 import { AutoAllowStripButton } from './AutoAllow'
-import { LinkText, LinkedChoices } from './Choices'
+import { LinkText, LinkedChoices, type OptionMedia } from './Choices'
 import { BrowserAsk, HandoffAsk, LoginAsk } from './GuardAsks'
 import { KeyCard, KeyUseCard } from './KeyCard'
 import { PermissionButtons } from './PermissionButtons'
@@ -346,6 +347,25 @@ export function DecisionCard({
   )
 }
 
+/** The question's pictures: each with its option where every option has one, the others above the question. */
+function pictures(d: Decision, onOpen: (src: string) => void): { media?: React.ReactNode; optionMedia?: OptionMedia } {
+  const all = d.askImages ?? []
+  const above = all.filter((im) => im.option === undefined)
+  const own = all.filter((im) => im.option !== undefined)
+  return {
+    media: above.length ? <AskImages images={above} onOpen={onOpen} /> : undefined,
+    optionMedia: own.length
+      ? {
+          tall: own.some(isTall),
+          of: (i) => {
+            const im = own.find((x) => x.option === i)
+            return im && <AskOptionImage key={im.src} im={im} onOpen={onOpen} />
+          }
+        }
+      : undefined
+  }
+}
+
 function Body({
   d,
   ask,
@@ -415,7 +435,7 @@ function Body({
                 if (!d.main) announceQuestionSent({ chatId: d.chatId, key: requestKey({ ask: spec })!, text })
               }}
               onFailed={(why) => decisions.failed(workspaceId, d.id, why)}
-              media={d.askImages?.length ? <AskImages images={d.askImages} onOpen={onImage} /> : undefined}
+              {...pictures(d, onImage)}
             />
           )}
           {!done && failed && (

@@ -27,6 +27,13 @@ process.stdin.on('data', (c) => {
     if (msg.type !== 'user') continue
     const t = typeof msg.message.content === 'string' ? msg.message.content : msg.message.content.map((p) => p.text || '').join('')
     fs.appendFileSync(process.env.FAKE_LOG, t + '\\n---\\n')
+    const turn = /TURN ([A-Za-z0-9+/=]+)/.exec(t)
+    if (turn) {
+      for (const part of JSON.parse(Buffer.from(turn[1], 'base64').toString()))
+        out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [part] } })
+      out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
+      continue
+    }
     const say = [...t.matchAll(/SAY ([A-Za-z0-9+/=]+)/g)].pop()
     out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: say ? Buffer.from(say[1], 'base64').toString() : 'Noted, going ahead.' }] } })
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
@@ -52,6 +59,8 @@ export interface DecisionApp {
   show: (chat: string) => Promise<void>
   /** The agent asks this question at the end of its turn. */
   ask: (chat: string, spec: object, before?: string) => Promise<void>
+  /** The agent's whole turn: its content blocks ("TURN <base64>"), one message each. */
+  turn: (chat: string, blocks: object[]) => Promise<void>
   said: () => string[]
   size: (w: number, h: number) => Promise<void>
   shoot: (name: string, at?: Locator) => Promise<void>
@@ -235,6 +244,10 @@ export async function startDecisions(o: { data: string; shots?: string; project?
       const r = await page.evaluate(([c, t]) => window.cove.conductorSend(c, t), [id, `SAY ${Buffer.from(text).toString('base64')}`] as const)
       expect(r.ok).toBe(true)
     }
+    const turn = async (id: string, blocks: object[]): Promise<void> => {
+      const r = await page.evaluate(([c, t]) => window.cove.conductorSend(c, t), [id, `TURN ${Buffer.from(JSON.stringify(blocks)).toString('base64')}`] as const)
+      expect(r.ok).toBe(true)
+    }
     const shoot = async (name: string, at?: Locator): Promise<void> => {
       if (!o.shots) return
       for (const d of [true, false]) {
@@ -259,7 +272,7 @@ export async function startDecisions(o: { data: string; shots?: string; project?
       await box.getByTestId('key-save').click()
       expect(await kept).toContain('Saved')
     }
-    return { app, page, ws, main, agents, home, chatScript, stack, kube, tool, hook, show, ask, said, size, shoot, keep, sql, close }
+    return { app, page, ws, main, agents, home, chatScript, stack, kube, tool, hook, show, ask, turn, said, size, shoot, keep, sql, close }
   } catch (e) {
     await close()
     throw e

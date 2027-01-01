@@ -1034,14 +1034,18 @@ export async function handleRpc(
       case 'conductor.image': {
         const p = conductorImage.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
-        const { conductorStateFor } = await import('../conductor-tools')
+        const { conductorStateFor, decisionsFor } = await import('../conductor-tools')
         const session = conductorStateFor(p.data.workspaceId)?.sessions.find(
           (x) => x.chatId === p.data.chatId
         )
         // Its pictures: the ones it made lately, and the ones shown with its open question.
         const mine =
           session?.images?.includes(p.data.path) ||
-          session?.askImages?.some((im) => im.src === p.data.path)
+          session?.askImages?.some((im) => im.src === p.data.path) ||
+          // The Conductor's own question: it is no agent, and stands in the list all the same.
+          decisionsFor(p.data.workspaceId)?.open.some(
+            (d) => d.main && d.chatId === p.data.chatId && d.askImages?.some((im) => im.src === p.data.path)
+          )
         if (!mine) return fail('not-found', 'not one of its pictures')
         if (!IMAGE_TYPES[extname(p.data.path).toLowerCase()])
           return fail('not-found', 'that picture is not on this Mac')
