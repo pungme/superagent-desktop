@@ -14,6 +14,7 @@ import { protect, unprotect } from './identity'
 import { generatingChats, logBus } from './log'
 import { watchForSuspend } from './suspend-watch'
 import {
+  byProject,
   forPhone,
   WORK,
   WorkActivity,
@@ -73,9 +74,15 @@ export function countWork(
   /** Filled with who they are, for the taller card. */
   items: WorkItem[] = [],
   /** Filled with everything that waits for the person: as many as `needsYou` says, and what a tap opens. */
-  needs: WorkNeed[] = []
+  needs: WorkNeed[] = [],
+  /** Filled with both numbers by project ('' for chats outside any). */
+  by = new Map<string, { n: number; q: number }>()
 ): WorkCount {
   const c: WorkCount = { needsYou: 0, working: 0, ready: 0 }
+  const add = (project: string, n: number, q: number): void => {
+    const c = by.get(project) ?? { n: 0, q: 0 }
+    by.set(project, { n: c.n + n, q: c.q + q })
+  }
   let waits = 0
   let checks = true
   let busy: { chat: string } | undefined
@@ -88,6 +95,7 @@ export function countWork(
       needs.push({ chat: chatId, project: p.workspaceId, ...n })
     }
     c.working += p.working
+    add(p.workspaceId, p.working, 0)
     c.ready += p.ready ?? 0
     if (p.waiting) {
       waits += p.waiting
@@ -109,7 +117,7 @@ export function countWork(
       if (total && done !== undefined && done >= 0 && done <= total) steps ??= { done, total }
     }
   }
-  let conductors = 0
+  const conductors: string[] = []
   const running = generatingChats()
   const staying = new Set(approvals.staying())
   const quiet = [...staying].filter((c) => !running.some(([r]) => r === c))
@@ -131,12 +139,19 @@ export function countWork(
     }
     items.push({ ...who, state: 'work', at: started.get(chat)?.at })
     busy ??= { chat }
-    if (main) conductors++
-    else c.working++
+    if (main) conductors.push(who.project)
+    else {
+      c.working++
+      add(who.project, 1, 0)
+    }
   }
   // The app counts a Conductor's agents without the Conductor, so the card does too. Alone at work, it is the one.
-  if (!c.working) c.working = conductors
+  if (!c.working) {
+    c.working = conductors.length
+    for (const p of conductors) add(p, 1, 0)
+  }
   c.needsYou = needs.length
+  for (const n of needs) add(n.project, 0, 1)
   // One line for each who asks, with the first thing it waits for.
   const asks = new Map<string, WorkItem>()
   for (const { chat, project, title, kind, at, main } of needs) {
@@ -194,12 +209,14 @@ export function startWorkActivity(
   )
   let items: WorkItem[] = []
   let needs: WorkNeed[] = []
+  let by = new Map<string, { n: number; q: number }>()
   noteStarted(Date.now())
   const w = (work = new WorkActivity(
     {
-      count: () => countWork(tools!, (items = []), (needs = [])),
+      count: () => countWork(tools!, (items = []), (needs = []), (by = new Map())),
       items: () => items,
       needs: () => needs,
+      by: () => byProject(by),
       finished: (chat, at) => tools!.finishedAt(chat, at),
       push,
       battery: latestBattery,

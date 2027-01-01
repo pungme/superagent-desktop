@@ -11,7 +11,7 @@ import type { WireBattery } from '../../shared/companion-protocol'
  *
  *   blob = base64( nonce(12, random) ‖ ciphertext ‖ tag(16) )   AES-256-GCM, AAD "sa-activity"
  *
- * Only counts, times, the Mac's battery and the ids a tap opens are in it: never a question or a command, and an agent's
+ * Only counts, times, the Mac's battery, project ids and the ids a tap opens are in it: never a question or a command, and an agent's
  * title only for a phone whose person turned titles on for the card (`titles` at registration).
  * The Swift side is Shared/WorkActivityAttributes.swift; both suites open the same fixture.
  */
@@ -44,6 +44,28 @@ export interface WorkFacts {
    * online until `until`: the last word on a card (`end`) leaves it out. An older phone ignores it.
    */
   mac?: WorkMac
+  /** Where the agents run and where somebody waits, as they add up to the two numbers above. Never a reason to push. */
+  by?: WorkBy
+}
+
+/**
+ * The projects that matter most, by id: the phone has their pictures and names itself, so neither travels.
+ * `n` agents at work, `q` things that wait for the person.
+ */
+export interface WorkBy {
+  list: { id: string; n: number; q: number }[]
+  /** How many more projects there are. */
+  more: number
+}
+export const PROJECTS = 4
+
+/** Who waits for the person first, then the busiest, then always the same way round. */
+export function byProject(counts: Map<string, { n: number; q: number }>): WorkBy {
+  const all = [...counts]
+    .filter(([, c]) => c.n || c.q)
+    .map(([id, c]) => ({ id, ...c }))
+    .sort((a, b) => Number(!!b.q) - Number(!!a.q) || b.n - a.n || b.q - a.q || (a.id < b.id ? -1 : 1))
+  return { list: all.slice(0, PROJECTS), more: Math.max(0, all.length - PROJECTS) }
 }
 
 export interface WorkMac {
@@ -501,6 +523,8 @@ export interface WorkActivityDeps {
   items?(): WorkItem[]
   /** Everything that waits for the person, as of the last count(). */
   needs?(): WorkNeed[]
+  /** Both by project, as of the last count(). */
+  by?(): WorkBy
   /** This chat stopped working then: did it finish (and not wait, fail, or get stopped or closed)? */
   finished?(chat: string, at: number): boolean
   /** The Mac's battery now; null: it has none; undefined: not known. Without this nothing is said of the Mac. */
@@ -603,6 +627,7 @@ export class WorkActivity {
       ...c,
       ...(items ? { more: this.spans.more(this.d.needs?.()) } : {}),
       ...this.mac(c.working > 0),
+      ...(this.d.by && (c.working || c.needsYou) ? { by: this.d.by() } : {}),
       at: now,
       until: now + WORK.freshMs,
       ...(c.working > 0 && this.since !== undefined ? { since: this.since } : {}),

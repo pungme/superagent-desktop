@@ -61,6 +61,7 @@ vi.mock('./identity', () => ({ protect: (b: Buffer) => b, unprotect: (b: Buffer)
 vi.mock('../util', () => ({ conductorChangedStamp: () => 0 }))
 
 import {
+  byProject,
   openWork,
   sealWork,
   startPush,
@@ -456,7 +457,7 @@ describe('Live Activity from the Mac', () => {
     expect(sealWork(key, f).length).toBe(blob.length)
   })
 
-  it.each(['work-activity', 'work-activity-more', 'work-activity-rest', 'work-activity-mac', 'work-activity-cpu', 'work-activity-words'])(
+  it.each(['work-activity', 'work-activity-more', 'work-activity-rest', 'work-activity-mac', 'work-activity-cpu', 'work-activity-words', 'work-activity-projects'])(
     'the fixture the phone opens too: %s',
     (name) => {
       const v = JSON.parse(
@@ -525,6 +526,55 @@ describe('what counts as working', () => {
     s.see(items, T, () => true)
     expect(s.more(open)).toMatchObject({ questions: 8, permissions: 2, asked: T - 20_000, projects: 1 })
     expect(s.more(open).rows![0]).toEqual({ title: 'main', state: 'ask', at: T - 20_000 })
+  })
+  it('by project both numbers add up, whoever they come from', () => {
+    h.busy = [['agent', 'w'], ['solo', 'x'], ['loose', ''], ['main', 'w']]
+    h.workers.add('agent')
+    const by = new Map<string, { n: number; q: number }>()
+    const needs = [{ chatId: 'a1', id: 'q1', kind: 'question' }, { chatId: 'a2', id: 'q2', kind: 'question' }]
+    const c = countWork(tools([], { working: 3 }, needs), [], [], by)
+    const { list, more } = byProject(by)
+    expect(list).toEqual([{ id: 'w', n: 3, q: 2 }, { id: '', n: 1, q: 0 }, { id: 'x', n: 1, q: 0 }])
+    expect(more).toBe(0)
+    expect([c.working, c.needsYou]).toEqual([5, 2])
+    // Alone at work, the Conductor is the one, here too.
+    h.busy = [['main', 'w']]
+    by.clear()
+    countWork(tools([]), [], [], by)
+    expect(byProject(by).list).toEqual([{ id: 'w', n: 1, q: 0 }])
+  })
+  it('the projects that wait come first, four of them, and how many more', () => {
+    const by = new Map([['a', { n: 9, q: 0 }], ['b', { n: 1, q: 1 }], ['c', { n: 2, q: 0 }], ['d', { n: 2, q: 0 }], ['e', { n: 1, q: 0 }], ['f', { n: 0, q: 0 }], ['g', { n: 0, q: 2 }]])
+    expect(byProject(by).list.map((p) => p.id)).toEqual(['b', 'g', 'a', 'c'])
+    expect(byProject(by).more).toBe(2)
+  })
+  it('work that moves from one project to another is no push of its own, and the size never tells', () => {
+    let by = { list: [{ id: 'w1', n: 3, q: 0 }], more: 0 }
+    let now = T
+    const sent: WorkPush[] = []
+    const w = new WorkActivity({
+      count: () => ({ needsYou: 0, working: 3, ready: 0 }),
+      items: () => [],
+      by: () => by,
+      push: (x) => !!sent.push(x),
+      paired: () => true,
+      save: () => undefined,
+      now: () => now
+    })
+    w.register(phone)
+    const first = sent.length
+    const id = '0'.repeat(36)
+    by = { list: Array.from({ length: 4 }, (_, i) => ({ id: id + i, n: 99, q: 99 })), more: 40 }
+    now += 2 * MIN
+    w.look()
+    expect(sent.length).toBe(first)
+    now += 3 * MIN
+    w.look()
+    expect(sent.length).toBe(first + 1)
+    const sealed = sent.map((p) => (p.payload.aps as unknown as { 'content-state': { sealed: string } })['content-state'].sealed)
+    expect(openWork(key, sealed.at(-1)!)!.by).toEqual(by)
+    expect(new Set(sealed.map((x) => x.length)).size).toBe(1)
+    expect(JSON.stringify(sent)).not.toContain('"by"')
   })
   it('two permissions of one chat are two', () => {
     h.busy = [['solo', 'x']]

@@ -282,6 +282,9 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
   Two heartbeats (4:00 to 4:20 apart) fit into that, so one lost push does not turn it; under nine minutes one would. Sooner would need the relay to push when the Mac's link drops.
 - With `more` a blob is padded to 1 KB, so its length does not tell one agent from forty. Apple allows 4 KB in all.
 - An older phone ignores `more`; an older Mac never sends it. Both then show the small card.
+- `WorkFacts.by` is for the card's project icons: up to four `{ id, n, q }` (at work, waiting), who waits first, then the
+  busiest, and `more` for the rest. They add up to the card's two numbers; `''` is chats outside any project. Ids and counts only, never
+  a name or a picture: those are the phone's own. A change in it alone sends nothing. Fixture `work-activity-projects.json`.
 - Shared fixture: `work-activity-more.json` (superagent-ios has a copy).
 
 ### A card that starts while the app is closed (`workActivity: 2`)
