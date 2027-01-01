@@ -15,6 +15,7 @@ import { folderBehind, homeOf, mayRead, ownerOf, type Owner } from './ship-owner
 import { keepShipState, shipState, type ShipState } from './ship-state'
 import { DESKTOP_WORKSPACE_ID } from './store'
 import { TAKE_OUT } from './user-app-lock'
+import { onPageRequest } from './page-requests'
 
 /** Its own browser: not the Computer's tab the person may be in. */
 export const shipPane = (chatId: string): string => `${DESKTOP_WORKSPACE_ID}::${chatId}`
@@ -172,9 +173,9 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
     }
     return may === 'go' || hold()
   }
-  ses.webRequest.onBeforeRequest((d, cb) => {
+  onPageRequest(ses, (d) => {
     const s = now()
-    if (!s) return cb({ cancel: true })
+    if (!s) return true
     const page = d.resourceType === 'mainFrame'
     // The given address sends on to the app's real one: that is the app, then.
     if (page && s.opening && s.origin && sameApp(s.origin, d.url) && isLocal(s.origin) === isLocal(d.url) && new URL(d.url).origin !== s.origin) {
@@ -189,9 +190,11 @@ function guardSession(chatId: string, partition: string, ses: Session): void {
       if (host) s.hosts.add(host)
     }
     if (/^(mainFrame|subFrame|xhr|script|stylesheet|image|font|object|other)$/.test(d.resourceType)) s.flying.set(d.id, plainAddress(d.url))
-    const judging = judge(s, { url: d.url, method: d.method, page }).then((go) => cb(go ? {} : { cancel: true }), () => cb({ cancel: true }))
+    const decision = judge(s, { url: d.url, method: d.method, page }).then((go) => !go, () => true)
+    const judging = decision.then(() => {})
     s.judging.add(judging)
     void judging.finally(() => s.judging.delete(judging))
+    return decision
   })
   ses.webRequest.onCompleted((d) => void now()?.flying.delete(d.id))
   ses.webRequest.onResponseStarted((d) => {

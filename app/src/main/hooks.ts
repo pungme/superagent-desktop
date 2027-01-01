@@ -1551,7 +1551,7 @@ const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop',
 type HookSettings = { hooks?: Record<string, unknown[]> } & Record<string, unknown>
 
 const PRE_TOOLS =
-  'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__invoices_(look|open)|mcp__cove-browser__mail_(accounts|search|read|draft|send)'
+  'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__ship_look|mcp__cove-browser__invoices_(look|open)|mcp__cove-browser__mail_(accounts|search|read|draft|send)'
 
 /**
  * Ship check's own conversation: every other tool is asked about too, whatever server or later version of

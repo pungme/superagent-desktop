@@ -2,7 +2,7 @@ import type { Session } from 'electron'
 
 type Details = Electron.OnBeforeRequestListenerDetails
 /** True: this request does not leave. One that throws: neither does it. */
-type Rule = (d: Details) => boolean | void
+type Rule = (d: Details) => boolean | void | Promise<boolean | void>
 
 /**
  * Electron keeps ONE `onBeforeRequest` listener for a browser session: a second one silently takes the first one's
@@ -16,21 +16,37 @@ const rules = new Map<Session, Rule[]>()
 const failed = (what: string, e: unknown): void => console.error(`[page-requests] ${what}`, e instanceof Error ? e.name : typeof e)
 
 /** Whether this request stays here. A guard that cannot say so stops it. */
-function stopped(ses: Session, d: Details): boolean {
-  try {
-    // A copy: a rule may take itself away meanwhile.
-    return [...(rules.get(ses) ?? [])].some((rule) => rule(d) === true)
-  } catch (e) {
+function stopped(ses: Session, d: Details): boolean | Promise<boolean> {
+  // A copy: a rule may take itself away meanwhile. Preserve order even when one must wait.
+  const all = [...(rules.get(ses) ?? [])]
+  const failure = (e: unknown): true => {
     failed('a rule failed, so the request was stopped', e)
     return true
   }
+  const next = (at: number): boolean | Promise<boolean> => {
+    try {
+      for (let i = at; i < all.length; i++) {
+        const result = all[i](d)
+        if (result instanceof Promise) return result.then((stop) => stop === true || next(i + 1), failure)
+        if (result === true) return true
+      }
+      return false
+    } catch (e) {
+      return failure(e)
+    }
+  }
+  return next(0)
 }
 
 /** Returns what takes it away again, which never throws. Throws itself when the browser takes no listener: then nothing is kept. */
 export function onPageRequest(ses: Session, rule: Rule, first = false): () => void {
   let all = rules.get(ses)
   if (!all) {
-    ses.webRequest.onBeforeRequest((d, answer) => answer(stopped(ses, d) ? { cancel: true } : {}))
+    ses.webRequest.onBeforeRequest((d, answer) => {
+      const stop = stopped(ses, d)
+      if (stop instanceof Promise) void stop.then((cancel) => answer(cancel ? { cancel: true } : {}))
+      else answer(stop ? { cancel: true } : {})
+    })
     rules.set(ses, (all = []))
   }
   // Each its own, also when the same function is given twice.
