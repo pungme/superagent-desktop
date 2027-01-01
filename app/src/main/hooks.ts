@@ -153,6 +153,14 @@ interface PendingGate {
   shown: ShownCard
   /** A yes is for this one thing, never for the turn (ApprovalCard.once). */
   once?: true
+  /** The card offers "Allow for 1 hour". */
+  hour?: () => boolean
+  /** That was the yes (`resolveKeyHour`), or a yes for code that is no longer there: it allowed nothing. */
+  forHour?: 'hour' | 'hour-changed'
+  /** What "Always allow" on the card does, at the press (`CardLife.onAlways`). */
+  always?: () => 'always' | 'once' | 'changed'
+  /** Is what the card showed still there? Asked at an "Allow once" (`CardLife.onOnce`). */
+  still?: () => boolean
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -301,6 +309,8 @@ export interface ApprovalCard {
   always?: string
   /** Why it is not. */
   noAlways?: string
+  /** "Allow for 1 hour" is offered, on the Mac only, and what it covers (key-hour.ts). */
+  hour?: string
   /** The same in a few lines (shared/keys.ts `shortUse`); the preview and the note stay the whole of it. */
   short?: ShortUse
   /**
@@ -319,6 +329,15 @@ export interface CardLife {
   onOpen?: (requestId: string) => void
   /** The guard card's own reason, when it is not that the turn read web content. Never for the whole turn. */
   why?: string
+  /** "Allow for 1 hour" was pressed (`resolveKeyHour`): gives the hour now, or false when what the card showed changed. */
+  onHour?: () => boolean
+  /**
+   * "Always allow" was pressed on a key's card: keeps it now and says what came of it. 'once': it could not be
+   * written, so the yes is for this once; 'changed': what the card showed is not there any more, nothing is allowed.
+   */
+  onAlways?: () => 'always' | 'once' | 'changed'
+  /** "Allow once" was pressed on a key's card, here or on a phone: false when what it showed is not there any more. */
+  onOnce?: () => boolean
 }
 
 /**
@@ -333,8 +352,9 @@ export function requestKeyUseApproval(
   card: ApprovalCard,
   signal: AbortSignal,
   life?: CardLife
-): Promise<'once' | 'always' | 'deny' | 'expired'> {
+): Promise<'once' | 'hour' | 'changed' | 'always' | 'deny' | 'expired'> {
   let rest = false
+  let press: 'hour' | 'changed' | undefined
   return requestApprovalOutcome(
     workspaceId,
     sessionId,
@@ -347,8 +367,33 @@ export function requestKeyUseApproval(
     false,
     signal,
     card,
-    life
-  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && card.always ? 'always' : 'once'))
+    {
+      ...life,
+      onHour: () => {
+        const given = life?.onHour?.() ?? false
+        press = given ? 'hour' : 'changed'
+        return given
+      },
+      ...(card.always && life?.onAlways
+        ? {
+            onAlways: () => {
+              const r = life.onAlways!()
+              if (r === 'changed') press = r
+              return r
+            }
+          }
+        : {}),
+      onOnce: () => {
+        const still = life?.onOnce?.() ?? true
+        if (!still) press = 'changed'
+        return still
+      }
+    }
+  ).then((o) => {
+    if (press) return press
+    if (o !== 'yes') return o === 'no' ? 'deny' : 'expired'
+    return rest && card.always ? 'always' : 'once'
+  })
 }
 
 /**
@@ -586,6 +631,9 @@ export function requestApprovalOutcome(
       expiresAt,
       ...(life?.why ? { eachTime: true } : {}),
       ...(card?.once ? { once: true as const } : {}),
+      ...(card?.hour && life?.onHour ? { hour: life.onHour } : {}),
+      ...(life?.onAlways ? { always: life.onAlways } : {}),
+      ...(life?.onOnce ? { still: life.onOnce } : {}),
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
     signal?.addEventListener('abort', close, { once: true })
@@ -697,12 +745,26 @@ export function resolveGate(
   if (approve && Date.now() >= p.expiresAt) return false
   pendingGates.delete(requestId)
   clearTimeout(p.timer)
+  // "Always allow" for a key: kept before anybody is told, so that what they are told is what happened.
+  const always = approve && trustRest ? p.always?.() : undefined
+  if (always === 'once') trustRest = false
+  const lost = approve && !always && !p.forHour && p.still?.() === false
+  if (always === 'changed' || lost) approve = false
   if (p.login) p.login(!!approve && trustRest)
   else if (approve && trustRest) trustTurn(p.sessionId)
   p.resolve(!!approve)
   // Whoever didn't answer sees it settle.
-  const outcome = approve ? 'approved' : 'denied'
-  const how = auto ? 'auto' : approve && trustRest ? (p.login ? 'always' : 'turn') : undefined
+  // A yes for code that changed is neither a yes nor a no of the person's.
+  const changed = lost
+    ? 'once-changed'
+    : always === 'changed'
+      ? 'always-changed'
+      : p.forHour === 'hour-changed'
+        ? p.forHour
+        : undefined
+  const outcome = changed ? 'expired' : approve ? 'approved' : 'denied'
+  const kept = p.forHour ? p.forHour : trustRest ? (p.login ? 'always' : 'turn') : undefined
+  const how = auto ? 'auto' : approve ? kept : changed
   broadcastToWindows('guardrail:resolved', { requestId, outcome, by, how })
   hookBus.emit('approval-end', { requestId, outcome, by, ...(how ? { how } : {}) })
   if (p.macOnly && approve && by !== 'desktop') phoneAllowedMac()
@@ -710,22 +772,39 @@ export function resolveGate(
 }
 
 /**
+ * "Allow for 1 hour", pressed on a key's card in the app's own window (keys.ts `keys:allow-hour`, which checks
+ * that): an answer of its own, so no other yes can become one. `shown`: the text that card drew. Only where
+ * the card offered it, for what waits here now. The same words back as from `answerKeyUse`: 'ok' is answered,
+ * also when the code had changed and it allowed nothing (`how: 'hour-changed'` says so).
+ */
+export function resolveKeyHour(requestId: string, shown: string): 'ok' | 'gone' | 'no' {
+  const p = pendingGates.get(requestId)
+  if (!p) return 'gone'
+  if (!p.hour || !p.login || p.preview !== shown || Date.now() >= p.expiresAt) return 'no'
+  p.forHour = p.hour() ? 'hour' : 'hour-changed'
+  return resolveGate(requestId, p.forHour === 'hour', false, 'desktop') ? 'ok' : 'no'
+}
+
+/**
  * A phone's answer to a key's or a login's card. Called by companion/secure-approvals.ts alone, after
  * it checked the phone's signature over this request and over what its card showed. `preview` is what
  * was signed: it has to be what is waiting here. For this once, never "always"; not after its time,
- * also when a sleeping Mac's timer has not fired yet.
+ * also when a sleeping Mac's timer has not fired yet. 'changed': answered, but what the card showed is not there
+ * any more, so nothing was allowed.
  */
-export function resolveSecureGate(requestId: string, preview: string, approve: boolean): boolean {
+export function resolveSecureGate(requestId: string, preview: string, approve: boolean): boolean | 'changed' {
   const p = pendingGates.get(requestId)
   if (!p?.login || p.preview !== preview || Date.now() >= p.expiresAt) return false
   pendingGates.delete(requestId)
   clearTimeout(p.timer)
+  const lost = approve && p.still?.() === false
   p.login(false)
-  p.resolve(approve)
-  const outcome = approve ? 'approved' : 'denied'
-  broadcastToWindows('guardrail:resolved', { requestId, outcome, by: 'ios' })
-  hookBus.emit('approval-end', { requestId, outcome, by: 'ios' })
-  return true
+  p.resolve(approve && !lost)
+  const outcome = lost ? 'expired' : approve ? 'approved' : 'denied'
+  const how = lost ? { how: 'once-changed' } : {}
+  broadcastToWindows('guardrail:resolved', { requestId, outcome, by: 'ios', ...how })
+  hookBus.emit('approval-end', { requestId, outcome, by: 'ios', ...how })
+  return lost ? 'changed' : true
 }
 
 /**

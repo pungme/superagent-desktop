@@ -5,6 +5,7 @@ import type {
   AppleKeysHere,
   AppleP8Result
 } from '../shared/apple-key'
+import type { AnswerHow } from '../shared/decisions'
 import type { PermissionAnswer, PermissionCard } from '../main/site-permissions'
 import type { DownloadAct } from '../main/page-downloads'
 import type { DownloadRow } from '../shared/page-downloads'
@@ -434,8 +435,16 @@ export interface GuardrailAsk {
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
-  card?: { note: string; says: string; always?: string; noAlways?: string; short?: ShortUse; once?: string }
-  /** Why the guard card asks, when it is not that the turn read web content; then it asks each time. */
+  card?: {
+    note: string
+    says: string
+    always?: string
+    noAlways?: string
+    hour?: string
+    short?: ShortUse
+    once?: string
+  }
+  /** Why the guard card asks; then it asks each time. */
   why?: string
   /** After this nobody can answer it. */
   expiresAt?: number
@@ -474,9 +483,9 @@ export interface CalendarEvent {
 
 /** How a held request ended; none of it for one whose time ran out. */
 export interface GuardrailEnd {
-  outcome?: 'approved' | 'denied'
+  outcome?: 'approved' | 'denied' | 'expired'
   by?: 'desktop' | 'ios'
-  how?: 'always' | 'turn' | 'auto'
+  how?: AnswerHow
 }
 
 export interface ConductorState {
@@ -969,6 +978,9 @@ export interface CoveApi {
   keysList: () => Promise<KeyMeta[]>
   keysRemove: (id: string) => Promise<boolean>
   keysDisallow: (id: string, allowedId: string) => Promise<boolean>
+  /** "Allow for 1 hour" on a key's card; `shown` is the text it drew. */
+  keysAllowHour: (requestId: string, shown: string) => Promise<'ok' | 'gone' | 'no'>
+  keysEndHour: (hourId: string) => Promise<boolean>
   onKeysChanged: (cb: () => void) => () => void
   /** "Save this login?" after the person signed in by hand in a chat's browser. */
   onLoginOffer: (cb: (o: LoginOffer) => void) => () => void
@@ -2882,6 +2894,8 @@ const cove: CoveApi = {
   keysList: () => ipcRenderer.invoke('keys:list'),
   keysRemove: (id) => ipcRenderer.invoke('keys:remove', id),
   keysDisallow: (id, allowedId) => ipcRenderer.invoke('keys:disallow', id, allowedId),
+  keysAllowHour: (requestId, shown) => ipcRenderer.invoke('keys:allow-hour', requestId, shown),
+  keysEndHour: (hourId) => ipcRenderer.invoke('keys:end-hour', hourId),
   onKeysChanged: (cb) => subscribe('keys:changed', () => cb()),
   onLoginsChanged: (cb) => subscribe('logins:changed', () => cb()),
   onLoginOffer: (cb) => subscribe('logins:offer', (o) => cb(o as LoginOffer)),

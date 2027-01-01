@@ -260,17 +260,16 @@ export class KeyVault {
     )
   }
 
-  /** Settings: this command asks again. */
+  /** Settings: this command asks again. One yes for several keys goes from each of them. */
   disallow(id: string, allowedId: string): boolean {
     const k = this.load()?.keys.find((x) => x.id === id)
     const gone = k?.allowed?.find((a) => a.id === allowedId)
     if (!k || !gone) return false
-    this.halted.add(gone.hash)
-    this.setAllowed([k], (x) => (x.allowed ?? []).filter((a) => a.id !== allowedId))
+    this.drop(gone.hash)
     return true
   }
 
-  /** Its files changed while it ran: this mark counts no more, on any key. */
+  /** Taken back, or its files changed while it ran: this mark counts no more, on any key. */
   drop(hash: string): void {
     this.halted.add(hash)
     const keys = (this.load()?.keys ?? []).filter((k) => k.allowed?.some((a) => a.hash === hash))

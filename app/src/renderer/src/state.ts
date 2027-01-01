@@ -407,7 +407,7 @@ interface CoveState {
   startGuardrailListener: () => void
   resolveGuardrailAsk: (requestId: string, approve: boolean, trustRest: boolean) => void
   /** The person's answer to the use of a key, from any copy of its card. */
-  answerKeyUse: (ask: GuardrailAsk, yes: boolean, always: boolean) => void
+  answerKeyUse: (ask: GuardrailAsk, yes: boolean, how?: 'always' | 'hour') => void
   // Claude's current task list from TodoWrite (live in the chat), keyed by chat
   // id — each conversation keeps its own list, so two chats in one project don't
   // overwrite each other's checklist.
@@ -1237,8 +1237,10 @@ export const useStore = create<CoveState>((set, get) => ({
           : {}
       )
     })
-    window.cove.onGuardrailResolved((requestId) => {
+    window.cove.onGuardrailResolved((requestId, end) => {
       endedAsks.add(requestId)
+      if (end?.by === 'desktop' && end.outcome && end.outcome !== 'denied' && end.how !== 'auto')
+        announceAnswered(requestId, end.outcome === 'approved', end.how)
       set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
     })
   },
@@ -1249,12 +1251,26 @@ export const useStore = create<CoveState>((set, get) => ({
     window.cove.guardrailResolve(requestId, approve, trustRest)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
   },
-  answerKeyUse: (ask, yes, always) => {
+  answerKeyUse: (ask, yes, how) => {
     const id = ask.requestId
-    announceAnswered(id, yes, always ? 'always' : undefined)
+    // The hour has a way of its own to main, with the text this card drew: no other yes can become one. For every
+    // yes main looks at the code first: nothing says "Allowed" before `onGuardrailResolved` tells the result.
+    if (yes) {
+      void (
+        how === 'hour'
+          ? window.cove.keysAllowHour(id, ask.preview)
+          : window.cove.keyUseAnswer(id, ask.preview, true, how === 'always')
+      )
+        .catch(() => 'no' as const)
+        .then((r) => {
+          if (r === 'gone') set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
+        })
+      return
+    }
+    announceAnswered(id, false)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
     void window.cove
-      .keyUseAnswer(id, ask.preview, yes, always)
+      .keyUseAnswer(id, ask.preview, false, false)
       .catch(() => 'no' as const)
       .then((r) => {
         if (r !== 'no') return

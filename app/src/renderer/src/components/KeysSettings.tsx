@@ -85,6 +85,21 @@ export function KeysSettings({
                 </button>
               </span>
             ))}
+            {k.hours?.map((h) => (
+              <span className="logins-meta key-allowed" key={h.id} data-testid="key-hour">
+                Allowed until {new Date(h.until).toLocaleTimeString([], { timeStyle: 'short' })}, only in{' '}
+                {h.chat ? `“${h.chat}”` : 'one untitled conversation'}, also when its code or files change:
+                <code>{h.label}</code>
+                <button
+                  className="logins-x"
+                  title="Superagent asks you again before this command gets the key"
+                  aria-label={`Remove Allow for 1 hour for ${h.label}`}
+                  onClick={() => void window.cove.keysEndHour(h.id)}
+                >
+                  Remove
+                </button>
+              </span>
+            ))}
             {unsaved === k.id && (
               <span className="key-unsaved" role="alert" data-testid="key-unsaved">
                 That could not be saved. It asks until Superagent restarts; press Remove once

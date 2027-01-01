@@ -1,4 +1,5 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { pressAsk } from './stand-in'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -187,11 +188,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText(/Send email from kim@lampstudio\.example to jonas\.weber@nordlicht\.example/).filter({ visible: true }).first()).toBeVisible({ timeout: 10_000 })
       await shot(page, '7-send-asks', theme)
       expect(x.mailLog().filter((l) => l.op === 'send')).toHaveLength(0)
-      await page.getByRole('button', { name: /^Deny/ }).filter({ visible: true }).first().click()
+      await pressAsk(page.getByRole('button', { name: /^Deny/ }).filter({ visible: true }).first())
       await expect(page.getByText('Not sent. The draft is still here.')).toBeVisible()
       expect(x.mailLog().filter((l) => l.op === 'send')).toHaveLength(0)
       await press('Send…')
-      await page.locator('.easy-guard').getByRole('button', { name: /^Allow/ }).filter({ visible: true }).first().click()
+      await pressAsk(page.locator('.easy-guard').getByRole('button', { name: /^Allow/ }).filter({ visible: true }).first())
       await expect(page.getByText('Sent to Jonas Weber.')).toBeVisible()
       expect(x.mailLog().filter((l) => l.op === 'send')).toMatchObject([{ to: 'jonas.weber@nordlicht.example' }])
 
@@ -201,7 +202,7 @@ for (const theme of ['light', 'dark'] as const) {
       await press('Send…')
       await expect(page.getByText(/to priya@nairpartners\.example/).filter({ visible: true }).first()).toBeVisible()
       expect(x.mailLog().filter((l) => l.op === 'send')).toHaveLength(1)
-      await page.getByRole('button', { name: /^Deny/ }).filter({ visible: true }).first().click()
+      await pressAsk(page.getByRole('button', { name: /^Deny/ }).filter({ visible: true }).first())
       await expect(page.getByText('Not sent. The draft is still here.')).toBeVisible()
       await card.getByRole('button', { name: 'Done', exact: true }).dblclick()
       await expect(page.getByText('Done: Priya Nair.')).toBeVisible()
@@ -331,18 +332,18 @@ for (const theme of ['light', 'dark'] as const) {
       // Open leads back to it, where it still waits.
       await row.getByRole('button', { name: 'Open' }).click()
       await expect(ask).toContainText('You pressed Send in Inbox', { timeout: 10_000 })
-      await ask.getByRole('button', { name: /^Deny/ }).click()
+      await pressAsk(ask.getByRole('button', { name: /^Deny/ }))
       await expect(page.getByText('Not sent. The draft is still here.')).toBeVisible()
       // Only the person changes it, and then the question says that instead.
       await press('Answer there instead')
       await expect(note).toContainText('as you chose')
       await press('Send…')
       await expect(ask).toContainText('to anna.berg.x9@gmail.example, as you chose')
-      await ask.getByRole('button', { name: /^Deny/ }).click()
+      await pressAsk(ask.getByRole('button', { name: /^Deny/ }))
       await press('Answer the sender')
       await expect(card.getByTestId('inbox-draft')).toContainText('To anna.berg@gmail.example')
       await press('Send…')
-      await ask.getByRole('button', { name: /^Allow/ }).first().click()
+      await pressAsk(ask.getByRole('button', { name: /^Allow/ }).first())
       await expect(page.getByText('Sent to Anna Berg.')).toBeVisible()
       expect(x.mailLog().filter((l) => l.op === 'send')).toMatchObject([{ to: 'anna.berg@gmail.example' }])
       // On the disk nothing of it can be read, and after a new start it is all there.

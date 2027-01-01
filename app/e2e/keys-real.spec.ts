@@ -409,6 +409,8 @@ current-context: prod
         commands: [['/usr/bin/python3', '-I', chatPy, n]]
       })
     const use = page.locator('[data-testid="key-use"]:visible')
+    /** The card changed its size: its buttons take a yes once they stood still for half a second. */
+    const settle = (): Promise<void> => page.waitForTimeout(800)
     const first = round('1')
     await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toBeVisible()
@@ -440,6 +442,7 @@ current-context: prod
     await expect(use.getByTestId('key-use-always-note')).toContainText('Take it back in Settings')
     await use.getByTestId('key-use-more').click()
     await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await settle()
     await use.getByTestId('key-use-always').click()
     expect(await first).toContain('round 1 done')
     expect(await round('1')).toContain('round 1 done')
@@ -467,6 +470,7 @@ current-context: prod
     await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('even when its code or files change')
     await shoot('9-npm-run'); await shoot('9-npm-run-card', '[data-testid="key-use"]:visible')
+    await settle()
     await use.getByTestId('key-use-always').click()
     await npm
 
@@ -490,9 +494,47 @@ current-context: prod
     await expect(use.getByTestId('key-use-always-note')).toContainText('code in the script’s folder changes')
     await shoot('12-picture')
     await shoot('12-picture-card', '[data-testid="key-use"]:visible')
+    await settle()
     await use.getByTestId('key-use-always').click()
     expect(await pic).toContain('harness ran true')
     expect(await liz()).toContain('harness ran true')
+
+    // An agent edits the script: the pinned yes asks again. For an hour it does not.
+    const edit = (what: string): void =>
+      writeFileSync(join(shop, 'harness/run.mts'), `console.log('${what}', !!process.env.OPENROUTER_API_KEY)\n`)
+    edit('edit one')
+    const hour = liz()
+    await expect(use).toBeVisible({ timeout: 60_000 })
+    await expect(use.getByTestId('key-use-hour-short')).toContainText('only in this conversation, even when its code or files change')
+    await expect(use.getByTestId('key-use-hour')).toBeEnabled()
+    await shoot('13-hour')
+    await shoot('13-hour-card', '[data-testid="key-use"]:visible')
+    await use.getByTestId('key-use-more').click()
+    await expect(use.getByTestId('key-use-hour-note')).toContainText('in this conversation only')
+    await shoot('13-hour-details-card', '[data-testid="key-use"]:visible')
+    await use.getByTestId('key-use-more').click()
+    await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
+    await shoot('13-hour-narrow', '[data-testid="key-use"]:visible')
+    // How far each yes goes, and every button, without scrolling or a click.
+    expect(
+      await use.evaluate((el) => {
+        const c = el.getBoundingClientRect()
+        const up = el.querySelector('.easy-guard-actions')!.getBoundingClientRect()
+        const at = (t: string): DOMRect => el.querySelector(`[data-testid="${t}"]`)!.getBoundingClientRect()
+        return (
+          ['key-use-warn', 'key-use-always-short', 'key-use-hour-short'].every((t) => at(t).top >= c.top && at(t).bottom <= up.top + 1) &&
+          ['key-use-deny', 'key-use-always', 'key-use-hour', 'key-use-once'].every((t) => at(t).height > 0 && at(t).bottom <= c.bottom)
+        )
+      })
+    ).toBe(true)
+    expect(await use.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await settle()
+    await use.getByTestId('key-use-hour').click()
+    expect(await hour).toContain('edit one true')
+    await expect(page.locator('[data-testid="key-use"]')).toHaveCount(0)
+    edit('edit two')
+    expect(await liz()).toContain('edit two true')
 
     // A program that is itself a script: the same, in its own words.
     writeFileSync(join(home, '.local/bin/deploy-shop'), '#!/bin/sh\necho deployed\n')
@@ -508,6 +550,7 @@ current-context: prod
     await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('even when its code or files change')
     await shoot('9-itself-a-script-card', '[data-testid="key-use"]:visible')
+    await settle()
     await use.getByTestId('key-use-once').click()
     expect(await wrapper).toContain('deployed')
 
@@ -527,6 +570,7 @@ current-context: prod
     await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
     await shoot('10-launcher-narrow', '[data-testid="key-use"]:visible')
     await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await settle()
     await use.getByTestId('key-use-once').click()
     expect(await launched).toContain('changed 1')
 
@@ -572,6 +616,13 @@ current-context: prod
     await expect(rows.filter({ hasText: 'until its code or files change' })).toHaveCount(2)
     await rows.first().scrollIntoViewIfNeeded()
     await shoot('5-settings-allowed', '[data-testid="key-row"]')
+    const hourRow = page.getByTestId('key-hour')
+    await expect(hourRow).toHaveCount(1)
+    await hourRow.scrollIntoViewIfNeeded()
+    await shoot('14-settings-hour')
+    await shoot('14-settings-hour-row', '[data-testid="key-hour"]')
+    await hourRow.getByRole('button').click()
+    await expect(hourRow).toHaveCount(0)
     // The disk says no: an error, and the row stays to try again.
     mkdirSync(join(data, 'keys.vault.tmp'))
     await rows.first().getByRole('button').click()
@@ -588,8 +639,16 @@ current-context: prod
     await expect.poll(() => show(plain), { timeout: 60_000 }).toBe(true)
     const again = round('1')
     await expect(use).toBeVisible({ timeout: 60_000 })
-    await use.getByTestId('key-use-once').click()
+    await settle()
+    await use.getByTestId('key-use-hour').click()
     expect(await again).toContain('changed 1')
+    // Archived and brought back within the hour: it is over.
+    const running = (): Promise<number> => page.evaluate(async () => (await window.cove.keysList()).flatMap((k) => k.hours ?? []).length)
+    expect(await running()).toBe(1)
+    await page.evaluate((c) => window.cove.chatArchive([c], true), plain)
+    expect(await running()).toBe(0)
+    await page.evaluate((c) => window.cove.chatArchive([c], false), plain)
+    expect(await running()).toBe(0)
 
     // 5. A Conductor's agent, and Main itself. The strip offers Open; the box is in the agent's chat.
     void tool(worker, 'ask_for_key', {

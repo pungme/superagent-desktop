@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { sizeText } from '../../../shared/big-items'
 import type { CleanupAnswer, CleanupView } from '../../../shared/cleanup-agent'
+import { usePressPause } from '../lib/press-pause'
 import './cleanup-card.css'
 
 /** The clean-up agent's mode and card, kept current. */
@@ -26,6 +27,8 @@ export function CleanupCard({ active }: { active: boolean }): React.JSX.Element 
   const [view] = useCleanup()
   const [ticked, setTicked] = useState<string[]>([])
   const card = view?.card
+  // It comes back where a decision's buttons stood: a press meant for those must not answer it.
+  const pause = usePressPause(active && card ? 'up' : null)
   if (!active || !card) return null
   const answer = (a: CleanupAnswer): void => {
     setTicked([])
@@ -60,7 +63,7 @@ export function CleanupCard({ active }: { active: boolean }): React.JSX.Element 
             </li>
           ))}
         </ul>
-        <div className="clean-card-row">
+        <div className="clean-card-row" {...pause.handlers}>
           <button
             className="clean-card-btn primary"
             disabled={!picked.length}
@@ -85,7 +88,7 @@ export function CleanupCard({ active }: { active: boolean }): React.JSX.Element 
         {card.type === 'choose' &&
           ' It removes only what is made again by itself, and asks you about everything else. With Ask me first, too, it clears the wallpaper previews and logs of unused simulators by itself. You can change this in Settings → Advanced.'}
       </div>
-      <div className="clean-card-row">
+      <div className="clean-card-row" {...pause.handlers}>
         {card.type === 'choose' ? (
           <>
             <button className="clean-card-btn primary" onClick={() => answer({ type: 'choose', pick: 'auto' })}>

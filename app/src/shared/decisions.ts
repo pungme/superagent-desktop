@@ -59,27 +59,41 @@ export function decisionId(s: DecisionSource): string | null {
 /** About a key or a saved login: answered by a click only, and the agent's chat has its own line for it. */
 export const isKeyTool = (tool = ''): boolean => /__(run_with_key|ask_for_key|sign_in)$/.test(tool)
 
+/**
+ * How a yes was pressed. '…-changed': the yes was for a command whose code or key was no
+ * longer what the card showed: it allowed nothing. 'auto': Auto-allow, no answer of the person's.
+ */
+export type AnswerHow = 'always' | 'hour' | 'once-changed' | 'always-changed' | 'hour-changed' | 'turn' | 'auto'
+const CHANGED: Partial<Record<AnswerHow, string>> = {
+  'once-changed': 'Allow once',
+  'always-changed': 'Always allow',
+  'hour-changed': 'Allow for 1 hour'
+}
+export const didNotCount = (how?: AnswerHow): boolean => !!how && how in CHANGED
+
 /** What the answer to a prompt is called, on the card and in the chats. */
 export function answerWords(
   allow: boolean,
   tool = '',
-  how?: 'always' | 'turn' | 'auto',
+  how?: AnswerHow,
   kind?: 'handoff' | 'browser'
 ): string {
+  if (how && didNotCount(how)) return `“${CHANGED[how]}” did not count: the code or the key had changed`
   if (how === 'auto') return 'Allowed by Auto-allow'
   if (kind === 'handoff') return allow ? 'Done' : 'Skipped'
   if (kind === 'browser') return allow ? `Use ${tool}` : 'Stay here'
   if (/__ask_for_key$/.test(tool)) return allow ? 'Saved' : 'No key given'
   if (!allow) return 'Not allowed'
   if (how === 'always') return /__sign_in$/.test(tool) ? 'Always allowed for this project' : 'Always allowed'
+  if (how === 'hour') return 'Allowed for 1 hour'
   if (how === 'turn') return 'Allowed for this turn'
   return isKeyTool(tool) ? 'Allowed once' : 'Allowed'
 }
 
-/** The one line an answer leaves in the Conductor's chat. */
-export function answerLine(a: { text: string; phone?: boolean; ticket?: number | null; title?: string }): string {
+/** The one line an answer leaves in the Conductor's chat. `none`: it allowed nothing, so no tick. */
+export function answerLine(a: { text: string; none?: boolean; phone?: boolean; ticket?: number | null; title?: string }): string {
   const who = [a.ticket != null ? `#${a.ticket}` : '', a.title ?? ''].filter(Boolean).join(' ')
-  return `✓ You${a.phone ? ', on your phone' : ''}: ${a.text}${who ? ` · ${who}` : ''}`
+  return `${a.none ? '–' : '✓'} You${a.phone ? ', on your phone' : ''}: ${a.text}${who ? ` · ${who}` : ''}`
 }
 
 export function toDecision(s: DecisionSource): Decision | null {
@@ -213,6 +227,8 @@ export interface Settled {
   text: string
   by: 'here' | 'phone' | 'auto' | 'gone'
   at: number
+  /** It allowed nothing (`didNotCount`): no tick. */
+  none?: boolean
 }
 
 export interface Walk {

@@ -17,11 +17,12 @@ const ask = (args: string[], code = true): GuardrailAsk => ({
     note: 'THE WHOLE NOTE',
     says: 'a test',
     always: 'THE WHOLE ALWAYS',
+    hour: 'THE WHOLE HOUR',
     short: shortUse(
       [{ key: 'k', as: 'env', env: 'K' }],
       [{ argv: ['/usr/bin/python3', ...args], path: '/usr/bin/python3' }],
       '/p',
-      { home: '/Users/x', code, always: 'script' }
+      { home: '/Users/x', code, always: 'script', hour: true }
     )
   }
 })
@@ -38,6 +39,7 @@ describe('the key card', () => {
     expect(html).toMatch(/data-agent-off=""[^>]*data-agent-pending=""/)
     expect(html).toContain('an agent may have written')
     expect(html).toContain('Only the script’s folder is checked')
+    expect(html).toContain('only in this conversation, even when its code or files change')
     expect(html).toContain('/a/b/c/d/run.py')
     expect(html).not.toContain('THE WHOLE')
   })
@@ -45,6 +47,7 @@ describe('the key card', () => {
     const html = draw(ask(['x.py']))
     expect(button(html, 'key-use-once')).toContain('disabled')
     expect(button(html, 'key-use-always')).toContain('disabled')
+    expect(button(html, 'key-use-hour')).toContain('disabled')
     expect(button(html, 'key-use-deny')).not.toContain('disabled')
   })
   it('the end that must be seen holds "Runs in …" too, also with text around the key', () => {
@@ -60,14 +63,14 @@ describe('the key card', () => {
     expect(a.card!.short.rows).toBeUndefined()
     const html = draw(a)
     expect(html.match(/data-key-end/g)).toHaveLength(1)
-    const box = html.slice(html.indexOf('data-key-end'))
-    expect(box).toContain('data-testid="key-use-what"')
-    expect(box).toContain('data-testid="key-use-where"')
+    // On that line itself, not on the box around it: the box ends lower, and part of the line would do.
+    expect(html).toMatch(/<p[^>]*data-testid="key-use-where"[^>]*data-key-end=""[^>]*>[^<]*Runs in/)
   })
   it('a command too long for it says so', () => {
     const html = draw(ask(Array.from({ length: 80 }, (_, i) => `word${i}`)))
     expect(html).toContain('Show all of the command')
     expect(button(html, 'key-use-once')).toContain('Show all of the command first')
+    expect(button(html, 'key-use-hour')).toContain('Show all of the command first')
   })
 })
 
