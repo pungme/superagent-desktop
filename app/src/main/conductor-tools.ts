@@ -65,7 +65,7 @@ import {
 import {
   guardBrief,
   guardSend,
-  mergeGoAt,
+  mergeGoOf,
   personAsked,
   type PersonMessage
 } from '../shared/conductor-guard'
@@ -6845,6 +6845,18 @@ export function noteRelayed(mainChatId: string, words: RelayedWords): void {
 
 /** kv: the time of the person's message the last merge of this agent stood on (`mergeGoAt`). */
 const MERGE_GO_USED = 'conductor.mergeGoUsed:'
+/** kv, per Conductor: the last go that named no agent ("merge it"), and the agents merged on it. */
+const MERGE_GO_LOOSE = 'conductor.mergeGoLoose:'
+/** Whether anything of it reached the project: then the go is used. */
+const mergeLanded = (r: { ok: true } | { ok: false; kept?: string[] }): boolean => r.ok || !!r.kept?.length
+const looseGo = (mainId: string): { at: number; by: string[] } => {
+  try {
+    const v = JSON.parse(kvGet(MERGE_GO_LOOSE + mainId) ?? '') as { at: number; by: string[] }
+    return Array.isArray(v.by) ? v : { at: 0, by: [] }
+  } catch {
+    return { at: 0, by: [] }
+  }
+}
 
 /** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
 const VERIFY_GIVEN = 'conductor.verifyGiven:'
@@ -7635,24 +7647,44 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
    * The person's own go to merge this agent's work, asked in code (2027-01-01, review #912: the tool merged
    * whatever it was called for). Their words or tap in Main, for this agent and for one merge; in a turn from
    * the Watch the card asks. The phone's Merge button is the person's own tap and does not come here.
-   * null: go on, and call `used` once it landed. Else what Main gets instead.
+   * A go that names nobody is taken here, before the merge: of two merges called at once only one gets it.
+   * null: go on, and say with `done` whether it landed. Else what Main gets instead.
    */
   const mergeGo = async (
     s: SessionRow,
     label: string,
     cwd: string,
     commits?: number
-  ): Promise<{ refused: string; where: string } | { refused: null; where: string; used: () => void }> => {
+  ): Promise<{ refused: string; where: string } | { refused: null; where: string; done: (landed: boolean) => void }> => {
     const where = await landsOn(getWorkspace(ws)?.path ?? '', cwd)
     if ([ctx.chatId, s.chatId].some((c) => isWatchTurn(c)))
       return (await settleYes('merge', s.chatId, label, commits))
-        ? { refused: null, where, used: () => undefined }
+        ? { refused: null, where, done: () => undefined }
         : { refused: WATCH_DENY_REASON, where }
     const key = MERGE_GO_USED + s.chatId
     const mainId = getConductor(getDb(), ws)?.chatId
     const ref = `#${s.ticket ?? ''} ${nameOf(s) ?? ''} ${s.title ?? ''}`
-    const at = mainId ? mergeGoAt(personMessagesOf(mainId), ref, Number(kvGet(key) ?? 0)) : null
-    if (at !== null) return { refused: null, where, used: () => kvSet(key, String(at)) }
+    const spent = mainId ? looseGo(mainId) : { at: 0, by: [] }
+    const go = mainId
+      ? mergeGoOf(personMessagesOf(mainId), ref, Number(kvGet(key) ?? 0), {
+          at: spent.at,
+          others: spent.by.filter((id) => id !== s.chatId).length
+        })
+      : null
+    if (go && mainId) {
+      const take = (by: string[]): void => kvSet(MERGE_GO_LOOSE + mainId, JSON.stringify({ at: go.at, by }))
+      const mine = spent.at === go.at && spent.by.includes(s.chatId)
+      if (go.loose && !mine) take([...(spent.at === go.at ? spent.by : []), s.chatId])
+      return {
+        refused: null,
+        where,
+        done: (landed) => {
+          if (landed) return kvSet(key, String(go.at))
+          const now = looseGo(mainId)
+          if (go.loose && !mine && now.at === go.at) take(now.by.filter((id) => id !== s.chatId))
+        }
+      }
+    }
     const what = commits ? ` (${commits} commit${commits === 1 ? '' : 's'})` : ''
     const ask = {
       question: `Merge ${label} into ${where}${what}?`,
@@ -7660,7 +7692,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       options: [{ label: `Merge ${s.ticket != null ? `#${s.ticket}` : 'it'}` }, { label: 'Not yet' }]
     }
     return {
-      refused: `Merging needs the person's own go for this agent, and their messages here hold none (a go covers one agent and one merge). Next: ask them exactly this, as an ask block, and only after their yes call this again:\n${JSON.stringify(ask)}`,
+      refused: `Merging needs the person's own go for this agent, and their messages here hold none that is clearly for it and still stands (a go covers one agent and one merge; a later "stop" or "wait" takes it back). Next: ask them exactly this, as an ask block, and only after their yes call this again:\n${JSON.stringify(ask)}`,
       where
     }
   }
@@ -8673,7 +8705,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
         )
         if (r.ok && r.stays) stays = staysAfterMerge(r.stays)
-        if (r.ok) go.used()
+        go.done(mergeLanded(r))
         forgetGit(chat.cwd)
         if (!r.ok && r.reason !== 'nothing')
           return said(
@@ -9206,7 +9238,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
       )
       if (r.ok || r.reason === 'nothing' || r.reason === 'late') refresh()
-      if (r.ok) go.used()
+      go.done(mergeLanded(r))
       if (!r.ok && r.reason !== 'nothing') {
         const words = mergeWords(r)
         return said(

@@ -4,6 +4,7 @@ import { join } from 'path'
 import {
   guardBrief,
   mergeGoAt,
+  mergeGoOf,
   personAsked,
   personMessages,
   personWordsOf,
@@ -223,6 +224,56 @@ describe('the go to merge one agent (mergeGoAt)', () => {
     expect(at({ text: 'merge it', answers: { agent: null, question: '', unclear: true } })).toBeNull()
     expect(at({ text: 'Yes', replyTo: { role: 'assistant', text: 'Merge #102 into main?' } })).toBe(1)
     expect(at({ text: 'Yes', replyTo: { role: 'assistant', text: 'Merge #103 into main?' } })).toBeNull()
+  })
+  it.each([
+    'nobody should merge #102', 'cancel, merge #103 instead of #102', 'merge #103 after #102', '#102 is done, merge #103', 'merge them all except #102',
+    'stop, wait', 'merge it, wait, no', 'hold on, merge it', "you can't merge #102", '#102 and #103 look good, merge it', 'wait for CI on #102'
+  ])('no go for #102: %s', (t) => expect(at(t)).toBeNull())
+  it.each(['stop asking, merge it', 'hold on, merge #102 now', 'merge #102 and wait with #103', 'cancel, merge #102 instead of #103', 'merge #102 once #101 is in', 'merge them all except #103'])(
+    'a go for #102: %s',
+    (t) => expect(at(t)).toBe(1)
+  )
+  it.each(['stop, wait', 'hold on', 'not yet', 'cancel', 'wait with #102', 'cancel that', 'never mind', 'no', 'stop merging', 'wait, the icon is off'])(
+    'taken back by a later: %s',
+    (t) => {
+      expect(at('merge #102', t)).toBeNull()
+      expect(at('merge it', t)).toBeNull()
+    }
+  )
+  it.each(['stop asking', 'keep finishing it man stop asking', 'wait with #103', 'stop #103', "don't wait", 'the cancel button in settings is grey', 'did it stop?', 'thanks'])(
+    'still stands after: %s',
+    (t) => expect(at('merge #102', t)).toBe(1)
+  )
+  it('a "not yet" to the question of another agent is about that one', () => {
+    const no = (agent: string): PersonMessage => ({ text: 'Not yet', answers: { agent, question: 'Merge it?', binds: true } })
+    expect(at('merge #102', no('#103'))).toBe(1)
+    expect(at('merge #102', no('#102'))).toBeNull()
+  })
+  it('words that name nobody: one merge, "both" two, "them all" each of them', () => {
+    const go = (text: string, others: number, question?: string): unknown =>
+      mergeGoOf([{ text, at: 5, ...(question ? { answers: { agent: null, question } } : {}) }], REF, 0, { at: 5, others })
+    expect(go('merge it', 0)).toEqual({ at: 5, loose: true })
+    expect(go('merge it', 1)).toBeNull()
+    expect(go('merge both', 1)).toEqual({ at: 5, loose: true })
+    expect(go('merge both', 2)).toBeNull()
+    for (const t of ['merge them all', 'merge and release everything', 'merge everything that is done'])
+      expect(go(t, 7)).toEqual({ at: 5, loose: false })
+    expect(go('merge all of it', 1)).toBeNull()
+    expect(go('merge it', 0, '#102 and #103 are ready.')).toBeNull()
+    expect(go('merge them', 1, '#102 and #103 are ready.')).toEqual({ at: 5, loose: false })
+    expect(go('merge them', 0, '#103 and #104 are ready.')).toBeNull()
+    expect(go('merge it', 3, '#102 is ready.')).toEqual({ at: 5, loose: false })
+    // An older one than the one that was spent is no second go.
+    expect(mergeGoOf([{ text: 'merge it', at: 3 }], REF, 0, { at: 5, others: 1 })).toBeNull()
+  })
+  it('a typed yes is the go its question offered', () => {
+    const yes = (question: string, agent: string | null = null): number | null =>
+      at({ text: 'yes', answers: { agent, question, ...(agent ? { binds: true as const } : {}) } })
+    expect(yes('Merge #102 into main (1 commit)?', '#102')).toBe(1)
+    expect(yes('Merge #102 and #103 into main?')).toBe(1)
+    expect(yes('Close #102?', '#102')).toBeNull()
+    expect(yes('Merge #103 into main?', '#103')).toBeNull()
+    expect(yes('Merge #102 now or after the beta?', '#102')).toBeNull()
   })
   it('is used up by the merge it was given for', () => {
     const said = [{ text: 'merge #102', at: 5 }]
