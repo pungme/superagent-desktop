@@ -373,7 +373,7 @@ export function registerLoginTools(
                       vault().allow(meta.id, project, pageAt)
                       return vault().allowedAt(meta.id, project, pageAt)
                     }
-                  }, noAlways),
+                  }),
               still: () => vault().list().some((l) => l.id === meta.id && l.updatedAt === meta.updatedAt)
             },
             extra.signal,
