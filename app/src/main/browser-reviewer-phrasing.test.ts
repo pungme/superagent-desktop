@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest'
-import { resetBrowserAsk, noteUserMessage, browserPreference, decideBrowserUse, userAskedForTheirBrowser } from './browser-ask'
+import { resetBrowserAsk, noteUserMessage, browserPreference, decideBrowserUse, userAskedForTheirBrowser, clearBrowserPreference } from './browser-ask'
 beforeEach(resetBrowserAsk)
 const cases: [string, boolean][] = [
   ['can you use Brave at all?', false],
@@ -21,10 +21,18 @@ const cases: [string, boolean][] = [
 it.each(cases)('request classification: %s -> %s', (text, allowed) => {
   expect(userAskedForTheirBrowser(text)).toBe(allowed)
 })
-it.each(cases)('standing refusal: %s -> %s', (text, allowed) => {
+it.each(cases.map(([text]) => text))('standing refusal survives message: %s', (text) => {
   noteUserMessage('review', "Don't use my browser")
   noteUserMessage('review', text)
   const decision = decideBrowserUse({current:'builtin', lastUserText:browserPreference('review')})
-  if (allowed) expect(decision).toBe('switch')
-  else expect(decision).not.toBe('switch')
+  expect(decision).not.toBe('switch')
+})
+it('explicit card or picker consent lifts only that chat’s saved refusal', () => {
+  noteUserMessage('review', "Don't use my browser")
+  noteUserMessage('other', "Don't use my browser")
+  // On 9aaa1cc7, affirmative card consent and a user-initiated external-browser
+  // picker choice both call this helper. Text alone must never reach this state.
+  clearBrowserPreference('review')
+  expect(decideBrowserUse({current:'builtin', lastUserText:browserPreference('review')})).toBe('switch')
+  expect(decideBrowserUse({current:'builtin', lastUserText:browserPreference('other')})).not.toBe('switch')
 })
