@@ -9537,7 +9537,7 @@ export const EasyChat = memo(function EasyChat({
           />}
           <div className={`easy-guard-actions${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
             {/* The same answer as on the Conductor's strip and the agent's card (PermissionButtons):
-                Allow · Deny, with the keys, then "for the rest of this turn" as a quieter extra. */}
+                Deny left, Allow right, with the keys, and "for the rest of this turn" before Allow, quieter. */}
             <PermissionButtons
               keys
               keysLive={guardKeys}

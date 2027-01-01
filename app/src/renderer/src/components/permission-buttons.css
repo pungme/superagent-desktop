@@ -1,10 +1,15 @@
-/* Allow · Deny · Inspect for an agent's permission request (PermissionButtons.tsx): the same
+/* Deny … Allow for an agent's permission request (PermissionButtons.tsx): the same
    pills on the Conductor's strip, the agent's card and a chat's own request card. */
 .perm-btns {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+}
+/* The no on the left, the yes on the right, also when a narrow card needs two lines (Answers.tsx). */
+.perm-btns.answers {
+  flex: 1 1 100%;
+  justify-content: flex-end;
 }
 .perm-btns button {
   font: inherit;

@@ -212,14 +212,14 @@ test('real data: the approval strip sits above the message box, with its keys', 
       )
       await expect(card.getByTestId('conductor-buttons')).toBeVisible({ timeout: 10_000 })
       expect(await words(card.getByTestId('conductor-buttons'))).toEqual([
-        'Allow',
         'Deny',
-        'Inspect'
+        'Inspect',
+        'Allow'
       ])
       expect(await words(strip.getByTestId('approval-strip-buttons'))).toEqual([
-        'Allow',
         'Deny',
-        'Inspect'
+        'Inspect',
+        'Allow'
       ])
       const look = (l: Locator): Promise<string> =>
         l.evaluate((b) => {
@@ -292,7 +292,7 @@ test('real data: the approval strip sits above the message box, with its keys', 
     })
     const guard = page.locator('[data-testid=guard-buttons]:visible')
     await expect(guard).toHaveCount(1, { timeout: 15_000 })
-    expect(await words(guard)).toEqual(['Allow', 'Deny', 'Allow for this turn'])
+    expect(await words(guard)).toEqual(['Deny', 'Allow for this turn', 'Allow'])
     await page.waitForTimeout(600)
     await both('opened', () => page.screenshot())
     // The first click into the opened agent gives it the keyboard; its buttons must not move

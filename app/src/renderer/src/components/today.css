@@ -357,8 +357,10 @@
   gap: 6px;
   margin: 8px 0 0 28px;
 }
+/* On the right, where every card has its Allow (Answers.tsx). */
 .tr-answer {
   display: inline-flex;
+  margin-left: auto;
   gap: 6px;
 }
 .tr-answer .today-pill {

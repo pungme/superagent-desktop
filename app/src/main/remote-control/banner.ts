@@ -1,6 +1,7 @@
 import { BrowserWindow, dialog, app, screen } from 'electron'
 import { allowDialog, quietRun, spacedCode } from '../../shared/remote-control'
 import type { DisplayInfo } from './control'
+import { yesNoButtons } from '../yes-no-dialog'
 
 /**
  * What remote control puts on the Mac's screen: the banner that is there for
@@ -151,18 +152,17 @@ export async function askAllowDialog(q: {
   const shown = q.displays.slice(0, 4)
   if (!shown.length) return { allow: false }
   const many = shown.length > 1
+  const ask = yesNoButtons("Don't allow", shown.map((d) => (many ? `Allow on ${d.name}` : 'Allow')))
   const r = await dialog.showMessageBox({
     type: 'warning',
     title: 'Superagent',
     ...allowDialog(q.deviceName, q.shells),
-    buttons: ["Don't allow", ...shown.map((d) => (many ? `Allow on ${d.name}` : 'Allow'))],
-    defaultId: 0,
-    cancelId: 0,
+    ...ask.options,
     noLink: true,
     signal: q.signal
   })
-  const picked = r.response - 1
-  return picked >= 0 && picked < shown.length && !q.signal.aborted
+  const picked = ask.picked(r.response)
+  return picked >= 0 && !q.signal.aborted
     ? { allow: true, displayId: shown[picked].id }
     : { allow: false }
 }

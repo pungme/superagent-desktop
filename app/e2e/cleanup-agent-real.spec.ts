@@ -56,7 +56,7 @@ test('real data: the cards, the setting and the list', async () => {
     chmodSync(join(fake, n), 0o755)
   }
   if (OUT) mkdirSync(OUT, { recursive: true })
-  const entry = join(__dirname, '..', 'out', 'main', 'quiet-launch.cjs')
+  const entry = join(process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'), 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
   const app = await electron.launch({
     args: [entry],
@@ -119,6 +119,8 @@ test('real data: the cards, the setting and the list', async () => {
     await shots(page, 'ask')
     expect(existsSync(join(home, '.npm/_cacache/part-0'))).toBe(true)
 
+    // A question that just took the place of another takes no answer for a moment (lib/press-pause.ts).
+    await page.waitForTimeout(800)
     await card.getByRole('button', { name: 'Start' }).click()
     await expect(card).toContainText('Can any of these go?', { timeout: 30_000 })
     expect(existsSync(join(home, '.npm/_cacache/part-0'))).toBe(false) // rebuildable and old: gone

@@ -27,8 +27,9 @@ export function CleanupCard({ active }: { active: boolean }): React.JSX.Element 
   const [view] = useCleanup()
   const [ticked, setTicked] = useState<string[]>([])
   const card = view?.card
+  // Like every card of ours, what goes ahead stands on the right (Answers.tsx).
   // It comes back where a decision's buttons stood: a press meant for those must not answer it.
-  const pause = usePressPause(active && card ? 'up' : null)
+  const pause = usePressPause(active && card ? card.type : null)
   if (!active || !card) return null
   const answer = (a: CleanupAnswer): void => {
     setTicked([])
@@ -64,15 +65,15 @@ export function CleanupCard({ active }: { active: boolean }): React.JSX.Element 
           ))}
         </ul>
         <div className="clean-card-row" {...pause.handlers}>
+          <button className="clean-card-btn" onClick={() => answer({ type: 'question', ids: [] })}>
+            Keep all
+          </button>
           <button
             className="clean-card-btn primary"
             disabled={!picked.length}
             onClick={() => answer({ type: 'question', ids: picked.map((i) => i.id) })}
           >
             {picked.length ? `${verb} ${picked.length} selected${total ? ` · ${sizeText(total)}` : ''}` : 'Delete selected'}
-          </button>
-          <button className="clean-card-btn" onClick={() => answer({ type: 'question', ids: [] })}>
-            Keep all
           </button>
         </div>
       </div>
@@ -91,26 +92,26 @@ export function CleanupCard({ active }: { active: boolean }): React.JSX.Element 
       <div className="clean-card-row" {...pause.handlers}>
         {card.type === 'choose' ? (
           <>
-            <button className="clean-card-btn primary" onClick={() => answer({ type: 'choose', pick: 'auto' })}>
-              Automatic
-            </button>
-            <button className="clean-card-btn" onClick={() => answer({ type: 'choose', pick: 'ask' })}>
-              Ask me first
+            <button className="clean-card-btn quiet" onClick={() => answer({ type: 'choose', pick: 'later' })}>
+              Not now
             </button>
             <button className="clean-card-btn" onClick={() => answer({ type: 'choose', pick: 'off' })}>
               Off
             </button>
-            <button className="clean-card-btn quiet" onClick={() => answer({ type: 'choose', pick: 'later' })}>
-              Not now
+            <button className="clean-card-btn" onClick={() => answer({ type: 'choose', pick: 'ask' })}>
+              Ask me first
+            </button>
+            <button className="clean-card-btn primary" onClick={() => answer({ type: 'choose', pick: 'auto' })}>
+              Automatic
             </button>
           </>
         ) : (
           <>
-            <button className="clean-card-btn primary" onClick={() => answer({ type: 'ask', pick: 'start' })}>
-              Start
-            </button>
             <button className="clean-card-btn" onClick={() => answer({ type: 'ask', pick: 'skip' })}>
               Skip
+            </button>
+            <button className="clean-card-btn primary" onClick={() => answer({ type: 'ask', pick: 'start' })}>
+              Start
             </button>
           </>
         )}

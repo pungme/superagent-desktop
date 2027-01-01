@@ -27,6 +27,7 @@ import {
 import { settingGet, settingSet } from '../computer-settings'
 import { healthLog } from '../health'
 import { broadcastToWindows } from '../util'
+import { yesNoButtons } from '../yes-no-dialog'
 import { listDevices } from '../companion/devices'
 import type { LaidWindow, AppRef } from '../../shared/computer-use'
 import type { RpcErrorCode, ServerFrame, WireRemote } from '../../shared/companion-protocol'
@@ -261,6 +262,7 @@ export function startRemoteControl(): void {
  * default. A test run answers yes (nothing there to click).
  */
 let confirmSwitch = async (what: 'on' | 'shells'): Promise<boolean> => {
+  const ask = yesNoButtons('Cancel', [what === 'on' ? 'Turn on' : 'Allow'])
   const r = await dialog.showMessageBox({
     type: 'warning',
     title: 'Superagent',
@@ -272,12 +274,10 @@ let confirmSwitch = async (what: 'on' | 'shells'): Promise<boolean> => {
       what === 'on'
         ? 'It stays on, even after a restart, until you switch it off here. Each time a phone asks, this Mac asks you again.'
         : 'A phone that is allowed in can then run commands as you. This is off again whenever Superagent starts.',
-    buttons: ['Cancel', what === 'on' ? 'Turn on' : 'Allow'],
-    defaultId: 0,
-    cancelId: 0,
+    ...ask.options,
     noLink: true
   })
-  return r.response === 1
+  return ask.picked(r.response) === 0
 }
 
 /** Whether this IPC call comes from the app's main window, top frame (never the dot, never a sub-frame). */

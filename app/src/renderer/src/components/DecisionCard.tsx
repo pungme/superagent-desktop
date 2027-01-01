@@ -500,10 +500,13 @@ function Body({
               testid="approval-strip"
               onAllow={() => onAnswer(true)}
               onDeny={() => onAnswer(false)}
-              extra={a.turnTrust ? <TurnTrust onClick={() => onAnswer(true, true)} /> : undefined}
+              extra={
+                <>
+                  {!d.main && <AutoAllowStripButton workspaceId={workspaceId} />}
+                  {a.turnTrust && <TurnTrust onClick={() => onAnswer(true, true)} />}
+                </>
+              }
             />
-            <span className="dec-sp" />
-            {!d.main && <AutoAllowStripButton workspaceId={workspaceId} />}
           </span>
         ))
       }

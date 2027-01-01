@@ -6,6 +6,7 @@ import { answerPlace, type AskChat, type AskPointerRow } from '../../../shared/t
 import { usePressPause } from '../lib/press-pause'
 import { useStore } from '../state'
 import { AgentIcon } from './AgentIcon'
+import { Answers } from './Answers'
 import { CommandPreview, GuardNote } from './ApprovalAsk'
 import { Chevron } from './DecisionCard'
 import './approval-ask.css'
@@ -194,16 +195,6 @@ function Ask({
         here && open && words.full && <CommandPreview command={words.full} open={held} />
       )}
       <div className="tr-acts">
-        {here && (
-          <span className="tr-answer" {...guard}>
-            <button className="today-pill strong" onClick={() => resolve(a.requestId, true, false)}>
-              Allow
-            </button>
-            <button className="today-pill" onClick={() => resolve(a.requestId, false, false)}>
-              Deny
-            </button>
-          </span>
-        )}
         {/* About a key or a login: only its own card in the chat takes the answer. */}
         <button className={`today-pill${here ? '' : ' strong'}`} onClick={onOpen}>
           Open
@@ -217,6 +208,23 @@ function Ask({
           >
             {open ? 'Hide' : 'Show'} {words.command ? 'command' : 'all'}
           </button>
+        )}
+        {here && (
+          <span className="tr-answer" {...guard}>
+            <Answers
+              apart={false}
+              no={
+                <button className="today-pill" onClick={() => resolve(a.requestId, false, false)}>
+                  Deny
+                </button>
+              }
+              yes={
+                <button className="today-pill strong" onClick={() => resolve(a.requestId, true, false)}>
+                  Allow
+                </button>
+              }
+            />
+          </span>
         )}
       </div>
     </div>

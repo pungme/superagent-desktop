@@ -10,8 +10,14 @@
   opening the same two-line preview with Show all (`CommandPreview` in ApprovalAsk.tsx) upward;
   several waiting: the first shows, "+N more" lists them. The answer is `PermissionButtons.tsx`
   (`permission-buttons.css`) on the strip, the agent's card (slim and full) and a chat's own
-  request card (`easy-guard`, a normal chat or the agent opened beside Main): **Allow · Deny ·
-  Inspect**, macOS's words, the same pills; the chat card adds a quieter "Allow for this turn".
+  request card (`easy-guard`, a normal chat or the agent opened beside Main): **Deny left,
+  Allow right** (2027-01-01, "allow should always be on the right"; it was Allow · Deny · Inspect), macOS's
+  words, the same pills; the chat card has a quieter "Allow for this turn" before Allow.
+  **The order of every card is `components/Answers.tsx`: no, wider yeses, plain yes last**, in the markup too, so Tab
+  follows the screen; a new card uses it (`Answers.test.ts` scans every screen and fails when a no or a wider yes
+  stands after a plain Allow; `e2e/allow-right.spec.ts` measures it, ALLOW_SHOTS). Native dialogs:
+  `main/yes-no-dialog.ts` (macOS draws the FIRST button on the right, Windows the last; Return and Esc stay a no).
+  An agent's own choices keep the order they were given in.
   Keys (`lib/approval-keys.ts` + `lib/use-permission-keys.ts`, hints on the buttons and in their
   tooltips): ⌘↩ Allow, ⌘⌫ Deny (Esc while the request has focus), ⌘I Inspect, ⌘⇧↑/↓ page; only ⌘
   chords; ⌘↩ approves even with text typed (2026-12-15, the text stays unsent), other chords give way to a field with text (⌘⌫ deletes); with nothing

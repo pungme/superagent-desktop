@@ -5,6 +5,7 @@ import { downloadLine, type DownloadRow } from '../../../shared/page-downloads'
 import { loginIn } from '../../../shared/bare-address'
 import { interpretOmnibox, SEARCH } from '../lib/omnibox'
 import { keepWords, lastWords } from '../lib/find-words'
+import { Answers } from './Answers'
 import './browser-bars.css'
 
 /**
@@ -138,10 +139,17 @@ function PermissionBar({ paneId }: { paneId: string }): React.JSX.Element | null
         {card.detail && <span>{card.detail}</span>}
       </div>
       <div className="browser-bar-acts">
-        <button onClick={() => say(card.remember ? 'block' : 'close')}>Don’t Allow</button>
-        <button onClick={() => say('once')}>{card.remember ? 'Only This Time' : 'Allow'}</button>
-        {card.remember && <button onClick={() => say('allow')}>Always Allow</button>}
-        {card.remember && <Close label="Not now" onClick={() => say('close')} />}
+        <Answers
+          apart={false}
+          no={
+            <>
+              {card.remember && <Close label="Not now" onClick={() => say('close')} />}
+              <button onClick={() => say(card.remember ? 'block' : 'close')}>Don’t Allow</button>
+            </>
+          }
+          wider={card.remember && <button onClick={() => say('allow')}>Always Allow</button>}
+          yes={<button onClick={() => say('once')}>{card.remember ? 'Only This Time' : 'Allow'}</button>}
+        />
       </div>
     </div>
   )

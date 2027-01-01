@@ -28,6 +28,7 @@ import {
   usedByAnyone
 } from './sim-idle'
 import { healthLog } from './health'
+import { yesNoButtons } from './yes-no-dialog'
 import {
   SIM_WARM_MS,
   WARM_OWNER,
@@ -969,11 +970,10 @@ export function deleteSimulatorsText(names: string[]): string {
 
 async function askShutDownAll(names: string[], affected: string[]): Promise<boolean> {
   const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  const ask = yesNoButtons('Cancel', ['Turn them all off'])
   const options = {
     type: 'question' as const,
-    buttons: ['Cancel', 'Turn them all off'],
-    defaultId: 0,
-    cancelId: 0,
+    ...ask.options,
     message: `Turn off ${names.length} running simulator${names.length === 1 ? '' : 's'}?`,
     detail:
       (affected.length
@@ -986,7 +986,7 @@ async function askShutDownAll(names: string[], affected: string[]): Promise<bool
   const { response } = win
     ? await dialog.showMessageBox(win, options)
     : await dialog.showMessageBox(options)
-  return response === 1
+  return ask.picked(response) === 0
 }
 
 /** Only shared pool devices Superagent made itself (sim-created.ts); neither a familiar name nor adoption counts. */
