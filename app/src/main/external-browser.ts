@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { clearBrowserPreference, noteBuiltinBrowserChoice } from './browser-ask'
 import { browserProfileOwner, browserProfileOwnerGone } from './browser-profile-owner'
 import { bareAddress, bareText, hasLogin } from '../shared/bare-address'
@@ -452,8 +453,9 @@ export class BrowserConnection {
 const running = new Map<BrowserId, BrowserConnection>()
 /** Opened for the user to sign in, with no remote control — see signInYourself. */
 const signingIn = new Map<BrowserId, ChildProcess | null>()
+const signInWindows = new Map<BrowserId, string>()
 /** Only an agent-requested sign-in belongs to a chat; manual windows have no owner. */
-const signInOwners = new Map<BrowserId, string>()
+const signInOwners = new Map<BrowserId, { scope: string; token: symbol }>()
 
 /** Sign-in windows told to end before they had opened. */
 const endedEarly = new Set<BrowserId>()
@@ -524,6 +526,7 @@ export async function signInYourself(
   url = 'https://accounts.google.com',
   opts: {
     requestedByScope?: string
+    requestToken?: symbol
     cookieHost?: string
     cookieNames?: readonly string[]
     saveMs?: number
@@ -538,7 +541,7 @@ export async function signInYourself(
   // Claimed before the agent's copy is closed: an agent step landing in that
   // gap would otherwise start it again and take the profile back.
   signingIn.set(id, null)
-  if (opts.requestedByScope) signInOwners.set(id, opts.requestedByScope)
+  if (opts.requestedByScope) signInOwners.set(id, { scope: opts.requestedByScope, token: opts.requestToken ?? Symbol() })
   else signInOwners.delete(id)
   endedEarly.delete(id)
   const controlled = running.get(id)
@@ -548,6 +551,7 @@ export async function signInYourself(
   } catch (err) {
     signingIn.delete(id)
     signInOwners.delete(id)
+    endedEarly.delete(id)
     throw err
   }
   // Told to end while the agent's copy was still closing: nothing opens.
@@ -556,15 +560,17 @@ export async function signInYourself(
     signInOwners.delete(id)
     return
   }
-  const profile = profileDir(id)
-  mkdirSync(profile, { recursive: true })
-  const cookies = join(profile, 'Default')
+  let cookies: string
+  let before: bigint
   const watched = opts.cookieNames?.length !== 0
   const cookieTime = (): bigint =>
     watched ? sessionCookieTime(cookies, opts.cookieHost, opts.cookieNames) : 0n
-  const before = cookieTime()
   let proc: ChildProcess
   try {
+    const profile = profileDir(id)
+    mkdirSync(profile, { recursive: true })
+    cookies = join(profile, 'Default')
+    before = cookieTime()
     proc = spawn(
       bin,
       [
@@ -580,12 +586,17 @@ export async function signInYourself(
   } catch (err) {
     signingIn.delete(id)
     signInOwners.delete(id)
+    endedEarly.delete(id)
     throw err
   }
   signingIn.set(id, proc)
+  const windowId = randomUUID()
+  signInWindows.set(id, windowId)
   const say = (state: 'signing-in' | 'signed-in' | 'off'): void =>
     broadcastToWindows('browsers:signing-in', {
       name: browserName(id),
+      windowId,
+      requestedByScope: opts.requestedByScope,
       on: state !== 'off',
       signedIn: state === 'signed-in',
       byHand: !watched
@@ -603,7 +614,7 @@ export async function signInYourself(
   let cap: ReturnType<typeof setTimeout> | null = null
   /** `saved`: the sign-in is already on disk (we read it there), so no wait for a save. */
   const finish = (saved = false): void => {
-    if (finishing) return
+    if (finishing || signingIn.get(id) !== proc) return
     finishing = true
     say('signed-in')
     const from = Date.now()
@@ -644,10 +655,15 @@ export async function signInYourself(
       if (idle) clearTimeout(idle)
       if (wait) clearInterval(wait)
       if (cap) clearTimeout(cap)
-      finishers.delete(id)
-      signingIn.delete(id)
-      signInOwners.delete(id)
-      say('off')
+      // An old process can emit both error and exit; it cannot clear a newer claim.
+      if (signingIn.get(id) === proc) {
+        finishers.delete(id)
+        signingIn.delete(id)
+        signInOwners.delete(id)
+        signInWindows.delete(id)
+        endedEarly.delete(id)
+        say('off')
+      }
     }
     proc.once('exit', () => {
       cleanup()
@@ -675,8 +691,14 @@ export function finishSignIn(id?: BrowserId): boolean {
 /** A human message can finish only the sign-in requested by this conversation. */
 export function finishSignInForChat(scope: string): void {
   for (const [id, owner] of signInOwners) {
-    if (owner === scope) finishSignIn(id)
+    if (owner.scope === scope) finishSignIn(id)
   }
+}
+
+/** A card may finish only the exact attempt it opened, in its own conversation. */
+function finishRequestedSignIn(id: BrowserId, scope: string, token: symbol): void {
+  const owner = signInOwners.get(id)
+  if (owner?.scope === scope && owner.token === token) finishSignIn(id)
 }
 
 /** Close a sign-in window Superagent opened (on quit, or from the pane). */
@@ -1028,7 +1050,8 @@ function handOver(
   ask: { pane?: string; preview?: string } = {}
 ): void {
   const pane = ask.pane ?? paneOfTab(targetId)
-  opts = { ...opts, requestedByScope: pane ? scopeOfPane(pane) : undefined }
+  const token = Symbol()
+  opts = { ...opts, requestedByScope: pane ? scopeOfPane(pane) : undefined, requestToken: token }
   if (!pane || !askHandOver) return void signInYourself(id, url, opts).catch(() => undefined)
   if (waitingForPerson.has(id)) return
   const over = new AbortController()
@@ -1044,7 +1067,7 @@ function handOver(
     // Skipped, or nobody answered: nothing opens.
     if (waitingForPerson.get(id) === open) waitingForPerson.delete(id)
     // Only their Done closes the window; a card that ran out leaves them to it.
-    else if (answer === 'yes' && !over.signal.aborted) finishSignIn(id)
+    else if (answer === 'yes' && !over.signal.aborted) finishRequestedSignIn(id, scopeOfPane(pane), token)
   }
   void askHandOver(
     pane,
@@ -1202,7 +1225,7 @@ async function pageForPerson(id: BrowserId, paneId?: string): Promise<string | u
  * "Sign in yourself": the page on show, reopened without the agent, for any site. Google's own
  * sign-in when there is no page. The person says when they are through (finishSignIn).
  */
-export async function openForPerson(id: BrowserId, paneId?: string, requestedByScope?: string): Promise<void> {
+export async function openForPerson(id: BrowserId, paneId?: string, requestedByScope?: string, requestToken?: symbol, requestSignal?: AbortSignal): Promise<void> {
   const waiting = waitingForPerson.get(id)
   if (waiting) return waiting()
   // A start held up by a dialog stays paused (ensureRunning): only choosing the browser again retries it.
@@ -1210,25 +1233,33 @@ export async function openForPerson(id: BrowserId, paneId?: string, requestedByS
   if (failure) throw failure
   closedByUser.delete(id)
   const url = await pageForPerson(id, paneId)
-  if (!url) return signInYourself(id, undefined, { requestedByScope })
-  if (isGoogleSignIn(url)) return signInYourself(id, signInRetryUrl(url), { requestedByScope })
-  return signInYourself(id, url, { cookieNames: [], requestedByScope })
+  if (requestSignal?.aborted) return
+  if (!url) return signInYourself(id, undefined, { requestedByScope, requestToken })
+  if (isGoogleSignIn(url)) return signInYourself(id, signInRetryUrl(url), { requestedByScope, requestToken })
+  return signInYourself(id, url, { cookieNames: [], requestedByScope, requestToken })
 }
 
 /**
  * While an agent's own ask is up (browser_ask_user, without_agent): its "Open Brave" opens the page
  * without the agent. Returns how to take that back.
  */
-export function offerWithoutAgent(id: BrowserId, paneId: string): () => void {
-  if (waitingForPerson.has(id)) return () => undefined
+export type SignInOffer = (() => void) & { finish: () => void }
+export function offerWithoutAgent(id: BrowserId, paneId: string): SignInOffer {
+  const scope = scopeOfPane(paneId)
+  const token = Symbol()
+  const completed = new AbortController()
+  if (waitingForPerson.has(id)) return Object.assign(() => undefined, { finish: () => undefined })
   const open = (): void => {
     waitingForPerson.delete(id)
-    void openForPerson(id, paneId, scopeOfPane(paneId)).catch(() => undefined)
+    void openForPerson(id, paneId, scope, token, completed.signal).catch(() => undefined)
   }
   waitingForPerson.set(id, open)
-  return () => {
+  return Object.assign(() => {
     if (waitingForPerson.get(id) === open) waitingForPerson.delete(id)
-  }
+  }, { finish: () => {
+    completed.abort()
+    finishRequestedSignIn(id, scope, token)
+  } })
 }
 
 /**
@@ -1992,7 +2023,9 @@ export function registerExternalBrowserIpc(appIcon?: string): void {
     }
   })
   // The pane's "I'm signed in".
-  ipcMain.handle('browsers:sign-in-done', () => finishSignIn())
+  ipcMain.handle('browsers:sign-in-done', (_e, id: BrowserId, windowId: string) =>
+    typeof windowId === 'string' && signInWindows.get(id) === windowId ? finishSignIn(id) : false
+  )
   ipcMain.handle('browsers:get', (_e, scope: string) => browserFor(String(scope)))
   // Picked on the pill: open it now — the first time, this is where the user signs in.
   ipcMain.handle('browsers:set', (_e, scope: string, id: BrowserId) =>

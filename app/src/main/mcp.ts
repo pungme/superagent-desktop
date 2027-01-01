@@ -118,8 +118,6 @@ import {
   closeExternalTab,
   externalBrowserForPane,
   externalTabs,
-  finishSignIn,
-  offerWithoutAgent,
   openExternalTab,
   switchExternalTab,
   scopeOfPane
@@ -129,7 +127,7 @@ import { cutRepo } from './chat-copy'
 import { isRepoSet, linkedRepos, setMembers } from './repo-set'
 import { pushOpenFile } from './companion'
 import { inToolCall } from './tool-call'
-import { requestApproval, requestApprovalOutcome } from './hooks'
+import { requestApproval } from './hooks'
 
 import { toolPreview } from './guardrail'
 import { UPLOAD_TOOL, approvedUpload, setUploadLook, uploadCard } from './upload-approval'
@@ -1333,21 +1331,8 @@ function buildServer(
       }
     },
     async ({ what, without_agent }) => {
-      const pane = browserPane()
-      const external = externalBrowserForPane(pane)
-      // Their real browser is not brought forward: that took the keyboard from whatever they were
-      // typing in. The card in the chat has "Open window".
-      const takeBack = external && without_agent ? offerWithoutAgent(external, pane) : null
-      const done = await requestApprovalOutcome(
-        workspaceIdFromPane(PANE_ID),
-        CHAT_ID ?? PANE_ID,
-        external ? browserName(external) : 'browser',
-        what,
-        'handoff'
-      )
-      takeBack?.()
-      // Through with it: a window opened without the agent closes and hands the browser back.
-      if (external && done === 'yes') finishSignIn(external)
+      const { askBrowserHelp } = await import('./browser-help')
+      const done = await askBrowserHelp(browserPane(), CHAT_ID ?? PANE_ID, what, without_agent)
       return {
         content: [
           {

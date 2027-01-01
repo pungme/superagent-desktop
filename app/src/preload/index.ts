@@ -1710,7 +1710,7 @@ export interface CoveApi {
     url: string
   ) => Promise<{ ok: boolean; name?: string; error?: string }>
   /** "I'm signed in": close the sign-in window and give the browser back. */
-  browsersSignInDone: () => Promise<boolean>
+  browsersSignInDone: (id: BrowserChoice, windowId: string) => Promise<boolean>
   /** Settings → Reset Superagent: wipe projects, chats and the rest, then restart. */
   resetApp: () => Promise<{ ok: boolean }>
   /** Settings → Accounts: more than one subscription per agent (see main/accounts.ts). */
@@ -1815,7 +1815,7 @@ export interface CoveApi {
   ) => () => void
   onBrowsersSigningIn: (
     /** byHand: nothing can tell the user is through; they say so. */
-    cb: (s: { name: string; on: boolean; signedIn?: boolean; byHand?: boolean }) => void
+    cb: (s: { name: string; windowId: string; requestedByScope?: string; on: boolean; signedIn?: boolean; byHand?: boolean }) => void
   ) => () => void
   /** The built-in pane paused the agent for a Google sign-in; refused = Google said no anyway. */
   onBrowserHandsOff: (
@@ -3249,7 +3249,7 @@ const cove: CoveApi = {
   browsersYours: () => ipcRenderer.invoke('browsers:yours'),
   browsersContinueInYours: (paneId, url) =>
     ipcRenderer.invoke('browsers:continue-in-yours', paneId, url),
-  browsersSignInDone: () => ipcRenderer.invoke('browsers:sign-in-done'),
+  browsersSignInDone: (id, windowId) => ipcRenderer.invoke('browsers:sign-in-done', id, windowId),
   resetApp: () => ipcRenderer.invoke('app:reset'),
   accountsList: (recheck) => ipcRenderer.invoke('accounts:list', recheck),
   onAccountsChanged: (cb) => subscribe('accounts:changed', () => cb()),

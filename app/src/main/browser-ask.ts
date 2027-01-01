@@ -25,10 +25,23 @@ export type BrowserUseDecision =
   | 'pane'
   /** The user said not to use their browser: stay. */
   | 'refused'
+  /** The wording is ambiguous: ask through the existing permission card. */
+  | 'ask'
   /** Switch now. */
   | 'switch'
 
 const browserPreferences = new Map<string, string>()
+const unclearRequests = new Map<string, boolean>()
+const preferenceVersions = new Map<string, number>()
+export function browserPreferenceVersion(chatId: string): number { return preferenceVersions.get(chatId) ?? 0 }
+function changedPreference(chatId: string): void { preferenceVersions.set(chatId, browserPreferenceVersion(chatId) + 1) }
+function setUnclear(chatId: string, value: boolean): void {
+  unclearRequests.set(chatId, value)
+  preferenceStore?.set(`browserClarification:${chatId}`, value ? 'yes' : 'no')
+}
+export function browserNeedsClarification(chatId: string | null): boolean {
+  return !!chatId && (unclearRequests.get(chatId) ?? (preferenceStore?.get(`browserClarification:${chatId}`) === 'yes'))
+}
 let preferenceStore: { get: (key: string) => string | null | undefined; set: (key: string, value: string) => void } | undefined
 /** Wired to the store at startup; restrictions survive a Superagent restart too. */
 export function setBrowserPreferenceStore(store: typeof preferenceStore): void { preferenceStore = store }
@@ -42,11 +55,15 @@ export function browserPreference(chatId: string | null): string | undefined {
   return chatId ? browserPreferences.get(chatId) ?? savedPreference(chatId) ?? lastUserMessage(chatId) : undefined
 }
 export function clearBrowserPreference(chatId: string): void {
+  changedPreference(chatId)
+  setUnclear(chatId, false)
   browserPreferences.set(chatId, 'Use my browser')
   preferenceStore?.set(preferenceKey(chatId), 'yours')
 }
 
 export function noteBuiltinBrowserChoice(chatId: string): void {
+  changedPreference(chatId)
+  setUnclear(chatId, false)
   browserPreferences.set(chatId, 'Stay in the built-in browser')
   preferenceStore?.set(preferenceKey(chatId), 'pane')
 }
@@ -58,7 +75,8 @@ export function decideBrowserUse(o: {
   lastUserText: string | undefined
 }): BrowserUseDecision {
   const t = o.lastUserText
-  // Asking outright beats everything below.
+  if (t && classifyBrowserRequest(t) === 'unclear') return 'ask'
+  // Refusal anywhere in the message wins.
   if (t && userAskedForTheirBrowser(t)) return 'switch'
   // "It's open in the superagent browser", "you are logged in here": the pane has it.
   if (t && userPointedAtPane(t)) return 'pane'
@@ -74,29 +92,89 @@ const ASKS_FOR =
 const REFUSES =
   /\b(don'?t|do\s+not|never|not|no|without|stop|instead\s+of|avoid|rather\s+than|out\s+of)\b[^.!?\n]{0,40}\b(brave|chrome|chromium|edge|browser)\b/i
 
-/**
- * Whether the user's own message asks the agent to use their browser. Plain
- * words, on purpose: a direct request ("use Brave", "do it in my browser", "open it in
- * Chrome") counts; a refusal anywhere in the message ("don't use Brave",
- * "not in my browser") means the card shows, so the doubt goes to asking.
- */
+export type BrowserRequest = 'instruction' | 'refusal' | 'unclear' | 'none'
+
+/** Consume a grammar phrase, leaving the rest for a separate decision. */
+function consume(words: string[], phrase: string): boolean {
+  const head = phrase.split(' ')
+  if (!head.every((word, i) => words[i] === word)) return false
+  words.splice(0, head.length)
+  return true
+}
+function consumeOne(words: string[], phrases: string[]): boolean {
+  return phrases.some(phrase => consume(words, phrase))
+}
+
+/** A deliberately small command grammar. Unknown continuations are doubt, not consent. */
+function sentenceRequest(sentence: string): BrowserRequest {
+  if (!ASKS_FOR.test(sentence)) return 'none'
+  if (/["“”]/.test(sentence) || /(^|\s)'/.test(sentence)) return 'unclear'
+  const words = sentence.toLowerCase().match(/[a-z]+(?:'[a-z]+)?/g) ?? []
+  // These are questions about previous behaviour, not requests to change permission.
+  if (['why', 'who', 'did', 'when', 'where', 'how', 'what'].includes(words[0] ?? '')) return 'none'
+  consumeOne(words, ['okay', 'ok', 'yes'])
+  consumeOne(words, ['for this task', 'for this job'])
+  consume(words, 'please')
+  consumeOne(words, ['can you', 'could you', 'would you', 'will you'])
+  consume(words, 'please')
+  const action = words.shift()
+  switch (action) {
+    case 'use': case 'try': case 'retry': case 'reopen': break
+    case 'switch': case 'connect':
+      consume(words, 'back')
+      if (!consume(words, 'to')) return 'unclear'
+      break
+    case 'open':
+      if (consumeOne(words, ['it', 'this', 'that']) && !consume(words, 'in')) return 'unclear'
+      break
+    case 'do':
+      if (!consumeOne(words, ['it', 'this', 'that']) || !consume(words, 'in')) return 'unclear'
+      break
+    case 'log':
+      if (!consume(words, 'in') || !consumeOne(words, ['with', 'in'])) return 'unclear'
+      break
+    default: return 'unclear'
+  }
+  consume(words, 'the')
+  if (!consumeOne(words, ['microsoft edge', 'ms edge', 'edge browser', 'brave', 'chrome', 'chromium', 'edge'])) {
+    const mine = consume(words, 'my')
+    const own = consumeOne(words, ['own', 'real', 'regular', 'normal', 'everyday', 'usual'])
+    if ((!mine && !own) || !consume(words, 'browser')) return 'unclear'
+  }
+  // A retrospective statement such as “use Brave was a mistake” is not an imperative.
+  if (['was', 'were', 'is', 'means'].includes(words[0] ?? '')) return 'none'
+  while (consumeOne(words, ['now', 'again', 'please'])) { /* optional timing/politeness */ }
+  consumeOne(words, ['for this task', 'for this job', 'for this', 'not here'])
+  return words.length === 0 ? 'instruction' : 'unclear'
+}
+
+/** Refusal anywhere wins. Otherwise only a complete instruction sentence grants consent. */
+export function classifyBrowserRequest(text: string): BrowserRequest {
+  text = text.replace(/[’‘]/g, "'")
+  if (!ASKS_FOR.test(text)) return 'none'
+  const sentences = text.match(/[^.!?\n]+[.!?]?/g) ?? []
+  const shortRefusals = new Set(["don't", 'do not', 'no', 'never', 'stop', "don't do that", 'do not do that'])
+  if (sentences.some(sentence => shortRefusals.has(sentence.toLowerCase().replace(/[.!?]/g, '').trim()))) return 'refusal'
+  if (REFUSES.test(text) || /\bstay\b[^.!?\n]{0,40}\b(here|pane|built[- ]?in)\b/i.test(text)) return 'refusal'
+  const decisions = sentences.map(sentenceRequest)
+  if (decisions.includes('instruction')) return 'instruction'
+  return decisions.includes('unclear') ? 'unclear' : 'none'
+}
+
+/** The last complete instruction sentence, excluding mere mentions in other sentences. */
+export function browserInstruction(text: string): string | undefined {
+  text = text.replace(/[’‘]/g, "'")
+  if (classifyBrowserRequest(text) !== 'instruction') return undefined
+  return (text.match(/[^.!?\n]+[.!?]?/g) ?? []).filter(sentence => sentenceRequest(sentence) === 'instruction').at(-1)
+}
+
 export function userAskedForTheirBrowser(text: string): boolean {
-  if (!ASKS_FOR.test(text) || REFUSES.test(text)) return false
-  // Require a direct instruction or a polite request at the start. Mentions,
-  // retrospective questions and complaints never revoke a standing refusal.
-  const target = '(?:brave|chrome|chromium|(?:microsoft|ms)\\s+edge|edge(?:\\s+browser)?|my\\s+browser|(?:my\\s+)?(?:own|real|regular|normal|everyday|usual)\\s+browser)'
-  const request = new RegExp(
-    '^(?:please\\s+)?(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?)?' +
-    '(?:(?:use|try|retry|reopen)\\s+|(?:switch|connect)\\s+(?:back\\s+)?to\\s+|' +
-    'open\\s+(?:(?:it|this|that)\\s+in\\s+)?|do\\s+(?:it|this|that)\\s+in\\s+|log\\s+in\\s+(?:with|in)\\s+)' +
-    '(?:the\\s+)?' + target + '\\b[^.!?\\n]{0,100}$', 'i'
-  )
-  return request.test(text.trim().replace(/[.!?]+$/, ''))
+  return classifyBrowserRequest(text) === 'instruction'
 }
 
 /** "don't use Brave", "not in my browser": the person said to keep their browser out of it. */
 export function userRefusedTheirBrowser(text: string): boolean {
-  return ASKS_FOR.test(text) && REFUSES.test(text)
+  return classifyBrowserRequest(text) === 'refusal'
 }
 
 const POINTS_AT_PANE =
@@ -155,9 +233,12 @@ export function noteUserMessage(
   if (!chatId) return false
   const t = String(text ?? '')
   if (isSystemNotice({ text: t, source }) || !!source || fromConductor(chatId, t)) return false
+  changedPreference(chatId)
+  if (classifyBrowserRequest(t) === 'unclear') setUnclear(chatId, true)
   // Mentioning Brave in a question ("why did Brave fail?") is not a contrary choice.
   if (userAskedForTheirBrowser(t)) clearBrowserPreference(chatId)
   else if (userPointedAtPane(t) || userRefusedTheirBrowser(t)) {
+    setUnclear(chatId, false)
     browserPreferences.set(chatId, t)
     preferenceStore?.set(preferenceKey(chatId), userRefusedTheirBrowser(t) ? 'refused' : 'pane')
   }
@@ -173,6 +254,8 @@ export function lastUserMessage(chatId: string | null | undefined): string | und
 export function resetBrowserAsk(): void {
   lastUserText.clear()
   browserPreferences.clear()
+  unclearRequests.clear()
+  preferenceVersions.clear()
   preferenceStore = undefined
   conductorSends.clear()
 }

@@ -24,12 +24,16 @@ export function ExternalBrowserPane({
   const [url, setUrl] = useState('')
   const [signingIn, setSigningIn] = useState<'no' | 'signing-in' | 'signed-in'>('no')
   const [byHand, setByHand] = useState(false)
+  const [signInWindow, setSignInWindow] = useState<string | null>(null)
+  const [requestedSignIn, setRequestedSignIn] = useState(false)
   useEffect(
     () =>
       window.cove.onBrowsersSigningIn((s) => {
         if (s.name !== browserName) return
         setSigningIn(!s.on ? 'no' : s.signedIn ? 'signed-in' : 'signing-in')
         setByHand(s.byHand === true)
+        setSignInWindow(s.on ? s.windowId : null)
+        setRequestedSignIn(!!s.requestedByScope)
       }),
     [browserName]
   )
@@ -85,13 +89,14 @@ export function ExternalBrowserPane({
             {signingIn === 'signed-in'
               ? `Saving your sign-in. ${browserName} closes in a moment and the agent carries on.`
               : byHand
-                ? `${browserName} is open without the agent. Sign in there, then press I’m signed in or send a message. The agent waits until then.`
-                : `Sign in in the ${browserName} window. The agent carries on by itself once you have, or as soon as you send it a message.`}
+                ? `${browserName} is open without the agent. Sign in there, then press I’m signed in. The agent waits until then.`
+                : `Sign in in the ${browserName} window. The agent carries on once you have, or when you press I’m signed in.`}
+            {signingIn === 'signing-in' && requestedSignIn && ' You can also reply in the chat that requested this sign-in.'}
           </span>
           {signingIn === 'signing-in' && (
             <button
               className="external-pane-btn"
-              onClick={() => void window.cove.browsersSignInDone()}
+              onClick={() => { if (signInWindow) void window.cove.browsersSignInDone(browserId, signInWindow) }}
             >
               I’m signed in
             </button>
