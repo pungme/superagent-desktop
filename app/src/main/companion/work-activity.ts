@@ -509,11 +509,16 @@ export class WorkActivity {
     return { mac: battery ? { battery } : {} }
   }
 
+  /** The clock was set back: a beginning or an end in the future is none. */
+  private notAhead(now: number): void {
+    if (this.since !== undefined && this.since > now) this.since = now
+    if (this.idleSince !== undefined && this.idleSince > now) this.idleSince = now
+  }
+
   /** Something runs (or stopped): keeps "since when", card or not. */
   note(running: boolean): void {
     const now = this.now()
-    // The clock was set back: a beginning in the future is none.
-    if (this.since !== undefined && this.since > now) this.since = now
+    this.notAhead(now)
     if (running) {
       if (this.idleSince !== undefined && now - this.idleSince >= WORK.settleMs)
         this.since = undefined
@@ -625,6 +630,7 @@ export class WorkActivity {
   /** Forgets phones that fell silent, and times that a clock set back has left in the future. */
   private tidy(now: number): void {
     if (this.awakeFrom > now + WORK.awakeMs) this.awakeFrom = 0
+    this.notAhead(now)
     let changed = false
     for (const r of [...this.waitingPhones.values()]) {
       if (now - (r.heard ?? 0) >= WORK.standbyMs) {

@@ -1363,6 +1363,14 @@ describe('a card that starts while the app is closed', () => {
       c.pass(heard ? 11 * MIN : WORK.unheardMs + MIN)
       expect(c.starts()).toHaveLength(2)
     })
+    it('6: the clock set back while the same work goes on, with no agent starting or stopping', () => {
+      const c = closed()
+      c.s.now += 365 * DAY
+      c.work(1)
+      c.s.now -= 365 * DAY
+      c.pass(2 * MIN)
+      expect(c.starts()).toHaveLength(1)
+    })
     it('7: a swipe outlives a restart of the Mac for its two hours, then the work has a card again', () => {
       const c = closed()
       c.work(1)
