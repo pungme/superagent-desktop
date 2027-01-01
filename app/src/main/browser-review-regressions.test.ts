@@ -256,3 +256,17 @@ it('manual sign-in remains open after messages in the current chat, until the pe
   proc.emit('exit', 0)
   await pending
 })
+
+it('manual sign-in does not end merely because the agent idle timeout elapsed', async () => {
+  const proc = browser()
+  mocks.spawn.mockReturnValue(proc)
+  const b = await import('./external-browser')
+  const pending = b.signInYourself('brave', undefined, { saveMs: 1, idleMs: 5 })
+  await vi.advanceTimersByTimeAsync(10)
+  expect(proc.kill).not.toHaveBeenCalled()
+  b.finishSignIn('brave')
+  await vi.advanceTimersByTimeAsync(2)
+  expect(proc.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM')
+  proc.emit('exit', 0)
+  await pending
+})

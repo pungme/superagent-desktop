@@ -515,7 +515,8 @@ const finishers = new Map<BrowserId, (why: string) => void>()
  * Ends by itself — the user should never have to close a window to get the
  * agent going again. It finishes when the sign-in shows in the profile's
  * cookies (made or refreshed), when the user replies in the chat that requested it
- * (manual sign-ins are never ended by chat messages), after ten minutes, or from
+ * (manual sign-ins ignore chat messages and the agent's idle timeout), after ten
+ * minutes for an agent-requested sign-in, or from
  * the pane's "I'm signed in". Quitting the browser by hand ends it too. Resolves when it's gone.
  */
 export async function signInYourself(
@@ -636,11 +637,11 @@ export async function signInYourself(
       } else if (hadWindow && ++noneSeen >= 2) finish()
     })
   }, SIGNED_IN_POLL_MS)
-  const idle = setTimeout(finish, opts.idleMs ?? SIGN_IN_IDLE_MS)
+  const idle = opts.requestedByScope ? setTimeout(finish, opts.idleMs ?? SIGN_IN_IDLE_MS) : null
   await new Promise<void>((resolve, reject) => {
     const cleanup = (): void => {
       clearInterval(poll)
-      clearTimeout(idle)
+      if (idle) clearTimeout(idle)
       if (wait) clearInterval(wait)
       if (cap) clearTimeout(cap)
       finishers.delete(id)
