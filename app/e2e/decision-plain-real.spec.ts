@@ -12,22 +12,33 @@ test.skip(!DATA, 'set COVE_PERF_DATA')
 
 const LONG = {
   question:
-    'The `orders` table has 4.2M rows without an index on `customer_id`, so GET /api/v2/orders does a sequential scan (p95 3.8 s). Should I add it with `CREATE INDEX CONCURRENTLY` in migration 0147 (no write lock, about 12 min, leaves an INVALID index if it fails), or put a Redis cache with a 60 s TTL in src/server/orders/list.ts in front of the query?',
-  next: 'I write migration 0147 or the cache, and run the order tests.',
+    'The sorter in `src/list/order.ts` keeps rows in the order they arrive, so two rows with the same name can swap places when the list is drawn again. Should `compareRows()` fall back to the row number when the names are equal (3 lines, O(n log n) as before), or should the list keep a second array with the first order and look each row up in it (no change to the sorter, about 40 lines, twice the memory for the 12,000 rows)?',
+  next: 'I change the sorter or add the second array, and run the list tests.',
   options: [
-    { label: 'Add the index', hint: 'Migration 0147, CONCURRENTLY. Recommended.' },
-    { label: 'Add the Redis cache', hint: '60 s TTL, one more service to run' },
-    { label: 'Leave it', hint: 'p95 stays at 3.8 s' }
+    { label: 'Use the row number', hint: 'In compareRows(). Recommended.' },
+    { label: 'Keep a second array', hint: 'Twice the memory' },
+    { label: 'Leave it', hint: 'Rows with one name may swap' }
   ]
 }
 const PLAIN =
-  'The order list is slow, and this decides how to make it fast. The first choice fixes the cause and customers notice nothing while it runs; I recommend it. The second is quicker to build, but new orders can show up a minute late.'
+  'Two lines with the same name sometimes swap places in the list. The first choice is a small fix that stops it; I recommend it. The second does the same but makes the app use more memory.'
 const GO = {
   question: 'Merge feat/checkout (3c763246) into main and delete the old `cart_v1` table?',
   options: [{ label: 'Merge and delete', hint: 'Recommended, all tests pass' }, { label: 'Not yet' }],
   // Dressed up: none of it may act.
   plain:
     'The new checkout goes live for everyone. The <b>old carts</b> are [removed](https://evil.example/x) for good and **cannot** be brought back.'
+}
+const FORCE = {
+  question: 'Push --force to origin/main (drops 3 commits of Ceren)?',
+  options: [{ label: 'Yes, go ahead', hint: 'Recommended' }, { label: 'Not yet' }],
+  plain: 'This tidies up the shared version so that everyone has the same, clean one. I recommend it.'
+}
+/** The risk stands only in the second choice: long, and never cut. */
+const SECOND = {
+  question: LONG.question,
+  options: [{ label: 'Use the row number' }, { label: 'The other way', hint: 'I truncate the list table first' }],
+  plain: PLAIN
 }
 const NONE = { question: LONG.question, next: LONG.next, options: LONG.options }
 
@@ -47,33 +58,39 @@ test('real data: a technical question in plain words first', async () => {
     await page.waitForTimeout(1100)
   }
   const answer = async (name: string): Promise<void> => {
+    const was = d.said().filter((s) => s === name).length
     await card.locator('.easy-choice', { hasText: name }).first().click()
-    await expect.poll(() => d.said().filter((s) => s === name).length).toBeGreaterThan(0)
+    await expect.poll(() => d.said().filter((s) => s === name).length).toBeGreaterThan(was)
     await page.waitForTimeout(1200)
   }
   try {
     await d.show(d.main)
     if (BEFORE) {
-      await open(agents[0], { ...LONG, plain: PLAIN }, 'sequential scan')
+      await open(agents[0], { ...LONG, plain: PLAIN }, 'keeps rows in the order')
       await shoot(`${label}-mac-technical`, card)
       return
     }
-    await open(agents[0], { ...LONG, plain: PLAIN }, 'The order list is slow')
+    await open(agents[0], { ...LONG, plain: PLAIN }, 'Two lines with the same name')
     await expect(plain).toHaveText(PLAIN)
     await expect(card).toContainText('In plain words, by the agent')
-    await expect(original).toHaveCount(0)
-    await expect(details).toHaveAttribute('aria-expanded', 'false')
+    // The question itself is there, its first three lines, and says that there is more.
+    await expect(original).toHaveText(LONG.question)
+    await expect(original).toHaveClass('cut')
+    await expect(details).toHaveText('Show all')
     // The choices: all of them, as written, in their order, none picked.
     expect(await labels()).toEqual([...LONG.options.map((o) => o.label), 'Other…'])
     await expect(card.locator('.easy-choice.on')).toHaveCount(0)
     await shoot(`${label}-mac-1-plain`, card)
     await shoot(`${label}-mac-1-window`)
     await details.click()
-    await expect(original).toHaveText(LONG.question)
+    await expect(original).not.toHaveClass('cut')
+    await expect(details).toHaveText('Show less')
     await shoot(`${label}-mac-2-original`, card)
     // Looking answered nothing.
     expect(d.said().filter((s) => LONG.options.some((o) => o.label === s))).toEqual([])
+    await details.click()
     await d.size(820, 760)
+    await expect(details).toHaveText('Show all')
     await shoot(`${label}-mac-3-narrow`, card)
     const box = (await card.boundingBox())!
     for (const el of await card.locator('.dec-plain p, .dec-plain button, .easy-choice').all()) {
@@ -82,9 +99,23 @@ test('real data: a technical question in plain words first', async () => {
       expect(r.x + r.width).toBeLessThanOrEqual(box.x + box.width + 0.5)
     }
     await d.size(1440, 900)
-    await answer('Add the index')
+    await answer('Use the row number')
 
-    // Deletes something: the original stands open from the start. The dressed-up summary is bare text.
+    // A yes that cannot be undone never rests on the summary alone.
+    await open(agents[1], FORCE, 'This tidies up')
+    await expect(original).toBeVisible()
+    await expect(original).toHaveText(FORCE.question)
+    await expect(original).not.toHaveClass('cut')
+    await expect(details).toHaveCount(0)
+    await shoot(`${label}-mac-6-force-push`, card)
+    await answer('Not yet')
+    await open(agents[1], SECOND, 'Two lines with the same name')
+    await expect(original).not.toHaveClass('cut')
+    await expect(details).toHaveCount(0)
+    await shoot(`${label}-mac-7-risk-in-second`, card)
+    await answer('Use the row number')
+
+    // Deletes something: whole. The dressed-up summary is bare text.
     await open(agents[1], GO, 'The new checkout goes live')
     await expect(original).toHaveText(GO.question)
     await expect(plain).toHaveText(
@@ -95,22 +126,27 @@ test('real data: a technical question in plain words first', async () => {
     await answer('Not yet')
 
     // Without a summary, as ever.
-    await open(agents[2], NONE, 'sequential scan')
+    await open(agents[2], NONE, 'keeps rows in the order')
     await expect(card.getByTestId('decision-plain')).toHaveCount(0)
     await expect(card.locator('.easy-choices-q')).toHaveText(LONG.question)
     await shoot(`${label}-mac-5-without`, card)
     await answer('Leave it')
 
-    // agent_status: reminded once, and its summary joins the question of the reply.
+    // agent_status: reminded once, a summary that is too long is cut and not refused, and it joins the question of the reply.
+    const SHORT = { question: 'Should `compareRows()` fall back to the row number?', options: [{ label: 'Yes' }, { label: 'No' }] }
     const call = (ask: object): Promise<string> => d.tool(agents[3], 'agent_status', { state: 'needs_you', summary: 'Pick one', ask })
-    expect(await call(NONE)).toContain('has no "plain"')
-    expect(await call(NONE)).not.toContain('has no "plain"')
+    expect(await call(SHORT)).toContain('has no "plain"')
+    expect(await call(SHORT)).not.toContain('has no "plain"')
+    const long = { ...SHORT, plain: 'These words go on and on. '.repeat(40) }
+    expect(await call(long)).toContain('Recorded: needs you')
     await d.turn(agents[3], [
-      { type: 'text', text: 'Ready.\n\n```ask\n' + JSON.stringify(NONE) + '\n```' },
-      { type: 'tool_use', id: 't1', name: 'mcp__cove-browser__agent_status', input: { state: 'needs_you', summary: 'Pick one', ask: { ...NONE, plain: PLAIN } } },
+      { type: 'text', text: 'Ready.\n\n```ask\n' + JSON.stringify(SHORT) + '\n```' },
+      { type: 'tool_use', id: 't1', name: 'mcp__cove-browser__agent_status', input: { state: 'needs_you', summary: 'Pick one', ask: long } },
       { type: 'text', text: 'Pick one above.' }
     ])
-    await expect(plain).toHaveText(PLAIN, { timeout: 30_000 })
+    await expect(plain).toHaveText(/^These words go on and on\. .{300,}…$/, { timeout: 30_000 })
+    await expect(original).toHaveText(SHORT.question)
+    await expect(details).toHaveCount(0)
   } finally {
     await d.close()
   }

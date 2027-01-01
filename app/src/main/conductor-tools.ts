@@ -7484,11 +7484,11 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
               .describe('2-4 choices, the one you recommend first'),
             multiple: z.boolean().optional().describe('Several may be picked together'),
             next: z.string().max(200).optional().describe('What you will do once they choose, one line'),
+            // No limit here: too long is cut (`plainOf`), it never fails the whole call.
             plain: z
               .string()
-              .max(PLAIN_MAX)
               .optional()
-              .describe('Only for a technical question: one to three short sentences for somebody who does not read code')
+              .describe(`At most ${PLAIN_MAX} characters. Only for a technical question: one to three short sentences for somebody who does not read code`)
           })
           .optional()
           .describe('For needs_you: the question the person answers with one click'),

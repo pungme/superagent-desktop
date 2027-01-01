@@ -385,15 +385,26 @@ button.dec-n:hover,
 .dec-q.dec-plain-more {
   margin-left: -8px;
 }
+/* The question as it was written: always there, quiet; whole where a yes may not be undone. */
 .dec-plain-o {
   align-self: stretch;
-  padding: 7px 10px;
+  margin-top: 4px;
+  padding: 6px 10px 7px;
   border-radius: 8px;
   background: rgba(127, 127, 127, 0.1);
-  color: var(--text-primary);
-  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-size: 12px;
   line-height: 1.45;
   white-space: pre-wrap;
+}
+.dec-plain-o.whole {
+  color: var(--text-primary);
+}
+.dec-plain-o .cut {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 .dec-plain-o a {
   color: var(--accent);

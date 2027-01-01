@@ -3,7 +3,10 @@ import { askBlockOf, parseStatusCall, withStatus } from './agent-status'
 import { extractAsk, pendingAsk } from './ask-block'
 import { askSig } from './ask-link'
 import { looksTechnical, PLAIN_MAX, PLAIN_RULE, plainOf } from './ask-plain'
-import { decisionFeed, phoneFeed, toDecision } from './decisions'
+import { decisionFeed, goWord, harmless, phoneFeed, toDecision } from './decisions'
+import { askRisk } from './ask-answer'
+import type { ChoiceSpec } from './ask-block'
+import questions from './fixtures/plain-questions.json'
 import { ASK_RULE } from './conductor-state'
 import { conductorPrompt, type ConductorSession } from './conductor'
 import { askQuestion, pushAskOf } from './push-digest'
@@ -41,6 +44,51 @@ describe('a technical question in plain words', () => {
     expect(extractAsk(block({ ...Q, plain: 'a\u202eb' }))!.plain).toBe('ab')
   })
 
+  const of = (plain: string): string | undefined => plainOf({ plain, question: 'Q?' })
+  const broken = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+  it('is never cut inside an emoji, and holds no half one', () => {
+    for (let n = 390; n <= 402; n++)
+      for (const e of ['😀', '🇩🇪', '👍🏽', 'e\u0301']) {
+        const t = of('a'.repeat(n) + e + 'b'.repeat(40))!
+        expect(t).toMatch(new RegExp(`^a+(?:${e}b*)?…$`, 'u'))
+        expect(t).not.toMatch(broken)
+        expect(t.length).toBeLessThanOrEqual(PLAIN_MAX)
+      }
+    expect(of('half \ud83d one')).toBe('half one')
+  })
+
+  it('needs a letter or a digit, and no smear of accents', () => {
+    for (const t of ['\u3164', '\u2800\u2800', '\u115f', '…', '😀', '- - -', '\u0301']) expect(of(t), JSON.stringify(t)).toBeUndefined()
+    expect(of('4')).toBe('4')
+    expect(of('a' + '\u0301'.repeat(3000))).toBe('a\u0301\u0301')
+    expect(of('I ❤️ it')).toBe('I ❤️ it')
+  })
+
+  it('too long is cut, agent_status still takes the call', () => {
+    const c = parseStatusCall({ state: 'needs_you', summary: 's', ask: { ...Q, plain: 'word '.repeat(300) } })!
+    expect(c.ask!.question).toBe(Q.question)
+    expect(c.ask!.plain!.length).toBeLessThanOrEqual(PLAIN_MAX)
+  })
+
+  const fed = (ask: object): ChoiceSpec =>
+    phoneFeed(
+      decisionFeed('m', [{ chatId: 'a', title: 'T', ticket: 1, summary: '', status: 'needs-you', updatedAt: 1, askAt: 1, ask } as unknown as ConductorSession])
+    ).open[0].ask!
+  it.each(questions.risky as ChoiceSpec[])('never cut: $question', (q) => {
+    expect(harmless(q)).toBe(false)
+    expect(fed({ ...q, plain: PLAIN })).toEqual({ ...q, plain: PLAIN })
+    // Not by the agent's word either.
+    expect(fed({ ...q, plain: PLAIN, harmless: true })).not.toHaveProperty('harmless')
+    expect(pendingAsk(block({ ...q, plain: PLAIN, harmless: true }))).not.toHaveProperty('harmless')
+    // All but the one the check cannot read are found by askRisk itself.
+    if (!/[а-я]/i.test(q.question!)) expect(askRisk(q)).not.toBeNull()
+  })
+  it.each(questions.harmless as ChoiceSpec[])('may be cut: $question', (q) => {
+    expect(fed({ ...q, plain: PLAIN })).toEqual({ ...q, plain: PLAIN, harmless: true })
+    expect(fed(q)).toEqual(q)
+    expect(goWord(q)).toBeNull()
+  })
+
   it('agent_status carries it, also into a block the reply already has', () => {
     const call = parseStatusCall({ state: 'needs_you', summary: 's', ask: { ...Q, plain: PLAIN } })!
     expect(extractAsk(askBlockOf(call.ask!))!.plain).toBe(PLAIN)
@@ -76,7 +124,11 @@ describe('a technical question in plain words', () => {
       'Release beta 2.1.39 today?',
       'Send the mail to Anna/Ben on 2026-12-01?',
       'Is https://example.com/a/b/c the right page?',
-      'Merge the shorter checkout into main?'
+      'Merge the shorter checkout into main?',
+      'The red/green/blue logo?',
+      'Is 9/19/29 EUR right?',
+      'Add the squash recipe?',
+      'Show it on iPhone/iPad/Mac?'
     ])
       expect(t(q), q).toBe(false)
   })

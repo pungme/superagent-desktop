@@ -408,8 +408,6 @@ function Body({
   const [first] = useState(d.askImages)
   const srcs = (l?: AskImage[]): string => (l ?? []).map((im) => im.src).join('\n')
   const shown = (srcs(first) === srcs(d.askImages) ? first : d.askImages) ?? []
-  // What lets something out or takes something away is read as it was written, without a press.
-  const [original, setOriginal] = useState(d.kind === 'go')
   if (d.ask && !d.approval) {
     const spec = d.ask
     const plain = plainOf(spec)
@@ -418,8 +416,7 @@ function Body({
         plain={plain}
         question={spec.question!}
         by={d.main ? 'the Conductor' : 'the agent'}
-        open={original}
-        onOpen={setOriginal}
+        harmless={spec.harmless === true && d.kind !== 'go'}
       />
     )
     return (

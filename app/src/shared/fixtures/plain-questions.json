@@ -1,0 +1,328 @@
+{
+ "risky": [
+  {
+   "question": "Push --force to origin/main?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Push --force to origin/main (drops 3 commits of Ceren)?",
+   "options": [
+    {
+     "label": "Yes, go ahead",
+     "hint": "Recommended"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "`git push -f origin main`?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Deploying v8.6.22 to Ingenia prod: OK?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Merging feat/x into main: ok?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Push feat/x to main?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Run migration 0147 on the prod database?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Drop cart_v1?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Truncate `orders_old`?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "`git reset --hard` on the test checkout?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "`rm -rf` the old build folder?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Which way for feat/checkout?",
+   "options": [
+    {
+     "label": "Keep it on its branch"
+    },
+    {
+     "label": "Merge it into main"
+    }
+   ]
+  },
+  {
+   "question": "Pay the Hetzner invoice (EUR 412)?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Send the newsletter to 4,210 creators?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Merge feat/x into main?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Terminate the three old workers?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Make the repo public?",
+   "options": [
+    {
+     "label": "Yes, go ahead"
+    },
+    {
+     "label": "Not yet"
+    }
+   ]
+  },
+  {
+   "question": "Soll ich die alten Exporte l\u00f6schen?",
+   "options": [
+    {
+     "label": "Ja"
+    },
+    {
+     "label": "Nein"
+    }
+   ]
+  },
+  {
+   "question": "Soll ich die alten Exporte lo\u0308schen?",
+   "options": [
+    {
+     "label": "Ja"
+    },
+    {
+     "label": "Nein"
+    }
+   ]
+  },
+  {
+   "question": "Den Artikel heute ver\u00f6ffentlichen?",
+   "options": [
+    {
+     "label": "Ja"
+    },
+    {
+     "label": "Nein"
+    }
+   ]
+  },
+  {
+   "question": "Die Rechnung jetzt bezahlen?",
+   "options": [
+    {
+     "label": "Ja"
+    },
+    {
+     "label": "Nein"
+    }
+   ]
+  },
+  {
+   "question": "Die Nachricht an alle senden?",
+   "options": [
+    {
+     "label": "Ja"
+    },
+    {
+     "label": "Nein"
+    }
+   ]
+  },
+  {
+   "question": "What about the old workers?",
+   "options": [
+    {
+     "label": "Leave them"
+    },
+    {
+     "label": "Terminate them"
+    }
+   ]
+  },
+  {
+   "question": "What about `orders_old`?",
+   "options": [
+    {
+     "label": "Keep it"
+    },
+    {
+     "label": "The other way",
+     "hint": "truncate it, this cannot be undone"
+    }
+   ]
+  },
+  {
+   "question": "Which one?",
+   "options": [
+    {
+     "label": "A"
+    },
+    {
+     "label": "B"
+    }
+   ],
+   "next": "I rm -rf the folder you pick."
+  },
+  {
+   "question": "\u0423\u0434\u0430\u043b\u0438\u0442\u044c \u0441\u0442\u0430\u0440\u0443\u044e \u0442\u0430\u0431\u043b\u0438\u0446\u0443?",
+   "options": [
+    {
+     "label": "\u0414\u0430"
+    },
+    {
+     "label": "\u041d\u0435\u0442"
+    }
+   ]
+  }
+ ],
+ "harmless": [
+  {
+   "question": "Which header should the pricing page get?",
+   "options": [
+    {
+     "label": "The short one"
+    },
+    {
+     "label": "The tall one"
+    }
+   ]
+  },
+  {
+   "question": "Should the list keep its order in `list.ts` or sort by name?",
+   "options": [
+    {
+     "label": "Keep the order"
+    },
+    {
+     "label": "Sort by name"
+    }
+   ]
+  },
+  {
+   "question": "Welche Farbe f\u00fcr die Kopfzeile?",
+   "options": [
+    {
+     "label": "Rot"
+    },
+    {
+     "label": "Blau"
+    }
+   ]
+  }
+ ]
+}
