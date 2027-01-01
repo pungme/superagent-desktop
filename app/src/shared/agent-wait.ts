@@ -12,7 +12,8 @@
 export type WaitSpec =
   /** Another agent of the project finishing: "#238", "WD-299". */
   | { kind: 'agent'; agent: string }
-  /** A release being published: desktop "2.1.3-beta.90" / "beta.90", iOS TestFlight build "233". */
+  /** A release being published: desktop "2.1.3-beta.90" / "beta.90", iOS TestFlight build "233" or
+   *  app version "1.0.5". */
   | { kind: 'release'; product: 'desktop' | 'ios'; version: string; repository?: string }
   /** Something the person does; checkable when it names a desktop version ("restart into beta.90"). */
   | { kind: 'person_action'; what: string; version?: string }
@@ -27,6 +28,16 @@ export type WaitSpec =
 const clip = (s: unknown, n: number): string =>
   typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : ''
 
+/** Words about an iPhone or iPad app: a version beside them is not the desktop app's. */
+const IOS = /\b(?:test ?flight|i(?:pad)?os|iphone|ipad|app ?store)\b/i
+const namesIos = (text: string): boolean => IOS.test(text)
+
+/** The build number an iOS wait names ("233", "build 233"); null for an app version like "1.0.5". */
+function iosBuild(version: string): number | null {
+  const m = /^(?:test ?flight\s+)?(?:build\s*)?#?(\d+)$/i.exec(version.trim())
+  return m ? Number(m[1]) || null : null
+}
+
 /** A `wait` input from the tool, checked; null when it is not one. */
 export function parseWait(input: unknown): WaitSpec | null {
   if (!input || typeof input !== 'object') return null
@@ -39,7 +50,8 @@ export function parseWait(input: unknown): WaitSpec | null {
     case 'release': {
       const version = clip(o.version, 40)
       const product =
-        o.product === 'ios' || /testflight|ios|build/i.test(String(o.product ?? ''))
+        /build/i.test(String(o.product ?? '')) ||
+        namesIos(`${o.product ?? ''} ${o.version ?? ''} ${o.what ?? ''}`)
           ? 'ios'
           : 'desktop'
       const repository = clip(o.repository, 200)
@@ -49,7 +61,8 @@ export function parseWait(input: unknown): WaitSpec | null {
     }
     case 'person_action': {
       const what = clip(o.what, 200)
-      const version = clip(o.version, 40)
+      // The version of an iPhone app says nothing about the app on this Mac.
+      const version = namesIos(`${what} ${o.version ?? ''}`) ? '' : clip(o.version, 40)
       return what || version
         ? {
             kind: 'person_action',
@@ -84,7 +97,9 @@ export function describeWait(w: WaitSpec): string {
       return `${/^\d+$/.test(w.agent) ? '#' + w.agent : w.agent} to finish`
     case 'release':
       return w.product === 'ios'
-        ? `TestFlight build ${w.version}`
+        ? iosBuild(w.version) != null
+          ? `TestFlight build ${w.version}`
+          : `iOS ${w.version} to be published`
         : `desktop ${w.version} to be published`
     case 'person_action':
       return w.what
@@ -151,12 +166,16 @@ export function inferWait(text: string): WaitSpec {
   const timed = /^\s*time\s*:\s*(?:[^,;]*?\b)?(\d{1,2}:\d{2})\b/i.exec(t)
   if (timed) return { kind: 'time', until: timed[1] }
   const tf =
-    /\btestflight\b[^.]{0,30}?\b(?:build\s*)?(\d{2,5})\b|\bbuild\s*(\d{2,5})\b[^.]{0,30}\btestflight\b/i.exec(
+    /\btestflight\b[^.]{0,30}?\b(?:build\s*)?(\d{2,5})\b(?!\.\d)|\bbuild\s*(\d{2,5})\b[^.]{0,30}\btestflight\b/i.exec(
       t
     )
   if (tf) return { kind: 'release', product: 'ios', version: tf[1] ?? tf[2] }
   const version = versionIn(t)
   if (version) {
+    // Apple takes no "-beta.N" version: one said before the iPhone comes up is the desktop's.
+    const beta = /-beta/i.test(version)
+    if (namesIos(beta ? t.slice(0, t.indexOf(version)) : t))
+      return { kind: 'release', product: 'ios', version }
     if (
       /\b(?:reach(?:es)? (?:your|the) mac|restart|relaunch|install|update|on your mac|you (?:run|are on)|your mac (?:is|runs))\b/i.test(
         t
@@ -187,6 +206,8 @@ export interface WaitFacts {
   desktopRepository?: string | null
   /** The newest TestFlight build number published (a number its repo's titles name). */
   testflight: number | null
+  /** Numbers of builds Xcode Cloud finished: the title named the number, its archive succeeded. */
+  testflightBuilt?: number[]
   /** A newer build is out whose number is not known: a higher number may be out already. */
   testflightUnnumbered?: boolean
   /** The desktop app the person runs now. */
@@ -247,11 +268,15 @@ export function checkWait(w: WaitSpec, f: WaitFacts): WaitCheck {
     }
     case 'release': {
       if (w.product === 'ios') {
-        const n = Number(w.version.replace(/\D/g, ''))
-        if (!n || f.testflight == null) return { status: 'unknown' }
-        return f.testflight >= n
-          ? { status: 'met', what: `TestFlight build ${f.testflight} is out` }
-          : { status: f.testflightUnnumbered ? 'unknown' : 'open' }
+        // An app version ("1.0.5") is not a build number, and nothing here can prove it is out.
+        const n = iosBuild(w.version)
+        if (!n) return { status: 'unknown' }
+        if (f.testflightBuilt?.includes(n))
+          return { status: 'met', what: `Xcode Cloud finished TestFlight build ${n}` }
+        // This number or a higher one in a commit's title proves no publication.
+        if (f.testflight == null || f.testflight >= n || f.testflightUnnumbered)
+          return { status: 'unknown' }
+        return { status: 'open' }
       }
       const release = f.desktopRelease
       const repository = w.repository ?? f.desktopRepository

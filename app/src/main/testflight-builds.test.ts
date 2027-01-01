@@ -165,9 +165,17 @@ describe('TestFlight builds', () => {
     expect(await buildOfCommit([d], c.skipped)).toEqual({
       build: `of ${buildDay(c.last, d)} (${c.last.slice(0, 7)})`
     })
-    expect(await releaseFacts([d])).toMatchObject({ testflight: 272, unnumbered: true })
+    // Build 272 is only named by a title: no proof for a wait on it.
+    expect(await releaseFacts([d])).toMatchObject({ testflight: 272, built: [], unnumbered: true })
     // The tip is built: one question to GitHub served all four.
     expect(gh.calls).toBe(1)
+  })
+
+  it('a numbered title counts as built only with the archive of that very commit', async () => {
+    const d = repo()
+    const c = december(d)
+    github(d, { [c.b272]: [OK] })
+    expect(await releaseFacts([d])).toMatchObject({ testflight: 272, built: [272] })
   })
 
   it('work after the last build still waits, also under a [ci skip] head', async () => {

@@ -94,6 +94,9 @@ it('wrong repository, ambiguous bare beta, or expired evidence stays unknown', (
 it('a working agent and iOS waits retain their behavior', () => {
   expect(checkWait({ kind: 'agent', agent: '17' }, base)).toEqual({ status: 'open' })
   expect(
-    checkWait({ kind: 'release', product: 'ios', version: '233' }, { ...base, testflight: 240 })
-  ).toEqual({ status: 'met', what: 'TestFlight build 240 is out' })
+    checkWait(
+      { kind: 'release', product: 'ios', version: '233' },
+      { ...base, testflight: 240, testflightBuilt: [240, 233] }
+    )
+  ).toEqual({ status: 'met', what: 'Xcode Cloud finished TestFlight build 233' })
 })

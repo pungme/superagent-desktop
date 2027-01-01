@@ -261,4 +261,23 @@ describe('exact desktop evidence replaces old inferred facts', () => {
     expect(h.sent).toHaveLength(1)
     expect(h.sent[0].text).not.toContain('this Mac runs')
   })
+  it('an iPhone version saved as a desktop one is read again, and its false label taken back', async () => {
+    const h = harness({ facts: { installed: '1.0.5' } })
+    const over = { what: '1.0.5 was published in owner/desktop', stale: false, at: 1_000 }
+    for (const [id, spec] of [
+      ['a', { kind: 'release', product: 'desktop', version: 'v1.0.5' }],
+      ['b', { kind: 'person_action', what: 'x', version: '1.0.5' }]
+    ] as const)
+      h.kv.set(
+        WAIT_KEY + id,
+        JSON.stringify({ spec, text: 'TestFlight 1.0.5 to be published', since: 1_000, over })
+      )
+    expect(waitOverOf(h.deps, 'a')).toBeUndefined()
+    await checkWaits(h.deps)
+    for (const id of ['a', 'b']) {
+      expect(readWait(h.deps, id)).toMatchObject({ spec: { product: 'ios', version: '1.0.5' } })
+      expect(readWait(h.deps, id)?.over).toBeUndefined()
+    }
+    expect(h.sent).toEqual([])
+  })
 })

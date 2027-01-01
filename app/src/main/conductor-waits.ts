@@ -13,6 +13,7 @@
  * No Electron and no conductor-tools import: the store, the facts and the send are handed in.
  */
 import { execGit } from './git-read'
+import { GH_CANDIDATES } from './pr-autofix'
 import { buildHolding, readTestflightBuilds } from './testflight-builds'
 import { buildWordExact } from '../shared/testflight-build'
 import { desktopRepository, publicationReader } from './wait-publication'
@@ -76,10 +77,23 @@ function timed(spec: WaitSpec, text: string, since: number): WaitSpec {
   return at == null ? spec : { ...spec, at }
 }
 
+/** Saved before iPhone versions were told apart: "TestFlight 1.0.5" stood as the desktop's 1.0.5. */
+function readAgain(w: OpenWait): OpenWait {
+  if (!needsProof(w.spec) || (w.spec.kind === 'release' && w.spec.product === 'ios')) return w
+  const now = inferWait(w.text)
+  const same = now.kind === 'release' && now.version === w.spec.version?.replace(/^v/i, '')
+  return same && now.product === 'ios' ? { ...w, spec: now } : w
+}
+
+/** A wait on a version or a build: over only with evidence for exactly that one. */
+function needsProof(s: WaitSpec): s is Extract<WaitSpec, { kind: 'release' | 'person_action' }> {
+  return s.kind === 'release' || (s.kind === 'person_action' && !!s.version)
+}
+
 export function readWait(d: Pick<WaitDeps, 'kvGet'>, chatId: string): OpenWait | null {
   try {
     const raw = d.kvGet(WAIT_KEY + chatId)
-    return raw ? (JSON.parse(raw) as OpenWait) : null
+    return raw ? readAgain(JSON.parse(raw) as OpenWait) : null
   } catch {
     return null
   }
@@ -87,10 +101,7 @@ export function readWait(d: Pick<WaitDeps, 'kvGet'>, chatId: string): OpenWait |
 
 /** Legacy version-order claims must not leak to a card before the first async recheck. */
 function trustedOver(w: OpenWait): boolean {
-  const desktop =
-    (w.spec.kind === 'release' && w.spec.product === 'desktop') ||
-    (w.spec.kind === 'person_action' && !!w.spec.version)
-  return !!w.over && (!desktop || !!w.over.exactEvidence)
+  return !!w.over && (!needsProof(w.spec) || !!w.over.exactEvidence)
 }
 
 /** The happened / stale note for a card, when its wait is over. */
@@ -109,7 +120,7 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
     const chatId = row.key.slice(WAIT_KEY.length)
     let w: OpenWait
     try {
-      w = JSON.parse(row.value) as OpenWait
+      w = readAgain(JSON.parse(row.value) as OpenWait)
     } catch {
       d.kvDel(row.key)
       continue
@@ -143,10 +154,8 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
     }
     // Old records inferred publication/installation from tags or a higher version. Retract
     // those labels even when offline; never keep presenting the old unsupported claim.
-    const desktopWait =
-      (w.spec.kind === 'release' && w.spec.product === 'desktop') ||
-      (w.spec.kind === 'person_action' && !!w.spec.version)
-    if (desktopWait && w.over && !w.over.exactEvidence) {
+    const proven = needsProof(w.spec)
+    if (proven && w.over && !w.over.exactEvidence) {
       delete w.over
       delete w.wokeAt
       d.kvSet(row.key, JSON.stringify(w))
@@ -158,7 +167,7 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
         what: c.what,
         stale: c.status === 'stale',
         at: now,
-        ...(desktopWait ? { exactEvidence: true as const } : {})
+        ...(proven ? { exactEvidence: true as const } : {})
       }
       d.kvSet(row.key, JSON.stringify(w))
       d.changed(chatId)
@@ -168,7 +177,7 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
     // A verified event remains fulfilled if the next network check is offline. The stored
     // wording names when it was verified, rather than claiming current availability.
     const confirmed =
-      desktopWait && w.over?.exactEvidence ? { status: 'met' as const, what: w.over.what } : c
+      proven && w.over?.exactEvidence ? { status: 'met' as const, what: w.over.what } : c
     const act = waitAction(w, confirmed, now)
     if (act === 'none' || !d.mayTell(chatId)) continue
     const text = act === 'wake' ? wakeText(w) : stillWaitingText(w)
@@ -210,24 +219,34 @@ export function staleWaitLines(
 
 // ---- facts from git and gh, cached (cheap: at most one look per project every few minutes) ----
 
-const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
-function run(cmd: string, args: string[], cwd?: string): Promise<string | null> {
+function start(cmd: string, args: string[], cwd?: string): Promise<{ out: string | null; missing: boolean }> {
+  // Read at each call: an app started from Finder gets its PATH after this file is loaded.
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' }
   return new Promise((resolve) => {
-    execGit(
-      cmd,
-      args,
-      { cwd, timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV },
-      (err, out) => resolve(err ? null : out)
+    execGit(cmd, args, { cwd, timeout: 8000, maxBuffer: 2 << 20, env }, (err, out) =>
+      resolve({ out: err ? null : out, missing: err?.code === 'ENOENT' })
     )
   })
+}
+/** A read with git or gh; null when it failed. `gh` is looked for where it is installed, not only on PATH. */
+async function run(cmd: string, args: string[], cwd?: string): Promise<string | null> {
+  for (const bin of cmd === 'gh' ? GH_CANDIDATES : [cmd]) {
+    const r = await start(bin, args, cwd)
+    if (!r.missing) return r.out
+  }
+  return null
 }
 
 export const desktopPublication = publicationReader(run)
 
-const releaseCache = new Map<
-  string,
-  { at: number; repository: string | null; testflight: number | null; unnumbered: boolean }
->()
+interface ReleaseFacts {
+  repository: string | null
+  testflight: number | null
+  /** Numbers Xcode Cloud's own success stands behind. */
+  built: number[]
+  unnumbered: boolean
+}
+const releaseCache = new Map<string, ReleaseFacts & { at: number }>()
 
 /**
  * The project's publication destination and newest numbered TestFlight build, from its repositories
@@ -236,12 +255,13 @@ const releaseCache = new Map<
 export async function releaseFacts(
   repos: string[],
   now = Date.now()
-): Promise<{ repository: string | null; testflight: number | null; unnumbered: boolean }> {
+): Promise<ReleaseFacts> {
   const key = repos.join('|')
   const hit = releaseCache.get(key)
   if (hit && now - hit.at < WAIT_TICK_MS) return hit
   const repository = await desktopRepository(repos, run)
   let testflight: number | null = null
+  const built: number[] = []
   let unnumbered = false
   for (const repo of repos) {
     for (const base of ['origin/main', 'main']) {
@@ -249,11 +269,12 @@ export async function releaseFacts(
       const { shipped } = await readTestflightBuilds(repo, base, now)
       const numbered = shipped.find((b) => b.number != null)
       if (numbered) testflight = Math.max(testflight ?? 0, numbered.number!)
+      for (const b of shipped) if (b.archived && b.number != null) built.push(b.number)
       if (shipped.length && shipped[0].number == null) unnumbered = true
       break
     }
   }
-  const entry = { at: now, repository, testflight, unnumbered }
+  const entry = { at: now, repository, testflight, built, unnumbered }
   releaseCache.set(key, entry)
   return entry
 }
@@ -300,9 +321,8 @@ export async function ciRunState(
   const hit = ciCache.get(id)
   if (hit && now - hit.at < WAIT_TICK_MS) return hit.state
   let state: 'running' | 'success' | 'failure' | null = null
-  for (const gh of ['gh', `${process.env.HOME}/.local/bin/gh`, '/opt/homebrew/bin/gh']) {
-    const out = await run(gh, ['run', 'view', id, '--json', 'status,conclusion'], cwd)
-    if (out == null) continue
+  const out = await run('gh', ['run', 'view', id, '--json', 'status,conclusion'], cwd)
+  if (out != null) {
     try {
       const j = JSON.parse(out) as { status?: string; conclusion?: string }
       state =
@@ -310,7 +330,6 @@ export async function ciRunState(
     } catch {
       state = null
     }
-    break
   }
   ciCache.set(id, { at: now, state })
   return state

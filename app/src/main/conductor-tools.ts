@@ -3638,6 +3638,7 @@ async function waitFactsFor(chatId: string): Promise<WaitFacts | null> {
     desktopRepository: w?.spec.kind === 'release' ? w.spec.repository ?? rel.repository : rel.repository,
     desktopRelease: publication,
     testflight: rel.testflight,
+    testflightBuilt: rel.built,
     testflightUnnumbered: rel.unnumbered,
     installed: installedVersion(),
     ciRun: () => ci
