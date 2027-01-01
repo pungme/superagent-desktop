@@ -41,6 +41,7 @@ function SettingRow<T extends string | boolean>({
   onPick,
   note,
   agentOff,
+  reselect = false,
   children
 }: {
   id: string
@@ -52,6 +53,7 @@ function SettingRow<T extends string | boolean>({
   note?: React.ReactNode
   /** An agent using the Mac may not press it (lib/agent-guard.ts). */
   agentOff?: boolean
+  reselect?: boolean
   children?: React.ReactNode
 }): React.JSX.Element {
   const [pointed, setPointed] = useState<T | null>(null)
@@ -98,7 +100,7 @@ function SettingRow<T extends string | boolean>({
               onMouseEnter={() => setPointed(c.value)}
               onFocus={() => setPointed(c.value)}
               // The one already chosen does nothing: a mode pick restarts the agent.
-              onClick={() => c.value !== value && onPick(c.value)}
+              onClick={() => (reselect || c.value !== value) && onPick(c.value)}
             >
               {c.icon && <img src={c.icon} alt="" />}
               {c.label}
@@ -411,6 +413,7 @@ export function ChatSettings({
           {!confined && browser.options.length > 0 && (
             <SettingRow
               id="browser"
+              reselect
               name="Browser"
               value={browser.current}
               onPick={browser.pick}

@@ -9288,6 +9288,22 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
   )
 
   server.registerTool(
+    'conductor_set_browser',
+    {
+      description: "Switch one of this project's agents to 'yours' or 'built-in'. The target chat gets the same quiet note as browser_use. 'yours' also retries a failed start, shared across chats: at most two retries, after 5 then 30 seconds. Never reopens a browser the person closed, interrupts sign-in, or overrides their request to stay in the pane. Ordinary browser steps cannot retry a failure.",
+      inputSchema: { ...sessionRef, which: z.enum(['yours', 'built-in']), site: z.string().max(200).optional() }
+    },
+    async ({ ticket, key, chatId, which, site }, from) => {
+      const s = find({ ticket, key, chatId })
+      if (!s) return notFound()
+      const chat = getChat(s.chatId)
+      if (!chat || chat.workspaceId !== ws) return notFound()
+      const { useBrowserForChat } = await import('./browser-use')
+      return gateOf(from)(async () => said(await useBrowserForChat(`${ws}::${s.chatId}`, s.chatId, which, site), false, s.chatId))
+    }
+  )
+
+  server.registerTool(
     'conductor_set_account',
     {
       description:

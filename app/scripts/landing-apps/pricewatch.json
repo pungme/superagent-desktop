@@ -1,0 +1,3 @@
+{"when":"Read today, compared with 1 December","line":"Halden now costs more than you. It was cheaper a month ago.",
+"prices":[{"name":"Halden","was":24,"now":31},{"name":"Orbit Desk","now":36},{"name":"Tidewater","was":22,"now":19},{"name":"You","now":28,"us":true}],
+"changes":[{"who":"Halden","what":"The free plan stops at 3 people. It was 10.","where":"halden.example/pricing"},{"who":"Tidewater","what":"Single sign-on is in every plan now","where":"tidewater.example/plans"},{"who":"Orbit Desk","what":"Nothing","where":"orbitdesk.example/pricing"}]}

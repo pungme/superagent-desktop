@@ -14,11 +14,12 @@ if (args[0] === '--version') { console.log('2.1.325 (Claude Code)'); process.exi
 if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'sam@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
 process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-' + process.pid, model: 'claude-opus-5-6', tools: [] }) + '\\n')
-const fs = require('fs'), script = process.env.HERO_SCRIPT
-let on = false, sent = 0
-process.stdin.on('data', (d) => { on ||= String(d).includes('receipts') })
+const fs = require('fs'), dir = process.env.HERO_SCRIPT
+let script = '', sent = 0
+// Which chat this is: the one whose first message was just sent to it.
+process.stdin.on('data', (d) => { if (!script) for (const [file, words] of JSON.parse(fs.readFileSync(dir + '/chats.json', 'utf8'))) if (String(d).includes(words)) script = dir + '/' + file })
 // A real turn, as far as the app can tell: lines appended to the script file are what the agent says and does.
-setInterval(() => { if (!on || !fs.existsSync(script)) return; const all = fs.readFileSync(script, 'utf8').split('\\n').slice(0, -1); for (; sent < all.length; sent++) process.stdout.write(all[sent] + '\\n') }, 100)
+setInterval(() => { if (!script || !fs.existsSync(script)) return; const all = fs.readFileSync(script, 'utf8').split('\\n').slice(0, -1); for (; sent < all.length; sent++) process.stdout.write(all[sent] + '\\n') }, 100)
 `
 
 /** projects: [{ name, chats: [title], events: { main: [data], [i]: [data] } }] */
@@ -36,7 +37,7 @@ export async function openDemo(projects) {
   const launch = () => electron.launch({
     colorScheme: null, args: ['--use-mock-keychain', '--password-store=basic', '--force-device-scale-factor=2', entry],
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COVE_E2E_QUIET: '1', COVE_MCP_URL: '', COVE_HOOK_URL: '', COVE_NO_GIT_FETCH: '1', COVE_USER_DATA: data,
-      COVE_E2E_PROJECT: paths[0], COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'), COVE_E2E_AGY_BIN: '/usr/bin/false', HERO_SCRIPT: join(tmp, 'turn.jsonl'), COVE_RELAY_URL: 'ws://127.0.0.1:9', HOME: home, NODE_ENV: 'production' }
+      COVE_E2E_PROJECT: paths[0], COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'), COVE_E2E_AGY_BIN: '/usr/bin/false', HERO_SCRIPT: dir('turns'), COVE_RELAY_URL: 'ws://127.0.0.1:9', HOME: home, NODE_ENV: 'production' }
   })
   const ready = async (app) => {
     const page = await app.firstWindow()
@@ -86,7 +87,7 @@ export async function openDemo(projects) {
     await page.evaluate(({ t, saved, chat, ws, beside }) => {
       localStorage.setItem(`split:${ws}`, '0.3')
       for (const k of [chat, `${ws}::${chat}`]) { localStorage.setItem(`paneOpen:${k}`, beside ? '1' : '0'); localStorage.setItem(`paneUrl:${k}`, 'about:blank#' + beside) }
-      localStorage.setItem('cove.theme', t); localStorage.setItem('cove.conductor.chatWidth', '620')
+      localStorage.setItem('cove.theme', t); localStorage.setItem('cove.conductor.chatWidth', '540')
       for (const [chat, items] of saved) window.cove.chatSave(chat, JSON.stringify(items))
     }, { t, chat: made[i].main, ws: made[i].ws, beside, saved: Object.entries(talk).map(([who, items]) => [who === 'main' ? made[i].main : made[i].chats[Number(who)], items.map((x, n) => 'start' in x
       ? { kind: 'tool', tool: { id: `s${x.start}`, name: 'mcp__cove-browser__conductor_spawn_session', detail: projects[i].chats[x.start], ref: { chatId: made[i].chats[x.start], ticket: 101 + x.start, title: projects[i].chats[x.start] }, outcome: 'ok', done: true } }
@@ -101,36 +102,64 @@ export async function openDemo(projects) {
     if (await skip.isVisible().catch(() => false)) await skip.click()
     await page.mouse.move(900, 20); await page.waitForTimeout(1600)
   }
-  /** An everyday person's own workspace: no Conductor, one folder, a few chats. What it asks for is sent for real. */
-  const everyday = async (p) => {
-    await state([]); const at = dir('home/everyday')
-    const ids = await page.evaluate(async ({ at, p }) => {
+  /** A person's own workspace: no Conductor, one folder, a few chats. What it asks for is sent for real.
+   *  p: { space, project, chats: [titles], before: [[question, answer, …] per chat], others: [other chats], pane, address }. One handle per chat comes back. */
+  const spaces = {}, talks = []
+  let count = 0
+  const plainChats = async (p) => {
+    await state([]); const at = dir('home/' + p.project.toLowerCase().replace(/\W+/g, '-') + '-files')
+    const r = await page.evaluate(async ({ at, p, known }) => {
       const now = (await window.cove.spacesList()).active, mine = (await window.cove.storeTree()).flatMap((g) => g.workspaces)
-      const sp = (await window.cove.spacesCreate(p.space, false)).id
-      for (const w of mine) await window.cove.spacesAssign(w.id, now) // the developer's projects stay in the developer's workspace
+      const sp = known || (await window.cove.spacesCreate(p.space, false)).id
+      if (!known) for (const w of mine) await window.cove.spacesAssign(w.id, now) // the projects of before stay in their workspace
       await window.cove.spacesSwitch(sp)
-      const home = (await window.cove.desktopChatHome()).workspaceId, ws = (await window.cove.createWorkspace(await window.cove.flatGroup(), p.project, at)).workspaceId
+      const ws = (await window.cove.createWorkspace(await window.cove.flatGroup(), p.project, at)).workspaceId
       await window.cove.spacesAssign(ws, sp)
-      for (const t of [...p.chats].reverse()) { const c = await window.cove.chatCreate(home); await window.cove.chatUpdate(c, { title: t }) }
-      const chat = await window.cove.chatCreate(ws); await window.cove.chatUpdate(chat, { title: p.title })
-      localStorage.setItem(`split:${ws}`, '0.5'); localStorage.setItem('cove.theme', 'light'); localStorage.setItem('cove.permissionMode', 'ask')
-      return { ws, chat }
-    }, { at, p })
+      const chats = []
+      for (const [i, t] of p.chats.entries()) {
+        const c = await window.cove.chatCreate(ws); await window.cove.chatUpdate(c, { title: t }); chats.push(c)
+        const b = p.before?.[i]; if (b) window.cove.chatSave(c, JSON.stringify(b.map((text, n) => ({ kind: 'msg', msg: { id: `b${n}`, role: n % 2 ? 'assistant' : 'user', text, at: Date.now() - (b.length - n) * 20 * 1000 } }))))
+      }
+      const home = p.home ? (await window.cove.desktopChatHome()).workspaceId : ws
+      for (const t of p.home ? [...p.others].reverse() : p.others) { const c = await window.cove.chatCreate(home); await window.cove.chatUpdate(c, { title: t }) }
+      localStorage.setItem(`split:${ws}`, p.pane === 'sim' ? '0.42' : '0.5'); localStorage.setItem('cove.theme', 'light'); localStorage.setItem('cove.permissionMode', 'ask')
+      if (p.pane === 'sim') { localStorage.setItem('cove.simDevice', 'HERO'); for (const k of [ws, chats[0], `${ws}::${chats[0]}`]) { localStorage.setItem(`cove.simDevice:${k}`, 'HERO'); localStorage.setItem(`simOpen:${k}`, '1') } }
+      localStorage.setItem('cove.splits', chats.length > 1 ? JSON.stringify([{ id: 's1', tiles: chats.map((chat) => ({ ws, chat })), focus: chats.length - 1, orient: 'row', fr: null, name: p.name }]) : '[]')
+      localStorage.setItem('cove.split', chats.length > 1 ? 's1' : '')
+      return { ws, chats, sp }
+    }, { at, p, known: spaces[p.space] })
+    spaces[p.space] = r.sp
     await page.reload(); await page.waitForSelector('.sidebar', { timeout: 60_000 }); await page.waitForTimeout(1500)
-    await page.locator('.sidebar').getByText(p.project, { exact: true }).filter({ visible: true }).last().click(); await page.waitForTimeout(1200)
+    if (r.chats.length === 1) { await page.locator('.sidebar').getByText(p.project, { exact: true }).filter({ visible: true }).last().click(); await page.waitForTimeout(1200)
+      const row = page.locator('.sidebar').getByText(p.chats[0], { exact: true }).filter({ visible: true }).last(); if (await row.count()) { await row.click(); await page.waitForTimeout(800) } }
     const recents = page.locator('.sidebar-chats-toggle', { hasText: 'Recents' }).first()
     if (await recents.count() && (await recents.getAttribute('aria-expanded')) !== 'false') await recents.click()
-    const say = (...lines) => { for (const o of lines) appendFileSync(join(tmp, 'turn.jsonl'), JSON.stringify({ session_id: 's-1', parent_tool_use_id: null, ...o }) + '\n') }
-    let n = 0
-    const words = (text) => say({ type: 'assistant', message: { id: `m${++n}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text }] } })
-    const tool = (name, input, result) => { const id = `t${++n}`
-      say({ type: 'assistant', message: { id: `m${n}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id, name, input }] } })
-      if (result !== undefined) say({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } })
-      return id }
-    const result = (id, content) => say({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } })
-    const end = () => say({ type: 'result', subtype: 'success', is_error: false, result: '', duration_ms: 61000, num_turns: 1 })
     const send = (channel, data) => app.evaluate(({ BrowserWindow }, [c, x]) => BrowserWindow.getAllWindows()[0].webContents.send(c, x), [channel, data])
-    return { ...ids, words, tool, result, end, send }
+    const talk = (chat, i) => {
+      const key = `t${++count}`, file = `${key}.jsonl`
+      const say = (o) => appendFileSync(join(tmp, 'turns', file), JSON.stringify({ session_id: 's-' + key, parent_tool_use_id: null, ...o }) + '\n')
+      let n = 0
+      const words = (text) => say({ type: 'assistant', message: { id: `${key}m${++n}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text }] } })
+      const result = (id, content) => say({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } })
+      const tool = (name, input, done) => { const id = `${key}t${++n}`
+        say({ type: 'assistant', message: { id: `${key}m${n}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id, name, input }] } })
+        if (done !== undefined) result(id, done)
+        return id }
+      const end = () => say({ type: 'result', subtype: 'success', is_error: false, result: '', duration_ms: 61000, num_turns: 1 })
+      const ask = async (text) => {
+        talks.push([file, text]); writeFileSync(join(tmp, 'turns', 'chats.json'), JSON.stringify(talks))
+        const box = page.locator('textarea:visible').nth(i); await box.fill(text); await box.press('Enter'); await page.waitForTimeout(1200)
+      }
+      return { chat, ask, words, tool, result, end }
+    }
+    return { ws: r.ws, send, talks: r.chats.map(talk) }
   }
-  return { app, page, made, state, show, everyday, close: async () => { await app.close().catch(() => {}); rmSync(tmp, { recursive: true, force: true }) } }
+  /** A simulator that is not there: the pane draws its own toolbar and device around a screen the landing page fills in. */
+  const simulator = () => app.evaluate(({ ipcMain }) => {
+    const swap = (c, v) => { ipcMain.removeHandler(c); ipcMain.handle(c, () => v) }
+    swap('sim:list', [{ udid: 'HERO', name: 'iPhone 17', state: 'Booted', runtime: 'iOS 27' }]); swap('sim:view-attach', { ok: true, width: 1206, height: 2622 }); swap('sim:view-detach', undefined)
+    for (const [c, v] of [['sim:screens', []], ['sim:orientation', 'portrait'], ['sim:hid-ready', true], ['sim:has-input', true], ['sim:for-chat', 'HERO'], ['sim:note-open', true], ['sim:set-current', true], ['sim:boot', false], ['sim:shutdown', false]]) swap(c, v)
+    for (const c of ['sim:stream-start', 'sim:stream-stop', 'sim:view-bounds', 'sim:view-visible', 'sim:view-detach']) ipcMain.removeAllListeners(c)
+  })
+  return { app, page, made, state, show, plainChats, simulator, close: async () => { await app.close().catch(() => {}); rmSync(tmp, { recursive: true, force: true }) } }
 }

@@ -1,3 +1,4 @@
+import { addPhoneWorkspace, workspaceAdd } from './workspace-add'
 import { workActivityRpc } from './work-activity-live'
 import { WATCH_MESSAGE_PREFIX, watchMessageAllowed } from '../watch-message'
 import { bareAddress, bareText } from '../../shared/bare-address'
@@ -66,7 +67,6 @@ import {
   updateGroup,
   moveChatToWorkspace,
   deleteGroup,
-  createWorkspace,
   createBrowserWorkspace,
   deleteWorkspace,
   tabsGroupId,
@@ -492,11 +492,6 @@ const chatSearch = z.object({
   limit: z.number().int().min(1).max(100).optional()
 })
 
-const workspaceAdd = z.object({
-  groupId: z.string().min(1),
-  name: z.string().min(1).max(120),
-  path: z.string().min(1).max(4000)
-})
 const browserCreate = z.object({ url: z.string().max(4000).optional() })
 const idParam = z.object({ id: z.string().min(1) })
 const workspaceRename = z.object({ id: z.string().min(1), name: z.string().min(1).max(80) })
@@ -1557,10 +1552,9 @@ export async function handleRpc(
             'bad-params',
             'that folder is not under your home directory or an open project'
           )
-        const existing = getFullTree()
-          .flatMap((g) => g.workspaces)
-          .find((w) => w.path === dir)
-        const id = existing?.id ?? createWorkspace(p.data.groupId, p.data.name, dir)
+        const added = addPhoneWorkspace(p.data, dir)
+        if ('error' in added) return fail('not-found', added.error)
+        const id = added.workspaceId
         broadcastToWindows('projects:changed', {})
         return { ok: true, result: { workspaceId: id, tree: listTree() } }
       }

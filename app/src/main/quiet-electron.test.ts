@@ -34,6 +34,6 @@ it.skipIf(process.platform !== 'darwin')('a background copy is made once, and th
 
 it('its processes are still known as test copies', () => {
   const run = join(quietDist('39.0.0', '/Users/x'), 'Electron.app/Contents/MacOS/Electron')
-  expect(run).toContain('node_modules/electron/dist/')
+  expect(run).toContain(join('node_modules', 'electron', 'dist') + (process.platform === 'win32' ? '\\' : '/'))
   expect(classify(run)).toBe('electron')
 })

@@ -37,7 +37,11 @@ beforeAll(() => {
   h.dir = realpathSync(mkdtempSync(join(tmpdir(), 'archive-cards-')))
   store.initStore()
 })
-afterAll(() => rmSync(h.dir, { recursive: true, force: true }))
+afterAll(() => {
+  store.getDb().close()
+  vi.unstubAllEnvs()
+  rmSync(h.dir, { recursive: true, force: true })
+})
 
 /** A card that stays up until something takes it away. */
 const card = (chatId: string, workspaceId: string): { ended: () => string | null } => {

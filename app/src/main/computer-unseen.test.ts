@@ -169,8 +169,12 @@ describe('what the person visited is not in an agent’s picture', () => {
     const z = await takeZoom('a', { x: 130, y: 90, width: 100, height: 60 })
     expect(at(z.jpeg, 10, 10, 100)).toBe(GREY)
     expect(at(z.jpeg, 80, 10, 100)).toBe(255)
-    const dot = Buffer.from((await glanceForDot('a'))!.data, 'base64')
-    expect(at(dot, 150, 100)).toBe(GREY)
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    try {
+      const dot = Buffer.from((await glanceForDot('a'))!.data, 'base64')
+      expect(at(dot, 150, 100)).toBe(GREY)
+    } finally { Object.defineProperty(process, 'platform', platform) }
     const w = await windowPicture('a', self)
     expect(at(w.jpeg, 50, 50, 200)).toBe(GREY)
     expect(at(w.jpeg, 110, 50, 200)).toBe(255)

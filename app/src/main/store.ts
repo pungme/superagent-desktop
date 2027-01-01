@@ -713,11 +713,11 @@ export function deleteGroup(id: string): boolean {
   return true
 }
 
-export function createWorkspace(groupId: string, name: string, path: string): string {
+export function createWorkspace(groupId: string, name: string, path: string, spaceId?: string): string {
   const id = randomUUID()
   db.prepare(
     "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind, spaceId) VALUES (?, ?, ?, ?, ?, NULL, NULL, 'app', ?)"
-  ).run(id, groupId, name, path, nextPosition('workspaces', ['groupId', groupId]), activeSpaceId())
+  ).run(id, groupId, name, path, nextPosition('workspaces', ['groupId', groupId]), spaceId ?? activeSpaceId())
   return id
 }
 
