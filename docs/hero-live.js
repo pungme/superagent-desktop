@@ -7,7 +7,8 @@
    Names, arrows, a click on a neighbour, a swipe and the arrow keys go to another one. By itself it moves on after each story,
    and not while the pointer, the keyboard or a finger is on it: then the same story starts again. It all waits while out of sight.
    Only the page beside the chat is drawn here (the app shows it in a native view, which has no markup).
-   Phone widths show the iPhone alone, large, instead of a window too small to read. Reduced motion holds each example still; the
+   Phone widths show the same window large: a part of it at a readable size, and the view glides to what each step is about (SHOTS). Every example opens at the window's own corner.
+   Another example pushes the old one out inside the window's frame. The iPhone stands small at its corner. Reduced motion holds each example still; the
    pictures shots/hero-conductor-* stay for no-JS. All names and numbers are made up. */
 (() => {
   const mock = document.querySelector('.mock'), win = mock && mock.querySelector('.mock-win')
@@ -36,10 +37,11 @@
 .hl-mac { z-index: 2; pointer-events: none; }
 .hl-mac.leave { opacity: 0; transition-delay: 0s, .3s; } .hl-now, .hl-now .hl-card { transition: none !important; }
 @media (max-width: 1068px) { .mock.live { --gap: 14px; } }
-@media (max-width: 734px) { .mock.live .hl-phone { position: relative; left: auto; bottom: auto; width: 100%; max-width: 380px; margin: 0 auto; } }
+@media (max-width: 734px) { .mock.live .hl-phone { left: auto; right: var(--ph-r); bottom: 0; width: var(--ph-w); max-width: none; filter: drop-shadow(0 14px 20px rgba(20,20,40,.34)); } .hl-card { display: none; } .hl-mac { transform: none !important; opacity: 1 !important; transition: none; box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 24px 48px -24px rgba(30,30,60,.45); } }
 @media (prefers-reduced-motion: reduce) { .hl-screen img, .hl-card, .hl-mac { transition: none; } }`
   const inner = `
 :host { all: initial; }
+@media (max-width: 734px) { :host { overflow: hidden; } }
 .hl-clip { position: absolute; inset: 0; border-radius: 12px; overflow: hidden; }
 .hl-root { position: relative; transform-origin: 0 0; overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .hl-clip > .hl-root { background: #f3f3f5; } .hl-clip > .hl-root.dark { background: #17181c; }
@@ -112,7 +114,17 @@
     const clip = h('<div class="hl-clip" inert><div class="hl-root"><div class="hl-body"></div><div class="hl-lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div></div></div>')
     shadow.append(clip); root = clip.firstChild; root.style.width = app.w + 'px'; root.style.height = app.h + 'px'
   }
-  const fit = () => { if (root && mac.clientWidth) root.style.transform = `scale(${mac.clientWidth / app.w})` }
+  /** The part of the window a phone shows, [left, top, width] in the app's own px; anywhere else all of it. `move`: the view glides there. */
+  let shot = [0, 0, 440]
+  const fit = () => view(false)
+  const view = (move) => {
+    const w = mac.clientWidth; if (!root || !w) return
+    if (!narrow.matches) { root.style.transition = 'none'; root.style.transform = `scale(${w / app.w})`; return }
+    const [x, y, across] = shot, z = w / across
+    const top = Math.max(0, Math.min(y, app.h - mac.clientHeight / z))
+    root.style.transition = move && !reduce.matches ? 'transform .9s cubic-bezier(.45,.05,.2,1)' : 'none'
+    root.style.transform = `translate(${(-x * z).toFixed(2)}px, ${(-top * z).toFixed(2)}px) scale(${z.toFixed(5)})`
+  }
   const theme = () => { const t = mock.dataset.theme || 'light'; if (root) { root.dataset.theme = t; root.classList.toggle('dark', t === 'dark'); root.style.colorScheme = t } phoneShow(phoneAt) }
   let phoneAt = PHONE[0]
   const find = (path) => path.reduce((n, i) => n.childNodes[i], tree)
@@ -149,6 +161,7 @@
       }
     }
     at = i; mock.dataset.step = s.id
+    if (!quiet) { shot = SHOTS[s.id][reduce.matches ? SHOTS[s.id].length - 1 : 0] }
     if (!quiet) beside(s, move)
     scrollers().forEach((e, n) => {
       const to = +e.getAttribute('data-top')
@@ -164,6 +177,7 @@
       for (const e of added) if (wide(e) && !moved.has(e) && !e.querySelector('.cr[data-chat]')) e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: 'ease-out' })
     }
     if (quiet) return
+    view(move)
     if (PHONE.includes(s.id) && (s.id !== phoneAt || !screen.childElementCount)) { phoneAt = s.id; phoneShow(s.id, false) }
   }
 
@@ -172,6 +186,16 @@
   const STAY = { jobs: 3400, asks: 3600, 'tests-pass': 2600, answered: 3000, 'all-done': 3600, receipts: 3400, 'send-ask': 4200, sent: 4200,
     'build-work': 3600, 'build-asks': 4400, 'build-done': 4400, 'trip-look': 3400, 'trip-asks': 4400, 'trip-ready': 4600, 'launch-start': 3800, 'launch-asks': 4400, 'launch-done': 4200 }
   const PRESS = { 'tests-pass': ['.cr', 'Add an index'], 'send-ask': ['.easy-guard', 'Allow'], 'build-asks': ['.easy-choices', 'The customer'], 'trip-asks': ['.easy-choices', 'Hotel Amselhof'], 'launch-asks': ['.easy-choices', 'Your notes'] }
+  /* On a phone: what of the window is in view while a step plays, [left, top, width, how long in ms]. The view is 1 : 1.2. A step that
+     ends in a press ends on the button. The bottom right corner is the iPhone's: nothing that has to be read goes there. */
+  const SHOTS = {
+    jobs: [[0, 0, 440, 1900], [326, 66, 471, 3200]], asks: [[832, 118, 345, 3800]], 'tests-pass': [[832, 118, 345, 2200]], answered: [[326, 185, 471, 3200]], 'all-done': [[326, 185, 471, 4200]],
+    receipts: [[0, 0, 440, 1600], [738, 30, 452, 2400], [280, 250, 440, 2200]], 'send-ask': [[293, 54, 424, 2600], [734, 220, 452, 3600]], sent: [[734, 200, 452, 3800]],
+    'build-work': [[0, 0, 440, 1600], [798, 170, 394, 2800], [296, 96, 500, 2400]], 'build-asks': [[296, 96, 500, 2200], [798, 220, 394, 3800]], 'build-done': [[798, 200, 394, 2800], [296, 96, 500, 3000]],
+    'trip-look': [[0, 0, 440, 1600], [734, 190, 452, 2800], [293, 54, 424, 2400]], 'trip-asks': [[293, 54, 424, 2200], [734, 205, 452, 3800]], 'trip-ready': [[293, 54, 424, 3200], [734, 210, 452, 2800]],
+    'launch-start': [[0, 0, 440, 1600], [240, 0, 440, 2200], [800, 160, 392, 2600]], 'launch-asks': [[240, 190, 440, 2400], [800, 245, 392, 3800]], 'launch-done': [[800, 280, 392, 3800]]
+  }
+  const stay = (id) => (narrow.matches ? SHOTS[id].reduce((t, s) => t + s[3], 0) : STAY[id])
   const TAP = 560, FADE = 220, GLIDE = 820
   const EXAMPLES = [
     { key: 'software', steps: ['jobs', 'asks', 'tests-pass', 'answered', 'all-done'], still: 'asks', says: 'Superagent on a Mac. The Conductor hands three jobs to three agents: a failing checkout test, dark mode for settings and a slow search. It shows who is working, asks one question and reports back. The same is on the iPhone.' },
@@ -197,7 +221,7 @@
     if (fill) live ? fill.play() : fill.pause()
   }
   /** The bar under an example's name: scaled by the compositor, set right at every step. */
-  const cost = (id) => STAY[id] + (PRESS[id] ? TAP : 0) + (id === 'send-ask' ? 2 * FADE : FADE / 5)
+  const cost = (id) => stay(id) + (PRESS[id] ? TAP : 0) + (id === 'send-ask' ? 2 * FADE : FADE / 5)
   const mark = (k) => names.forEach((b, n) => b.setAttribute('aria-pressed', String(n === k)))
   const bar = (id) => {
     const k = example, all = EXAMPLES[k].steps, at = all.slice(0, all.indexOf(id)).reduce((t, x) => t + cost(x), 0)
@@ -246,7 +270,7 @@
     return (c.ready = img.decode().then(() => { if (c.shows !== name) return; const old = [...c.children]; c.append(img); void img.offsetWidth; img.classList.add('on'); setTimeout(() => old.forEach((o) => o.remove()), 320) }, () => { if (c.shows === name) c.shows = '' }))
   }
   let wanted = false
-  const pictures = () => { if (wanted && !narrow.matches) // a phone shows no windows, so it fetches no pictures of them
+  const pictures = () => { if (wanted && !narrow.matches) // a phone shows no neighbours, so it fetches no pictures of them
     for (const d of [0, 1, N - 1, 2, N - 2]) picture((example + d) % N) }
   /** The other slides, once. */
   let loading = null
@@ -270,6 +294,7 @@
     if (jump) now(win, () => { cards[k].style.setProperty('--d', way) })
     const first = EXAMPLES[k].steps[0]
     phoneAt = first; phoneShow(first, way)
+    if (narrow.matches) return push(k, way, ok)
     name(k); place(k)
     cards[from].style.setProperty('--d', -way)
     mac.style.setProperty('--d', -way); mac.classList.add('leave')
@@ -278,6 +303,17 @@
     now(mac, () => { mac.style.setProperty('--d', 0) }); mac.classList.remove('leave')
     place(k); cards.forEach((c) => c.classList.remove('off')); pictures()
     return true
+  }
+  /** On a phone: the new example pushes the old one out, inside the window's frame, the way the iPhone's screen does. */
+  const push = async (k, way, ok) => {
+    const clip = root.parentNode, old = clip.cloneNode(true), tops = scrollers().map((e) => e.scrollTop)
+    shadow.querySelectorAll('.hl-old').forEach((e) => e.remove()); old.classList.add('hl-old')
+    clip.before(old); old.querySelectorAll('[data-top]').forEach((e, n) => { e.scrollTop = tops[n] })
+    name(k); place(k); build(0)
+    const go = { duration: 600, easing: 'cubic-bezier(.32,.72,.16,1)', fill: 'both' }
+    const ins = [clip.animate([{ transform: `translateX(${way * 100}%)` }, { transform: 'none' }], go), old.animate([{ transform: 'none' }, { transform: `translateX(${way * -100}%)` }], go)]
+    await sleep(620); old.remove(); ins.forEach((a) => a.cancel())
+    return ok()
   }
   /** Plays slide k from its start, then the next, until something else is asked for. */
   const play = async (k, way) => {
@@ -293,7 +329,9 @@
         const s = all[i]; bar(s.id)
         if (i) { if (!!s.hole !== !!all[i - 1].hole) await cross(false, () => setStep(i, false), ok); else setStep(i, true) }
         if (!ok()) return
-        await sleep(STAY[s.id]); if (!ok()) return
+        if (narrow.matches) for (const [n, to] of SHOTS[s.id].entries()) { if (n) { shot = to; view(true) } await sleep(to[3]); if (!ok()) return }
+        else await sleep(STAY[s.id])
+        if (!ok()) return
         if (PRESS[s.id]) { await press(button(PRESS[s.id])); if (!ok()) return }
       }
       if (!held()) { k = (k + 1) % N; way = 1 }
@@ -319,7 +357,7 @@
     const rest = () => setTimeout(() => { wanted = true; pictures(); load().catch(() => {}) }, 600)
     document.readyState === 'complete' ? rest() : addEventListener('load', rest)
     new ResizeObserver(fit).observe(mock)
-    narrow.addEventListener('change', () => { fit(); pictures() })
+    narrow.addEventListener('change', () => { fit(); pictures(); fill?.cancel(); fill = null; if (!reduce.matches) { at = -1; play(example) } })
     new MutationObserver(() => { theme(); pictures() }).observe(mock, { attributes: true, attributeFilter: ['data-theme'] })
     new IntersectionObserver((es) => { seen = es[es.length - 1].isIntersecting; look() }, { threshold: 0.15 }).observe(mock)
     document.addEventListener('visibilitychange', look)
