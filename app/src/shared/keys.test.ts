@@ -80,12 +80,19 @@ describe('the card in a few lines', () => {
     // The wide kind says so in sight, not only under "Details".
     const wide = shortUse(use, [cmd('/usr/local/bin/npm', 'run', 'x')], null, { home, code: true, always: 'wide' }).always
     expect(wide).toContain('even when its code or files change. An agent that can edit them can then use the key without asking')
+    // So does the hour; under a wide Always it does not say all of it twice.
+    const hour = (always?: 'script' | 'wide'): string | undefined =>
+      shortUse(use, [cmd('/usr/local/bin/npm', 'run', 'x')], null, { home, code: true, hour: true, ...(always ? { always } : {}) }).hour
+    for (const h of [hour('script'), hour()])
+      expect(h).toMatch(/only in this conversation, even when its code or files change\. An agent that can edit them can use the key without asking/)
+    expect(hour('wide')).toBe('Allow for 1 hour: the same, but only in this conversation.')
     const kube = (loose: boolean): ReturnType<typeof shortUse> =>
       shortUse([{ key: 'k', as: 'pipe' }], [cmd('/usr/local/bin/kubectl', '--kubeconfig={key}', 'get', 'pods')], null, { home, code: false, loose })
     expect(kube(false)).toMatchObject({ where: 'Runs in an empty folder · key through a pipe' })
     expect(kube(false).warn).toContain('where it sends')
     expect(kube(false).code).toBeUndefined()
     expect(kube(false).always).toBeUndefined()
+    expect(kube(false).hour).toBeUndefined()
     // A program an agent could have put there gets the strong one, with or without code beside it.
     expect(kube(true)).toMatchObject({ code: true, warn: expect.stringContaining('may be a fake') })
     expect(shortUse(use, [cmd('/x/node', '/x/a.js')], null, { home, code: true, loose: true }).warn).toContain('these files or the program')
@@ -164,13 +171,123 @@ describe('commands that get a key', () => {
       ['python3', '-W', 'ignore', '-c', 'x'],
       ['node', '-e', 'x'],
       ['node'],
-      ['cp', '{key}', '/tmp/x']
+      ['cp', '{key}', '/tmp/x'],
+      // Code in the command behind a file that is loaded first, or as the thing loaded.
+      ['node', '--import', './x.mjs', '-e', 'code'],
+      ['node', '--import=./x.mjs', '-e', 'code'],
+      ['node', '--require', './x.cjs', '--import', './y.mjs', '-pe', 'code'],
+      ['node', '-r', './x.cjs', '-e', 'code'],
+      ['ruby', '-r', './x.rb', '-e', 'code'],
+      ['node', '--import', './x.mjs', '--eval=code'],
+      ['node', '--import', 'data:text/javascript,code', 'run.js'],
+      ['node', '--import= DA\tTA:text/javascript,code', 'run.js'],
+      // Attached to its switch, alone or behind others.
+      ['python3', '-cimport os'],
+      ['python3', '-Icimport os'],
+      ['python3', '-X', 'a.b', '-c', 'code'],
+      ['python3', '-W', 'ignore::a.b', '-c', 'code'],
+      ['perl', '-eprint 1'],
+      ['perl', '-lEsay 1'],
+      ['perl', '-I', './lib', '-e', 'code'],
+      ['perl', '-MData::Dumper;print(7)', 'x.pl'],
+      ['perl', '-Mstrict print(7)', 'x.pl'],
+      ['ruby', '-eputs 1'],
+      ['ruby', '-leputs 1'],
+      ['ruby', '-I', './lib', '-e', 'code'],
+      // Behind a switch with a value of its own.
+      ['node', '--env-file', './x', '-e', 'code'],
+      ['node', '--env_file', './x', '-e', 'code'],
+      ['node', '--title', 'a.b', '-pe', 'code'],
+      ['node', '-C', 'a.b', '--eval', 'code'],
+      ['node', '--experimental_loader', './x.mjs', '-e', 'code'],
+      ['node', '--import', './x.mjs', 'inspect', '-e', 'code'],
+      ['node', '--no-warnings', '--title', '-e', 'code'],
+      ['bun', '--cwd', './x', '-e', 'code'],
+      // What starts node, or a shell.
+      ['tsx', '-e', 'code'],
+      ['tsx', '--tsconfig', './t.json', '--eval=code'],
+      ['ts-node', '-pe', 'code'],
+      ['ts-node', '-P', './t.json', '-e', 'code'],
+      ['npx', '-c', 'code'],
+      ['npx', '-yc', 'code'],
+      ['npx', '--call=code'],
+      ['npx', '-p', 'tsx', '-c', 'code'],
+      ['npx', 'tsx', '-e', 'code'],
+      ['npx', '--yes', 'tsx@4.1.0', '-e', 'code'],
+      ['npx', '--package', 'tsx', '--', 'tsx', '-e', 'code'],
+      // The script itself.
+      ['deno', 'run', 'data:text/javascript,code'],
+      ['deno', 'run', '--import-map', './m.json', 'data:text/javascript,code'],
+      ['bun', 'data:text/javascript,code'],
+      // The same programs under a name with a version.
+      ['/usr/bin/perl5.34', '-eprint 1'],
+      ['/usr/bin/perl5.34'],
+      ['ruby2.6', '-e', 'code'],
+      ['node22', '--import', './x.mjs', '-e', 'code'],
+      ['php8.2', '-r', 'code'],
+      ['php', '-rcode'],
+      ['lua5.4', '-ecode'],
+      // -r loads a file in these: what comes behind it is still looked at.
+      ['node', '-r', 'dotenv/config', '-e', 'code'],
+      ['node', '-r', 'dotenv', '-pe', 'code'],
+      ['node', '-r', 'data:text/javascript,code', 'x.js'],
+      ['ruby', '-r', 'json', '-e', 'code'],
+      ['ruby', '-wr', './x.rb', '-e', 'code'],
+      ['bun', '-r', './a.ts', '-e', 'code'],
+      ['deno', 'run', '-r', 'data:text/javascript,code'],
+      ['deno', '-r', 'eval', 'code'],
+      ['php', '-r', 'code', 'x.php'],
+      ['tsx', 'watch', '-e', 'code'],
+      ['tsx', '--no-warnings', 'script', '-e', 'code'],
+      ['ts-node', '-T', 'script', '-e', 'code'],
+      ['perl', '-MPOSIX qw/floor/;print(7)', 'x.pl'],
+      ['perl', '-MPOSIX qw/floor/,print(7)', 'x.pl'],
+      ['perl', '-MPOSIX "@{[print 7]}"', 'x.pl']
     ])
       expect(refusedCommand(c), c.join(' ')).toBeTruthy()
     for (const c of [
       ['kubectl', '--kubeconfig={key}', 'get', 'pods'],
       ['curl', 'https://x'],
       ['python3', 'deploy.py', '-c', 'prod'],
+      ['node', '--import', '/x/tsx/dist/loader.mjs', 'run.mts'],
+      ['node', '--import', './x.mjs', '--require', './y.cjs', 'run.mts', '-e', 'prod', 'data:x'],
+      ['node', '--import=./x.mjs', './run.mts', '-e', 'prod'],
+      // A script without a dot or a slash: what comes after it is its own.
+      ['node', '--import', './x.mjs', 'deploy', '-e', 'prod'],
+      ['node', 'deploy', '-e', 'prod'],
+      ['node', '--env-file', '.env', 'run.js', '-e', 'prod'],
+      ['node', '--trace-warnings', './run.js', '-e', 'prod'],
+      ['python3', '-u', 'deploy.py', '-c', 'prod'],
+      ['python3', '-W', 'ignore', 'deploy.py', '-c', 'prod'],
+      ['python3', '-Wd', 'deploy.py'],
+      ['python3', '-m', 'pkg.mod', '-c', 'conf'],
+      ['perl', '-w', '-Mstrict', '-MList::Util=sum,max', '-MPOSIX qw(floor)', '-I', './lib', './x.pl', '-e', 'prod'],
+      ['perl', '-d:Trace', './x.pl'],
+      ['ruby', '-rjson', '-W:no-deprecated', '-Eutf-8', './x.rb', '-e', 'prod'],
+      ['ruby', '-Ilib/deep', './x.rb'],
+      ['deno', 'run', '--allow-env', './x.ts', 'data:x'],
+      ['java', '-cp', './a.jar', 'com.x.Main', '-e'],
+      ['tsx', 'run.ts', '-e', 'prod'],
+      ['tsx', 'watch', './run.ts', '-e', 'prod'],
+      ['ts-node', '-r', 'tsconfig-paths/register', 'run.ts', '-e', 'prod'],
+      ['ts-node', '-T', './run.ts'],
+      ['npx', 'vite', 'build', '-c', 'vite.config.ts'],
+      ['npx', '-y', 'eslint', '-c', 'x.js'],
+      ['npx', '-p', 'typescript', 'tsc', '-p', '.'],
+      ['npx', 'tsx', 'run.ts', '-e', 'prod'],
+      ['npx', '@scope/tool', '-e', 'prod'],
+      ['npm', 'run', 'x', '--', '-e', 'prod'],
+      ['node', '-r', 'dotenv/config', 'x.js'],
+      ['node', '-r', 'dotenv/config', 'deploy', '-e', 'prod'],
+      ['node', '-r', './a.cjs', '-r', './b.cjs', './x.js', '-e', 'prod'],
+      ['ruby', '-r', 'json', './x.rb', '-e', 'prod'],
+      ['bun', '-r', './a.ts', 'x.ts', '-e', 'prod'],
+      ['deno', 'run', '-r', './x.ts', '-e', 'prod'],
+      ['tsx', 'script', '-e', 'prod'],
+      ['ts-node', 'script', '-e', 'prod'],
+      ['npx', 'tsx', 'script', '-e', 'prod'],
+      ['perl', '-MPOSIX qw/floor ceil/', 'x.pl'],
+      ['/usr/bin/perl5.34', 'x.pl', '-e', 'prod'],
       ['gh', 'auth', 'login'],
       ['git', 'push']
     ])
@@ -179,6 +296,7 @@ describe('commands that get a key', () => {
   it('knows code an agent may have written', () => {
     expect(runsScript(['npm', 'run', 'x'], '/opt/homebrew/bin/npm', ['/p'])).toBe(true)
     expect(runsScript(['./deploy'], '/p/deploy', ['/p'])).toBe(true)
+    expect(runsScript(['perl5.34', 'x.pl'], '/usr/bin/perl5.34', ['/p'])).toBe(true)
     expect(runsScript(['kubectl'], '/opt/homebrew/bin/kubectl', ['/p'])).toBe(false)
   })
   it('puts paths where the marks are and leaves everything else', () => {

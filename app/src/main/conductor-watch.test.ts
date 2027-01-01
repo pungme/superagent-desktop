@@ -25,7 +25,7 @@ vi.mock('./store', () => ({
   setChatTitle: () => undefined
 }))
 
-const { agentsAtWork, waitsForChecks, finishedAt, promptSince, setStoppedProbe, failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
+const { agentsAtWork, needsThePerson, waitsForChecks, finishedAt, promptSince, setStoppedProbe, failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
 const { mainEditNote } = await import('./main-edits')
 const { enableConductor, connectChat, getConductor } = await import('./conductor-store')
 
@@ -93,9 +93,11 @@ describe('conductor: what the workers say without being asked', () => {
     expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'working' }])
     hookBus.emit('approval', { requestId: 'r1', sessionId: 'wk', toolName: 'Run', preview: 'Run: ls' })
     expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'needs-you', request: 'r1' }])
+    expect(needsThePerson('w1')).toEqual([{ chatId: 'wk', request: 'r1' }])
     expect(promptSince('wk')).toBeGreaterThan(Date.now() - 5000)
     hookBus.emit('approval-end', { requestId: 'r1' })
     expect(promptSince('wk')).toBeUndefined()
+    expect(needsThePerson('w1')).toEqual([])
   })
 
   it('"for CI or a review" only when that is what every waiting agent waits for', () => {

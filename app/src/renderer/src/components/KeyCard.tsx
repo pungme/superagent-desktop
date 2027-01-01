@@ -378,8 +378,8 @@ export function KeyUseCard({
   inside?: boolean
   /** It was answered: this in place of the buttons. */
   answered?: React.ReactNode
-  /** `always`: from now on, for exactly this command. */
-  onAnswer: (yes: boolean, always: boolean) => void
+  /** `always`: from now on, for exactly this command; `hour`: for the next hour, in this conversation. */
+  onAnswer: (yes: boolean, how?: 'always' | 'hour') => void
   boxRef?: React.Ref<HTMLDivElement>
 }): React.JSX.Element {
   const [first, ...rest] = ask.preview.split('\n')
@@ -422,11 +422,13 @@ export function KeyUseCard({
     const look = (): void => {
       const pre = body.current?.querySelector('[data-key-end]')?.getBoundingClientRect()
       if (!pre?.height) return
-      const [out, box] = [
-        body.current!,
-        body.current!.querySelector('.key-scroll') ?? body.current!
-      ].map((x) => x.getBoundingClientRect())
-      const there = pre.bottom <= Math.min(out.bottom, box.bottom, window.innerHeight) + 2
+      // Every box that cuts it off, the decision card's own too. The whole last line (17 px) stands in all of them:
+      // one that was only scrolled past, or is still under an edge, was not seen.
+      const cut = [body.current!, body.current!.querySelector('.key-scroll'), body.current!.closest('.dec-pane')]
+        .flatMap((x) => (x ? [x.getBoundingClientRect()] : []))
+      const there =
+        pre.bottom <= Math.min(...cut.map((r) => r.bottom), window.innerHeight) + 2 &&
+        pre.bottom - 17 >= Math.max(...cut.map((r) => r.top), 0) - 2
       setBelow(!there)
       if (there) setSeen(true)
     }
@@ -434,14 +436,14 @@ export function KeyUseCard({
     const t = setInterval(look, 100)
     return () => clearInterval(t)
   }, [seen, whole])
-  const yes = (e: React.MouseEvent, always: boolean): void => {
+  const yes = (e: React.MouseEvent, how?: 'always' | 'hour'): void => {
     e.stopPropagation()
     if (!isPointerClick({ isTrusted: e.nativeEvent.isTrusted, detail: e.detail })) {
       if (e.nativeEvent.isTrusted) setHelp(true)
       return
     }
     // Measured once more: the card may have moved under the pointer since the last look.
-    if (settled && seen && steady() && !answered) onAnswer(true, always)
+    if (settled && seen && steady() && !answered) onAnswer(true, how)
   }
   const locked = !seen && (!whole || below)
   const wait = !locked
@@ -473,7 +475,7 @@ export function KeyUseCard({
           <span>{agentName} says:</span> <q>{ask.card?.says}</q>
         </p>
         {/* The end that must be seen before a yes: with "Runs in …" under the command, that line. */}
-        <div className="key-what" data-key-end={apart ? '' : undefined}>
+        <div className="key-what">
           {/* Opened, everything scrolls in this one box, a whole number of lines tall. */}
           <div className={open ? 'key-scroll' : undefined} data-testid="key-use-scroll">
             {!open && short?.rows ? (
@@ -486,12 +488,13 @@ export function KeyUseCard({
             {open && (
               <div className="key-more-text" data-testid="key-use-details">
                 <p>{ask.card?.note}</p>
-                <p data-testid="key-use-always-note">{ask.card?.always ?? ask.card?.noAlways}</p>
+                {ask.card?.always && <p data-testid="key-use-always-note">{ask.card.always}</p>}
+                {ask.card?.hour && <p data-testid="key-use-hour-note">{ask.card.hour}</p>}
               </div>
             )}
           </div>
           {apart && (
-            <p className="key-place" data-testid="key-use-where">
+            <p className="key-place" data-testid="key-use-where" data-key-end="">
               {short?.where}
             </p>
           )}
@@ -520,6 +523,9 @@ export function KeyUseCard({
           {ask.why && <p data-testid="key-use-why">{ask.why}</p>}
           {/* How far an Always goes is read before it is pressed. */}
           {short.always && <p data-testid="key-use-always-short">{short.always}</p>}
+          {/* …and why there is none, without a click, as on a saved login's card. */}
+          {ask.card?.noAlways && <p data-testid="key-use-no-always">{ask.card.noAlways}</p>}
+          {short.hour && <p data-testid="key-use-hour-short">{short.hour}</p>}
         </div>
       )}
       {help && (
@@ -534,7 +540,7 @@ export function KeyUseCard({
           data-testid="key-use-deny"
           onClick={(e) => {
             e.stopPropagation()
-            onAnswer(false, false)
+            onAnswer(false)
           }}
         >
           Deny
@@ -546,9 +552,20 @@ export function KeyUseCard({
             data-testid="key-use-always"
             disabled={!settled || !seen}
             title={wait}
-            onClick={(e) => yes(e, true)}
+            onClick={(e) => yes(e, 'always')}
           >
             Always allow
+          </button>
+        )}
+        {ask.card?.hour && (
+          <button
+            className="easy-guard-once"
+            data-testid="key-use-hour"
+            disabled={!settled || !seen}
+            title={wait}
+            onClick={(e) => yes(e, 'hour')}
+          >
+            Allow for 1 hour
           </button>
         )}
         <button
@@ -556,7 +573,7 @@ export function KeyUseCard({
           data-testid="key-use-once"
           disabled={!settled || !seen}
           title={wait}
-          onClick={(e) => yes(e, false)}
+          onClick={(e) => yes(e)}
         >
           Allow once
         </button>

@@ -148,8 +148,10 @@ export function handleSecureRpc(deviceId: string, method: string, params: unknow
       return no('unavailable', 'This phone could not prove it was you, so nothing was allowed. Answer on your Mac.')
     }
   }
-  if (!resolveSecureGate(id, card.command, approve))
-    return no('gone', 'That question is no longer waiting.')
+  const done = resolveSecureGate(id, card.command, approve)
+  if (!done) return no('gone', 'That question is no longer waiting.')
+  if (done === 'changed')
+    return no('unavailable', 'The code or the key changed on your Mac meanwhile, so nothing was allowed. The agent has to ask again.')
   if (approve) allowedFromPhone(card.what)
   return { ok: true }
 }

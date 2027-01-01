@@ -11,6 +11,7 @@ import {
   forgetHttpSecret,
   holdAuth,
   heldPages,
+  heldWhere,
   holdEverywhere,
   HTTP_AUTH_CLOSED,
   HTTP_AUTH_WAIT,
@@ -25,6 +26,7 @@ import {
   scrubHttpSecrets,
   showAddress
 } from './http-auth-guard'
+import { noteIncognito, resetIncognito } from './incognito-ids'
 
 it('holds every tab of the chat until every page has let go', () => {
   const a = {},
@@ -123,4 +125,12 @@ it('never closes an address agents could read before the sign-in', () => {
   closeAddress('w::o', 'http://start.test/b', 'http://127.0.0.1:9')
   expect(isClosedAddress('w::o', 'http://start.test/a')).toBe(false)
   expect(isClosedAddress('w::o', 'http://start.test/b')).toBe(true)
+})
+
+it('names a held page for every chat, but of an incognito one neither its name nor the site', () => {
+  const page = (chat: string): { base: string; site: string } => ({ base: `w::${chat}`, site: 'pond.test' })
+  noteIncognito('secret')
+  expect(heldWhere(page('open'), 'Garden', 'shop')).toBe('pond.test in the chat “Garden” (project shop)')
+  expect(heldWhere(page('secret'), 'Surprise party', 'shop')).toBe('a page in an incognito chat (project shop)')
+  resetIncognito()
 })

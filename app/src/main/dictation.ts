@@ -8,6 +8,7 @@ import {
   type CleanupInput,
   type CleanupResult
 } from '../shared/dictation-cleanup'
+import { isKnownIncognito } from './incognito-ids'
 import { frame } from '../shared/dictation-frames'
 
 /**
@@ -220,14 +221,18 @@ export function registerDictationIpc(): void {
     owner = null
     write('X')
   })
-  ipcMain.handle('dictation:cleanup', (_e, input: CleanupInput) =>
-    cleanup({
-      raw: String(input?.raw ?? ''),
+  ipcMain.handle('dictation:cleanup', (_e, input: CleanupInput) => {
+    const raw = String(input?.raw ?? '')
+    // The window does not ask for an incognito chat; this holds if one ever does.
+    if (typeof input?.chatId === 'string' && isKnownIncognito(input.chatId))
+      return { text: raw.trim(), cleaned: false, ms: 0, why: 'incognito' }
+    return cleanup({
+      raw,
       words: Array.isArray(input?.words) ? input.words.map(String).slice(0, 200) : [],
       before: typeof input?.before === 'string' ? input.before : '',
       context: typeof input?.context === 'string' ? input.context : ''
     })
-  )
+  })
   ipcMain.handle('dictation:system-sounds', () => systemSoundsOn())
   app.on('will-quit', () => proc?.kill())
 }

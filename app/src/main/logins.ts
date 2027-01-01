@@ -17,12 +17,13 @@ import {
 } from './automation'
 import { paneIdOfWebContents } from './browser'
 import { registerLoginHand, siteOfFrame } from './login-hand'
+import { isKnownIncognito, namesIncognito } from './incognito-ids'
 import { HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
 import { callerAllowed } from './peer-pid'
 import { findOnDisk } from './login-disk'
 import { requestLoginApproval, TOOL_WAIT_MS } from './hooks'
 import { isWatchTurn } from './watch-turn'
-import { askSecure } from './secure-ask'
+import { askSecure, openOn } from './secure-ask'
 import { broadcastToWindows, workspaceIdFromPane } from './util'
 import {
   askLine,
@@ -245,6 +246,9 @@ const HANDOVER: Partial<Record<Exclude<FillOutcome, { ok: true }>['code'], strin
     ' Superagent fills only sign-in forms; hand this one to the person with browser_ask_user.'
 }
 
+const NO_ALWAYS_INCOGNITO =
+  'Always for this project is off in an incognito chat: it would keep this site after the chat.'
+
 export function registerLoginTools(
   server: McpServer,
   ctx: {
@@ -346,6 +350,9 @@ export function registerLoginTools(
         if (watch || !vault().allowedAt(meta.id, project, pageAt)) {
           const asker = ctx.chatId ?? ctx.basePane
           const line = askLine(meta, origin!, pageAt)
+          // It would write the site down for good, and an incognito chat leaves nothing.
+          const noAlways =
+            isKnownIncognito(asker) || namesIncognito(ctx.basePane) ? NO_ALWAYS_INCOGNITO : undefined
           const answer = await askSecure(
             {
               chatId: asker,
@@ -355,11 +362,11 @@ export function registerLoginTools(
                 requestLoginApproval(project, asker, line, signal, {
                   ...life,
                   ...(watch ? { why: watchSecretWhy('login') } : {})
-                }),
+                }, noAlways),
               about: `this: ${line}`,
               thenCall: `Open ${pageAt} if it is not open any more, then call sign_in with “${meta.name}” again.`,
               signed: true,
-              ...(watch
+              ...(watch || noAlways
                 ? {}
                 : {
                     onAlways: () => {
@@ -379,15 +386,16 @@ export function registerLoginTools(
             )
           if (answer === 'waiting')
             return text(
-              "Not signed in yet: nobody has answered. The question stays open on the Mac and on the person's phone. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that."
+              `Not signed in yet: nobody has answered. The question stays open ${openOn(asker, ctx.basePane)}. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
             )
-          if (answer === 'deny') {
+          if (answer === 'deny' || answer === 'changed') {
             audit(ctx.chatId, auditLine(meta, origin!, 'once', 'denied'))
             return text(
               `Not signed in: the person said no to using “${meta.name}”. Don't ask again for this; carry on without it or ask them what to do.`
             )
           }
-          how = watch ? 'once' : answer
+          // Watch work always asks; hour/changed are key-only answers.
+          how = !watch && !noAlways && answer === 'always' ? 'always' : 'once'
           if (how === 'always') vault().allow(meta.id, project, pageAt)
         }
         const record = vault().get(meta.id)
@@ -512,7 +520,7 @@ function stepUser(paneId: string, origin: string): string {
 function noteStepUser(e: Electron.IpcMainEvent, raw: unknown): void {
   const site = siteOfFrame(e.senderFrame)
   const paneId = paneIdOfWebContents(e.sender)
-  if (!site.ok || !paneId || agentActing(paneId) || isSealed(paneId)) return
+  if (!site.ok || !paneId || namesIncognito(paneId) || agentActing(paneId) || isSealed(paneId)) return
   const username = (raw as { username?: unknown } | null)?.username
   if (typeof username !== 'string' || !username) return
   stepUsers.set(paneId, { origin: site.origin, username: username.slice(0, 300), at: Date.now() })
@@ -533,7 +541,8 @@ export function captureLogin(
   const site = siteOfFrame(e.senderFrame)
   if (!site.ok) return
   const paneId = paneIdOfWebContents(e.sender)
-  if (!paneId) return
+  // An incognito chat keeps nothing: not asked there, also not for a changed password.
+  if (!paneId || namesIncognito(paneId)) return
   if (agentActing(paneId) || isSealed(paneId)) return
   const origin = site.origin
   const d = raw as { username?: unknown; password?: unknown }

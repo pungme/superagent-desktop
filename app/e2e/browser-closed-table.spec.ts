@@ -365,7 +365,10 @@ test('leaving for a download shows the new-tab page, not the closed one', async 
   await REACH['the signed-in page itself']('gift')
   await type(other('/gift'))
   await expect(window.getByText('gift.bin').first()).toBeVisible()
-  await expect.poll(shown).toContain('data:')
+  // With pages visited before, the window draws their list where the page was (NewTabPage.tsx).
+  const list = window.locator('[data-testid="new-tab"]:visible')
+  await expect.poll(async () => ((await list.count()) ? 'data: with the list over it' : shown())).toContain('data:')
+  await expect.poll(() => tool('browser_evaluate', { expression: 'location.href' })).toContain('data:')
   await expect.poll(() => tool('browser_tabs')).not.toContain(SHUT)
   expect((await tool('browser_evaluate', { expression: PAGE })).includes(passOf('gift'))).toBe(false)
   await nothingKept('gift')

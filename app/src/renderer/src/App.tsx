@@ -74,6 +74,7 @@ import { ReceivedAppSheet, SendAppSheet } from './components/AppShareSheets'
 import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
 import { PromptLibraryHost } from './components/PromptLibrary'
+import { BrowserLibraryHost } from './components/BrowserLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { MeetingPill } from './components/meetings/MeetingsView'
 import { startMeetings } from './lib/meetings'
@@ -1307,6 +1308,10 @@ function App(): React.JSX.Element {
       <PromptLibraryHost
         onOpen={() => setPaletteOpen(false)}
         onInsert={() => setSettingsOpen(false)}
+      />
+      <BrowserLibraryHost
+        onOpen={() => setPaletteOpen(false)}
+        onGo={() => setSettingsOpen(false)}
       />
       <ArchiveToast />
       <MeetingPill />

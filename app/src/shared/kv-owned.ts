@@ -14,6 +14,8 @@ const OWNED = [
   'promptLibrary.',
   // The PR auto-fix chats whose push guard is armed (main/pr-autofix.ts), kept across restarts.
   'prAutofix.',
+  // What each Ship check is about: its folder, its address (main/ship-state.ts).
+  'shipCheck.',
   // What Auto picked for each chat, and what it ran before (main/auto-model.ts).
   'model.auto.',
   'dot.enabled',
@@ -42,6 +44,8 @@ const OWNED = [
   // Each conversation's browser (external-browser.ts). The window's copy used to be written back
   // over main's at every start, so a chat moved back to the built-in browser returned to Brave.
   'browser:',
+  // The Computer's tabs an incognito chat worked in (main/browser-library.ts): a stale copy would save their pages.
+  'browser.privateTabs',
   // The Conductor's one-time icon offer (main/index.ts project:icon-offer): picked or skipped.
   'iconOffer:',
   // A project's icon and the look before its last change, for Undo (main/project-look.ts).

@@ -1,5 +1,6 @@
 import { mailConnected } from './mail'
 import { DESKTOP_WORKSPACE_ID } from './store'
+import { namesIncognito } from './incognito-ids'
 import { NO_SELF_ANSWER_RULE } from '../shared/awaits-person'
 import { TODOS_TOOL_RULE } from '../shared/agent-todos'
 import { HEADLESS_RULE } from '../shared/headless'
@@ -546,6 +547,8 @@ export const MAC_ONLY_NOTE =
 export function buildAppendedPrompt(ctx: PromptContext): string {
   const userApp = userAppProbe(ctx.chatId)
   const lead = conductorProbe(ctx.chatId)
+  // An incognito chat in Chats has a pane of its own and none of the Computer's tools (mcp.ts drivesComputer).
+  const computer = ctx.workspaceId === DESKTOP_WORKSPACE_ID && !namesIncognito(ctx.chatId)
   return [
     lead,
     // A Conductor's agent keeps its list with agent_todos: one to-do rule, not three.
@@ -584,12 +587,13 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
     ctx.browserProject || ctx.workspaceId === DESKTOP_WORKSPACE_ID ? '' : WORKTREE_PROMPT,
     ctx.repoSet ? repoSetPrompt(ctx.repoSet) : '',
     ctx.browserProject ? BROWSER_SYSTEM_PROMPT : '',
-    ctx.browser && ctx.workspaceId !== DESKTOP_WORKSPACE_ID
-      ? realBrowserPrompt(ctx.browser, ctx.openPage)
+    ctx.browser && !computer
+      ? // An incognito chat's page is never named: the prompt is saved as a file (claude/prompt-file.ts).
+        realBrowserPrompt(ctx.browser, namesIncognito(ctx.chatId) ? undefined : ctx.openPage)
       : '',
     // The desktop chat has no project, no board and no repository — it has a
     // computer, and a different set of tools for driving it.
-    ctx.workspaceId === DESKTOP_WORKSPACE_ID && !userApp ? DESKTOP_PROMPT : '',
+    computer && !userApp ? DESKTOP_PROMPT : '',
     userApp
   ]
     .filter(Boolean)

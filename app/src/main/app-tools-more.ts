@@ -1,3 +1,4 @@
+import { chatForOthers, isKnownIncognito } from './incognito-ids'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { findProject } from '../shared/find-project'
@@ -181,7 +182,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
       inputSchema: {}
     },
     async () => {
-      const chats = archivedChats()
+      const chats = archivedChats().filter((c) => !isKnownIncognito(c.id))
       const projects = archivedProjects()
       return said(
         `Archived conversations (${chats.length}):\n${
@@ -209,7 +210,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
       inputSchema: { chatId: z.string().min(1).max(100), favorite: z.boolean() }
     },
     async ({ chatId, favorite }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       const { toggleFavorite } = await import('./favorites-schedule')
       toggleFavorite(chatId, favorite)
@@ -225,7 +226,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       const role = conductorRole(chatId)
       if (role) return conductorRefusal(role)
@@ -249,7 +250,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
       }
     },
     async ({ chatId, project: toProject, workspace }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId)
         return said('That is this conversation; it cannot move itself mid-turn.', true)
@@ -453,7 +454,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
     'app_builds',
     {
       description:
-        'What a project has released and what waits (its Builds view): the newest stable, beta and TestFlight build, a release that runs now with its steps and time left, a failed one, and the changes in no build yet. Read only.',
+        'What a project has released and what waits (its Builds view): the newest stable, beta and TestFlight build, a release that runs now with its steps and time left, a failed one, and the changes in no build yet. With the person\'s App Store Connect key also version, build number and status at Apple (processing, testers, review, refused, live). Read only.',
       inputSchema: { project: z.string().max(200).optional() }
     },
     async ({ project: name }) => {

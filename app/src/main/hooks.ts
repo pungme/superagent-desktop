@@ -1,3 +1,4 @@
+import { isIncognitoSession, isKnownIncognito } from './incognito-ids'
 import { isDirectory, realish } from './real-path'
 import { UPLOAD_TOOL, forgetUpload, uploadCard } from './upload-approval'
 import { riskAfterRead } from '../shared/injection-risk'
@@ -50,6 +51,7 @@ import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
 import { screenBeforeShell } from './screen-guard'
 import { dataCopyText, liveDataBeforeShell } from './live-data'
 import { userAppBeforeTool } from './user-app-guard'
+import { shipBeforeAgent } from './ship-guard'
 import { invoicesBeforeTool } from './invoices-guard'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL } from '../shared/agent-provider'
 import { backgroundCapVerdict } from '../shared/bg-tasks'
@@ -128,6 +130,8 @@ export interface ShownCard {
   card?: ApprovalCard
   /** Why the guard card asks, when it is not that the turn read web content; then it asks each time. */
   why?: string
+  /** A saved login's card: why it has no "Always for this project". */
+  noAlways?: string
   expiresAt: number
 }
 interface PendingGate {
@@ -153,6 +157,14 @@ interface PendingGate {
   shown: ShownCard
   /** A yes is for this one thing, never for the turn (ApprovalCard.once). */
   once?: true
+  /** The card offers "Allow for 1 hour". */
+  hour?: () => boolean
+  /** That was the yes (`resolveKeyHour`), or a yes for code that is no longer there: it allowed nothing. */
+  forHour?: 'hour' | 'hour-changed'
+  /** What "Always allow" on the card does, at the press (`CardLife.onAlways`). */
+  always?: () => 'always' | 'once' | 'changed'
+  /** Is what the card showed still there? Asked at an "Allow once" (`CardLife.onOnce`). */
+  still?: () => boolean
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -301,6 +313,8 @@ export interface ApprovalCard {
   always?: string
   /** Why it is not. */
   noAlways?: string
+  /** "Allow for 1 hour" is offered, on the Mac only, and what it covers (key-hour.ts). */
+  hour?: string
   /** The same in a few lines (shared/keys.ts `shortUse`); the preview and the note stay the whole of it. */
   short?: ShortUse
   /**
@@ -319,6 +333,15 @@ export interface CardLife {
   onOpen?: (requestId: string) => void
   /** The guard card's own reason, when it is not that the turn read web content. Never for the whole turn. */
   why?: string
+  /** "Allow for 1 hour" was pressed (`resolveKeyHour`): gives the hour now, or false when what the card showed changed. */
+  onHour?: () => boolean
+  /**
+   * "Always allow" was pressed on a key's card: keeps it now and says what came of it. 'once': it could not be
+   * written, so the yes is for this once; 'changed': what the card showed is not there any more, nothing is allowed.
+   */
+  onAlways?: () => 'always' | 'once' | 'changed'
+  /** "Allow once" was pressed on a key's card, here or on a phone: false when what it showed is not there any more. */
+  onOnce?: () => boolean
 }
 
 /**
@@ -333,8 +356,9 @@ export function requestKeyUseApproval(
   card: ApprovalCard,
   signal: AbortSignal,
   life?: CardLife
-): Promise<'once' | 'always' | 'deny' | 'expired'> {
+): Promise<'once' | 'hour' | 'changed' | 'always' | 'deny' | 'expired'> {
   let rest = false
+  let press: 'hour' | 'changed' | undefined
   return requestApprovalOutcome(
     workspaceId,
     sessionId,
@@ -347,8 +371,33 @@ export function requestKeyUseApproval(
     false,
     signal,
     card,
-    life
-  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && card.always ? 'always' : 'once'))
+    {
+      ...life,
+      onHour: () => {
+        const given = life?.onHour?.() ?? false
+        press = given ? 'hour' : 'changed'
+        return given
+      },
+      ...(card.always && life?.onAlways
+        ? {
+            onAlways: () => {
+              const r = life.onAlways!()
+              if (r === 'changed') press = r
+              return r
+            }
+          }
+        : {}),
+      onOnce: () => {
+        const still = life?.onOnce?.() ?? true
+        if (!still) press = 'changed'
+        return still
+      }
+    }
+  ).then((o) => {
+    if (press) return press
+    if (o !== 'yes') return o === 'no' ? 'deny' : 'expired'
+    return rest && card.always ? 'always' : 'once'
+  })
 }
 
 /**
@@ -360,7 +409,9 @@ export function requestLoginApproval(
   sessionId: string,
   preview: string,
   signal?: AbortSignal,
-  life?: CardLife
+  life?: CardLife,
+  /** Why "Always" is not offered; then a yes is for once, whatever the window answers. */
+  noAlways?: string
 ): Promise<'once' | 'always' | 'deny' | 'expired'> {
   let rest = false
   return requestApprovalOutcome(
@@ -375,8 +426,9 @@ export function requestLoginApproval(
     false,
     signal,
     undefined,
-    life
-  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest ? 'always' : 'once'))
+    life,
+    noAlways
+  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && !noAlways ? 'always' : 'once'))
 }
 
 // A real permission prompt can wait as long as a person might be away from
@@ -467,7 +519,8 @@ export function requestApprovalOutcome(
   cli = false,
   signal?: AbortSignal,
   card?: ApprovalCard,
-  life?: CardLife
+  life?: CardLife,
+  noAlways?: string
 ): Promise<'yes' | 'no' | 'expired'> {
   if (signal?.aborted) return Promise.resolve('expired')
   // Whoever asks (Codex, Antigravity, a tool of ours): nothing hidden or turned round on the card.
@@ -514,7 +567,8 @@ export function requestApprovalOutcome(
       .then(({ agentLog }) =>
         agentLog(
           'approval-card',
-          (getChatIdBySession(sessionId) ?? sessionId).slice(0, 8),
+          // Whole: agentLog cuts it, and knows an incognito chat's session only by all of it.
+          getChatIdBySession(sessionId) ?? sessionId,
           `${kind === 'guardrail' ? 'injection-check' : cli ? 'cli-permission' : 'permission'} tool=${toolName}`
         )
       )
@@ -569,6 +623,7 @@ export function requestApprovalOutcome(
       kind,
       ...(card ? { card } : {}),
       ...(life?.why ? { why: life.why } : {}),
+      ...(noAlways ? { noAlways } : {}),
       expiresAt
     }
     pendingGates.set(requestId, {
@@ -586,6 +641,9 @@ export function requestApprovalOutcome(
       expiresAt,
       ...(life?.why ? { eachTime: true } : {}),
       ...(card?.once ? { once: true as const } : {}),
+      ...(card?.hour && life?.onHour ? { hour: life.onHour } : {}),
+      ...(life?.onAlways ? { always: life.onAlways } : {}),
+      ...(life?.onOnce ? { still: life.onOnce } : {}),
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
     signal?.addEventListener('abort', close, { once: true })
@@ -697,12 +755,26 @@ export function resolveGate(
   if (approve && Date.now() >= p.expiresAt) return false
   pendingGates.delete(requestId)
   clearTimeout(p.timer)
+  // "Always allow" for a key: kept before anybody is told, so that what they are told is what happened.
+  const always = approve && trustRest ? p.always?.() : undefined
+  if (always === 'once') trustRest = false
+  const lost = approve && !always && !p.forHour && p.still?.() === false
+  if (always === 'changed' || lost) approve = false
   if (p.login) p.login(!!approve && trustRest)
   else if (approve && trustRest) trustTurn(p.sessionId)
   p.resolve(!!approve)
   // Whoever didn't answer sees it settle.
-  const outcome = approve ? 'approved' : 'denied'
-  const how = auto ? 'auto' : approve && trustRest ? (p.login ? 'always' : 'turn') : undefined
+  // A yes for code that changed is neither a yes nor a no of the person's.
+  const changed = lost
+    ? 'once-changed'
+    : always === 'changed'
+      ? 'always-changed'
+      : p.forHour === 'hour-changed'
+        ? p.forHour
+        : undefined
+  const outcome = changed ? 'expired' : approve ? 'approved' : 'denied'
+  const kept = p.forHour ? p.forHour : trustRest ? (p.login ? 'always' : 'turn') : undefined
+  const how = auto ? 'auto' : approve ? kept : changed
   broadcastToWindows('guardrail:resolved', { requestId, outcome, by, how })
   hookBus.emit('approval-end', { requestId, outcome, by, ...(how ? { how } : {}) })
   if (p.macOnly && approve && by !== 'desktop') phoneAllowedMac()
@@ -710,22 +782,39 @@ export function resolveGate(
 }
 
 /**
+ * "Allow for 1 hour", pressed on a key's card in the app's own window (keys.ts `keys:allow-hour`, which checks
+ * that): an answer of its own, so no other yes can become one. `shown`: the text that card drew. Only where
+ * the card offered it, for what waits here now. The same words back as from `answerKeyUse`: 'ok' is answered,
+ * also when the code had changed and it allowed nothing (`how: 'hour-changed'` says so).
+ */
+export function resolveKeyHour(requestId: string, shown: string): 'ok' | 'gone' | 'no' {
+  const p = pendingGates.get(requestId)
+  if (!p) return 'gone'
+  if (!p.hour || !p.login || p.preview !== shown || Date.now() >= p.expiresAt) return 'no'
+  p.forHour = p.hour() ? 'hour' : 'hour-changed'
+  return resolveGate(requestId, p.forHour === 'hour', false, 'desktop') ? 'ok' : 'no'
+}
+
+/**
  * A phone's answer to a key's or a login's card. Called by companion/secure-approvals.ts alone, after
  * it checked the phone's signature over this request and over what its card showed. `preview` is what
  * was signed: it has to be what is waiting here. For this once, never "always"; not after its time,
- * also when a sleeping Mac's timer has not fired yet.
+ * also when a sleeping Mac's timer has not fired yet. 'changed': answered, but what the card showed is not there
+ * any more, so nothing was allowed.
  */
-export function resolveSecureGate(requestId: string, preview: string, approve: boolean): boolean {
+export function resolveSecureGate(requestId: string, preview: string, approve: boolean): boolean | 'changed' {
   const p = pendingGates.get(requestId)
   if (!p?.login || p.preview !== preview || Date.now() >= p.expiresAt) return false
   pendingGates.delete(requestId)
   clearTimeout(p.timer)
+  const lost = approve && p.still?.() === false
   p.login(false)
-  p.resolve(approve)
-  const outcome = approve ? 'approved' : 'denied'
-  broadcastToWindows('guardrail:resolved', { requestId, outcome, by: 'ios' })
-  hookBus.emit('approval-end', { requestId, outcome, by: 'ios' })
-  return true
+  p.resolve(approve && !lost)
+  const outcome = lost ? 'expired' : approve ? 'approved' : 'denied'
+  const how = lost ? { how: 'once-changed' } : {}
+  broadcastToWindows('guardrail:resolved', { requestId, outcome, by: 'ios', ...how })
+  hookBus.emit('approval-end', { requestId, outcome, by: 'ios', ...how })
+  return lost ? 'changed' : true
 }
 
 /**
@@ -808,14 +897,15 @@ async function judgePreTool(
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
   const useId = typeof body.tool_use_id === 'string' ? body.tool_use_id : ''
-  const askHeld = async (what: string, why?: string): Promise<boolean> => {
+  const askHeld = async (what: string, why?: string, as?: string): Promise<boolean> => {
     if (useId) heldByHook.add(useId)
     const yes = await requestApproval(
       workspaceId,
       sessionId,
-      toolName,
+      as ?? toolName,
       what,
-      'guardrail',
+      // Words of its own, and no "for this turn".
+      as ? 'permission' : 'guardrail',
       undefined,
       false,
       why ? { ...life, why } : life
@@ -836,6 +926,9 @@ async function judgePreTool(
   // What the person keeps in their apps is not read off the disk (shared/user-app-guard.ts).
   const kept = userAppBeforeTool(toolName, body.tool_input, chatId, body.cwd)
   if (kept) return DENY_JSON(kept)
+  // Ship check looks and tries: no push, no release, no edit of the project (shared/ship-check.ts).
+  const checking = shipBeforeAgent(chatId, toolName, body.tool_input, typeof body.cwd === 'string' ? body.cwd : undefined)
+  if (checking && 'no' in checking) return DENY_JSON(checking.no)
   const bills = invoicesBeforeTool(chatId, toolName, body.tool_input)
   if (bills) return DENY_JSON(bills)
   // A test this agent is judged by is never edited by it (shared/judged-tests.ts).
@@ -888,6 +981,10 @@ async function judgePreTool(
   // An Apple Watch message started this turn: a release, deploy, merge, push to a main branch or
   // deletion is asked about, once, whatever the turn read (watch-turn.ts).
   const act = watchAct(chatId, toolName, body.tool_input, body.cwd)
+  const line = act ? WATCH_CARD_LINE : ''
+  // Not on Ship check's short list, and nothing that is always refused: the person says, each time.
+  if (checking?.as) return (await askHeld(checking.ask, undefined, checking.as)) ? '' : DENY_JSON(SHIP_DENY_REASON)
+  if (checking) return (await askHeld(line + toolPreview(toolName, body.tool_input) + (checking.note ? `\n# ${checking.note}` : ''), act ? watchWhy(act) : undefined)) ? '' : DENY_JSON(SHIP_DENY_REASON)
   if (act) {
     const yes = await askHeld(WATCH_CARD_LINE + toolPreview(toolName, body.tool_input), watchWhy(act))
     return yes ? '' : DENY_JSON(WATCH_DENY_REASON)
@@ -926,6 +1023,8 @@ async function judgePreTool(
   return DENY_JSON(GATE_DENY_REASON)
 }
 
+const SHIP_DENY_REASON =
+  'Not allowed by the person. Do not try it another way: put what you could not do into "skipped", and go on.'
 /** What this tool call would do that the Watch message behind the turn does not allow, or null. */
 function watchAct(
   chatId: string | null | undefined,
@@ -990,8 +1089,11 @@ async function decideAntigravityTool(
   if (live) return agyDecision('deny', live)
   const kept = userAppBeforeTool(call.name, call.input, chatId, undefined)
   if (kept) return agyDecision('deny', kept)
+  const checking = shipBeforeAgent(chatId, call.name, call.input)
+  if (checking && 'no' in checking) return agyDecision('deny', checking.no)
   const bills = invoicesBeforeTool(chatId, call.name, call.input)
   if (bills) return agyDecision('deny', bills)
+  if (checking) return (await (checking.as ? requestApproval(workspaceId, key, checking.as, checking.ask, 'permission') : requestApproval(workspaceId, key, call.name, preview))) ? agyDecision('allow') : agyDecision('deny', SHIP_DENY_REASON)
   const sim = await simulatorBeforeShell(call.name, call.input, chatId)
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)
@@ -1076,6 +1178,16 @@ function stopLine(sessionId: string | undefined): string | undefined {
   }
 }
 
+function incognitoSession(sessionId: string | undefined): boolean {
+  if (!sessionId) return false
+  if (isIncognitoSession(sessionId)) return true
+  try {
+    return isKnownIncognito(getChatIdBySession(sessionId) ?? '')
+  } catch {
+    return false
+  }
+}
+
 /**
  * Report one agent lifecycle beat: the workspace's status badge, the companion's
  * event feed, and the desktop notifications for "needs you" and "is done".
@@ -1093,6 +1205,8 @@ export function reportAgentLifecycle(
 ): void {
   const status = EVENT_STATUS[event]
   const sessionId = typeof body.session_id === 'string' ? body.session_id : undefined
+  // macOS keeps its notifications: one about an incognito chat says no word of it, also after a delete.
+  const secret = incognitoSession(sessionId)
 
   broadcastToWindows('hook:event', { workspaceId, event, status, sessionId, body })
   hookBus.emit('event', {
@@ -1112,9 +1226,10 @@ export function reportAgentLifecycle(
     const focused = BrowserWindow.getFocusedWindow()
     if (!focused && Notification.isSupported() && notifyPrefs.needsYou && inActiveSpace(workspaceId)) {
       const agent = agentNameFor(sessionId)
-      const message = typeof body.message === 'string' ? body.message : `${agent} needs your input`
+      const message =
+        !secret && typeof body.message === 'string' ? body.message : `${agent} needs your input`
       const name = getWorkspaceName(workspaceId)
-      const about = sessionId ? getChatTitleBySession(sessionId) : undefined
+      const about = secret ? 'An incognito chat' : sessionId ? getChatTitleBySession(sessionId) : undefined
       // Which project, and which conversation within it — with several agents
       // running, "needs you" alone doesn't say where to look.
       const n = new Notification({
@@ -1146,8 +1261,8 @@ export function reportAgentLifecycle(
       const name = getWorkspaceName(workspaceId)
       // Chats name themselves after what they turned out to be about, so the
       // title is the closest thing we have to "what was it about".
-      const about = sessionId ? getChatTitleBySession(sessionId) : undefined
-      const reply = stopLine(sessionId)
+      const about = secret ? 'An incognito chat' : sessionId ? getChatTitleBySession(sessionId) : undefined
+      const reply = secret ? undefined : stopLine(sessionId)
       const agent = agentNameFor(sessionId)
       const n = new Notification({
         title: name ? `${agent} is done — ${name}` : `Superagent — ${agent} is done`,
@@ -1435,6 +1550,19 @@ const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop',
 
 type HookSettings = { hooks?: Record<string, unknown[]> } & Record<string, unknown>
 
+const PRE_TOOLS =
+  'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__ship_look|mcp__cove-browser__invoices_(look|open)|mcp__cove-browser__mail_(accounts|search|read|draft|send)'
+
+/**
+ * Ship check's own conversation: every other tool is asked about too, whatever server or later version of
+ * the CLI brings it. Only there: each asked tool costs every chat a moment.
+ */
+export function everyToolHook(scriptPath = hookScriptPath(), platform: NodeJS.Platform = process.platform): Record<string, unknown> {
+  const longer = platform !== 'win32'
+  const cmd = hookCommand(scriptPath, 'PreToolUse', platform)
+  return { PreToolUse: [{ matcher: `^(?!(${PRE_TOOLS})$).+$`, hooks: [{ type: 'command', command: longer ? `${cmd} ${HOOK_WAIT_S}` : cmd, timeout: longer ? HOOK_WAIT_S * 2 : 600 }] }] }
+}
+
 /** Pure: additively merge Superagent's hooks into a settings object. Idempotent; preserves the user's own hooks. */
 export function mergeCoveHooks(
   settings: HookSettings,
@@ -1466,8 +1594,7 @@ export function mergeCoveHooks(
   // Grep and Glob are here for a chat in a folder of repos, whose search would
   // otherwise pass over every repo it only links to (copy-on-write.ts).
   addEntry('PreToolUse', {
-    matcher:
-      'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__mail_(accounts|search|read|draft|send)|' + WATCHED_MCP,
+    matcher: `${PRE_TOOLS}|${WATCHED_MCP}`,
     hooks: [asking('PreToolUse')]
   })
   // Real tool approvals, for chats running in the "Ask" mode: Claude Code asks

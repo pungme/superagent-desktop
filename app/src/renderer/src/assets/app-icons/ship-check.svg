@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Ship check">
+<defs><clipPath id="sa-ship-check-clip"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z"/></clipPath><linearGradient id="sa-ship-check-bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#4FE0A0"/><stop offset="1" stop-color="#06804A"/></linearGradient><linearGradient id="sa-ship-check-w" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#DDF7E9"/></linearGradient><linearGradient id="sa-ship-check-o" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFB545"/><stop offset="1" stop-color="#F2741B"/></linearGradient><filter id="sa-ship-check-sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#003D22" flood-opacity=".38"/></filter></defs>
+<g clip-path="url(#sa-ship-check-clip)"><path d="M0 0H120V120H0Z" fill="url(#sa-ship-check-bg)"/>
+<g filter="url(#sa-ship-check-sh)"><rect x="29" y="15" width="50" height="90" rx="12" fill="#0B3A25"/><rect x="33.500" y="19.500" width="41" height="81" rx="8" fill="url(#sa-ship-check-w)"/></g>
+<rect x="46" y="23" width="16" height="4.500" rx="2.250" fill="#0B3A25"/>
+<path d="M43 57L51 65L65 48" fill="none" stroke="#0A9155" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><rect x="42" y="77" width="24" height="5" rx="2.500" fill="#A9DDC2"/><rect x="42" y="86" width="15" height="5" rx="2.500" fill="#A9DDC2"/>
+<g filter="url(#sa-ship-check-sh)"><path d="M58 89L107 58L93 103L80 94L73 103L71 91Z" fill="url(#sa-ship-check-o)" stroke="#fff" stroke-width="4" stroke-linejoin="round"/></g><path d="M71 91L101 65L80 94" fill="#FFE3B8"/>
+<path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="none" stroke="#fff" stroke-opacity="0.16" stroke-width="1.6"/></g>
+</svg>

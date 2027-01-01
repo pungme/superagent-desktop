@@ -1,3 +1,4 @@
+import { nameForOthers } from './incognito-ids'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { sayDoing } from './user-app-start'
 import { z } from 'zod'
@@ -195,7 +196,7 @@ export function registerUserAppTools(
       }
       const r = await makeUserApp({
         ...a,
-        from: { chatId: ctx.chatId, title: chat?.title ?? '' }
+        from: { chatId: ctx.chatId, title: (ctx.chatId && nameForOthers(ctx.chatId, chat?.title)) || '' }
       })
       return r.error
         ? said(`"${r.app.name}" is on the Agents page (id ${r.app.id}), but it did not start: ${r.error}`, true)

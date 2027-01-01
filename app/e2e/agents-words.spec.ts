@@ -66,12 +66,13 @@ for (const real of [false, true])
               .split('\n')
               .filter((t) => /\bapps?\b/i.test(t) && !t.startsWith('/')) // a folder's path is no wording
           )
-        if (!real) for (const c of ['follow-ups', 'bills']) await page.evaluate((c) => window.cove.userApps.addOurs(c, false), c)
+        if (!real) for (const c of ['follow-ups', 'bills', 'ship-check', 'invoices']) await page.evaluate((c) => window.cove.userApps.addOurs(c, false), c)
         await opened('apps')
         const store = page.getByTestId('apps-page')
         await expect(store.locator('h1')).toHaveText('Agents that do the work')
         await expect(page.getByTestId('sidebar-apps')).toContainText('Agents')
-        if (!real) expect((await store.innerText()).match(/.*\bapps?\b.*/gi)).toBeNull()
+        // Ship check looks at an app the person builds: that one stays an app.
+        if (!real) expect([...new Set((await store.innerText()).match(/.*\bapps?\b.*/gi) ?? [])]).toEqual(['Opens your app like a new user and shows what goes wrong'])
         await shot('page')
 
         await search('apps')
@@ -102,6 +103,21 @@ for (const real of [false, true])
           await page.waitForTimeout(1500)
           expect(await saysApp(page.locator('body'))).toEqual([])
           await shot('open')
+          // Ship check's first screen and its page: "app" only for the one it checks.
+          await opened('apps')
+          await page.getByRole('region', { name: 'Your agents' }).getByText('Ship check', { exact: true }).click()
+          await expect(page.getByTestId('app-first')).toBeVisible()
+          await page.waitForTimeout(800)
+          const CHECKED = [/an? app that is online/i, /^Opening a page can already change something if your app is built that way/, /errors the app hides/, /your app runs its own start command/i, /^Opens your app like a new user/, /opens your app’s screens like a new user/]
+          expect((await saysApp(page.locator('body'))).filter((l) => !CHECKED.some((ok) => ok.test(l)))).toEqual([])
+          await shot('ship-check')
+          // Get my invoices, beside it on the page: its first screen.
+          await opened('apps')
+          await page.getByRole('region', { name: 'Your agents' }).getByText('Get my invoices', { exact: true }).click()
+          await expect(page.getByTestId('app-first')).toBeVisible()
+          await page.waitForTimeout(800)
+          expect(await saysApp(page.locator('body'))).toEqual([])
+          await shot('invoices')
           // Meetings, which Superagent draws itself: opened from here, and nothing in it is pressed.
           await page.evaluate(async () => {
             const m = await window.cove.userApps.addOurs('meetings', false)

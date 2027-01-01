@@ -13,6 +13,7 @@ import { beforeSimAppUse, beforeSimAppHandoff, simAppNote } from './sim-app-acti
  *    Until the results are in, `judgeRuns` watches that agent: closed, stopped, cut off, no boot = they go back in line.
  *  - `simHolds` / `freeSimulatorOf`: what the Conductor's state block lists, and its tool to free a holder.
  */
+import { isKnownIncognito } from './incognito-ids'
 import { EventEmitter } from 'events'
 import { ipcMain } from 'electron'
 import { getChat, getDb } from './store'
@@ -63,6 +64,7 @@ import { JoinedRuns, type JoinedRun } from './sim-joined'
 
 /** "#201 Wrapped 2026 build + launch", as the Conductor names an agent. */
 export function agentLabel(chatId: string): string {
+  if (isKnownIncognito(chatId)) return 'an incognito chat'
   try {
     const r = getDb()
       .prepare('SELECT title, ticketNumber AS t FROM chats WHERE id = ?')

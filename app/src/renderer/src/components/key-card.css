@@ -303,6 +303,7 @@
 .key-use .easy-guard-actions {
   flex: none;
   flex-wrap: wrap;
+  justify-content: flex-end;
   padding-top: 9px;
 }
 .key-use .easy-guard-actions button {

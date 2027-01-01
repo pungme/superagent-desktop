@@ -86,6 +86,10 @@ export interface KeyMeta {
   useCount: number
   /** Commands the person said "Always allow" to. `wide`: also when the code behind them changes. */
   allowed?: { id: string; label: string; wide?: true }[]
+  /** Superagent's own (the App Store Connect key of the Builds page): no agent can use it. The projects. */
+  own?: string[]
+  /** "Allow for 1 hour" that still runs (main/key-hour.ts). `chat`: the conversation it is for. */
+  hours?: { id: string; label: string; chat: string; until: number }[]
 }
 
 export const KEY_MAX = 256 * 1024
@@ -242,7 +246,7 @@ const REFUSED = new Set(
   ).split(' ')
 )
 const INTERPRETER =
-  /^(python|python\d[\d.]*|pypy\d*|node|nodejs|deno|bun|ruby|perl|php|lua|swift|tclsh|rscript|java|go)$/
+  /^((python|pypy|node|nodejs|ruby|perl|php|lua|tclsh)[\d.]*|deno|bun|swift|rscript|java|go)$/
 const RUNNER =
   /^(git|npm|npx|pnpm|yarn|bunx|make|gmake|just|rake|gradle|gradlew|mvn|cargo|uv|uvx|poetry|pipx|pip\d*|tsx|ts-node|task|docker|docker-compose|podman)$/
 /** Tools that load code or settings from the folder they run in (terraform's *.tf, a chart, a playbook). */
@@ -262,12 +266,121 @@ export const runsCode = (program: string): boolean => {
   return INTERPRETER.test(n) || RUNNER.test(n)
 }
 const INLINE =
-  /^(-c|-e|-p|-r|-E|-pe|-ne|-i|--eval|--print|--interactive|eval|repl)$|^-[a-zA-Z]*[ce]$/
+  /^(-c|-e|-p|-r|-E|-pe|-ne|-i|--eval|--print|--interactive|eval|repl)$|^-[a-zA-Z]*[ce]$|^--(eval|print)=/
+/** Switches whose next word is code loaded first, not the script: `--import ./x.mjs -e "…"`. */
+const LOADS = /^(-r|--(import|require|preload|(experimental-)?loader))$/
+/** Code written as an address (`--import data:text/javascript,…`). Blanks in it are dropped, as node does. */
+const isDataUrl = (a: string): boolean =>
+  // eslint-disable-next-line no-control-regex
+  /^(--[a-z-]+=)?data:/i.test(a.replace(/[\0-\x20]/g, ''))
 
-/** An interpreter's own arguments: what comes before the script it runs. */
-function beforeScript(argv: string[]): string[] {
-  const at = argv.findIndex((a, i) => i > 0 && !a.startsWith('-') && /[/.]/.test(a))
-  return argv.slice(1, at < 0 ? undefined : at)
+/** node's switches that take the next word as their value (its own list, 22.23), beside those in LOADS. */
+const NODE_TAKES = new RegExp(
+  '^(-C|--(' +
+    'conditions|title|run|input-type|env-file(-if-exists)?|(inspect|debug)-port|inspect-publish-uid|' +
+    'watch-(path|kill-signal)|test-(concurrency|timeout|shard|(name|skip)-pattern|reporter(-destination)?|coverage-\\w+)|' +
+    '(diagnostic|report|icu-data|cpu-prof|heap-prof)-dir|(cpu|heap)-prof-(name|interval)|report-(filename|signal)|' +
+    'redirect-warnings|disable-(warning|proto)|unhandled-rejections|dns-result-order|trace-(require-module|event-(categories|file-pattern))|' +
+    'tls-(cipher-list|keylog)|openssl-config|secure-heap(-min)?|use-largepages|v8-pool-size|stack-trace-limit|' +
+    'max-(http-header-size|old-space-size-percentage)|heapsnapshot-(signal|near-heap-limit)|snapshot-blob|build-snapshot-config|' +
+    'localstorage-file|allow-fs-(read|write)|security-revert|network-family-autoselection-attempt-timeout|' +
+    'experimental-(config-file|sea-config|default-type|test-isolation)))$'
+)
+/**
+ * Beside INLINE: `code`, how else a language takes code in a switch (attached: `-cimport os`), and `takes`, the
+ * switches whose next word is a value and not the script. `only`: its `-r` or `-c` mean something else, so not INLINE.
+ * `r`: what its `-r` does instead of taking code: loads the file named next, or stands alone. `first`: a first word
+ * without a dot or slash is the script too, but for these.
+ */
+const SWITCHES: {
+  name: RegExp
+  code?: RegExp
+  takes?: RegExp
+  only?: true
+  r?: 'loads' | 'alone'
+  first?: RegExp
+}[] = [
+  { name: /^(python|pypy)[\d.]*$/, code: /^-[^-cmWX]*c/, takes: /^-[^-cmWX]*[WX]$/ },
+  {
+    name: /^perl[\d.]*$/,
+    // `-MPOSIX`, `-MList::Util=sum` and `-M'POSIX qw(floor)'` name a module; anything more is run as code.
+    code: /^-[^-mMIxFDiV:]*([eE]|[mM](?!-?[\w:.]+(=.*| +[\d.]+| +qw(\([\w\s:]*\)|\/[\w\s:]*\/))?$))/s,
+    takes: /^-[^-CmMIxFDiV:]*I$/
+  },
+  // Not `-E…`: that is ruby's text encoding.
+  { name: /^ruby[\d.]*$/, code: /^-[^-CEFiIrxX:]*e/, takes: /^-[^-CEFiIrxX:]*[CIXr]$/, r: 'loads' },
+  { name: /^php[\d.]*$/, code: /^-r/ },
+  { name: /^lua[\d.]*$/, code: /^-e/ },
+  { name: /^(node|nodejs)[\d.]*$/, takes: NODE_TAKES, r: 'loads', first: /^(inspect|debug)$/ },
+  { name: /^deno$/, takes: /^--(import-map|config|lock|cert|location|env-file)$/, r: 'alone' },
+  {
+    name: /^bun$/,
+    takes: /^(-d|-l|--(cwd|config|env-file|define|conditions|tsconfig-override))$/,
+    r: 'loads'
+  },
+  {
+    name: /^tsx$/,
+    code: /^(-e|-p|-pe|--(eval|print)(=.*)?)$/s,
+    takes: new RegExp(`${NODE_TAKES.source}|^--tsconfig$`),
+    only: true,
+    first: /^(watch|inspect|debug)$/
+  },
+  {
+    name: /^ts-node(-esm|-script|-transpile-only|-cwd)?$/,
+    code: /^(-[a-zA-Z]*e|-p|--(eval|print)(=.*)?)$/s,
+    takes: /^(-[POCI]|--(project|compiler-options|compiler|ignore|ignore-diagnostics|cwd|script-mode))$/,
+    only: true,
+    first: /^$/
+  }
+]
+
+/** Code written in the command itself, before the script it runs. What comes after that is the script's own. */
+function inlineCode(argv: string[]): boolean {
+  const base = baseOf(argv[0] ?? '')
+  if (base === 'npx') return npxCode(argv)
+  const own = SWITCHES.find((x) => x.name.test(base))
+  if (!own?.only && !INTERPRETER.test(base)) return false
+  // No switch before the next word could own it: with `first` that word is the script, whatever it is called.
+  let free = true
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]
+    // node reads --env_file as --env-file.
+    const flag = a.startsWith('--') ? a.replace(/_/g, '-') : a
+    if (isDataUrl(a) || own?.code?.test(flag)) return true
+    if (a.startsWith('-')) {
+      if (!own?.only && INLINE.test(flag) && !(own?.r && flag === '-r')) return true
+      const loads = LOADS.test(flag) && !(own?.r === 'alone' && flag === '-r')
+      free = loads || !!own?.takes?.test(flag)
+      // A value that looks like a switch is looked at as one.
+      if (free && argv[i + 1] !== undefined && !argv[i + 1].startsWith('-')) {
+        i++
+        if (loads && isDataUrl(argv[i])) return true
+      }
+      continue
+    }
+    if (/[/.]/.test(a) || (free && own?.first && !own.first.test(a))) return false
+    if (!own?.only && INLINE.test(a)) return true
+    free = false
+  }
+  return false
+}
+
+const NPX_ALONE =
+  /^(-[yqsdvhf]+|--(yes|no|no-.+|quiet|silent|verbose|force|offline|prefer-offline|prefer-online|ignore-scripts|legacy-peer-deps|workspaces|include-workspace-root))$/
+/** `npx -c "…"` is a line for a shell; else npx starts a program, and that may be one of ours: `npx tsx -e "…"`. */
+function npxCode(argv: string[]): boolean {
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]
+    if (a !== '--' && a.startsWith('-')) {
+      if (/^--?(c|call?)(=|$)|^-[a-z]*c$/.test(a)) return true
+      if (!a.includes('=') && !NPX_ALONE.test(a) && !argv[i + 1]?.startsWith('-')) i++
+      continue
+    }
+    const [program, ...rest] = argv.slice(a === '--' ? i + 1 : i)
+    // tsx@4 is tsx.
+    return !!program && inlineCode([program.replace(/(.)@[^/]*$/, '$1'), ...rest])
+  }
+  return false
 }
 
 /** Why this command never gets a key, or null. */
@@ -277,10 +390,7 @@ export function refusedCommand(argv: string[]): string | null {
   // Homebrew's GNU tools carry a g in front (gcat, gbase64).
   if (REFUSED.has(base) || (base.startsWith('g') && REFUSED.has(base.slice(1))))
     return `${base} only prints, copies or passes on what it is given, so it never gets a key. Give the key to the program that needs it, directly (no shell, no pipes)`
-  if (
-    INTERPRETER.test(base) &&
-    (argv.length === 1 || beforeScript(argv).some((a) => INLINE.test(a)))
-  )
+  if ((INTERPRETER.test(base) && argv.length === 1) || inlineCode(argv))
     return `${base} with code in the command itself never gets a key. Put the code in a file in the project and run that file`
   return null
 }
@@ -438,6 +548,8 @@ export interface ShortUse {
   code?: boolean
   /** What "Always allow" would cover, when it is offered. */
   always?: string
+  /** The same for "Allow for 1 hour". */
+  hour?: string
   /** The same as `what` and `where`, part by part. Only when nothing is cut and no text is around the key. */
   rows?: ShortRows
 }
@@ -502,6 +614,8 @@ export function shortUse(
     /** A program is where an agent could have put or changed it (main/key-place.ts). */
     loose?: boolean
     always?: 'script' | 'program' | 'wide'
+    /** "Allow for 1 hour" is offered. */
+    hour?: boolean
   }
 ): ShortUse {
   // The program always from the root or the home folder: which one it is has to be seen.
@@ -561,6 +675,14 @@ export function shortUse(
                 ? 'Always allow: just this command, for every agent here. Only the script’s folder is checked.'
                 : 'Always allow: just this command, for every agent here.'
         }
+      : {}),
+    ...(o.hour
+      ? {
+          hour:
+            o.always === 'wide'
+              ? 'Allow for 1 hour: the same, but only in this conversation.'
+              : 'Allow for 1 hour: just this command, only in this conversation, even when its code or files change. An agent that can edit them can use the key without asking until then.'
+        }
       : {})
   }
 }
@@ -596,6 +718,10 @@ export function alwaysNote(kind: 'script' | 'program' | 'wide'): string {
     ? 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, or code in the script’s folder changes. Packages, settings and other files are not checked, so an agent that can edit this project could still misuse the key. Take it back in Settings → Logins.'
     : 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, the program or a file it names changes. Take it back in Settings → Logins.'
 }
+
+/** Beside "Allow for 1 hour" on the card (main/key-hour.ts). */
+export const HOUR_NOTE =
+  'Allow for 1 hour covers this exact command, in this conversation only, even when its code or files change. Until then an agent that can edit them can use the key without asking. Closing the conversation, quitting, or Remove in Settings → Logins ends it sooner.'
 
 /** The mark in the args where a pipe's or a file's path goes: {key} or {key1} for the first, {key2}… */
 export function putPaths(arg: string, paths: (string | null)[]): string {

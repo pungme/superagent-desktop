@@ -1,4 +1,5 @@
 import type { CardLife } from './hooks'
+import { namesIncognito } from './incognito-ids'
 
 /**
  * A question that waits longer than the agent's call can: about a key or a saved login, and from our
@@ -16,8 +17,8 @@ export const GRANT_MS = 10 * 60_000
 export const AGAIN_MS = 24 * 60 * 60_000
 export const QUESTIONS_PER_CHAT = 3
 
-type Answer = 'once' | 'always' | 'deny' | 'expired'
-export type AskResult = 'once' | 'always' | 'deny' | 'waiting' | 'cancelled' | 'full'
+type Answer = 'once' | 'hour' | 'changed' | 'always' | 'deny' | 'expired'
+export type AskResult = 'once' | 'hour' | 'changed' | 'always' | 'deny' | 'waiting' | 'cancelled' | 'full'
 
 export interface Question {
   chatId: string
@@ -30,7 +31,7 @@ export interface Question {
   about: string
   /** What the agent does with a late yes. */
   thenCall: string
-  /** "Always", chosen on the Mac after the call had ended: keeps it, and says whether it is kept. */
+  /** "Always", chosen on the Mac after the call had ended: keeps it, and says whether it is kept. A key's is kept at the press (`CardLife.onAlways`). */
   onAlways?: () => boolean
   /** What it uses (key ids): an unused yes goes when one of them is replaced, deleted or taken back. */
   refs?: string[]
@@ -38,6 +39,8 @@ export interface Question {
   signed?: boolean
   /** Before it is put up again: is it still the same question? */
   still?: () => boolean
+  /** What it was about is gone (its key was replaced): a yes after the call had ended is for nothing. */
+  void?: () => boolean
 }
 
 interface Open {
@@ -48,11 +51,15 @@ interface Open {
 }
 
 const open = new Map<string, Open>()
-const grants = new Map<string, { until: number; refs: string[] }>()
+const grants = new Map<string, { until: number; refs: string[]; workspaceId: string }>()
 /** Questions nobody answered in time, by the request id their card had. */
 const lapsed = new Map<string, { q: Question; until: number }>()
 
 const keyOf = (q: Pick<Question, 'chatId' | 'mark'>): string => `${q.chatId}\n${q.mark}`
+
+/** Where a question nobody answered yet stays open, for its agent. An incognito chat's is on no phone. */
+export const openOn = (...chat: (string | null | undefined)[]): string =>
+  chat.some(namesIncognito) ? 'on the Mac' : "on the Mac and on the person's phone"
 
 /** A message from Superagent into a chat (index.ts hands in the phone's own way of sending). */
 let tell: (chatId: string, text: string) => Promise<unknown> = async () => undefined
@@ -77,15 +84,28 @@ function raise(q: Question): Open {
       }
       if (o.waiter) return o.waiter(a)
       // The call that asked is over: the yes waits for the next one, the agent is told either way.
-      const kept = a === 'always' && !!q.onAlways?.()
+      if (a === 'changed' || (a !== 'deny' && q.void?.())) {
+        const late = `The person allowed ${q.about}, but what it was for was ${a === 'changed' ? 'changed or ' : ''}replaced meanwhile, so that yes does not count. ${q.thenCall}`
+        void tell(q.chatId, `[Superagent] ${late}`).catch(() => undefined)
+        return
+      }
+      const hour = a === 'hour'
+      const kept = hour || (a === 'always' && (q.onAlways?.() ?? true))
       // A kept Always answers the next call by itself. A spare yes beside it would outlive taking it back.
-      if (a !== 'deny' && !kept) grants.set(key, { until: Date.now() + GRANT_MS, refs: q.refs ?? [] })
+      if (a !== 'deny' && !kept)
+        grants.set(key, {
+          until: Date.now() + GRANT_MS,
+          refs: q.refs ?? [],
+          workspaceId: q.workspaceId
+        })
       const text =
         a === 'deny'
           ? `The person said no to ${q.about}. Do not ask again for this; carry on without it or ask them what to do.`
-          : kept
-            ? `The person allowed ${q.about}, also from now on. ${q.thenCall}`
-            : `The person allowed ${q.about}, once. ${q.thenCall} The yes is good for ten minutes and for exactly that.`
+          : hour
+            ? `The person allowed ${q.about}, for one hour from now. ${q.thenCall}`
+            : kept
+              ? `The person allowed ${q.about}, also from now on. ${q.thenCall}`
+              : `The person allowed ${q.about}, once. ${q.thenCall} The yes is good for ten minutes and for exactly that.`
       void tell(q.chatId, `[Superagent] ${text}`).catch(() => undefined)
     })
   return o
@@ -150,6 +170,7 @@ export function dropSecureAsks(chatOrWorkspace: string): void {
     open.delete(keyOf(o.q))
     o.ctl.abort()
   }
-  for (const k of [...grants.keys()]) if (k.startsWith(`${chatOrWorkspace}\n`)) grants.delete(k)
+  for (const [k, g] of [...grants])
+    if (g.workspaceId === chatOrWorkspace || k.startsWith(`${chatOrWorkspace}\n`)) grants.delete(k)
   for (const [id, l] of lapsed) if (of(l.q)) lapsed.delete(id)
 }

@@ -16,6 +16,7 @@ import { describeRepoSet } from '../repo-set'
 import { workspaceMcpUrl } from '../mcp'
 import { toolPreview } from '../guardrail'
 import { requestApproval, reportAgentLifecycle } from '../hooks'
+import { shipAppId, shipBeforeAgent } from '../ship-guard'
 import { WATCH_CARD_LINE, isWatchTurn, watchActOf, watchToolAct, watchWhy } from '../watch-turn'
 import { UNREAD, type WatchAct } from '../watch-acts'
 import { computerShellVerdict } from '../computer-guard'
@@ -84,7 +85,8 @@ export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions 
     cwd: opts.cwd || os.homedir(),
     ...(opts.model ? { model: opts.model } : {}),
     sandbox,
-    approvalPolicy,
+    // Codex has no hook: Ship check's commands come by here only when it has to ask for them (onRequest below).
+    approvalPolicy: shipAppId(opts.chatId) ? 'untrusted' : approvalPolicy,
     developerInstructions:
       buildAppendedPrompt({
         chatId: opts.chatId,
@@ -107,7 +109,9 @@ export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions 
     // keyboard that the user was never asked about here and ⌥Esc does not
     // stop, so it is turned off: using the Mac goes through Superagent's tools.
     config: {
-      features: { computer_use: false },
+      // A check uses no connected service, no browser of Codex's own and no helpers of its own.
+      features: { computer_use: false, ...(shipAppId(opts.chatId) ? Object.fromEntries(['apps', 'plugins', 'browser_use', 'browser_use_external', 'browser_use_full_cdp_access', 'in_app_browser', 'multi_agent', 'image_generation'].map((f) => [f, false])) : {}) },
+      ...(shipAppId(opts.chatId) ? { web_search: 'disabled' } : {}),
       ...(mcpUrl ? { mcp_servers: { 'cove-browser': { url: mcpUrl, tool_timeout_sec: CODEX_TOOL_TIMEOUT_S } } } : {})
     }
   }
@@ -153,6 +157,7 @@ export function startCodexSession(
   const fileChanges = new Map<string, string[]>()
   const onRequest = (req: CodexServerRequest): void => {
     const p = req.params
+    const checking = !!shipAppId(opts.chatId)
     const watchTurn = isWatchTurn(opts.chatId)
     const askWatch = (toolName: string, preview: string, act: WatchAct): Promise<boolean> =>
       requestApproval(
@@ -165,7 +170,9 @@ export function startCodexSession(
         false,
         { why: watchWhy(act) }
       )
-    const decide = async (toolName: string, preview: string): Promise<boolean> => {
+    const decide = async (toolName: string, preview: string, always = false): Promise<boolean> => {
+      // Asked only so that Ship check's limits hold: where the person has allowed everything, that is their answer.
+      if (checking && !always && codexPermissions(opts.permissionMode).approvalPolicy === 'never') return true
       // The turn is blocked on a person now — same beat Claude's Notification
       // hook reports, so the badge and the phone say so either way.
       reportAgentLifecycle('Notification', opts.workspaceId ?? '', {
@@ -194,6 +201,11 @@ export function startCodexSession(
           req.respond({ decision: 'decline' })
           return
         }
+        const verdict = shipBeforeAgent(opts.chatId, 'Bash', { command }, typeof p.cwd === 'string' ? p.cwd : undefined)
+        if (verdict && 'no' in verdict) {
+          req.respond({ decision: 'decline' })
+          return
+        }
         // The headless way instead (screen-guard.ts). A decline carries no words, so they follow
         // into the running turn. In full access nothing is asked, and only the rule in the prompt holds.
         const front = screenShellVerdict(command)
@@ -215,18 +227,23 @@ export function startCodexSession(
           )
           return
         }
-        if (raised) {
+        if (raised && !verdict) {
           req.respond({ decision: 'accept' })
           return
         }
         const reason = typeof p.reason === 'string' && p.reason ? `\n${p.reason}` : ''
-        void decide('Bash', toolPreview('Bash', { command }) + reason).then((ok) =>
+        void decide('Bash', toolPreview('Bash', { command }) + reason, !!verdict).then((ok) =>
           req.respond({ decision: ok ? 'accept' : 'decline' })
         )
         return
       }
       case 'item/fileChange/requestApproval':
       case 'applyPatchApproval': {
+        // Which files is not said: a check changes none.
+        if (checking) {
+          req.respond({ decision: 'decline' })
+          return
+        }
         if (raised) {
           // One that deletes a file asks, and so does one whose files were not named.
           const old = p.fileChanges as Record<string, { type?: string }> | undefined
@@ -258,6 +275,11 @@ export function startCodexSession(
       case 'mcpServer/elicitation/request': {
         const server = typeof p.serverName === 'string' ? p.serverName : 'a tool'
         const message = typeof p.message === 'string' ? p.message : ''
+        // Mail, chat, tickets: none of them in a check.
+        if (checking && server !== 'cove-browser') {
+          req.respond({ action: 'decline', content: null, _meta: null })
+          return
+        }
         const act = watchTurn ? watchToolAct(`mcp__${server}__${message}`) : null
         if (act || raised) {
           const answer = act ? askWatch(`mcp__${server}`, message || `${server} wants to run a tool`, act) : Promise.resolve(true)

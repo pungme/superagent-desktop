@@ -53,10 +53,16 @@ export function KeysSettings({
             <strong>
               {k.name}
               {k.shape !== 'one line' && <span className="logins-chip quiet">{k.shape}</span>}
-              <span className="logins-chip quiet">{projectName(k.workspaceId)}</span>
+              {(k.own ?? [k.workspaceId]).map((w) => (
+                <span className="logins-chip quiet" key={w}>
+                  {projectName(w)}
+                </span>
+              ))}
             </strong>
             <span className="logins-meta">
-              {k.lastUsedAt
+              {k.own
+                ? 'Reads build status for the Builds page. Agents can’t use it.'
+                : k.lastUsedAt
                 ? `Last used ${ago(k.lastUsedAt, Math.max(now, k.lastUsedAt))} · ${k.useCount} ${k.useCount === 1 ? 'time' : 'times'}`
                 : 'Not used yet'}
             </span>
@@ -74,6 +80,21 @@ export function KeysSettings({
                     setUnsaved(null)
                     window.cove.keysDisallow(k.id, a.id).catch(() => setUnsaved(k.id))
                   }}
+                >
+                  Remove
+                </button>
+              </span>
+            ))}
+            {k.hours?.map((h) => (
+              <span className="logins-meta key-allowed" key={h.id} data-testid="key-hour">
+                Allowed until {new Date(h.until).toLocaleTimeString([], { timeStyle: 'short' })}, only in{' '}
+                {h.chat ? `“${h.chat}”` : 'one untitled conversation'}, also when its code or files change:
+                <code>{h.label}</code>
+                <button
+                  className="logins-x"
+                  title="Superagent asks you again before this command gets the key"
+                  aria-label={`Remove Allow for 1 hour for ${h.label}`}
+                  onClick={() => void window.cove.keysEndHour(h.id)}
                 >
                   Remove
                 </button>

@@ -18,6 +18,7 @@ import {
   shutAddress,
   shutsAgentsOut,
   leavesClosedPage,
+  signInsForgotten,
   pageClosedBy,
   personRetriesHttpAuth,
   refreshHttpAuth,
@@ -59,7 +60,8 @@ import {
   app,
   Menu,
   clipboard,
-  dialog
+  dialog,
+  session
 } from 'electron'
 import { connect as tcpConnect } from 'net'
 import { fileURLToPath } from 'url'
@@ -70,7 +72,8 @@ import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } fro
 import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
-import { getRecentHistory, isIncognitoChat, kvGet, kvSet } from './store'
+import { kvGet, kvSet } from './store'
+import { incognitoProfile, namesEndedIncognito, namesIncognito, onIncognitoEnd, profileFor } from './incognito-ids'
 import { parseZooms, withZoom, zoomIn, zoomSite, type Zooms } from '../shared/page-zoom'
 import { isPdfPage, pdfZoom, pdfZoomReady } from './pdf-zoom'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
@@ -111,6 +114,11 @@ export function cleanPaneLogs(file: string): void {
   }
 }
 export function paneLog(event: string, id: string, detail = ''): void {
+  // That something happened, not where: the details are mostly addresses.
+  if (namesIncognito(id) || namesIncognito(detail)) {
+    id = 'incognito'
+    detail = ''
+  }
   try {
     const file = join(app.getPath('userData'), 'pane-debug.log')
     if (paneLogWrites === 0) cleanPaneLogs(file)
@@ -194,6 +202,9 @@ export interface BrowserPaneState {
   closed?: 'site' | 'page'
 }
 
+/** The page that is there. `getURL` already names one on its way, and one Chromium shows its own error for. */
+const arrivedAt = new WeakMap<Electron.WebContents, string>()
+
 /** The name of a page agents are shut out of when its site has none: its own title can have the password in it. */
 const CLOSED_TITLE = 'Closed page'
 
@@ -254,6 +265,10 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
       asks: shutsAgentsOut(wc),
       ...(asked ? { asking: asked.n } : {}),
       favicon: empty ? undefined : faviconByPane.get(id),
+      empty,
+      failed: !empty && !!errUrl,
+      // By the page's own address: `url` has no login in it. A page agents are shut out of is not written down.
+      arrived: !empty && !errUrl && by === null && arrivedAt.get(wc) === at,
       pdf: pdfPages.get(id)
     })
   }
@@ -266,6 +281,12 @@ const docLoaded = new Set<string>()
 const READY_GRACE_MS = 2500
 
 function trackDocLoaded(id: string, wc: Electron.WebContents, emit: () => void): void {
+  const here = (url: string): void => {
+    arrivedAt.set(wc, url)
+    emit()
+  }
+  wc.on('did-navigate', (_e, url) => here(url))
+  wc.on('did-navigate-in-page', (_e, url, isMainFrame) => isMainFrame && here(url))
   let timer: ReturnType<typeof setTimeout> | undefined
   const done = (): void => {
     if (timer) clearTimeout(timer)
@@ -320,9 +341,11 @@ async function fetchFavicon(id: string, url: string, onReady: () => void): Promi
     // served a page to "Chrome" then sees a favicon request from Electron on
     // the same connection — which is worse than either alone, and is the kind
     // of contradiction bot detection is built to spot.
-    const res = await recoveringFetch(url, {
-      headers: { 'User-Agent': chromeUserAgent(app.userAgentFallback) }
-    })
+    const options = { headers: { 'User-Agent': chromeUserAgent(app.userAgentFallback) } }
+    // The app's own session keeps a cache on disk, with the address of every icon.
+    const res = await (namesIncognito(id)
+      ? session.fromPartition(profileFor(id, 'incognito')).fetch(url, options)
+      : recoveringFetch(url, options))
     if (!res.ok) return
     const buf = Buffer.from(await res.arrayBuffer())
     if (buf.length === 0 || buf.length > 200_000) return // skip empty/absurd
@@ -535,7 +558,8 @@ function wirePdfSaveBack(ses: Electron.Session): void {
       const target = fileURLToPath(pageUrl.split('?')[0])
       item.setSavePath(target)
       item.once('done', (_ev, state) => {
-        if (!Notification.isSupported()) return
+        // macOS keeps notifications: an incognito chat's file is not named in one.
+        if (!Notification.isSupported() || namesIncognito(paneIdOfWebContents(wc) ?? popupOpener.get(wc))) return
         new Notification(
           state === 'completed'
             ? { title: 'PDF saved', body: basename(target) }
@@ -771,6 +795,8 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
         { type: 'separator' },
         { label: 'Copy Page URL', click: () => clipboard.writeText(bareAddress(wc.getURL())) },
         { type: 'separator' },
+        ...(id ? libraryItems(/^https?:/i.test(wc.getURL()), askLibrary(window, id)) : []),
+        { type: 'separator' },
         { label: 'Find in Page…', click: () => id && sendKey(window, id, 'find') },
         { label: 'Print…', click: () => wc.print({ printBackground: true }) },
         { label: 'Save Page as PDF…', click: () => void savePageAsPdf(window, wc) }
@@ -849,12 +875,26 @@ async function savePageAsPdf(window: BrowserWindow, wc: Electron.WebContents): P
  * The lock in the address bar: whether what is typed here is private on its way, what the site may use, and
  * clearing what it keeps. A native menu: only the person's pointer or keys reach it.
  */
+export type LibraryAsk = 'history' | 'bookmarks' | 'add'
+/** The person's own list of pages, from a page's menus. */
+const libraryItems = (page: boolean, open: (what: LibraryAsk) => void): Electron.MenuItemConstructorOptions[] => [
+  ...(page ? [{ label: 'Bookmark This Page…', click: () => open('add') }] : []),
+  { label: 'Bookmarks', click: () => open('bookmarks') },
+  { label: 'History', click: () => open('history') }
+]
+const askLibrary =
+  (window: BrowserWindow, paneId: string) =>
+  (what: LibraryAsk): void => {
+    if (!window.isDestroyed()) window.webContents.send('browser-library:open', { what, paneId })
+  }
+
 export function siteMenuTemplate(
   url: string,
   kept: Partial<Record<SiteKind, 'allow' | 'block'>>,
   act: {
     set: (site: string, kind: SiteKind, value: 'allow' | 'block' | null) => void
     clear: (site: string) => void
+    library: (what: LibraryAsk) => void
   },
   loaded = true
 ): Electron.MenuItemConstructorOptions[] {
@@ -890,6 +930,8 @@ export function siteMenuTemplate(
       }))
     })),
     { type: 'separator' },
+    ...libraryItems(true, act.library),
+    { type: 'separator' },
     { label: 'Clear What This Site Keeps…', click: () => act.clear(site) }
   ]
 }
@@ -906,7 +948,7 @@ async function clearSite(window: BrowserWindow, id: string, site: string): Promi
   const wc = getPaneWebContents(id)
   if (response !== 0 || !wc) return
   await clearSiteData(wc.session, site)
-  forgetZoom(zoomSite(site))
+  forgetZoom(id, zoomSite(site))
   if (siteOf(wc.getURL()) === site) wc.reloadIgnoringCache()
 }
 
@@ -941,11 +983,6 @@ function isNavigable(url: string): boolean {
   }
 }
 
-// A themed "new tab" page loaded into a blank browser project — rendered inside
-// the native view (no HTML overlay needed) and theme-aware via prefers-color-scheme.
-// Recently-visited sites are shown as plain <a> links: clicking one navigates the
-// native view (no IPC), which clears the empty state. Panes showing it are tracked
-// so the URL bar/title report blank, not the data: URL.
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
 const hostOf = (u: string): string => {
@@ -956,40 +993,25 @@ const hostOf = (u: string): string => {
   }
 }
 const OUR_PAGE = 'data:text/html;charset=utf-8,'
-function emptyStateUrl(recent: { url: string; title: string }[]): string {
-  const items = recent
-    .map((h) => {
-      const host = hostOf(h.url)
-      return `<a class="site" href="${esc(h.url)}"><span class="fav"></span><span class="t">${esc(h.title || host)}</span><span class="h">${esc(host)}</span></a>`
-    })
-    .join('')
-  const recentBlock = items
-    ? `<div class="recent"><div class="lbl">Recently visited</div>${items}</div>`
-    : ''
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+// A themed "new tab" page loaded into a blank browser project, theme-aware via prefers-color-scheme. An agent can read
+// it like any page, so the person's most visited pages are not in it: the window draws those over it (NewTabPage.tsx).
+// Panes showing it are tracked so the URL bar/title report blank, not the data: URL.
+const EMPTY_PAGE =
+  OUR_PAGE +
+  encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><style>
 :root{--bg:#fff;--fg:rgba(0,0,0,.85);--muted:#8a8a8e;--card:#f4f4f6;--line:#e6e6e9;--hover:#f2f2f4}
 @media(prefers-color-scheme:dark){:root{--bg:#1e1f24;--fg:rgba(255,255,255,.86);--muted:#83848a;--card:#26272e;--line:rgba(255,255,255,.09);--hover:rgba(255,255,255,.05)}}
 *{margin:0;box-sizing:border-box}html,body{height:100%}
 body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;-webkit-font-smoothing:antialiased}
-.wrap{text-align:center;width:min(420px,80%)}
+.wrap{text-align:center;width:min(420px,100% - 32px)}
 .mark{width:64px;height:64px;border-radius:18px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;margin:0 auto 18px}
 .mark svg{width:29px;height:29px;stroke:var(--muted);fill:none;stroke-width:1.5;stroke-linecap:round}
 h1{font-size:17px;font-weight:600;letter-spacing:-.01em}
 .sub{margin-top:6px;font-size:13px;color:var(--muted);line-height:1.5}
-.recent{margin-top:26px;text-align:left}
-.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px 8px}
-.site{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;text-decoration:none;color:var(--fg)}
-.site:hover{background:var(--hover)}
-.fav{width:16px;height:16px;border-radius:5px;background:var(--card);border:1px solid var(--line);flex-shrink:0}
-.t{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:1;min-width:0}
-.h{margin-left:auto;font-size:12px;color:var(--muted);white-space:nowrap;flex-shrink:0;padding-left:10px}
 </style></head><body><div class="wrap">
 <div class="mark"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 2.6 15.3 0 18M12 3c-2.6 2.7-2.6 15.3 0 18"/></svg></div>
 <h1>New tab</h1><div class="sub">Type a URL in the bar above — or ask the agent to open a page for you.</div>
-${recentBlock}
-</div></body></html>`
-  return OUR_PAGE + encodeURIComponent(html)
-}
+</div></body></html>`)
 const emptyPanes = new Set<string>()
 
 // A failed main-frame load used to leave the pane silently blank (the
@@ -1382,6 +1404,16 @@ function attachPaneView(pane: BrowserPane): void {
   refreshHttpAuth(pane.id)
 }
 
+/**
+ * Panes with a session and limits of their own, whoever makes or wakes them: never the person's signed-in
+ * browser, and nothing is loaded before `made` has set the limits (Ship check, main/ship-session.ts).
+ */
+const ownPanes = new Map<string, { partition: string; made: (wc: Electron.WebContents) => void }>()
+export function setOwnPane(id: string, own: { partition: string; made: (wc: Electron.WebContents) => void } | null): void {
+  if (own) ownPanes.set(id, own)
+  else ownPanes.delete(id)
+}
+
 export function createBrowserPane(
   window: BrowserWindow,
   id: string,
@@ -1389,6 +1421,7 @@ export function createBrowserPane(
   closed: string | null = null
 ): void {
   if (panes.has(id)) return
+  if (ownPanes.has(id)) return ensureOffscreenPane(window, id, partition)
   paneLog('create', id, partition)
   makePane(window, id, partition, false, closed ?? opensOn.get(id)?.by ?? null)
 }
@@ -1406,6 +1439,11 @@ function makePane(
   /** Starts shut to agents (browser-http-auth.ts). */
   closed: string | null = null
 ): void {
+  // Asked for just before its chat was deleted: nothing would ever close it.
+  if (namesEndedIncognito(id)) return
+  const own = ownPanes.get(id)
+  // Own panes keep their limits; incognito identity still forces an in-memory profile.
+  partition = profileFor(id, own?.partition ?? partition)
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
   const view = new WebContentsView({
     webPreferences: {
@@ -1420,7 +1458,8 @@ function makePane(
       disableHtmlFullscreenWindowResize: true
     }
   })
-  wireSession(view.webContents.session)
+  // Its own limits are the only ones there: ours would answer its downloads, permissions and pop-ups first.
+  if (!own) wireSession(view.webContents.session)
   view.setBackgroundColor('#ffffff')
   if (offscreen) view.setBounds({ x: -20000, y: -20000, width: 1280, height: 800 })
   // A native view isn't clipped by the card's CSS radius, so its corners are its
@@ -1430,7 +1469,7 @@ function makePane(
   // rounded bottom from the card showing beneath it. Default square; the
   // renderer sets the real value on the first bounds sync.
   view.setBorderRadius?.(0)
-  wireContextMenu(view, window)
+  if (!own) wireContextMenu(view, window)
 
   const pane: BrowserPane = { id, view, window, visible: false, partition, radius: 0 }
   if (offscreen) pane.offscreen = true
@@ -1439,13 +1478,22 @@ function makePane(
 
   const wc = view.webContents
   applyBrowserIdentity(wc)
-  watchHttpAuth(wc, id, window, 'pane', undefined, () => sendState(), closed)
+  // Nobody signs in on a page of its own: a server's password question is refused there, never shown to the person.
+  if (!own) watchHttpAuth(wc, id, window, 'pane', undefined, () => sendState(), closed)
   const sendState = (): void => {
     // A page that was thrown away (freshPage) says nothing more for this pane.
     if (window.isDestroyed() || panes.get(id)?.view !== view) return
     emitPaneState(id, wc, window)
   }
   watchPlace(window, id, wc)
+  if (own) {
+    // Only what the window shows of it. All below is for a page the person browses with: it opens pop-ups and tabs, fetches
+    // icons outside the page's session, lets the agent go for a Google sign-in, puts an error page in and brings a dead page back.
+    for (const e of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading'] as const) wc.on(e as 'did-stop-loading', sendState)
+    trackDocLoaded(id, wc, sendState)
+    wireBigEsc(id, wc)
+    return own.made(wc)
+  }
   watchPdf(id, wc, sendState)
   wc.on('did-navigate', sendState)
   wc.on('did-navigate', () => holdZoom(id))
@@ -1799,12 +1847,6 @@ const ZOOMS_KEY = 'browser:zooms'
 let zooms: Zooms | undefined
 /** What an incognito chat zoomed, by its base pane: never written down, gone with the chat. It reads the saved ones. */
 const incognitoZooms = new Map<string, Zooms>()
-function isIncognitoPane(id: string): boolean {
-  const base = tabBase(id)
-  const chat = base.split('::')[1]
-  return incognitoZooms.has(base) || (!!chat && isIncognitoChat(chat))
-}
-
 const zoomUrlOf = (id: string): string =>
   errorUrlByPane.get(id) ?? livePage(panes.get(id))?.getURL() ?? sleepingUrl(id)
 /**
@@ -1825,8 +1867,13 @@ function saveZoom(site: string, zoom: number): void {
   zooms = withZoom(savedZooms(), site, zoom)
   kvSet(ZOOMS_KEY, JSON.stringify(zooms))
 }
-/** The person clears what a site keeps: its zoom goes too, in every chat. */
-function forgetZoom(site: string): void {
+/** The person clears what a site keeps: its zoom goes too, in every chat. In an incognito one only its own is cleared. */
+function forgetZoom(id: string, site: string): void {
+  if (namesIncognito(id)) {
+    const own = incognitoZooms.get(tabBase(id))
+    if (own) incognitoZooms.set(tabBase(id), withZoom(own, site, 1))
+    return holdSite(site)
+  }
   if (zoomIn(savedZooms(), site) !== undefined) saveZoom(site, 1)
   for (const [base, own] of incognitoZooms) incognitoZooms.set(base, withZoom(own, site, 1))
   holdSite(site)
@@ -1887,7 +1934,7 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
     unkeptZoom.set(id, next)
     return next
   }
-  if (isIncognitoPane(id)) {
+  if (namesIncognito(id)) {
     // 100% too: it may differ from the saved one.
     incognitoZooms.set(tabBase(id), { ...incognitoZooms.get(tabBase(id)), [site]: next })
   } else saveZoom(site, next)
@@ -1947,6 +1994,12 @@ export function ensureBackgroundPane(window: BrowserWindow, paneId: string): voi
   ensureOffscreenPane(window, paneId, SHARED_BROWSER_PARTITION)
 }
 
+/** The size a pane nobody has shown yet is laid out at (Ship check looks at a page as wide as a laptop shows it). */
+export function setUnseenSize(id: string, size: { width: number; height: number }): void {
+  const pane = panes.get(id)
+  if (pane && !pane.visible) pane.shown = size
+}
+
 /** A page went away: the ones still on screen may have carried its zoom. */
 function holdShownZooms(): void {
   for (const id of panes.keys()) holdZoom(id)
@@ -1993,6 +2046,14 @@ function closePane(id: string): void {
     page.close()
   }
 }
+
+// An incognito chat is gone: its pages close (also those asleep), and its profile is emptied at once, not at quit.
+onIncognitoEnd((chatId) => {
+  for (const id of [...panes.keys(), ...sleeping.keys()]) if (id.includes(chatId)) destroyBrowserPane(id)
+  for (const id of incognitoZooms.keys()) if (id.includes(chatId)) incognitoZooms.delete(id)
+  const ses = session.fromPartition(incognitoProfile(chatId))
+  void Promise.all([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()]).catch(() => {})
+})
 
 /** Close a hidden page and keep where it was, to open it again on the next reach. */
 function sleepPane(id: string): void {
@@ -2041,7 +2102,7 @@ function wakePane(id: string): BrowserPane | undefined {
   if (!wc) return pane
   if (s.empty) {
     emptyPanes.add(id)
-    wc.loadURL(emptyStateUrl(getRecentHistory(6))).catch(() => {})
+    wc.loadURL(EMPTY_PAGE).catch(() => {})
   } else if (s.history) {
     restoring.add(id)
     wc.navigationHistory
@@ -2324,9 +2385,23 @@ export function pageFor(id: string, url: string): Electron.WebContents | undefin
   return wc
 }
 
+/**
+ * A page a sign-in shut to agents is thrown away with all it has, and an empty one is in its place (pageFor). Done once
+ * the browser forgot that sign-in too. What was closed to this chat, its sites and addresses, stays closed. Only for a
+ * page Superagent opened itself (invoices.ts): one the person opened is theirs to close.
+ */
+export async function retireClosedPage(id: string, old: Electron.WebContents, ses: Electron.Session): Promise<void> {
+  // Another page can have its place by now, maybe the person's: that one is not touched.
+  if (getPaneWebContents(id) === old) {
+    const page = pageFor(id, 'about:blank')
+    if (page && page !== old) showEmptyPage(id, page)
+  }
+  await signInsForgotten(ses)
+}
+
 function showEmptyPage(id: string, wc: Electron.WebContents): void {
   emptyPanes.add(id)
-  wc.loadURL(emptyStateUrl(getRecentHistory(6))).catch(() => {})
+  wc.loadURL(EMPTY_PAGE).catch(() => {})
 }
 
 /** How long an overlay waits for the page's photograph before the view goes anyway. */
@@ -2745,7 +2820,8 @@ export function registerBrowserIpc(): void {
     Menu.buildFromTemplate(
       siteMenuTemplate(url, siteGrants(siteOf(url) ?? ''), {
         set: setSiteGrant,
-        clear: (site) => void clearSite(pane.window, id, site)
+        clear: (site) => void clearSite(pane.window, id, site),
+        library: askLibrary(pane.window, id)
       }, !errorUrlByPane.has(id))
     ).popup({ window: pane.window, x: at.x, y: at.y })
   })

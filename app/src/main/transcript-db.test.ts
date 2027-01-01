@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -71,5 +71,24 @@ describe('durable incremental transcripts', () => {
     expect(JSON.parse(store.load('chat').json!)).toEqual([...initial, {new:true}])
     await writer.save(() => items)
     expect(encoded).toBe(1)
+  })
+
+  it('forgets an incognito chat to the last byte, and leaves the others alone', () => {
+    const item = (text: string): string => JSON.stringify({ kind: 'msg', msg: { id: text, text } })
+    legacy.prepare('INSERT INTO chats VALUES (?,?)').run('secret', '[]')
+    store.overwrite()
+    store.load('chat')
+    store.load('secret')
+    const many = Array.from({ length: 300 }, (_, i): [number, string] => [i, item(`zorvexquill ${i} ${'x'.repeat(i * 20)}`)])
+    store.save('secret', { revision: 0, operation: 's', length: 300, changes: many })
+    store.save('chat', { revision: 0, operation: 'p', length: 2, changes: [[1, item('plainword')]] })
+    const has = (w: string): boolean =>
+      ['', '-wal'].some((x) => { try { return readFileSync(join(dir, `transcripts.sqlite${x}`)).includes(w) } catch { return false } })
+    expect(has('zorvexquill')).toBe(true)
+    store.forget('secret')
+    expect(has('zorvexquill')).toBe(false)
+    expect(has('plainword')).toBe(true)
+    expect(JSON.parse(store.load('chat').json!)).toEqual([...initial, JSON.parse(item('plainword'))])
+    expect(store.db.prepare('SELECT COUNT(*) FROM transcripts').pluck().get()).toBe(1)
   })
 })

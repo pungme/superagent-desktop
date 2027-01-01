@@ -1,4 +1,5 @@
 import { test, expect, _electron as electron, type Page, type Locator } from '@playwright/test'
+import { pressAsk } from './stand-in'
 import { join } from 'path'
 import {
   chmodSync,
@@ -298,7 +299,7 @@ test('real data: the approval strip sits above the message box, with its keys', 
     // under the pointer (they did: the key hints appeared and the click landed beside Deny).
     const deny = guard.getByTestId('guard-deny')
     const at0 = await deny.boundingBox()
-    await deny.click()
+    await pressAsk(deny)
     const at1 = await deny.boundingBox().catch(() => null)
     if (at1) expect(Math.abs(at1.x - at0!.x) + Math.abs(at1.width - at0!.width)).toBeLessThan(1)
     await expect(strip.getByTestId('approval-strip-more')).toContainText('+1 more', {

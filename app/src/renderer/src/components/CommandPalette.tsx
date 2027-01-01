@@ -24,6 +24,7 @@ import { askNewApp, showApps, openApp, useUserApps } from '../lib/user-apps'
 import { AppTile } from './AppTile'
 import type { UserApp } from '../../../shared/user-apps'
 import { allSaved, readSaved } from '../lib/saved-prompts'
+import { openBrowserLibrary } from '../lib/browser-library'
 import { LIBRARY_KEYS, openPromptLibrary, insertFromLibrary, useLibrary } from '../lib/prompt-library'
 import { searchLibrary } from '../../../shared/prompt-library'
 import { ProjectIcon, ProjectTile } from './ProjectIcon'
@@ -73,6 +74,8 @@ interface PaletteItem {
   /** This lands you in a conversation: put the cursor in its composer, so the
    *  next thing you do is type, not click. */
   thenType?: boolean
+  /** The person's own: an agent working the screen does not press it. */
+  agentOff?: boolean
   /** What ↩ does, when it is not "Open". */
   verb?: string
   run: () => void
@@ -737,6 +740,22 @@ export function CommandPalette({
           window.dispatchEvent(new CustomEvent('cove:new-chat', { detail: { incognito: true } }))
       },
       {
+        id: 'nav.browser-history',
+        label: 'Browser history',
+        shortcut: keyLabel('⌘Y'),
+        keywords: 'visited pages websites recent clear',
+        agentOff: true,
+        run: () => openBrowserLibrary('history')
+      },
+      {
+        id: 'nav.bookmarks',
+        label: 'Bookmarks',
+        shortcut: keyLabel('⌥⌘B'),
+        keywords: 'favorites favourites saved pages websites browser star',
+        agentOff: true,
+        run: () => openBrowserLibrary('bookmarks')
+      },
+      {
         id: 'nav.prompts',
         label: 'Prompt library',
         shortcut: LIBRARY_KEYS,
@@ -1234,6 +1253,7 @@ export function CommandPalette({
                     type="button"
                     data-idx={idx}
                     data-kind={kind}
+                    data-agent-off={item.agentOff ? '' : undefined}
                     className={`cmdk-item${idx === activeIndex ? ' active' : ''}${kind ? ` cmdk-${kind}` : ''}${item.hit?.agent.state === 'closed' ? ' is-closed' : ''}`}
                     onMouseEnter={(e) => {
                       if (pointerLive) setSelected(idx)

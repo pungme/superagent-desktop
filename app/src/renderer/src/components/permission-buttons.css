@@ -118,3 +118,12 @@
     color: #a1a1aa;
   }
 }
+
+/* A request that just came up takes no answer for a moment (lib/press-pause.ts). The box draws nothing itself. */
+.easy-pause {
+  display: contents;
+}
+.easy-pause.wait .easy-guard-actions button,
+.easy-guard-actions.wait .perm-btns button {
+  opacity: 0.5;
+}

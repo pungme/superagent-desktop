@@ -33,6 +33,26 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 - **Work an Apple Watch message started** (`isWatchTurn`, watch-turn.ts; security review 872): a kept yes of either kind does not count, the
   card says why and offers no Always, and a yes there is for once: nothing is kept or made longer. An unused late yes from other work does
   not count there either (`mark` starts with `watch`), and the other way round. The kept yes itself stays, for ordinary turns.
+- **"Allow for 1 hour"** (`main/key-hour.ts`, 2026-12-31), for a script an agent is still editing, whose pinned Always would ask after each
+  edit. The words of a wide yes (`wideHash`) plus the key ids and the ONE conversation. In memory only, never made longer, ended by either of
+  two clocks (wall and monotonic), Remove, a quit, the key replaced or deleted, the chat closed, archived or deleted. A command is cut at
+  its end, and looked at again before each one of a batch. Its answer is a channel of its own (`keys:allow-hour` -> `resolveKeyHour`, the
+  app's own window, with the text the card drew), never the `trustRest` flag. Agents are not told of it by `keys_list`. It is given AT the
+  press, and only when the program, code, files and keys are still those of the card (`same`); else nothing is allowed, not even once, and the
+  chats say so, with no tick (`didNotCount`), also for a press after the call had ended. For a wide command only what `commandHash` reads can be compared.
+  "Always allow" is kept at the press as well (`CardLife.onAlways`), also after the call had ended, and only for the code of its card.
+  "Allow once" is looked at then as well (`onOnce`), from a phone too (`resolveSecureGate` says 'changed'): nothing is left of it.
+- **The end of a command was seen** when the whole last line stands in every box that cuts it off, the decision card's own too: one that a
+  fling only carried past does not count. The clean-up card is not drawn while a decision's card is up; it stays mounted with its ticks.
+- **Three gaps closed after the review of the wide Always** (2026-12-31): inline code is also refused behind `--import` / `--require` / `-r`,
+  as `--eval=…` and as a `data:` address (`inlineCode`); an Always taken back while a batch runs stops the commands that have not started
+  (`stands`; a yes for this once runs to its end); one Always for two keys, removed at either, goes from both (`disallow` = `drop`).
+- **After the review of the hour** (2026-12-31): a yes counts only for the key its card was drawn for, by id and `updatedAt` (a key pasted
+  over keeps its id), also when it comes after the call had ended (`Question.void`). Archiving a chat or project and closing an agent drop
+  their open cards (`dropSecureAsks`), as deleting does; every such question goes, a login's or a mail's too.
+- **Inline code** (`inlineCode`, `SWITCHES` in shared/keys.ts) is read switch by switch: attached (`-cimport os`), behind a switch with a
+  value (`NODE_TAKES` is node 22.23's own list), `perl -M…;code`, tsx / ts-node `-e`, `npx -c` and `npx tsx -e`, `data:` scripts. It is a
+  nudge to use a file, not a wall (`-r` loads a file in node, ruby and bun, and is code in php; names with a version count, `perl5.34`): `npm exec -c`, `uv run python -c` and unknown programs still get a card, which shows all of the code.
 - **TypeScript** (`loaderOf`): node with ONE `--import` / `--require` of the loader file of an installed tsx or ts-node, given as a path. Its
   real path has to be `…/node_modules/<package>/<known file>` and the whole package counts (`whole`). `--import` is read as an address:
   `%`, `?`, `#`, `//` are not taken. All other forms are wide. A tsconfig above the script's folder is a setting, not checked.
@@ -112,6 +132,10 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   standing for one folder, so two files never read the same; a word of the agent's with such a mark is put in quotes. The program is named from `/` or `~`.
 - **The strong warning** also for a program this account could have changed (`main/key-place.ts` `replaceable`: the file, a folder on the way, a link). That
   is Homebrew's and nvm's too: true, since agents run as the person. The mild one is left for the system's programs.
+- **"Allow for 1 hour" stands in the same box** (2026-12-31): the same press of the mouse, 500 ms, end of the command in view, in the chat and in
+  the Conductor's card. `answerKeyUse(ask, yes, 'hour')` in the window calls `keysAllowHour` with the text that was drawn, never `keys:use-answer`,
+  whose booleans cannot say an hour. Its line is `ShortUse.hour` (shorter under a wide Always, which says the risk already); all of it under Details.
+  Answered, every copy says "Allowed for 1 hour" (`how: 'hour'`, not sent to the phone).
 - **A yes counts once the end of the command was in view**, also after "Show all of the command", and in a window too low for the card.
 - Opened, one box scrolls, a whole number of 17 px lines tall. Tests: `KeyUseCard.test.ts`, `lib/agent-guard-marks.test.ts`, `main/keys.test.ts`; real
   data `e2e/decisions-real.spec.ts` (COVE_PERF_DATA, DECISIONS_SHOTS).
@@ -154,3 +178,10 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   whatever shows nothing, looks like a space or reorders text. Codex's commands are cut at 20,000 characters, and say so.
 - `shared/fixtures/companion/secure-answer.json` holds both apps to the same bytes. Tests: `secure-answer.test.ts`,
   `companion/secure-approvals.test.ts` (replay, other phone, changed command, expired, answered at the Mac, old app), `hook-wait.test.ts`.
+
+## Superagent's own key (2026-12-31)
+
+The App Store Connect key of the Builds page is in `own-keys.vault` (`main/own-key-vault.ts`), not in keys.vault (builds.md). Settings lists and
+deletes it; no agent tool sees it. Its text is hidden in what agents read, like the others. A file of its own because an app from before
+writes keys.vault without what it does not know.
+The scrub knows only vaults that were opened: `restoreKeyAsks` opens this one at every start, and a damaged one may not stop that.

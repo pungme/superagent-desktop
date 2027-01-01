@@ -115,6 +115,9 @@ export const WHY = {
   none: 'Nothing came from them this month.',
   nowhere: 'Their mail has no file in it, and I do not know their site.',
   sign_in: 'Sign in on their site, then press Get it.',
+  locked: 'Their site uses a sign-in of the browser that keeps me out. Get it yourself there.',
+  busy: 'A page with the browser’s own sign-in is open in Superagent, so I may not open anything beside it. Close it, then press Get it.',
+  closing: 'Superagent is still closing a page with a sign-in. Press Get it in a minute. If it says so again, restart Superagent.',
   code: 'They want a code or a check only you can do. Do it on their site, then press Get it.',
   not_found: 'I looked on their site and saw no invoice for this month.',
   no_automation: 'This site does not allow programs to use it. Get it yourself.',
@@ -124,7 +127,7 @@ export const WHY = {
   later: 'I did not get to this one. Press Get it.'
 } as const
 export type Why = keyof typeof WHY
-export const stateOf = (why: Why): RowState => (why === 'sign_in' || why === 'code' ? 'needs' : why === 'no_automation' || why === 'yours' ? 'stop' : 'missing')
+export const stateOf = (why: Why): RowState => (why === 'sign_in' || why === 'code' || why === 'busy' || why === 'closing' ? 'needs' : why === 'no_automation' || why === 'yours' || why === 'locked' ? 'stop' : 'missing')
 
 // ---------- what may be opened and fetched ----------
 /** Sites whose terms keep programs out, or that asked agents to stay away. The person fetches those. */

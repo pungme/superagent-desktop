@@ -23,6 +23,7 @@ import { boardForPhone, bodyFromPhone, CUT_WORDS, sentWhole, tooLongWords } from
 import { CARD_BODY_MAX } from '../../shared/card-limits'
 import { duplicateChat } from '../chat-duplicate'
 import { receivedChatScope } from '../user-app-guard'
+import { onlyClaude } from '../ship-guard'
 import { isAppleModel } from '../../shared/apple-chat'
 import { discoverSkills } from '../skills'
 import { libraryRpc } from './library-rpc'
@@ -668,6 +669,7 @@ export async function handleRpc(
           setChatProvider(p.data.chatId, 'claude')
           return { ok: true }
         }
+        if (onlyClaude(p.data.chatId) && p.data.provider !== 'claude') return fail('unavailable', 'Ship check works with Claude only for now.')
         const running = findSessionByChat(p.data.chatId)
         if (running) stopAgent(running.id, 'phone: switched agent')
         // An agent that ran this chat before resumes its own thread and is told
@@ -1508,9 +1510,11 @@ export async function handleRpc(
             // the main row came back with no conversation at all — the phone
             // then opened whichever chat was touched last, or made a new one.
             // It is the same chat the window puts on the project row.
-            const chat = w.main
-              ? chats.find((c) => !c.cwd && !isPendingBranch(c.id))
-              : chats.find((c) => c.cwd && norm(c.cwd) === norm(w.path))
+            const here = chats.filter((c) =>
+              w.main ? !c.cwd && !isPendingBranch(c.id) : c.cwd && norm(c.cwd) === norm(w.path)
+            )
+            // An incognito chat is the Mac's only: the copy it works in is a row without a conversation.
+            const chat = here.find((c) => c.incognito !== 1)
             return { ...w, chatId: chat?.id, chatTitle: chat?.title ?? undefined }
           })
         }
@@ -2283,7 +2287,7 @@ async function sendToChatOnce(
   // before it, unfinished (2026-12-28).
   const shutIn = !!receivedChatScope(chat.id)
   // It is Claude's from the first message on: named only once it ran, the next one saw another model.
-  if (shutIn && getChatProvider(chat.id) !== 'claude') setChatProvider(chat.id, 'claude')
+  if ((shutIn || onlyClaude(chat.id)) && getChatProvider(chat.id) !== 'claude') setChatProvider(chat.id, 'claude')
   const sessionProvider = getChatProvider(chat.id)
   const phoneModel = shutIn && (!p.model || isAppleModel(p.model)) ? undefined : p.model
   const askedModel =

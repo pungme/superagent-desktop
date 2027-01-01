@@ -136,11 +136,14 @@ test('a tab row shows the page it is on: its favicon and site name', async () =>
 })
 
 test('the address bar completes a site you have been to, and puts it first', async () => {
-  await window.evaluate(() => {
+  await window.evaluate(async () => {
+    const ws = (await window.cove.storeTree()).flatMap((g) => g.workspaces)[0].id
     for (let i = 0; i < 3; i++)
       window.cove.historyRecord(
         'https://appstoreconnect.apple.com/apps/1/distribution',
-        'App Store Connect'
+        'App Store Connect',
+        ws,
+        true
       )
   })
   const address = window.locator('.browser-address:visible').first()

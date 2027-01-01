@@ -31,6 +31,8 @@ const h = vi.hoisted(() => {
   const made = {
     nothing,
     FakeConn,
+    noted: [] as { chatId: string; line: string; about?: string }[],
+    pushes: 0,
     relay: null as unknown as EventEmitter,
     conn: null as unknown as FakeConn
   }
@@ -64,27 +66,36 @@ vi.mock('../prompt-library', () => bus(['promptLibraryBus']))
 vi.mock('./pairing', () => bus(['pairingBus']))
 vi.mock('./devices', () => h.nothing({ listDevices: () => [] }))
 vi.mock('./push-digest', () =>
-  h.nothing({ createPushDigest: () => h.nothing(), digestSender: () => () => undefined })
+  h.nothing({ createPushDigest: () => h.nothing({ note: (_: string, m: never) => void h.noted.push(m) }), digestSender: () => () => undefined })
 )
-vi.mock('electron', () => h.nothing({ powerMonitor: { on: () => undefined } }))
+vi.mock('electron', () => h.nothing({ powerMonitor: { on: () => undefined }, powerSaveBlocker: { start: () => 1, stop: () => undefined } }))
 vi.mock('../agent', () => h.nothing({ listSessions: () => [] }))
-vi.mock('../store', () => h.nothing({ isIncognitoChat: (id: string) => id === 'secret' }))
+vi.mock('../store', () =>
+  h.nothing({
+    isIncognitoChat: (id: string) => id === 'secret',
+    getChatIdBySession: (s: string) => ({ 's-secret': 'secret', 's-c': 'c' })[s],
+    getChat: (id: string) => (id === 'secret' || id === 'c' ? { id, title: `${id} title` } : undefined),
+    tailChatEvents: () => []
+  })
+)
 vi.mock('../util', () => h.nothing())
 vi.mock('./battery', () => h.nothing())
 vi.mock('./status', () => h.nothing())
 vi.mock('./reaper', () => h.nothing())
-vi.mock('./push', () => h.nothing())
+vi.mock('./push', () => h.nothing({ pushTargets: () => (h.pushes++, []) }))
 vi.mock('./plus', () => h.nothing())
 vi.mock('./conn-log', () => h.nothing())
 vi.mock('./identity', () => h.nothing())
 vi.mock('./rpc', () => h.nothing({ listChats: () => [], listTree: () => [] }))
 vi.mock('../remote-control', () => h.nothing())
 vi.mock('../remote-control/guarded-ipc', () => h.nothing())
-vi.mock('../push-intent', () => h.nothing())
+vi.mock('../push-intent', () => h.nothing({ takeNotice: (id: string) => `${id} is finished` }))
 vi.mock('../conductor-store', () => h.nothing())
 
 import { startCompanion } from './index'
 import { logBus } from './log'
+import { hookBus } from '../hooks'
+import { noteIncognitoSessionId } from '../incognito-ids'
 import { chatHistoryBus } from '../chat-history-bus'
 
 it('a live event goes to the phone, or, while its chat is caught up, tells the held text', () => {
@@ -110,4 +121,25 @@ it('changed pins are told to the app, never of an incognito chat, nor to the sha
   h.conn.fullPhone = true
   chatHistoryBus.emit('changed', 'c')
   expect(h.conn.sent).toEqual(['history'])
+})
+
+it('a project’s push says a chat’s news and name, never an incognito chat’s', () => {
+  vi.useFakeTimers()
+  for (const sessionId of ['s-secret', 's-c'])
+    hookBus.emit('event', { workspaceId: 'w', event: 'Stop', status: 'idle', sessionId, detail: '' })
+  vi.advanceTimersByTime(2_000)
+  vi.useRealTimers()
+  expect(h.noted).toMatchObject([{ chatId: 'c', line: 'c is finished', about: 'c title' }])
+  expect(JSON.stringify(h.noted)).not.toContain('secret')
+})
+
+it('no request of an incognito chat goes to a phone, also when its chat was just deleted', () => {
+  noteIncognitoSessionId('s-gone')
+  const ask = (sessionId: string, kind?: string): void =>
+    void hookBus.emit('approval', { requestId: `r-${sessionId}`, workspaceId: 'w', sessionId, toolName: 'Bash', preview: 'Bash: ls', kind, expiresAt: 1 })
+  h.pushes = 0
+  for (const kind of [undefined, 'login', 'key', 'browser']) for (const s of ['s-secret', 's-gone']) ask(s, kind)
+  expect(h.pushes).toBe(0)
+  ask('s-c')
+  expect(h.pushes).toBe(1)
 })

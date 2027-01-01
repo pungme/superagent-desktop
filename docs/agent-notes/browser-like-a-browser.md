@@ -30,6 +30,24 @@ the toolbar says Fit and no number (it changes inside the viewer too), and shows
 **A narrow toolbar.** The site button stays at every width, so under 300 px forward and ↗ go (`tiny`) and the buttons stand closer: the address had
 33 px left, and none in the smallest window. Real clicks and keys inside a hidden copy: `e2e/browser-guards.spec.ts` (GUARD_SHOTS).
 
+**History and bookmarks** (2026-12-31; rules `shared/browser-library.ts`, store `main/browser-library.ts`, panel `BrowserLibrary.tsx`, star `BookmarkStar.tsx`,
+opening and going there `lib/browser-library.ts`). ⌘Y, ⌥⌘B, ⌘D (menu bar), the site button's and the page's menus, the toolbar's clock, ⌘K. `history` is one row per address
+(suggestions, the new tab's list); `history_visits` is each visit (days, clearing a time): change both through `removeVisits` / `clearHistory`. A pane that already stood on a
+page makes no visit, and a new title only updates a row that exists, or a page just removed would come back. A visit counts when the page is there
+(`arrived`), not while it is on its way. Addresses go through `savedAddress`: no user name, password or `#access_token` / `#id_token`. `ensureBrowserLibrary` is one transaction and
+cleans and shows, at every start, what an older version wrote in between.
+`mayKeep(paneId)` is asked on every write from a page and says yes only to ids it knows: a chat that is there and not incognito, a project, an open tab of the Computer. It asks `namesIncognito`
+first, so also after the delete. An incognito chat has its own pane, never the Computer's tabs (`drivesComputer`, incognito-chats.md); under that is a second net, `keepTabPrivate`:
+nothing from a marked `dtab-…` is saved until it is closed (the list `browser.privateTabs` is main's own in `shared/kv-owned.ts`, or the window's stale copy comes back over it).
+`mayStartWith` guards a project's `browserUrl` the same way. An incognito chat reads neither list: no "Most visited" on its new tab, nothing kept in its address bar's suggestions. The new tab page is a page an agent can read, so it holds no list: the window draws the most visited over it
+(`NewTabPage.tsx`, the look of `EMPTY_PAGE` twice; both fill the pane at normal size, the frame setting is for websites and kept meanwhile). An agent's picture of its tab is the page alone. In its pictures of the screen (screenshot, zoom, window, the dot's glance) what lists visited or kept pages is greyed out:
+put `<Unseen />` inside any new such list (never the attribute by hand, and no `title` tooltip: the system draws those outside it). The window tells main when a list opens and when the last closes, and
+notes their places at every frame while a picture is taken (`markUnseen`, agent-guard.ts; `watchLists`, main/self-guard.ts; `watchOwnLists`, computer-use.ts), so one that comes, goes or moves meanwhile is covered. A window
+that does not answer is grey only when a list was open or nothing is known of it. The address bar is off limits and covered while it offers or completes from history, and main answers no such search while an agent acts in our window (`agentActing`). Agents get neither: no tool, no kv
+row, the panel is `data-agent-off`, and a data copy goes out without `LIBRARY_TABLES`. The star is in the address field; under 360 px, and while an agent's Stop is there, it is not:
+the menus and ⌘D open the same card. Import from another browser: only written up, `.superagent/browser-parity/IMPORT.md`. Tests: `main/browser-library.test.ts`,
+`e2e/browser-library.spec.ts` (LIBRARY_SHOTS; no clicks or keys in it).
+
 **Bars** (`BrowserBars.tsx`) are in the flow between toolbar and page: nothing can be drawn over a native view.
 
 **Links and tabs.** The person's click on a new-tab link opens a tab beside theirs (`BrowserTabs.tsx`); an agent's click still loads in its page
@@ -135,3 +153,6 @@ After the second review (same day):
 - The page's address comes from its first `did-start-navigation`, as the browser spells it (`|` is `%7C`).
 - `e2e/address-passwords.spec.ts` blocks every outside address (`OFFLINE`) and puts a stand-in in place of all three
   browsers. Keep both: a probe without them sent a made-up login to Google.
+- **History and the browser sign-in window**: a page agents are shut out of (`closed`) is no visit (`arrived` is false in
+  `emitPaneState`); one opened with a typed login is kept without it (`savedAddress` / `savedTitle`, also a login that was
+  searched for). `stripStoredPasswords` runs before `ensureBrowserLibrary`, which copies old addresses into the visits.

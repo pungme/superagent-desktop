@@ -3,6 +3,7 @@ import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { keepRunningAppOut } from './src/test/own-app'
+import { useQuietElectron } from './src/test/quiet-electron'
 
 // Run by an agent, this process holds the addresses of the person's running app: no spec may reach it.
 keepRunningAppOut(process.env)
@@ -11,6 +12,8 @@ keepRunningAppOut(process.env)
 // hidden (no window, Dock icon, notifications or focus) and external browsers
 // run headless. See src/main/quiet.ts. COVE_E2E_QUIET=0 to watch a run.
 process.env.COVE_E2E_QUIET ??= '1'
+// Nor in the Dock while it starts, which the app itself is too late to prevent.
+useQuietElectron()
 
 // Every spec's mkdtemp (copies of the data, fake agents, user-data folders) lands in one folder per
 // run, removed by global-teardown.ts. Workers inherit TMPDIR from this process; os.tmpdir() reads it.

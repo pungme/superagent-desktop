@@ -17,6 +17,8 @@ export interface PaneCovers {
   snipping: boolean
   /** The pane's own small menus: the browser picker, the address suggestions. */
   menu: boolean
+  /** The new tab page with the person's own pages, drawn by the window (NewTabPage.tsx). */
+  newTab?: boolean
 }
 
 /**
@@ -28,7 +30,7 @@ export interface PaneCovers {
  *   (a dialog sitting invisible under the page is worse than a blink).
  */
 export function coverKind(c: PaneCovers): 'none' | 'gentle' | 'hard' {
-  if (c.overlay || c.away || c.occluded || c.snipping) return 'hard'
+  if (c.overlay || c.away || c.occluded || c.snipping || c.newTab) return 'hard'
   return c.menu ? 'gentle' : 'none'
 }
 

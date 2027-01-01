@@ -1,3 +1,4 @@
+import { isKnownIncognito } from './incognito-ids'
 import { EventEmitter } from 'events'
 import { ipcMain } from 'electron'
 import { agentBus, findSessionByChat, sendToAgent } from './agent'
@@ -493,7 +494,7 @@ interface SavedLoop {
 }
 
 export function saveLoopsForUpdate(now = Date.now()): number {
-  const saved: SavedLoop[] = [...loops.values()].map((l) => ({
+  const saved: SavedLoop[] = [...loops.values()].filter((l) => !isKnownIncognito(l.chatId)).map((l) => ({
     chatId: l.chatId,
     prompt: l.prompt,
     intervalMs: l.intervalMs,

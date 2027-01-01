@@ -9,7 +9,7 @@ vi.mock('electron', () => ({
   app: { getPath: () => '/nonexistent' },
   ipcMain: { handle: vi.fn() }
 }))
-vi.mock('./store', () => ({ getDb: () => h.db }))
+vi.mock('./store', () => ({ purgeIncognitoChats: () => 0, getDb: () => h.db }))
 vi.mock('./transcripts', () => ({ resetTranscripts: vi.fn(async () => undefined) }))
 vi.mock('./agent', () => ({ killAllAgents: vi.fn() }))
 vi.mock('./loops', () => ({ _resetLoopsForTests: vi.fn() }))
@@ -37,7 +37,7 @@ describe('Reset Superagent', () => {
       h.db.prepare(`INSERT INTO ${t} VALUES ('x')`).run()
     }
     h.db.exec('CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)')
-    for (const k of ['cove.betaUpdates', 'cove.partitions-merged', 'activeWorkspace', 'browser:w1'])
+    for (const k of ['cove.betaUpdates', 'cove.partitions-merged', 'incognito.leftovers', 'activeWorkspace', 'browser:w1'])
       h.db.prepare('INSERT INTO kv VALUES (?, ?)').run(k, '1')
 
     const data = mkdtempSync(join(tmpdir(), 'sa-reset-'))
@@ -58,7 +58,7 @@ describe('Reset Superagent', () => {
     expect(count('devices')).toBe(1)
     expect(
       (h.db.prepare('SELECT key FROM kv ORDER BY key').all() as { key: string }[]).map((r) => r.key)
-    ).toEqual(['cove.betaUpdates', 'cove.partitions-merged'])
+    ).toEqual(['cove.betaUpdates', 'cove.partitions-merged', 'incognito.leftovers'])
     expect(readdirSync(data).sort()).toEqual(['browser-projects', 'browsers', 'companion'])
     expect(existsSync(join(data, 'companion', 'identity.bin'))).toBe(true)
   })

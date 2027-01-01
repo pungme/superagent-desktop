@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'async_hooks'
 import { createHash } from 'crypto'
 import { setAskOutliving, TOOL_WAIT_MS } from './hooks'
 import { attachmentMarks } from './asked-files'
-import { askSecure } from './secure-ask'
+import { askSecure, openOn } from './secure-ask'
 
 /**
  * The tool call that is running, so that a question it asks (mail, deleting a chat, a message to
@@ -23,8 +23,8 @@ const current = new AsyncLocalStorage<Call>()
 
 type ToolAnswer = { content?: { type: string; text?: string }[]; isError?: boolean }
 
-const STILL_OPEN =
-  "[Superagent] This was not refused: nobody has answered yet. The question stays open on the Mac and on the person's phone for 15 minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that."
+const stillOpen = (chatId: string): string =>
+  `[Superagent] This was not refused: nobody has answered yet. The question stays open ${openOn(chatId)} for 15 minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
 
 const markOf = (name: string, args: unknown): string =>
   `tool ${name} ${createHash('sha256')
@@ -49,7 +49,7 @@ export async function inToolCall(
     signal
   }
   const out = (await current.run(call, run)) as ToolAnswer
-  return call.waiting ? { ...out, content: [{ type: 'text', text: STILL_OPEN }] } : out
+  return call.waiting ? { ...out, content: [{ type: 'text', text: stillOpen(chatId) }] } : out
 }
 
 setAskOutliving((q) => {

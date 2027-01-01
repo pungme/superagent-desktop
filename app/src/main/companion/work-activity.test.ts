@@ -8,9 +8,18 @@ const h = vi.hoisted(() => ({
   secret: new Set<string>(),
   workers: new Set<string>(),
   kv: new Map<string, string>(),
-  busyHeard: [] as (() => void)[]
+  busyHeard: [] as (() => void)[],
+  power: new Map<string, () => void>(),
+  battery: undefined as { percent: number; pluggedIn: boolean } | null | undefined,
+  batteryRead: 0
 }))
-vi.mock('electron', () => ({ powerMonitor: { on: () => undefined } }))
+vi.mock('electron', () => ({
+  powerMonitor: { on: (k: string, f: () => void) => void h.power.set(k, f) }
+}))
+vi.mock('./battery', () => ({
+  latestBattery: () => h.battery,
+  freshBattery: async () => void h.batteryRead++
+}))
 vi.mock('../hooks', () => ({
   hasPendingGate: (c: string) => h.gates.has(c),
   hookBus: { on: () => undefined }
@@ -34,7 +43,9 @@ vi.mock('./log', () => ({
 vi.mock('../conductor-tools', () => ({
   conductorOverview: () => [],
   agentsAtWork: () => [],
-  finishedAt: () => true
+  finishedAt: () => true,
+  needsThePerson: () => [],
+  promptSince: () => undefined // no chat has an open prompt here
 }))
 vi.mock('./devices', () => ({ listDevices: () => [{ id: 'p1' }] }))
 vi.mock('./identity', () => ({ protect: (b: Buffer) => b, unprotect: (b: Buffer) => b }))
@@ -51,7 +62,7 @@ import {
   type WorkPush,
   type WorkRegistration
 } from './work-activity'
-import { countWork, startWorkActivity, workActivityRpc } from './work-activity-live'
+import { countWork, startWorkActivity, workActivityCards, workActivityRpc } from './work-activity-live'
 import { isMainOwnedKey } from '../../shared/kv-owned'
 
 const key = Buffer.alloc(32, 7)
@@ -431,7 +442,7 @@ describe('Live Activity from the Mac', () => {
     expect(sealWork(key, f).length).toBe(blob.length)
   })
 
-  it.each(['work-activity', 'work-activity-more', 'work-activity-rest'])(
+  it.each(['work-activity', 'work-activity-more', 'work-activity-rest', 'work-activity-mac'])(
     'the fixture the phone opens too: %s',
     (name) => {
       const v = JSON.parse(
@@ -451,10 +462,11 @@ describe('what counts as working', () => {
     h.secret.clear()
     h.workers.clear()
   })
-  const tools = (agents: object[], o = {}): never =>
+  const tools = (agents: object[], o = {}, needs: object[] = []): never =>
     ({
       conductorOverview: () => [{ workspaceId: 'w', needsYou: 0, working: 0, ready: 0, ...o }],
-      agentsAtWork: () => agents
+      agentsAtWork: () => agents,
+      needsThePerson: () => needs
     }) as never
 
   it('agents, the Conductor itself and ordinary chats; agents once; never an incognito chat', () => {
@@ -517,10 +529,36 @@ describe('what counts as working', () => {
           { chatId: 'a', state: 'working' },
           { chatId: 'b', state: 'needs-you', request: 'r' }
         ],
-        { working: 1, needsYou: 1 }
+        { working: 1, needsYou: 1 },
+        [{ chatId: 'b', request: 'r' }]
       )
     )
-    expect(c).toMatchObject({ chat: 'b', request: 'r' })
+    expect(c).toMatchObject({ needsYou: 1, chat: 'b', request: 'r' })
+  })
+  it('a question in the phone’s list is never "finished", whatever the agent’s card says', () => {
+    // Marked Waiting: no card counts as "needs you", nothing works.
+    const c = countWork(tools([], {}, [{ chatId: 'marked' }]))
+    expect(c).toEqual({ needsYou: 1, working: 0, ready: 0, waits: { waits: 0 }, chat: 'marked' })
+    const { s, w, last } = setup()
+    s.count = c
+    w.register(phone)
+    s.now += WORK.settleMs * 2
+    w.look()
+    expect(last().needsYou).toBe(1)
+    expect(last().finishedAt).toBeUndefined()
+  })
+  it('the Conductor’s own request is counted once, though its turn runs', () => {
+    h.busy = [['main', 'w']]
+    h.gates.add('main')
+    const c = countWork(tools([], {}, [{ chatId: 'main', request: 'r' }]))
+    expect(c).toEqual({
+      needsYou: 1,
+      working: 0,
+      ready: 0,
+      waits: { waits: 0 },
+      chat: 'main',
+      request: 'r'
+    })
   })
 })
 
@@ -925,6 +963,99 @@ describe('nothing runs: finished or not', () => {
   })
 })
 
+describe('the computer itself', () => {
+  type Battery = { percent: number; pluggedIn: boolean } | null | undefined
+  // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+  function mac(battery: Battery) {
+    const all = setup()
+    const m = { ...all, battery }
+    ;(all.w as unknown as { d: { battery: () => Battery } }).d.battery = () => m.battery
+    all.w.register(phone)
+    return m
+  }
+
+  it('online with its battery; a Mac without one, or not read lately, says no percent', () => {
+    expect(mac({ percent: 64, pluggedIn: false }).last().mac).toEqual({
+      battery: { percent: 64, pluggedIn: false }
+    })
+    expect(mac(null).last().mac).toEqual({})
+    expect(mac(undefined).last().mac).toEqual({})
+  })
+  it('two hours on battery, a percent a minute: not one push more than without a battery', () => {
+    const run = (battery: Battery): number => {
+      const m = mac(battery)
+      for (let i = 0; i < 120 * 12; i++) {
+        m.s.now += 5_000
+        if (m.battery && i % 12 === 0 && m.battery.percent > 21)
+          m.battery = { percent: m.battery.percent - 1, pluggedIn: false }
+        m.w.look()
+      }
+      if (m.battery) expect(m.last().mac!.battery!.percent).toBeLessThan(30)
+      return m.s.sent.length
+    }
+    expect(run({ percent: 100, pluggedIn: false })).toBe(run(null))
+  })
+  it('charger out, low, charger in: one push each, without budget', () => {
+    const m = mac({ percent: 22, pluggedIn: true })
+    const step = (battery: Battery, more: number): void => {
+      const before = m.s.sent.length
+      m.battery = battery
+      m.s.now += MIN
+      m.w.look()
+      expect(m.s.sent.length - before).toBe(more)
+      if (more) expect(m.s.sent.at(-1)!.priority).toBe(5)
+      if (more) expect(m.last().mac).toEqual({ battery })
+    }
+    step({ percent: 22, pluggedIn: false }, 1)
+    step({ percent: 21, pluggedIn: false }, 0)
+    step({ percent: 20, pluggedIn: false }, 1)
+    step({ percent: 19, pluggedIn: false }, 0)
+    step({ percent: 19, pluggedIn: true }, 1)
+  })
+  it('a loose charger is told once a minute at most', () => {
+    const m = mac({ percent: 15, pluggedIn: true })
+    for (let i = 1; i <= 120; i++) {
+      m.battery = { percent: 15, pluggedIn: i % 2 === 0 }
+      m.s.now += 5_000
+      m.w.look()
+    }
+    expect(m.s.sent.length).toBeLessThanOrEqual(11)
+  })
+  it('a long quiet turn: a sign of life often enough to lose one, and the word ends by itself', () => {
+    const m = mac({ percent: 64, pluggedIn: false })
+    const t0 = m.s.now
+    // Looked at once a minute when nothing changes.
+    for (let i = 0; i < 60; i++) {
+      m.s.now += MIN
+      m.w.look()
+    }
+    const at = m.s.sent.map((_, i) => m.aps(i).timestamp as unknown as number)
+    expect(m.s.sent.length - 1).toBe(15)
+    for (let i = 2; i < at.length; i++)
+      expect((at[i] - at[i - 2]) * 1000).toBeLessThan(WORK.freshMs)
+    expect(m.s.now - t0).toBe(60 * MIN)
+    expect(m.last()).toMatchObject({ working: 3, until: m.s.now + 10 * MIN })
+  })
+  it('going to sleep: the battery as of that moment, and no online', () => {
+    const m = mac({ percent: 9, pluggedIn: false })
+    m.battery = { percent: 7, pluggedIn: false }
+    m.w.leaving()
+    expect(m.last()).toMatchObject({ away: true, mac: { battery: { percent: 7 } } })
+  })
+  it('the last word on a card claims nothing of a Mac that will not speak again', () => {
+    const m = mac({ percent: 64, pluggedIn: false })
+    m.s.now += WORK.endMs
+    m.w.look()
+    expect(m.aps().event).toBe('end')
+    expect(m.last()).not.toHaveProperty('mac')
+  })
+  it('the same length on the wire at 5 and at 100 percent', () => {
+    const len = (percent: number): number =>
+      JSON.stringify(mac({ percent, pluggedIn: true }).s.sent[0].payload).length
+    expect(len(5)).toBe(len(100))
+  })
+})
+
 describe('on this Mac', () => {
   const OLD = 'cove.companion.workActivity'
   beforeAll(() => void vi.useFakeTimers({ toFake: ['Date'] }))
@@ -934,6 +1065,7 @@ describe('on this Mac', () => {
 
   it('the card key is under a name only main writes, and the old copy is gone', async () => {
     h.busy = []
+    h.gates.clear()
     h.secret.clear()
     h.kv.set(OLD, 'old')
     startWorkActivity(() => true)
@@ -985,5 +1117,18 @@ describe('on this Mac', () => {
     vi.advanceTimersByTime(MIN)
     say([])
     expect((await facts()).finishedAt).toBe(done)
+  })
+
+  it('the battery is read before the phone is answered, and as soon as the charger moves', async () => {
+    h.battery = { percent: 41, pluggedIn: false }
+    const before = h.batteryRead
+    expect(await facts()).toMatchObject({ mac: { battery: { percent: 41, pluggedIn: false } } })
+    expect(h.batteryRead).toBe(before + 1)
+    expect(workActivityCards()).toBe(1) // a card is up: looked at every minute with no phone connected
+    h.power.get('on-ac')!()
+    h.power.get('on-battery')!()
+    h.power.get('resume')!()
+    expect(h.batteryRead).toBe(before + 4)
+    h.battery = undefined
   })
 })

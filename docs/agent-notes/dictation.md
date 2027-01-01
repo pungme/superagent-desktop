@@ -25,6 +25,7 @@ an Undo back to the raw words.
   → Dictation, `cove.dictation.cleanup`, default on). Speculative: a cleanup starts 250 ms after
   the words settle while still speaking, and is used at the end when `sameWords` matches.
   Typing during polishing takes the raw words at once (`skipPolish`).
+- **Incognito chats** (2026-12-31): no cleanup in one, and its name is never in another chat's vocabulary (`docs/agent-notes/incognito-chats.md`).
 - **⌥Space** is swallowed whole in the capture phase (press, key repeats, release, beforeinput;
   `lib/dictation-key.ts`): on a Mac it types a no-break space and the repeats of a held press used
   to push the text over. `e2e/dictation-hotkey.spec.ts` sends keys like macOS does (key down +

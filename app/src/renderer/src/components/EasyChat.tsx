@@ -36,7 +36,8 @@ import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus, refocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
-import { describeApproval, UPLOAD_TOOL } from '../../../shared/approval-words'
+import { CATALOG } from '../../../shared/app-catalog'
+import { describeApproval, SHIP_PAGE_TOOL, SHIP_SEND_TOOL, UPLOAD_TOOL } from '../../../shared/approval-words'
 import { isTodosTool, parseTodosCall } from '../../../shared/agent-todos'
 import {
   askBlockOf,
@@ -74,6 +75,7 @@ import { CleanupCard } from './CleanupCard'
 import { ConductorIconOffer } from './ConductorIconOffer'
 import { CommandPreview, GUARD_WHY } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
+import { usePressPause } from '../lib/press-pause'
 import { usePermissionKeys } from '../lib/use-permission-keys'
 import { SystemNoticeRow } from './SystemNotice'
 import { isSystemNotice } from '../../../shared/system-notice'
@@ -284,6 +286,8 @@ interface ChatMessage {
  * work silently reads as one that did nothing, and gets pressed again.
  */
 /** Whether thinking opens in full; the last choice made on any block. */
+/** Ship check's own questions: a reason in their own words, asked each time and never for the rest of a turn. */
+const SHIP_ASKS: readonly string[] = [SHIP_SEND_TOOL, SHIP_PAGE_TOOL]
 const THOUGHT_FULL_KEY = 'cove.thoughtFull'
 
 /**
@@ -3423,6 +3427,12 @@ export const EasyChat = memo(function EasyChat({
     [conductorMain, decision.agent, workspaceId]
   )
   const decisionsOpen = useDecisionStore((s) => conductorMain && !!s.of[workspaceId]?.walk.round.length)
+  // One is on screen to be read and answered, there or here: the clean-up card gives up its room meanwhile. It stays
+  // mounted, so what was ticked in it stays, and comes back once that is answered, put off or folded.
+  const decisionUp =
+    useDecisionStore((s) => conductorMain && s.of[workspaceId]?.walk.mode === 'card') ||
+    !!guardHere ||
+    (myKeyAsks.length > 0 && !inCard(myKeyAsks[0].requestId))
   const approvalWaits = !!myGuardrailAsk || (myKeyAsks.length > 0 && isKeyBoxStep(step?.name))
   // "Save this login?" after the person signed in by hand in this chat's browser (main/logins.ts).
   const [loginOffer, setLoginOffer] = useState<LoginOffer | null>(null)
@@ -3456,12 +3466,15 @@ export const EasyChat = memo(function EasyChat({
       ? myGuardrailAsk.requestId
       : null
   const guardKeys = focused && visible && !!guardId && !inCard(guardId)
+  // It comes up where something else stood (the clean-up card makes room for it): a press meant for that answers
+  // nothing. A key's own card waits by itself (KeyUseCard).
+  const guardPause = usePressPause(visible && guardHere ? guardHere.requestId : null)
   usePermissionKeys({
     active: guardKeys,
     requestId: guardId,
     box: guardRef,
     act: (a) => {
-      if (!guardId) return
+      if (!guardId || !guardPause.ready()) return
       if (a === 'approve') resolveGuardrailAsk(guardId, true, false)
       else if (a === 'deny') resolveGuardrailAsk(guardId, false, false)
     }
@@ -3813,14 +3826,16 @@ export const EasyChat = memo(function EasyChat({
   // one backend: switching globally would orphan every other open conversation.
   const ownApp = useUserApps((s) => s.apps.find((a) => a.chatId === chatId))
   const receivedApp = !!ownApp && 'origin' in ownApp && ownApp.origin === 'received'
+  // Its agent is Claude and stays Claude: somebody else's app, or one whose limits hold nowhere else.
+  const claudeOnly = receivedApp || (!!ownApp && !!CATALOG.find((c) => c.id === ownApp.catalogId)?.agent?.only)
   const storedProvider = useStore((s) => s.chatProvider(workspaceId, chatId))
-  const provider = receivedApp ? 'claude' : storedProvider
+  const provider = claudeOnly ? 'claude' : storedProvider
   const effectiveModel = startModel(provider, undefined, chatModel ?? undefined, model) ?? ''
   const setChatProvider = useStore((s) => s.setChatProvider)
   useEffect(() => {
-    if (receivedApp && storedProvider !== 'claude')
+    if (claudeOnly && storedProvider !== 'claude')
       void setChatProvider(workspaceId, chatId, 'claude', false)
-  }, [receivedApp, storedProvider, workspaceId, chatId, setChatProvider])
+  }, [claudeOnly, storedProvider, workspaceId, chatId, setChatProvider])
   // Read again whenever the agent changes: a switch moves the pick with it (main
   // keeps each agent's own and restores it), whoever made it — the picker here,
   // the phone, or a limit that carried the chat on.
@@ -4868,8 +4883,10 @@ export const EasyChat = memo(function EasyChat({
 
   // The cleanup pass is told the names it should spell right (projects,
   // chats, agents with their #numbers), the text before the caret and the last
-  // lines of this chat. Read when it runs, never on render.
+  // lines of this chat. Read when it runs, never on render. It goes to Claude, so an
+  // incognito chat has none: its words go in as heard.
   const dictation = useDictation({
+    asHeard: () => incognito,
     context: () => {
       const st = useStore.getState()
       const value = inputRef.current?.value ?? ''
@@ -4885,7 +4902,8 @@ export const EasyChat = memo(function EasyChat({
           chats: st.chats[workspaceId] ?? []
         }),
         before: value.slice(0, caret),
-        context: recent
+        context: recent,
+        chatId
       }
     }
   })
@@ -4954,6 +4972,8 @@ export const EasyChat = memo(function EasyChat({
     const chat = store.chats[workspaceId]?.find((c) => c.id === chatId)
     // Only replace our own placeholder — anything else is the user's wording.
     if (!chat || (chat.title && chat.title !== placeholderTitleRef.current)) return
+    // Naming is a run of its own, with a log of its own.
+    if (chat.incognito === 1) return
 
     const firstUser = itemsRef.current.find((it) => it.kind === 'msg' && it.msg.role === 'user')
     const firstReply = itemsRef.current.find(
@@ -4966,7 +4986,7 @@ export const EasyChat = memo(function EasyChat({
         ? `\n\nAssistant: ${firstReply.msg.text.slice(0, 600)}`
         : '')
 
-    const title = await window.cove.agentSuggestTitle(cwd, excerpt, provider)
+    const title = await window.cove.agentSuggestTitle(cwd, excerpt, provider, chatId)
     if (!title) return
     const latest = useStore.getState().chats[workspaceId]?.find((c) => c.id === chatId)
     if (latest && latest.title !== placeholderTitleRef.current) return // renamed while we waited
@@ -8637,7 +8657,7 @@ export const EasyChat = memo(function EasyChat({
    * chat continues rather than starting blank.
    */
   const pickProvider = (value: AgentProvider): void => {
-    if (receivedApp && value !== 'claude') return
+    if (claudeOnly && value !== 'claude') return
     setControlMenu(null)
     if (value === provider) return
     resumeIdRef.current = null
@@ -8675,7 +8695,7 @@ export const EasyChat = memo(function EasyChat({
   const pickByHand = (value: AgentProvider): void => {
     const cut =
       value !== provider &&
-      !(receivedApp && value !== 'claude') &&
+      !(claudeOnly && value !== 'claude') &&
       turnInFlightRef.current &&
       !takingOverRef.current &&
       !pendingSendsRef.current.length
@@ -9177,9 +9197,14 @@ export const EasyChat = memo(function EasyChat({
             <div className="incognito-notice" data-testid="incognito-notice">
               <GhostGlyph size={15} />
               <span>
-                <b>Incognito.</b> Superagent keeps nothing of this chat: it is deleted when you
-                delete it or quit, and it never shows on your phone. Your agent&rsquo;s provider
-                still receives what you write.
+                <b>Incognito.</b> Superagent keeps its messages in memory only: the chat and its browser
+                are gone when you delete it, quit or update, and cannot be brought back. Your agent
+                keeps its own log in a file while the chat is open; it is deleted then too, or at the
+                next start after a crash. The chat never shows on your phone, and its browser starts
+                signed out. What stays: what your agent makes (files, todos, dates, routines),
+                what you download, keys you give your agent (until you remove them in Settings →
+                Logins), and what Codex or Antigravity note themselves. Your agent&rsquo;s provider still
+                receives what you write.
               </span>
               <button
                 onClick={() =>
@@ -9408,12 +9433,14 @@ export const EasyChat = memo(function EasyChat({
         </div>
       )}
       {guardHere?.kind === 'handoff' && (
-        <HandoffAsk
-          ask={guardHere}
-          agentName={agentName}
-          boxRef={guardRef}
-          onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
-        />
+        <div className={`easy-pause${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
+          <HandoffAsk
+            ask={guardHere}
+            agentName={agentName}
+            boxRef={guardRef}
+            onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
+          />
+        </div>
       )}
       {/* The agent needs a key: pasted here, never seen by it (main/keys.ts). */}
       {myKeyAsks.length > 0 && !inCard(myKeyAsks[0].requestId) && (
@@ -9431,16 +9458,18 @@ export const EasyChat = memo(function EasyChat({
           ask={guardHere}
           agentName={agentName}
           boxRef={guardRef}
-          onAnswer={(yes, always) => answerKeyUse(guardHere, yes, always)}
+          onAnswer={(yes, how) => answerKeyUse(guardHere, yes, how)}
         />
       )}
       {guardHere?.kind === 'login' && !guardHere.card && (
-        <LoginAsk
-          ask={guardHere}
-          agentName={agentName}
-          boxRef={guardRef}
-          onAnswer={(yes, always) => resolveGuardrailAsk(guardHere.requestId, yes, always)}
-        />
+        <div className={`easy-pause${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
+          <LoginAsk
+            ask={guardHere}
+            agentName={agentName}
+            boxRef={guardRef}
+            onAnswer={(yes, always) => resolveGuardrailAsk(guardHere.requestId, yes, always)}
+          />
+        </div>
       )}
       {loginOffer && (
         <LoginOfferCard
@@ -9449,12 +9478,14 @@ export const EasyChat = memo(function EasyChat({
         />
       )}
       {guardHere?.kind === 'browser' && (
-        <BrowserAsk
-          ask={guardHere}
-          agentName={agentName}
-          boxRef={guardRef}
-          onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
-        />
+        <div className={`easy-pause${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
+          <BrowserAsk
+            ask={guardHere}
+            agentName={agentName}
+            boxRef={guardRef}
+            onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
+          />
+        </div>
       )}
       {guardHere && guardHere.kind !== 'handoff' &&
     guardHere.kind !== 'browser' &&
@@ -9467,6 +9498,9 @@ export const EasyChat = memo(function EasyChat({
             {(() => {
               // What it is about, in words, before Approve (shared with the Conductor's cards).
               const words = describeApproval(guardHere.preview, guardHere.toolName)
+              // A question of its own words.
+              if (guardHere.toolName === SHIP_PAGE_TOOL)
+                return <strong data-testid="guard-line">{guardHere.preview.split('\n')[0]}</strong>
               return (
                 <strong data-testid="guard-line">
                   {guardHere.card?.once ?? agentName} {words.line.replace(/^Wants/, 'wants')}
@@ -9480,7 +9514,10 @@ export const EasyChat = memo(function EasyChat({
             })()}
           </div>
           <p className="easy-guard-why">
-            {guardHere.why
+            {/* Ship check's questions have their reason in their own words. */}
+            {SHIP_ASKS.includes(guardHere.toolName)
+              ? guardHere.preview.split('\n').slice(1).filter((l) => !l.startsWith('First: ')).join(' ')
+              : guardHere.why
               ? guardHere.why
               : guardHere.card?.once
                 ? guardHere.card.note
@@ -9489,7 +9526,7 @@ export const EasyChat = memo(function EasyChat({
                   : GUARD_WHY}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
-          <CommandPreview
+          {!SHIP_ASKS.includes(guardHere.toolName) && <CommandPreview
             key={guardHere.requestId}
             open={!!guardHere.card?.once || guardHere.kind === 'guardrail'}
             command={
@@ -9497,8 +9534,8 @@ export const EasyChat = memo(function EasyChat({
                 describeApproval(guardHere.preview, UPLOAD_TOOL).command) ||
               guardHere.preview
             }
-          />
-          <div className="easy-guard-actions">
+          />}
+          <div className={`easy-guard-actions${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
             {/* The same answer as on the Conductor's strip and the agent's card (PermissionButtons):
                 Allow · Deny, with the keys, then "for the rest of this turn" as a quieter extra. */}
             <PermissionButtons
@@ -9508,7 +9545,7 @@ export const EasyChat = memo(function EasyChat({
               onAllow={() => resolveGuardrailAsk(guardHere.requestId, true, false)}
               onDeny={() => resolveGuardrailAsk(guardHere.requestId, false, false)}
               extra={
-                guardHere.why || guardHere.card?.once ? undefined : (
+                guardHere.why || guardHere.card?.once || SHIP_ASKS.includes(guardHere.toolName) ? undefined : (
                   <button
                     type="button"
                     className="perm-extra"
@@ -9753,7 +9790,7 @@ export const EasyChat = memo(function EasyChat({
           onImage={openDecisionImage}
         />
       )}
-      <CleanupCard active={focused} />
+      <CleanupCard active={focused && !decisionUp} />
       <ConductorIconOffer workspaceId={workspaceId} active={conductorMain && !decisionsOpen} />
       <div className="easy-input-row">
         {mentionMatches.length > 0 && (
@@ -10350,7 +10387,7 @@ export const EasyChat = memo(function EasyChat({
           </button>
           {controlMenu === 'agent' && (
             <div className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu">
-              {AGENT_PROVIDERS.filter((p) => !receivedApp || p === 'claude').map((p) => {
+              {AGENT_PROVIDERS.filter((p) => !claudeOnly || p === 'claude').map((p) => {
                 const list = p === provider ? accounts.all : (accounts.byProvider[p] ?? [])
                 // An agent with a single account needs no row of its own for it.
                 const nested = list.length > 1
@@ -10518,7 +10555,7 @@ export const EasyChat = memo(function EasyChat({
                   </span>
                 </button>
               )}
-              {!receivedApp && appleRows && appleRows.length > 0 && (
+              {!claudeOnly && appleRows && appleRows.length > 0 && (
                 <>
                   <div className="easy-model-section" data-testid="apple-models">
                     Apple

@@ -37,6 +37,8 @@ import {
   freshKeptShownImage,
   keepShownImage,
   keepShownImageAside,
+  mayKeepShown,
+  neverKeepShown,
   keptShownImage,
   replyImageTargets,
   setShownImagesRoot
@@ -1505,9 +1507,19 @@ export async function keepReplyImages(text: string, base: string | undefined): P
   return made.filter(Boolean).length
 }
 
+/** The pictures an incognito chat's reply names are shown from their files; no copy of them is kept. */
+export function hideReplyImages(text: string, base: string | undefined): void {
+  for (const t of replyImageTargets(text)) {
+    const path = localImagePath(t, base)
+    if (path) neverKeepShown(path)
+  }
+}
+
 async function keepReplyImage(target: string, base: string | undefined): Promise<boolean> {
   try {
     const path = localImagePath(target, base)
+    // An ordinary chat shows it too: kept like any other.
+    if (path) mayKeepShown(path)
     const ext = path ? extname(path).toLowerCase() : ''
     // What nativeImage reads; the others (gif, webp…) never had a copy.
     if (!path || !['.png', '.jpg', '.jpeg'].includes(ext)) return false

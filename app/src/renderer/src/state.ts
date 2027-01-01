@@ -15,6 +15,7 @@ import {
 } from './lib/split'
 import { useEffect } from 'react'
 import { defaultChat } from './lib/default-chat'
+import { namesIncognito, noteIncognito } from './lib/incognito-storage'
 import type { TreeGroup, Routine, Chat, GuardrailAsk, SpacesState, Workspace } from '../../preload'
 import { clashWords, keepErrorText } from '../../shared/keep-words'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
@@ -407,7 +408,7 @@ interface CoveState {
   startGuardrailListener: () => void
   resolveGuardrailAsk: (requestId: string, approve: boolean, trustRest: boolean) => void
   /** The person's answer to the use of a key, from any copy of its card. */
-  answerKeyUse: (ask: GuardrailAsk, yes: boolean, always: boolean) => void
+  answerKeyUse: (ask: GuardrailAsk, yes: boolean, how?: 'always' | 'hour') => void
   // Claude's current task list from TodoWrite (live in the chat), keyed by chat
   // id — each conversation keeps its own list, so two chats in one project don't
   // overwrite each other's checklist.
@@ -1237,8 +1238,10 @@ export const useStore = create<CoveState>((set, get) => ({
           : {}
       )
     })
-    window.cove.onGuardrailResolved((requestId) => {
+    window.cove.onGuardrailResolved((requestId, end) => {
       endedAsks.add(requestId)
+      if (end?.by === 'desktop' && end.outcome && end.outcome !== 'denied' && end.how !== 'auto')
+        announceAnswered(requestId, end.outcome === 'approved', end.how)
       set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
     })
   },
@@ -1249,12 +1252,26 @@ export const useStore = create<CoveState>((set, get) => ({
     window.cove.guardrailResolve(requestId, approve, trustRest)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
   },
-  answerKeyUse: (ask, yes, always) => {
+  answerKeyUse: (ask, yes, how) => {
     const id = ask.requestId
-    announceAnswered(id, yes, always ? 'always' : undefined)
+    // The hour has a way of its own to main, with the text this card drew: no other yes can become one. For every
+    // yes main looks at the code first: nothing says "Allowed" before `onGuardrailResolved` tells the result.
+    if (yes) {
+      void (
+        how === 'hour'
+          ? window.cove.keysAllowHour(id, ask.preview)
+          : window.cove.keyUseAnswer(id, ask.preview, true, how === 'always')
+      )
+        .catch(() => 'no' as const)
+        .then((r) => {
+          if (r === 'gone') set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
+        })
+      return
+    }
+    announceAnswered(id, false)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
     void window.cove
-      .keyUseAnswer(id, ask.preview, yes, always)
+      .keyUseAnswer(id, ask.preview, false, false)
       .catch(() => 'no' as const)
       .then((r) => {
         if (r !== 'no') return
@@ -1692,7 +1709,7 @@ export const useStore = create<CoveState>((set, get) => ({
       // The agent is driving the in-app browser — reveal the preview pane if it's
       // hidden (e.g. a code project) so the user can watch what it's doing.
       const s = get()
-      const known = s.tree.some((g) => g.workspaces.some((w) => w.id === workspaceId))
+      const known = namesIncognito(paneId) || s.tree.some((g) => g.workspaces.some((w) => w.id === workspaceId))
       // Reveal for the SPECIFIC chat whose agent is browsing (its own view), not
       // whichever chat happens to be active.
       const key = chatId ?? workspaceId
@@ -1735,7 +1752,8 @@ export const useStore = create<CoveState>((set, get) => ({
       const workspaceId = paneId.split('::')[0]
       const chatId = paneId.split('::')[1]
       const s = get()
-      if (!s.tree.some((g) => g.workspaces.some((w) => w.id === workspaceId))) return
+      // Chats is in no group of the tree; only an incognito chat there has a pane of its own to open.
+      if (!namesIncognito(paneId) && !s.tree.some((g) => g.workspaces.some((w) => w.id === workspaceId))) return
       // Reveal the pane in ITS OWN session so the page is ready when the user
       // looks — but never switch the active session for them. A background
       // session's agent opening a page must not yank you off the session you're
@@ -1789,6 +1807,7 @@ export const useStore = create<CoveState>((set, get) => ({
     const run = (async (): Promise<Chat[]> => {
       const list = await window.cove.chatList(workspaceId)
       noteChatsSeen(list)
+      for (const c of list) if (c.incognito === 1) noteIncognito(c.id)
       // A chat that has its copy is not waiting for one. The phone can cut the
       // branch now, and it clears the flag in main — this clears the window's
       // copy, which is otherwise mirrored straight back and the chat would sit
@@ -1859,6 +1878,7 @@ export const useStore = create<CoveState>((set, get) => ({
       .find((w) => w.id === workspaceId)
     const incognito = opts?.incognito === true
     const id = await window.cove.chatCreate(workspaceId, undefined, incognito, space ?? undefined)
+    if (incognito) noteIncognito(id)
     // A repo, or a folder of them: either way there is something to cut a copy
     // of, and main decides which (chat-copy.ts). Not for an incognito chat: it
     // is meant to leave nothing behind, and a branch is something left behind.
@@ -2119,7 +2139,8 @@ export const useStore = create<CoveState>((set, get) => ({
     // guard), so a branch the user asked for by name is never touched. Renaming
     // never moves files — safe mid-session.
     const chat = get().chats[workspaceId]?.find((c) => c.id === chatId)
-    if (chat?.cwd && inWorktree(chat.cwd)) {
+    // A branch outlives the chat: an incognito one's name is not written into it.
+    if (chat?.cwd && inWorktree(chat.cwd) && chat.incognito !== 1) {
       const slug = branchSlug(title)
       if (slug) {
         void window.cove.worktreeRename(chat.cwd, slug).then(() => {

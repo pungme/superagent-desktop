@@ -1,3 +1,4 @@
+import { didNotCount } from '../../../shared/decisions'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
 import { useBottomFade } from '../lib/list-fade'
@@ -504,13 +505,13 @@ export function ConductorPanel({
   })
   useEffect(
     () =>
-      onAnswered(({ requestId, allow }) => {
+      onAnswered(({ requestId, allow, how }) => {
         const s = sessionsRef.current.find((x) => x.approval?.requestId === requestId)
         const key = s && requestKey(s)
         if (!s || !key) return
         const at = Date.now()
         setAnswerNow(at)
-        setAnswers((a) => ({ ...a, [s.chatId]: { key, text: allow ? 'Allowed' : 'Denied', at } }))
+        setAnswers((a) => ({ ...a, [s.chatId]: { key, text: allow ? 'Allowed' : didNotCount(how) ? 'Did not count' : 'Denied', at } }))
       }),
     []
   )

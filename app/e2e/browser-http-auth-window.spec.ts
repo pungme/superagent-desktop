@@ -295,8 +295,14 @@ test('R1: a closed address is in neither the history, the new-tab page nor a fil
   await expect
     .poll(async () => (page = await tool('browser_read_page')).includes('UNTRUSTED CONTENT'))
     .toBe(true)
-  expect(page).toContain('/landing?clean')
+  // The person's list is drawn by the window (NewTabPage.tsx); the page itself, which an agent reads, has none of it.
+  expect(page).not.toContain('landing')
   expect(page).not.toContain(PASS)
+  await expect(window.locator('[data-testid="new-tab"]:visible')).toBeVisible()
+  const listed = JSON.stringify(await window.evaluate(() => window.cove.historySearch('')))
+  expect(listed).toContain('/landing?clean')
+  expect(listed).not.toContain('landing?p=')
+  expect(listed).not.toContain(PASS)
   expect(await tool('browser_tabs')).not.toContain(PASS)
   expect(await stored()).not.toContain(PASS)
   expect(files()).not.toContain(PASS)

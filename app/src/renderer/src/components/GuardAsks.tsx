@@ -52,6 +52,11 @@ export function LoginAsk({ ask, agentName, who, tools, inside, answered, boxRef,
           {ask.why}
         </p>
       )}
+      {ask.noAlways && (
+        <p className="easy-guard-why" data-testid="login-no-always">
+          {ask.noAlways}
+        </p>
+      )}
       {help && (
         <p className="easy-guard-why" role="status">
           {CLICK_HELP}
@@ -63,11 +68,11 @@ export function LoginAsk({ ask, agentName, who, tools, inside, answered, boxRef,
             Deny
           </button>
           <div className="easy-guard-spacer" />
-          <button className={ask.why ? 'easy-guard-trust' : 'easy-guard-once'} data-testid="login-once" onClick={(e) => yes(e, false)}>
+          <button className={ask.why || ask.noAlways ? 'easy-guard-trust' : 'easy-guard-once'} data-testid="login-once" onClick={(e) => yes(e, false)}>
             Allow once
           </button>
           {/* With a reason of its own it asks each time. */}
-          {!ask.why && (
+          {!ask.why && !ask.noAlways && (
             <button className="easy-guard-trust" data-testid="login-always" onClick={(e) => yes(e, true)}>
               Always for this project
             </button>

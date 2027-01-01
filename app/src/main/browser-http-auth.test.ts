@@ -54,7 +54,7 @@ vi.mock('./automation', () => ({ dropRecordedSince: () => {} }))
 vi.mock('./browser', () => ({
   paneForOffer: () => ({ visible: true, view: { getBounds: () => ({}) } })
 }))
-const { askedBy, dropPage, leavesClosedPage, watchHttpAuth, pageClosedBy, personRetriesHttpAuth } = await import('./browser-http-auth')
+const { askedBy, dropPage, leavesClosedPage, watchHttpAuth, pageClosedBy, signInsForgotten, personRetriesHttpAuth } = await import('./browser-http-auth')
 const { authAsking, authHeld, closeAddress, heldPages, httpSecretCount, isClosedAddress } = await import('./http-auth-guard')
 const { loadAddress } = await import('./typed-login')
 const { PROMPT_LIMITS } = await import('../shared/http-auth')
@@ -474,4 +474,48 @@ it('S3: the end of the page before it does not end a load that has just begun', 
   arrive('http://else.test/')
   await vi.advanceTimersByTimeAsync(400)
   expect(authHeld(pane)).toBe(false)
+})
+
+it('waits for every sign-in that is being forgotten, not only the last one (#882)', async () => {
+  const one = wc
+  const two = new FakeContents(wc.session)
+  watchHttpAuth(as(two), 'ws2::two', window)
+  const go: (() => void)[] = []
+  wc.session.clearAuthCache = () => new Promise<void>((r) => void go.push(r))
+  login()
+  await signIn()
+  one.close()
+  await vi.advanceTimersByTimeAsync(0)
+  let over = false
+  void signInsForgotten(as(two).session).then(() => (over = true))
+  // Another one begins while the first is still on.
+  wc = two
+  start(`${SITE}/x`)
+  login()
+  await signIn()
+  two.close()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(go).toHaveLength(2)
+  go[0]()
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(over, 'the later one is still on').toBe(false)
+  go[1]()
+  await vi.advanceTimersByTimeAsync(1000)
+  while (go.length > 2) go.pop()!()
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(over).toBe(true)
+})
+it('a browser that could not forget ends the wait too, and the site stays closed (#882)', async () => {
+  const other = new FakeContents(wc.session)
+  watchHttpAuth(as(other), 'ws2::other', window)
+  login()
+  await signIn()
+  wc.session.clearAuthCache = async () => { throw new Error('no') }
+  wc.close()
+  await vi.advanceTimersByTimeAsync(3000)
+  await signInsForgotten(as(other).session)
+  const before = wc.session.webRequest.onBeforeRequest.mock.calls.at(-1)![0]
+  before({ url: `${SITE}/img`, webContentsId: other.id, resourceType: 'image' }, vi.fn())
+  expect(authHeld('ws2::other')).toBe(true)
+  other.close()
 })
