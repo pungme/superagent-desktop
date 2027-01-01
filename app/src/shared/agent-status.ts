@@ -28,6 +28,8 @@ export const STATUS_STATES: StatusState[] = [
 ]
 
 export interface StatusAsk {
+  /** Stable only for the same proposed work, revision and target. */
+  scope?: string
   question: string
   options: { label: string; hint?: string }[]
   multiple?: boolean
@@ -100,6 +102,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
       out.ask = {
         question,
         options,
+        ...(typeof a.scope === 'string' && a.scope.trim() ? { scope: a.scope } : {}),
         ...(a.multiple === true ? { multiple: true } : {}),
         ...(clip(a.next, 200) ? { next: clip(a.next, 200) } : {})
       }
@@ -112,6 +115,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
 export function askBlockOf(ask: StatusAsk): string {
   const json = {
     question: ask.question,
+    ...(ask.scope ? { scope: ask.scope } : {}),
     ...(ask.next ? { next: ask.next } : {}),
     multiple: !!ask.multiple,
     options: ask.options

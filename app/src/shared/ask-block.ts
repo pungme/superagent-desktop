@@ -4,6 +4,8 @@
  */
 export interface ChoiceSpec {
   question?: string
+  /** Exact work revision, commit/version and target. Change it when the proposed work changes. */
+  scope?: string
   multiple?: boolean
   options: { label: string; hint?: string }[]
   /** What the agent does after the choice, in one line ("After you choose, it runs the capture
@@ -106,6 +108,11 @@ export function forConductor(text: string, max = 2400): string {
 export function pendingAsk(text: string): ChoiceSpec | null {
   const ask = extractAsk(text)
   if (!ask) return null
+  // With a scope the block is the question's identity (shared/ask-link.ts `askSig`): passed on as it was written.
+  if (ask.scope) {
+    const options = ask.options.filter((o) => o && typeof o.label === 'string')
+    return { ...ask, multiple: !!ask.multiple, options }
+  }
   const next = nextLine(text, ask)
   return {
     question: ask.question,

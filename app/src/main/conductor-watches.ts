@@ -8,14 +8,19 @@ import {
   type PromiseRef,
   expiredMessage,
   heartbeatDecision,
+  newFacts,
   resumeMessage,
+  silentFacts,
   SLOT_LOAD_BELOW,
   stepSlotQueue,
+  withTold,
   waitsOnLoad,
   watchKey,
   watchMessage,
   type AgentFacts,
   type SlotQueue,
+  type WakeFact,
+  type WakeTold,
   type Watch,
   type WatchCond,
   type WatchFacts
@@ -153,6 +158,19 @@ function writeBeat(db: Db, chatId: string, sig: string, at: number): void {
   } catch {
     // a store that cannot be written only means the next heartbeat may repeat
   }
+}
+
+/** What this Main was told and when (shared/conductor-watch.ts `WakeFact`), kept across restarts beside its heartbeat. */
+export function readTold(db: Db, chatId: string): WakeTold {
+  try {
+    return JSON.parse(readBeat(db, `told:${chatId}`) ?? '{}') as WakeTold
+  } catch {
+    return {}
+  }
+}
+
+export function writeTold(db: Db, chatId: string, told: WakeTold, at: number): void {
+  writeBeat(db, `told:${chatId}`, JSON.stringify(told), at)
 }
 
 function ensure(db: Db): void {
@@ -401,11 +419,21 @@ export function createWatcher(deps: WatchDeps): Watcher {
         if (mainBusy || deps.typing(c.chatId)) {
           // try again next tick, nothing changes
         } else {
-          for (const w of watches)
-            if (!r.keep.some((k) => k.id === w.id)) dropWatch(db, c.workspaceId, w.id)
-          for (const w of r.keep) saveWatch(db, c.workspaceId, w)
-          for (const w of r.fired) await deps.send(c.chatId, watchMessage(w, facts))
-          if (r.expired.length) await deps.send(c.chatId, expiredMessage(r.expired))
+          const firing = new Set(r.fired.map((w) => w.id))
+          // Rearming is local; disarming/removing a fired watch waits for accepted delivery.
+          for (const w of r.keep) if (!firing.has(w.id)) saveWatch(db, c.workspaceId, w)
+          for (const w of r.fired) {
+            const sent = await deps.send(c.chatId, watchMessage(w, facts)).catch(() => ({ ok: false }))
+            if (!sent.ok) continue
+            const kept = r.keep.find((k) => k.id === w.id)
+            // Cancelled while its message went out: it stays cancelled.
+            if (kept) listWatches(db, c.workspaceId).some((x) => x.id === w.id) && saveWatch(db, c.workspaceId, kept)
+            else dropWatch(db, c.workspaceId, w.id)
+          }
+          if (r.expired.length) {
+            const sent = await deps.send(c.chatId, expiredMessage(r.expired)).catch(() => ({ ok: false }))
+            if (sent.ok) for (const w of r.expired) dropWatch(db, c.workspaceId, w.id)
+          }
           bump(c.chatId)
           deps.changed(c.workspaceId)
         }
@@ -481,6 +509,8 @@ export function createWatcher(deps: WatchDeps): Watcher {
     // own rhythm. No event drives this; the clock does (shared/supervision.ts).
     if (!mainBusy && !deps.typing(c.chatId)) {
       const silent: SilentAgent[] = []
+      const facts: WakeFact[] = []
+      const known = readTold(db, c.chatId)
       const levels: [string, number][] = []
       for (const a of agents) {
         const end = lastEnd.get(a.chatId)
@@ -503,12 +533,17 @@ export function createWatcher(deps: WatchDeps): Watcher {
           wokeAt
         })
         if (!shouldTell(s, told.get(a.chatId) ?? 0) || !s) continue
+        const waitsOn = a.stateWhy && a.state === 'waiting' ? a.stateWhy : undefined
+        // Still waiting on the same person, hour or Apple review: Main knows. Anything else is told as often as before.
+        const fact = silentFacts([{ chatId: a.chatId, ticket: a.ticket, title: a.title, waitsOn, endedAt: endedAt ?? 0, failed: !!end?.failed, level: s.level }], now)
+        if (!newFacts(fact, known, now).length) continue
+        facts.push(...fact)
         const said = (lastText.get(a.chatId) ?? '').replace(/\s+/g, ' ').trim()
         silent.push({
           ticket: a.ticket,
           title: a.title,
           silence: s,
-          waitsOn: a.stateWhy && a.state === 'waiting' ? a.stateWhy : undefined,
+          waitsOn,
           last: said ? (said.length > 140 ? `${said.slice(0, 137)}…` : said) : undefined,
           retrying: s.network
         })
@@ -520,6 +555,7 @@ export function createWatcher(deps: WatchDeps): Watcher {
         const r = await deps.send(c.chatId, silentMessage(silent)).catch(() => ({ ok: false }))
         if (r.ok) {
           for (const [id, level] of levels) told.set(id, level)
+          writeTold(db, c.chatId, withTold(facts, readTold(db, c.chatId), now), now)
           deps.log?.(
             c.workspaceId,
             `stalled work told to Main: ${silent.map((x) => (x.ticket != null ? `#${x.ticket}` : x.title)).join(', ')}`

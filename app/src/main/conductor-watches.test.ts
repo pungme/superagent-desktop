@@ -9,7 +9,7 @@ import {
   type WatchAgent,
   type WatchDeps
 } from './conductor-watches'
-import { HEARTBEAT_AFTER_MS } from '../shared/conductor-watch'
+import { HEARTBEAT_AFTER_MS, newFacts, overlapFacts, withTold } from '../shared/conductor-watch'
 
 /** The watcher with a fake load, a fake clock and a recording `send`: what wakes Main, and how often. */
 let db: Database.Database
@@ -564,4 +564,133 @@ describe('PR auto-fix watch', () => {
     await w.tick()
     expect(sent).toHaveLength(1)
   })
+})
+
+
+it('retries a newly satisfied watch after a failed delivery, including after restart', async () => {
+  addWatch(db, WS, { kind: 'load-below', n: 30 }, 'send the waiting work on', { now })
+  load = 10
+  await make({ send: async () => ({ ok: false }) }).tick()
+  expect(listWatches(db, WS)).toHaveLength(1)
+  await make().tick()
+  expect(sent.filter((s) => s.text.includes('fired:'))).toHaveLength(1)
+  expect(listWatches(db, WS)).toHaveLength(0)
+})
+
+describe('a quiet agent is told again only when there is something new', () => {
+  const H = 3600_000
+  const quiet = (why: string, over: Partial<WatchAgent> = {}): WatchAgent => ({
+    chatId: 'a1', title: 'Store release', ticket: 7, working: false, idleSince: now, state: 'waiting', stateWhy: why, tracked: true, ...over
+  })
+  /** Every half hour for so long, the way the clock drives it, from a fresh start of the app. */
+  const over = async (hours: number): Promise<number> => {
+    const from = sent.length
+    const w = make()
+    for (let t = 0; t < hours * 2; t++) {
+      now += H / 2
+      await w.tick()
+    }
+    return sent.slice(from).filter((x) => /stalled:/.test(x.text)).length
+  }
+  it.each(["Apple's review of build 177", "personaction: the person's go to merge it", 'time: 2026-11-30 14:00, then look again'])(
+    'an outside wait, once: %s',
+    async (why) => {
+      agents = [quiet(why)]
+      expect(await over(5)).toBe(1)
+      expect(await over(5)).toBe(1) // the slow check, after six hours
+    }
+  )
+  it('also across restarts', async () => {
+    agents = [quiet("Apple's review of build 177")]
+    expect([await over(2), await over(2), await over(1)]).toEqual([1, 0, 0])
+  })
+  it.each([
+    'iPhone simulator (held by #107)',
+    'the independent review of ce67d89f',
+    "personaction: the person's go; agent: 34 to take its copy down",
+    'time: 2026-11-30 14:00 close-out of the hourly check'
+  ])('what the Conductor can move is told as often as before: %s', async (why) => {
+    agents = [quiet(why)]
+    expect(await over(5)).toBeGreaterThan(2)
+  })
+  it('an agent that stopped or failed is told as often as before', async () => {
+    agents = [quiet('not finished', { state: 'idle' })]
+    expect(await over(5)).toBeGreaterThan(2)
+    const w = make()
+    agents = [quiet("Apple's review of build 177")]
+    await w.tick()
+    sent = []
+    for (let n = 0; n < 2; n++) {
+      w.onEvent('a1', 'assistant', { text: 'It broke.' })
+      w.onEvent('a1', 'turn_end', { ok: false })
+      now += H
+      await w.tick()
+    }
+    expect(sent.filter((x) => /stalled:/.test(x.text))).toHaveLength(2)
+  })
+  it('another wait, or the hour it named, is told at once', async () => {
+    agents = [quiet('time: 2026-11-29 23:00, then look at the order')]
+    expect(await over(2)).toBe(1)
+    expect(await over(2)).toBeGreaterThan(0) // 23:00 came
+    agents = [quiet("Apple's review of build 178")]
+    expect(await over(1)).toBe(1)
+  })
+  it('a notice that did not reach Main is sent again', async () => {
+    agents = [quiet("Apple's review of build 177")]
+    let up = false
+    const w = make({ send: async (chatId, text) => (up && sent.push({ chatId, text }), { ok: up }) })
+    now += H
+    await w.tick()
+    up = true
+    now += H
+    await w.tick()
+    expect(sent.filter((x) => /stalled:/.test(x.text))).toHaveLength(1)
+  })
+})
+
+describe('agents that changed the same files', () => {
+  const at = 1_000_000
+  const first = overlapFacts(['A', 'B', 'C'], ['x.ts', 'y.ts'], ['c1', 'c2'])
+  const told = withTold(first, {}, at)
+  it('nothing new: one of them closed, another order, a finish without commits', () => {
+    expect(newFacts(overlapFacts(['B', 'A'], ['y.ts'], ['c2', 'c1']), told, at + 1)).toEqual([])
+  })
+  it.each([
+    ['agent', overlapFacts(['A', 'B', 'D'], ['x.ts'], ['c1'])],
+    ['file', overlapFacts(['A', 'B'], ['x.ts', 'z.ts'], ['c1'])],
+    ['commit', overlapFacts(['A', 'B'], ['x.ts'], ['c1', 'c3'])]
+  ])('a new %s is told', (_n, facts) => {
+    expect(newFacts(facts, told, at + 1)).toHaveLength(1)
+  })
+})
+
+it('a repeating watch cancelled while its message goes out stays cancelled', async () => {
+  addWatch(db, WS, { kind: 'load-below', n: 30 }, 'RRR', { now, repeat: true } as never)
+  load = 10
+  const w = make({
+    send: async (chatId, text) => {
+      sent.push({ chatId, text })
+      cancelWatch(db, WS, 'load < 30')
+      return { ok: true }
+    }
+  })
+  await w.tick()
+  expect(sent.length).toBeGreaterThan(0)
+  expect(listWatches(db, WS)).toHaveLength(0)
+})
+
+it('two agents without a number and with the same title are told apart', async () => {
+  const one = (chatId: string): WatchAgent => ({ chatId, title: 'New chat', ticket: null, working: false, idleSince: now, state: 'waiting', stateWhy: "personaction: the person's go to merge it", tracked: true })
+  agents = [one('a1')]
+  const w = make()
+  now += 3600_000
+  await w.tick()
+  const before = sent.length
+  expect(before).toBeGreaterThan(0)
+  agents = [one('a1'), one('a2')]
+  now += 3600_000
+  await w.tick()
+  now += 3600_000
+  await w.tick()
+  expect(sent.length).toBeGreaterThan(before)
 })

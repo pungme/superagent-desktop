@@ -17,6 +17,7 @@ import {
   parseAskRef,
   mayAnswer,
   type AgentRef,
+  wordsSig,
   type AskRecord,
   type AskVia,
   type AskView,
@@ -137,6 +138,31 @@ export function createAskLedger(deps: LedgerDeps): {
     }
   }
   const chatOf = (key: string): string => key.slice(0, key.indexOf('#'))
+
+  /**
+   * A phone sends a question back without the scope it cannot read: it is the chat's question with the same
+   * words. When several scopes used those words and nothing says which one was read, it stays as it
+   * came and matches none: a go never lands on a scope the person may not have seen.
+   */
+  const whole = (req: AskRequest): AskRequest => {
+    const same = deps.asksIn(req.chatId).filter((a) => wordsSig(a.spec) === wordsSig(req.spec))
+    if (req.spec.scope) {
+      // A window cuts long hints: taken for the chat's question only when it is exactly that one, cut.
+      const sig = askSig(req.spec)
+      if (!deps.asSent || same.some((a) => askSig(a.spec) === sig)) return req
+      const cut = same.find((a) => askSig(deps.asSent!(a.spec)) === sig)
+      return cut ? { ...req, spec: { ...req.spec, options: cut.spec.options, next: cut.spec.next, question: cut.spec.question } } : req
+    }
+    if (!same.some((a) => a.spec.scope)) return req
+    const at = req.at
+    const near = at == null ? same : same.filter((a) => Math.abs(a.at - at) <= RELAY_SLACK_MS)
+    if (!near.length || new Set(near.map((a) => askSig(a.spec))).size > 1) return req
+    const { agent, ask } = req.spec as { agent?: unknown; ask?: unknown }
+    return {
+      ...req,
+      spec: { ...near[near.length - 1].spec, ...(agent != null ? { agent } : {}), ...(ask != null ? { ask } : {}) } as ChoiceSpec
+    }
+  }
 
   /**
    * Whether an agent's ask may be the source of a copy written at `copyAt`. A copy is written after
@@ -261,7 +287,7 @@ export function createAskLedger(deps: LedgerDeps): {
   ): { view: AskView; ownKey: string; sourceKey?: string; agentChat?: string } => {
     // No time given (a card, a phone answering the agent's open question): it is the latest ask of
     // that question in the chat, so an answer to an earlier, identical question does not count.
-    let req = asked
+    let req = whole(asked)
     if (req.at == null) {
       const sig0 = askSig(req.spec)
       const latest = deps
@@ -345,7 +371,8 @@ export function createAskLedger(deps: LedgerDeps): {
       const sig = r.sourceKey.slice(r.sourceKey.indexOf('#') + 1)
       return deps.asksIn(r.agentChat).filter((a) => askSig(a.spec) === sig).pop()?.closedAt
     },
-    async answer(req, answer, opts) {
+    async answer(asked, answer, opts) {
+      const req = whole(asked)
       const r = resolve(req)
       const d = get()
       const now = deps.now()

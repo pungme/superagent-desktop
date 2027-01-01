@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createAskLedger, type AskInChat, type LedgerData } from './ask-ledger'
+import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
 import type { ChoiceSpec } from '../shared/ask-block'
 import { askRef } from '../shared/ask-link'
 
@@ -451,5 +451,86 @@ describe('which agents a copy looks at', () => {
     const { l, spec } = ledger(read, OWN)
     l.viewOf({ chatId: 'main', at: null, spec })
     expect(read).toContain('old')
+  })
+})
+
+
+describe('an answer counts for its exact scope and the asking it was given to', () => {
+  const ASK: ChoiceSpec = {
+    question: 'Which colour for the chart?',
+    scope: 'chart legend, commit abc1234',
+    options: [{ label: 'Blue' }, { label: 'Green' }]
+  }
+  const GO: ChoiceSpec = {
+    question: 'Deploy the site now?',
+    scope: 'commit abc1234, staging',
+    options: [{ label: 'Deploy' }, { label: 'Not yet' }]
+  }
+  const asks = (w: ReturnType<typeof world>, spec: ChoiceSpec, at: number): void => {
+    w.chats.w.push({ spec, at })
+    w.setOpen(spec)
+  }
+  const on = (spec: ChoiceSpec): AskRequest => ({ chatId: 'w', at: null, spec, open: true })
+
+  it.each([
+    ['a colour', ASK, 'Blue'],
+    ['a go', GO, 'Deploy'],
+    ['a go for a version', { ...GO, scope: 'version 2.1.3' }, 'Deploy'],
+    ['a "not yet"', GO, 'Not yet']
+  ])('%s, asked again after its answer arrived, is open, also after a restart', async (_n, spec, pick) => {
+    const w = world()
+    asks(w, spec, 3000)
+    const l = w.make()
+    expect((await l.answer(on(spec), pick, { via: 'card', deliver: true })).ok).toBe(true)
+    expect(w.make().viewOf({ ...on(spec), at: 3000 }).state).toBe('answered')
+    asks(w, spec, 90_000)
+    for (const x of [l, w.make()]) {
+      expect(x.viewOf(on(spec)).state).toBe('open')
+      expect(x.answeredRecord('w', spec, 90_000)).toBeUndefined()
+    }
+    expect((await w.make().answer(on(spec), pick, { via: 'phone', deliver: true })).ok).toBe(true)
+    expect(w.sent).toHaveLength(2)
+  })
+  it('an answer that did not arrive holds for nothing', async () => {
+    const w = world({ failDeliver: true })
+    asks(w, ASK, 3000)
+    await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
+    expect(w.make().viewOf(on(ASK)).state).toBe('open')
+    expect(w.make().answeredRecord('w', ASK, 3000)).toBeUndefined()
+  })
+  it.each([
+    ['another commit', { scope: 'chart legend, commit def5678' }],
+    ['another target', { scope: 'chart title, commit abc1234' }],
+    ['another next step', { next: 'Then draw the title too' }],
+    ['another hint', { options: [{ label: 'Blue', hint: 'the dark one' }, { label: 'Green' }] }],
+    ['no scope said', { scope: undefined }]
+  ])('%s is a new question', async (_n, change) => {
+    const w = world()
+    asks(w, ASK, 3000)
+    await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
+    const next = { ...ASK, ...change } as ChoiceSpec
+    // Even with no later time to tell them apart.
+    expect(w.make().answeredRecord('w', ASK, 0)).toBeDefined()
+    expect(w.make().answeredRecord('w', next, 0)).toBeUndefined()
+    asks(w, next, 90_000)
+    expect(w.make().viewOf({ ...on(next), at: 90_000 }).state).toBe('open')
+  })
+  it('no other agent has it', async () => {
+    const w = world()
+    asks(w, ASK, 3000)
+    await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
+    expect(w.make().answeredRecord('another', ASK, 0)).toBeUndefined()
+  })
+  it('a phone that drops the scope still answers it, but not when two scopes share the words', async () => {
+    const w = world()
+    const bare: ChoiceSpec = { question: GO.question, options: GO.options }
+    asks(w, GO, 3000)
+    const r = await w.make().answer(on(bare), 'Deploy', { via: 'phone', deliver: true })
+    expect(r.ok).toBe(true)
+    expect(w.make().answeredRecord('w', GO, 3000)?.choice).toEqual(['Deploy'])
+    const other = { ...GO, scope: 'commit def5678, production' }
+    asks(w, other, 90_000)
+    expect((await w.make().answer(on(bare), 'Deploy', { via: 'phone', deliver: true })).ok).toBe(false)
+    expect(w.sent).toHaveLength(1)
   })
 })

@@ -17,14 +17,29 @@ export function norm(s: string | undefined): string {
     .trim()
 }
 
-/** A question's identity inside one chat: its words and its options' labels, in order. */
-export function askSig(spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
+/** Everything the person agrees to besides the words: the scope, the hints, what comes next. */
+export function askScope(spec: ChoiceSpec): string {
+  return JSON.stringify([spec.scope ?? '', spec.next ?? '', !!spec.multiple,
+    spec.options.map((o) => [o.label, o.hint ?? '']).sort(([a], [b]) => a.localeCompare(b))])
+}
+
+/** A question's words and its options' labels, in order: all a block without a scope says it is. */
+export function wordsSig(spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
   return `${norm(spec.question)}|${spec.options.map((o) => norm(o.label)).join('|')}`
 }
 
+/** A question's identity inside one chat. With a scope, another commit, version or target is another question. */
+export function askSig(spec: ChoiceSpec): string {
+  return spec.scope ? `${wordsSig(spec)}|scope:${askScope(spec)}` : wordsSig(spec)
+}
+
 /** Where a question lives: a chat and its signature. */
-export function askKey(chatId: string, spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
-  return `${chatId}#${askSig(spec)}`
+export function askKey(chatId: string, spec: ChoiceSpec): string {
+  if (!spec.scope) return `${chatId}#${askSig(spec)}`
+  const ref = parseAskRef((spec as { ask?: unknown }).ask)
+  const agent = (spec as { agent?: unknown }).agent
+  const relay = ref ? `${ref.ticket}/${ref.hash}` : typeof agent === 'number' || typeof agent === 'string' ? String(agent) : ''
+  return `${chatId}#${askSig(spec)}${relay ? '|relay:' + relay : ''}`
 }
 
 /** A short, stable hash of a question's signature (FNV-1a, 8 hex). */
@@ -43,7 +58,7 @@ export function sigHash(sig: string): string {
  * copy finds the agent's ask even when Main prefixed, reworded or trimmed the words (2026-12-01,
  * #224: the copy had no time and stayed open).
  */
-export function askRef(ticket: number, spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
+export function askRef(ticket: number, spec: ChoiceSpec): string {
   return `${ticket}/${sigHash(askSig(spec))}`
 }
 
@@ -182,6 +197,15 @@ export function alikeOptions(copy: ChoiceSpec, own: ChoiceSpec): boolean {
   return true
 }
 
+/** A copy that names a scope must be the source's question whole; one that names none never contradicts it. */
+function relayScopeFits(copy: ChoiceSpec, source: ChoiceSpec, title?: string): boolean {
+  if (!copy.scope) return true
+  return (
+    askScope(copy) === askScope(source) &&
+    norm(stripRelayLead(copy.question ?? '', title)) === norm(source.question)
+  )
+}
+
 /** An agent's question that a relayed copy may be (`at`: when the agent asked it). */
 export interface SourceAsk {
   chatId: string
@@ -205,9 +229,9 @@ export function matchRelayed(copy: ChoiceSpec, sources: SourceAsk[]): SourceAsk 
     const hit = sources
       .filter((s) => s.ticket === ref.ticket && sigHash(askSig(s.spec)) === ref.hash)
       .sort((a, b) => b.at - a.at)[0]
-    if (hit) return hit
+    return hit && relayScopeFits(copy, hit.spec, hit.title) ? hit : null
   }
-  const named = ref?.ticket ?? leadTicket(copy)
+  const named = leadTicket(copy)
   // Named by its ticket key instead ("WD-231 Title: …", the Conductor's id when it has one): the
   // agents whose title carries that key, if any do.
   const key = named == null ? leadKey(copy.question) : null
@@ -216,6 +240,12 @@ export function matchRelayed(copy: ChoiceSpec, sources: SourceAsk[]): SourceAsk 
     named != null ? sources.filter((s) => s.ticket === named) : keyed.length ? keyed : sources
   const scored: { s: SourceAsk; score: number }[] = []
   for (const s of pool) {
+    if (!relayScopeFits(copy, s.spec, s.title)) continue
+    // Different version/PR/commit/URL identifiers are new work even if most prose matches.
+    const refs = (q: string): string => JSON.stringify(
+      [...new Set(stripRelayLead(q, s.title).match(/https?:\/\/[^\s)]+|[\w./-]*\d[\w./-]*/g) ?? [])].sort()
+    )
+    if (refs(copy.question ?? '') !== refs(s.spec.question ?? '')) continue
     const exactOpts = sameOptions(copy, s.spec)
     if (!exactOpts && !alikeOptions(copy, s.spec)) continue
     const q = norm(stripRelayLead(copy.question ?? '', s.title))

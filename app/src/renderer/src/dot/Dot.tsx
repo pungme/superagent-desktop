@@ -75,6 +75,7 @@ function Choices({
   return (
     <div className="dot-choices" role="group" aria-label={spec.question ?? 'Choose'}>
       {spec.question && <div className="dot-choices-q">{spec.question}</div>}
+      {spec.scope && <div className="dot-choices-scope">For: {spec.scope}</div>}
       {spec.options.map((o) => {
         const on = picked.includes(o.label)
         return (

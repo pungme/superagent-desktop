@@ -583,6 +583,13 @@ html.dot-window #root {
   font-weight: 600;
   margin-bottom: 2px;
 }
+/* What the answer covers, as the agent said it. */
+.dot-choices-scope {
+  margin-bottom: 2px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.6);
+  overflow-wrap: anywhere;
+}
 .dot-choice {
   display: flex;
   flex-direction: column;

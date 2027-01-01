@@ -169,6 +169,8 @@ export function forgetAsksOf(chatId: string): void {
 function spec(v: unknown): ChoiceSpec | null {
   if (!v || typeof v !== 'object') return null
   const o = v as {
+    scope?: unknown
+    next?: unknown
     question?: unknown
     multiple?: unknown
     options?: unknown
@@ -189,6 +191,8 @@ function spec(v: unknown): ChoiceSpec | null {
   if (!options.length) return null
   return {
     ...(typeof o.question === 'string' ? { question: o.question.slice(0, 2000) } : {}),
+    ...(typeof o.scope === 'string' ? { scope: o.scope } : {}),
+    ...(typeof o.next === 'string' ? { next: o.next } : {}),
     multiple: o.multiple === true,
     options,
     ...(typeof o.agent === 'number' || typeof o.agent === 'string' ? { agent: o.agent } : {}),

@@ -255,9 +255,10 @@ const RISK: [string, RegExp][] = [
   ]
 ]
 
-/** The first risk category an ask touches, or null when none of its words does. */
+/** The first risk category an ask touches (its scope counts: the person may not have read it), or null when none of its words does. */
 export function askRisk(spec: ChoiceSpec): string | null {
   const parts = [
+    spec.scope ?? '',
     spec.question ?? '',
     spec.next ?? '',
     ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
@@ -332,6 +333,7 @@ export function releaseGoPick(
 ): { ok: true; label: string } | { ok: false; why: string } {
   if (!isReleaseGoRule(basisText)) return { ok: false, why: 'the saved decision is no release go' }
   const all = [
+    spec.scope ?? '',
     spec.question ?? '',
     spec.next ?? '',
     ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
@@ -412,7 +414,7 @@ export function obviousPick(
       ok: false,
       why: 'the ask touches a risky class and the pick is not a do-nothing option'
     }
-  const q = [spec.question ?? '', spec.next ?? '']
+  const q = [spec.question ?? '', spec.scope ?? '', spec.next ?? '']
   for (const t of q) {
     const r = riskOfText(t)
     if (r && QUESTION_FLOOR.has(r))

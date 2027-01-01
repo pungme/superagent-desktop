@@ -93,6 +93,7 @@ export function Choices({
           <LinkText text={spec.question} />
         </div>
       )}
+      {spec.scope && <div className="easy-choices-scope">For: {spec.scope}</div>}
       <div className="easy-choices-opts">
         {spec.options.map((o) => (
           <button
@@ -194,6 +195,7 @@ export function ChoicesSettled({
           <LinkText text={spec.question} />
         </div>
       )}
+      {spec.scope && <div className="easy-choices-scope">For: {spec.scope}</div>}
       <div className="easy-choices-opts">
         {spec.options.map((o) => {
           const on = chosen.has(norm(o.label))
