@@ -203,6 +203,21 @@ export function buildMenu(): void {
           click: () => send('menu:browser-first')
         },
         {
+          label: 'Browser History',
+          accelerator: acceleratorOf('browser-history', isMac),
+          click: () => send('menu:browser-history')
+        },
+        {
+          label: 'Bookmarks',
+          accelerator: acceleratorOf('bookmarks', isMac),
+          click: () => send('menu:browser-bookmarks')
+        },
+        {
+          label: 'Bookmark This Page',
+          accelerator: acceleratorOf('bookmark-page', isMac),
+          click: () => send('menu:bookmark-page')
+        },
+        {
           label: 'Ask Superagent',
           accelerator: 'CmdOrCtrl+J',
           click: () => floatCommand('toggle')

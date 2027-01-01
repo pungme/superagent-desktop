@@ -6,7 +6,7 @@ import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { changedSince, filesNamed } from './asked-files'
-import { askSecure, dropGrants, dropSecureAsks, QUESTION_MS } from './secure-ask'
+import { askSecure, dropGrants, dropSecureAsks, openOn, QUESTION_MS } from './secure-ask'
 import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
@@ -27,6 +27,7 @@ import { KeyVault } from './key-vault'
 import { OwnKeyVault } from './own-key-vault'
 import { hookBus, requestKeyUseApproval, resolveKeyHour, TOOL_WAIT_MS } from './hooks'
 import { isWatchTurn } from './watch-turn'
+import { isKnownIncognito } from './incognito-ids'
 import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
 import { callerAllowed, npmCodexChild } from './peer-pid'
 import { joinPath } from './platform-shell'
@@ -731,7 +732,8 @@ export function registerKeyTools(
       const kind = wide ? 'wide' : standing.script ? 'script' : 'program'
       // Work an Apple Watch message started: a kept yes does not count, and this one is not kept.
       const watch = isWatchTurn(ctx.chatId)
-      const offered = !watch && vault().guarded()
+      const secret = isKnownIncognito(ctx.chatId)
+      const offered = !watch && !secret && vault().guarded()
       const card = {
         note: useNote(uses, script || !!cwd || files, loose),
         says,
@@ -740,15 +742,17 @@ export function registerKeyTools(
           : {
               noAlways: watch
                 ? 'Always allow is off here: a message from your Apple Watch started this work, so each use asks.'
-                : 'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
+                : secret
+                  ? 'Always allow is off in an incognito chat: it would keep this command after the chat.'
+                  : 'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
             }),
-        ...(!watch ? { hour: HOUR_NOTE } : {}),
+        ...(!watch && !secret ? { hour: HOUR_NOTE } : {}),
         short: shortUse(uses, found, cwd, {
           home: homedir(),
           project: getWorkspacePath(ctx.workspaceId) ?? '',
           code: script || !!cwd || files,
           loose,
-          ...(!watch ? { hour: true } : {}),
+          ...(!watch && !secret ? { hour: true } : {}),
           ...(offered ? { always: kind } : {})
         })
       }
@@ -766,7 +770,7 @@ export function registerKeyTools(
         return still
       }
       const hour = (): boolean => {
-        if (watch) return false
+        if (watch || isKnownIncognito(ctx.chatId)) return false
         if (!same()) {
           missed('Allow for 1 hour')
           return false
@@ -785,7 +789,7 @@ export function registerKeyTools(
       // At the press too, also after the call had ended, and only for the code its card was drawn for. Kept or not,
       // everyone is told what happened.
       const always = (): 'always' | 'once' | 'changed' => {
-        if (watch) return 'once'
+        if (watch || isKnownIncognito(ctx.chatId)) return 'once'
         if (!same()) {
           missed('Always allow')
           return 'changed'
@@ -823,10 +827,10 @@ export function registerKeyTools(
       // A wide yes still counts once the command can be pinned. A pinned one never stands in for a wide one.
       const widely = vault().isAllowed(ids, hourOf.mark, true)
       const stands = (): boolean =>
-        !watch && (vault().isAllowed(ids, hourOf.mark, true) || (!wide && vault().isAllowed(ids, mark)))
+        !watch && !secret && (vault().isAllowed(ids, hourOf.mark, true) || (!wide && vault().isAllowed(ids, mark)))
       const before = stands()
-      const inHour = !watch && !before && hourLeft(hourOf) > 0
-      const answer = before
+      const inHour = !watch && !secret && !before && hourLeft(hourOf) > 0
+      const said = before
         ? ('always' as const)
         : inHour
           ? ('hour' as const)
@@ -842,7 +846,7 @@ export function registerKeyTools(
               open: (signal, life) =>
                 requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, {
                   ...life,
-                  ...(watch ? { why: watchSecretWhy('key') } : { onHour: hour, onAlways: always }),
+                  ...(watch ? { why: watchSecretWhy('key') } : secret ? {} : { onHour: hour, onAlways: always }),
                   onOnce: once
                 }),
               about: `the use of ${names} in ${short}`,
@@ -854,13 +858,13 @@ export function registerKeyTools(
             extra.signal,
             USE_WAIT_MS
           )
-      const answer = watch && said === 'always' ? 'once' : said
+      const answer = (watch || secret) && (said === 'always' || said === 'hour') ? 'once' : said
       if (answer === 'cancelled') return text('Not run: the call was cancelled.')
       if (answer === 'full')
         return text('Not run: this chat already has several such questions open. Wait for those.')
       if (answer === 'waiting')
         return text(
-          `Not run yet: nobody has answered. The question stays open on the Mac and on the person's phone, ${Math.round(QUESTION_MS / 60_000)} minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
+          `Not run yet: nobody has answered. The question stays open ${openOn(ctx.chatId)}, ${Math.round(QUESTION_MS / 60_000)} minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
         )
       if (answer === 'deny') {
         audit(ctx.chatId, `🔑 Did not use the key ${names}: you said no to ${short}`)

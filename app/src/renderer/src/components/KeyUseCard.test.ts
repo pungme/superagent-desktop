@@ -43,6 +43,14 @@ describe('the key card', () => {
     expect(html).toContain('/a/b/c/d/run.py')
     expect(html).not.toContain('THE WHOLE')
   })
+  it('without an "Always" it says why up front; with one there is nothing to explain', () => {
+    const a = ask(['x.py'])
+    expect(draw(a)).not.toContain('key-use-no-always')
+    a.card = { ...a.card!, always: undefined, noAlways: 'WHY NOT ALWAYS', short: { ...a.card!.short!, always: undefined } }
+    const html = draw(a)
+    expect(html).toContain('WHY NOT ALWAYS')
+    expect(html).not.toContain('data-testid="key-use-always"')
+  })
   it('takes no yes in its first moment; No is always there', () => {
     const html = draw(ask(['x.py']))
     expect(button(html, 'key-use-once')).toContain('disabled')

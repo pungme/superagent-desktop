@@ -1,0 +1,120 @@
+/* The look of EMPTY_PAGE in main/browser.ts, which this covers: change both. */
+.newtab {
+  --nt-bg: #fff;
+  --nt-fg: rgba(0, 0, 0, 0.85);
+  --nt-muted: #8a8a8e;
+  --nt-card: #f4f4f6;
+  --nt-line: #e6e6e9;
+  --nt-hover: #f2f2f4;
+  position: absolute;
+  z-index: 0;
+  display: flex;
+  overflow-y: auto;
+  background: var(--nt-bg);
+  color: var(--nt-fg);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  .newtab {
+    --nt-bg: #1e1f24;
+    --nt-fg: rgba(255, 255, 255, 0.86);
+    --nt-muted: #83848a;
+    --nt-card: #26272e;
+    --nt-line: rgba(255, 255, 255, 0.09);
+    --nt-hover: rgba(255, 255, 255, 0.05);
+  }
+}
+.newtab-wrap {
+  width: min(420px, 100% - 32px);
+  margin: auto;
+  padding: 16px 0;
+  text-align: center;
+}
+.newtab-mark {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--nt-card);
+  border: 1px solid var(--nt-line);
+  border-radius: 18px;
+}
+.newtab-mark svg {
+  width: 29px;
+  height: 29px;
+  stroke: var(--nt-muted);
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.newtab h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.newtab p {
+  margin: 6px 0 0;
+  color: var(--nt-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.newtab h2 {
+  margin: 26px 0 6px 8px;
+  color: var(--nt-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+}
+.newtab button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+.newtab button:hover {
+  background: var(--nt-hover);
+}
+.newtab-letter {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  background: var(--nt-line);
+  color: var(--nt-muted);
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+}
+.newtab-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Where there is no room for both, the title keeps more of it. */
+.newtab-host {
+  flex: 0 6 auto;
+  min-width: 72px;
+  max-width: 50%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--nt-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -649,6 +649,53 @@ test('two pages, name first: the save offer carries the name from the page befor
   await win.getByTestId('login-offer').getByText('Not now').click()
 })
 
+test('an incognito chat is never asked to save a login and keeps none; the ordinary chat still is asked', async () => {
+  await wipe()
+  const byHand = async (): Promise<void> => {
+    await open(at('two.acme.test', '/step1')).then(async (p) => {
+      await p.locator('input').fill('quiet@acme.test')
+      await p.getByRole('button').click()
+    })
+    await expect.poll(() => app.windows().some((w) => w.url().includes('/step2'))).toBe(true)
+    const p = app.windows().find((w) => w.url().includes('/step2'))!
+    const sent = got.length
+    await p.locator('input[type=password]').fill(TYPED)
+    await p.getByRole('button').click()
+    // The site got it: this was a real sign-in.
+    await expect.poll(() => got.length).toBe(sent + 1)
+  }
+  const select = (c: string): Promise<void> =>
+    win.evaluate(
+      async ([w, id]) => {
+        type S = { refreshChats: () => Promise<void>; selectChat: (w: string, c: string) => void }
+        const s = (window as unknown as { __store: { getState: () => S } }).__store.getState()
+        await s.refreshChats()
+        s.selectChat(w, id)
+      },
+      [ws, c]
+    )
+  const plain = chat
+  chat = await win.evaluate((w) => window.cove.chatCreate(w, undefined, true), ws)
+  try {
+    await select(chat)
+    await expect(win.locator('[data-testid="incognito-notice"]:visible')).toBeVisible()
+    if (!(await win.locator('.browser-address:visible').count()))
+      await win.click('.toolbar-btn[data-tab="browser"]:visible')
+    await expect(win.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
+    await byHand()
+    await win.waitForTimeout(1500)
+    await expect(win.getByTestId('login-offer')).toHaveCount(0)
+    const kept = await win.evaluate(() => window.cove.loginsList())
+    expect([kept.logins, kept.neverSave]).toEqual([[], []])
+  } finally {
+    chat = plain
+    await select(plain)
+  }
+  await byHand()
+  await expect(win.getByTestId('login-offer')).toContainText('quiet@acme.test')
+  await win.getByTestId('login-offer').getByText('Not now').click()
+})
+
 test("planted frames: never the outer site's login, never the framed site's, nothing saved", async () => {
   await wipe()
   await save('Outer', at('console.acme.test'), 'outer@acme.test', PW)

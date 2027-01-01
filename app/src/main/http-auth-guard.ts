@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 import { basePaneOf } from './login-hold'
 import { echoForms } from './login-echo'
+import { namesIncognito } from './incognito-ids'
 import { addressKey } from '../shared/bare-address'
 
 /**
@@ -49,6 +50,15 @@ export function authMessage(id: string): string {
 export function heldPages(): { base: string; site: string }[] {
   const once = new Map([...heldSites.values()].map((h) => [`${h.base} ${h.site}`, h]))
   return [...once.values()]
+}
+/**
+ * One of them as the person would look for it: its site, chat and project. Every chat's agent is told this, so of an
+ * incognito chat neither its name nor the site.
+ */
+export function heldWhere(page: { base: string; site: string }, title?: string | null, project?: string | null): string {
+  const secret = namesIncognito(page.base)
+  const chat = secret ? ' in an incognito chat' : title ? ` in the chat “${title}”` : ''
+  return `${(!secret && page.site) || 'a page'}${chat}${project ? ` (project ${project})` : ''}`
 }
 export function holdAuth(id: string, token: object, kind: HoldKind, site = ''): void {
   const base = basePaneOf(id)

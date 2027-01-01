@@ -80,4 +80,18 @@ describe('message attachments', () => {
     expect(left).toEqual(expect.arrayContaining(['old-5-0.jpg', 'old-9-0.jpg']))
     expect(left).not.toContain('old-4-0.jpg')
   })
+
+  it('an incognito chat’s thumbnail is never a file, and goes when the chat does', async () => {
+    const { endIncognito } = await import('../incognito-ids')
+    const files = (): string[] => readdirSync(join(userData, 'attachments'))
+    const img = [{ mediaType: 'image/png', data: Buffer.from('a').toString('base64') }]
+    keepThumbnails('plain-1', img)
+    const before = files()
+    keepThumbnails('secret-1', img, 'secret-chat')
+    expect(files()).toEqual(before)
+    expect(readThumbnail('secret-1', 0)).toBeTruthy()
+    endIncognito('secret-chat')
+    expect(readThumbnail('secret-1', 0)).toBeNull()
+    expect(readThumbnail('plain-1', 0)).toBeTruthy()
+  })
 })

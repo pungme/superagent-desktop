@@ -1,3 +1,4 @@
+import { isIncognitoSession, isKnownIncognito } from './incognito-ids'
 import { isDirectory, realish } from './real-path'
 import { UPLOAD_TOOL, forgetUpload, uploadCard } from './upload-approval'
 import { riskAfterRead } from '../shared/injection-risk'
@@ -128,6 +129,8 @@ export interface ShownCard {
   card?: ApprovalCard
   /** Why the guard card asks, when it is not that the turn read web content; then it asks each time. */
   why?: string
+  /** A saved login's card: why it has no "Always for this project". */
+  noAlways?: string
   expiresAt: number
 }
 interface PendingGate {
@@ -405,7 +408,9 @@ export function requestLoginApproval(
   sessionId: string,
   preview: string,
   signal?: AbortSignal,
-  life?: CardLife
+  life?: CardLife,
+  /** Why "Always" is not offered; then a yes is for once, whatever the window answers. */
+  noAlways?: string
 ): Promise<'once' | 'always' | 'deny' | 'expired'> {
   let rest = false
   return requestApprovalOutcome(
@@ -420,8 +425,9 @@ export function requestLoginApproval(
     false,
     signal,
     undefined,
-    life
-  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest ? 'always' : 'once'))
+    life,
+    noAlways
+  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && !noAlways ? 'always' : 'once'))
 }
 
 // A real permission prompt can wait as long as a person might be away from
@@ -512,7 +518,8 @@ export function requestApprovalOutcome(
   cli = false,
   signal?: AbortSignal,
   card?: ApprovalCard,
-  life?: CardLife
+  life?: CardLife,
+  noAlways?: string
 ): Promise<'yes' | 'no' | 'expired'> {
   if (signal?.aborted) return Promise.resolve('expired')
   // Whoever asks (Codex, Antigravity, a tool of ours): nothing hidden or turned round on the card.
@@ -559,7 +566,8 @@ export function requestApprovalOutcome(
       .then(({ agentLog }) =>
         agentLog(
           'approval-card',
-          (getChatIdBySession(sessionId) ?? sessionId).slice(0, 8),
+          // Whole: agentLog cuts it, and knows an incognito chat's session only by all of it.
+          getChatIdBySession(sessionId) ?? sessionId,
           `${kind === 'guardrail' ? 'injection-check' : cli ? 'cli-permission' : 'permission'} tool=${toolName}`
         )
       )
@@ -614,6 +622,7 @@ export function requestApprovalOutcome(
       kind,
       ...(card ? { card } : {}),
       ...(life?.why ? { why: life.why } : {}),
+      ...(noAlways ? { noAlways } : {}),
       expiresAt
     }
     pendingGates.set(requestId, {
@@ -1155,6 +1164,16 @@ function stopLine(sessionId: string | undefined): string | undefined {
   }
 }
 
+function incognitoSession(sessionId: string | undefined): boolean {
+  if (!sessionId) return false
+  if (isIncognitoSession(sessionId)) return true
+  try {
+    return isKnownIncognito(getChatIdBySession(sessionId) ?? '')
+  } catch {
+    return false
+  }
+}
+
 /**
  * Report one agent lifecycle beat: the workspace's status badge, the companion's
  * event feed, and the desktop notifications for "needs you" and "is done".
@@ -1172,6 +1191,8 @@ export function reportAgentLifecycle(
 ): void {
   const status = EVENT_STATUS[event]
   const sessionId = typeof body.session_id === 'string' ? body.session_id : undefined
+  // macOS keeps its notifications: one about an incognito chat says no word of it, also after a delete.
+  const secret = incognitoSession(sessionId)
 
   broadcastToWindows('hook:event', { workspaceId, event, status, sessionId, body })
   hookBus.emit('event', {
@@ -1191,9 +1212,10 @@ export function reportAgentLifecycle(
     const focused = BrowserWindow.getFocusedWindow()
     if (!focused && Notification.isSupported() && notifyPrefs.needsYou && inActiveSpace(workspaceId)) {
       const agent = agentNameFor(sessionId)
-      const message = typeof body.message === 'string' ? body.message : `${agent} needs your input`
+      const message =
+        !secret && typeof body.message === 'string' ? body.message : `${agent} needs your input`
       const name = getWorkspaceName(workspaceId)
-      const about = sessionId ? getChatTitleBySession(sessionId) : undefined
+      const about = secret ? 'An incognito chat' : sessionId ? getChatTitleBySession(sessionId) : undefined
       // Which project, and which conversation within it — with several agents
       // running, "needs you" alone doesn't say where to look.
       const n = new Notification({
@@ -1225,8 +1247,8 @@ export function reportAgentLifecycle(
       const name = getWorkspaceName(workspaceId)
       // Chats name themselves after what they turned out to be about, so the
       // title is the closest thing we have to "what was it about".
-      const about = sessionId ? getChatTitleBySession(sessionId) : undefined
-      const reply = stopLine(sessionId)
+      const about = secret ? 'An incognito chat' : sessionId ? getChatTitleBySession(sessionId) : undefined
+      const reply = secret ? undefined : stopLine(sessionId)
       const agent = agentNameFor(sessionId)
       const n = new Notification({
         title: name ? `${agent} is done — ${name}` : `Superagent — ${agent} is done`,

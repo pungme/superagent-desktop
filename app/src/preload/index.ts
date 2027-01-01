@@ -1,3 +1,4 @@
+import type { Bookmark, BookmarkFolder, Bookmarks, ClearRange, VisitRow } from '../shared/browser-library'
 import type { BuildsPage } from '../shared/builds'
 import type {
   AppleConnectInput,
@@ -152,6 +153,12 @@ export interface BrowserState {
   canGoForward: boolean
   loading: boolean
   favicon?: string // data: URI of the current page's favicon, if loaded
+  /** The new tab page. */
+  empty?: boolean
+  /** The page did not load: `title` is ours, not the page's. */
+  failed?: boolean
+  /** The page is there, not only on its way. */
+  arrived?: boolean
   /** Agents are shut out: a site opened with a browser sign-in, or a page that came from one. `url` is that site. */
   closed?: 'site' | 'page'
   /** It shuts agents out: signed in to, or asking for it. Loaded again, it would ask again (BrowserTabs). */
@@ -448,6 +455,8 @@ export interface GuardrailAsk {
   why?: string
   /** After this nobody can answer it. */
   expiresAt?: number
+  /** A saved login's card: why it has no "Always for this project". */
+  noAlways?: string
 }
 
 export interface BoardCard {
@@ -715,6 +724,9 @@ export interface CoveApi {
   kvAll: () => Promise<Record<string, string>>
   kvSet: (key: string, value: string) => void
   kvDel: (key: string) => void
+  /** Incognito chats, open and just ended: what names one is never written to localStorage. */
+  incognitoIds: () => Promise<string[]>
+  onIncognitoChat: (cb: (chatId: string) => void) => () => void
   eventsDashboard: (rangeDays?: number) => Promise<{
     turnsToday: number
     tasksToday: number
@@ -1241,7 +1253,9 @@ export interface CoveApi {
   deleteWorkspace: (id: string) => Promise<TreeGroup[]>
   updateWorkspace: (
     id: string,
-    patch: Partial<{ browserUrl: string | null; lastSessionId: string | null; name: string }>
+    patch: Partial<{ browserUrl: string | null; lastSessionId: string | null; name: string }>,
+    /** Whose page `browserUrl` is; an incognito chat's is not kept. */
+    paneId?: string
   ) => Promise<TreeGroup[]>
   moveWorkspace: (workspaceId: string, toGroupId: string, toIndex: number) => Promise<TreeGroup[]>
   pickFolder: () => Promise<{ path: string; name: string } | null>
@@ -1423,6 +1437,8 @@ export interface CoveApi {
       path?: string
       url?: string
       newTab?: boolean
+      /** An incognito chat's agent asks. */
+      incognito?: boolean
       position?: string
       x?: number
       y?: number
@@ -1471,8 +1487,44 @@ export interface CoveApi {
   /** Someone else (the phone, another window) changed a chat's unsent text. */
   onDraftChanged: (cb: (p: { chatId: string; text: string }) => void) => () => void
 
-  historyRecord: (url: string, title: string) => void
+  /** `paneId`: whose page it is; an incognito chat's is not recorded. `visited`: it just got there, else only its title changed. */
+  historyRecord: (url: string, title: string, paneId: string, visited: boolean) => void
+  /** A list of what the person visited or kept is on this page, or no more (main/self-guard.ts). */
+  agentLists: (open: boolean) => void
+  /** The pages opened most that match; all of them for ''. */
   historySearch: (query: string) => Promise<{ url: string; title: string }[]>
+  /** The person's history and bookmarks (main/browser-library.ts). */
+  libraryVisits: (query: string, before?: { at: number; id: number }) => Promise<VisitRow[]>
+  /** That page on that day. */
+  libraryRemoveVisit: (url: string, at: number) => Promise<void>
+  /** How many pages a range holds. */
+  libraryCount: (range: ClearRange) => Promise<number>
+  libraryClear: (range: ClearRange) => Promise<void>
+  libraryBookmarks: () => Promise<Bookmarks>
+  bookmarkSearch: (query: string) => Promise<{ url: string; title: string }[]>
+  /** False in an incognito chat. */
+  libraryMayKeep: (paneId: string) => Promise<boolean>
+  /** Nothing from this tab of the Computer's browser is saved from now on: an incognito chat uses it. */
+  libraryPrivateTab: (tabId: string) => void
+  libraryTabsClosed: (tabIds: string[]) => void
+  bookmarkSave: (
+    b: {
+      id?: string
+      url: string
+      title: string
+      folderId?: string | null
+      createdAt?: number
+      /** Undo: bring a removed one back. */
+      restore?: boolean
+    },
+    paneId: string | null
+  ) => Promise<{ ok: true; bookmark: Bookmark } | { ok: false; error: string }>
+  bookmarkRemove: (id: string) => Promise<void>
+  bookmarkFolderSave: (name: string, id?: string) => Promise<BookmarkFolder | null>
+  bookmarkFolderRemove: (id: string) => Promise<void>
+  onLibraryChanged: (cb: () => void) => () => void
+  /** A page's menu asked for the panel, or to bookmark that page. */
+  onLibraryOpen: (cb: (p: { what: 'history' | 'bookmarks' | 'add'; paneId: string }) => void) => () => void
   /** Absolute path of a dropped/selected File (Electron webUtils). */
   getPathForFile: (file: File) => string
 
@@ -1874,6 +1926,7 @@ export interface CoveApi {
     words?: string[]
     before?: string
     context?: string
+    chatId?: string
   }) => Promise<{ text: string; cleaned: boolean; ms: number; why?: string }>
   dictationSystemSounds: () => Promise<boolean>
   onDictationPartial: (cb: (p: { id: number; text: string }) => void) => () => void
@@ -2415,7 +2468,8 @@ export interface CoveApi {
   agentSuggestTitle: (
     cwd: string,
     excerpt: string,
-    provider?: AgentProvider
+    provider?: AgentProvider,
+    chatId?: string
   ) => Promise<string | null>
   agentSend: (
     id: string,
@@ -2733,6 +2787,12 @@ const cove: CoveApi = {
   kvAll: () => ipcRenderer.invoke('kv:all'),
   kvSet: (key, value) => ipcRenderer.send('kv:set', key, value),
   kvDel: (key) => ipcRenderer.send('kv:del', key),
+  incognitoIds: () => ipcRenderer.invoke('incognito:ids'),
+  onIncognitoChat: (cb) => {
+    const l = (_e: unknown, chatId: string): void => cb(chatId)
+    ipcRenderer.on('incognito:chat', l)
+    return () => ipcRenderer.removeListener('incognito:chat', l)
+  },
   eventsDashboard: (rangeDays) => ipcRenderer.invoke('events:dashboard', rangeDays),
   chatEnsureBranch: (chatId, projectPath, hint) =>
     ipcRenderer.invoke('chat:ensure-branch', chatId, projectPath, hint),
@@ -2931,7 +2991,8 @@ const cove: CoveApi = {
   createBrowserWorkspace: (groupId, name) =>
     ipcRenderer.invoke('store:createBrowserWorkspace', groupId, name),
   deleteWorkspace: (id) => ipcRenderer.invoke('store:deleteWorkspace', id),
-  updateWorkspace: (id, patch) => ipcRenderer.invoke('store:updateWorkspace', id, patch),
+  updateWorkspace: (id, patch, paneId) =>
+    ipcRenderer.invoke('store:updateWorkspace', id, patch, paneId),
   moveWorkspace: (workspaceId, toGroupId, toIndex) =>
     ipcRenderer.invoke('store:moveWorkspace', workspaceId, toGroupId, toIndex),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
@@ -3031,8 +3092,28 @@ const cove: CoveApi = {
   onDraftChanged: (cb) =>
     subscribe('draft:changed', (p) => cb(p as { chatId: string; text: string })),
 
-  historyRecord: (url, title) => ipcRenderer.send('history:record', url, title, Date.now()),
+  historyRecord: (url, title, paneId, visited) =>
+    ipcRenderer.send('history:record', url, title, Date.now(), paneId, visited),
+  libraryVisits: (query, before) => ipcRenderer.invoke('browser-library:visits', query, before),
+  libraryRemoveVisit: (url, at) => ipcRenderer.invoke('browser-library:remove-visit', url, at),
+  libraryCount: (range) => ipcRenderer.invoke('browser-library:count', range),
+  libraryClear: (range) => ipcRenderer.invoke('browser-library:clear', range),
+  libraryBookmarks: () => ipcRenderer.invoke('browser-library:bookmarks'),
+  bookmarkSearch: (query) => ipcRenderer.invoke('browser-library:search-bookmarks', query),
+  libraryTabsClosed: (tabIds) => ipcRenderer.send('browser-library:tabs-closed', tabIds),
+  libraryPrivateTab: (tabId) => ipcRenderer.send('browser-library:private-tab', tabId),
+  libraryMayKeep: (paneId) => ipcRenderer.invoke('browser-library:may-keep', paneId),
+  bookmarkSave: (b, paneId) => ipcRenderer.invoke('browser-library:save-bookmark', b, paneId),
+  bookmarkRemove: (id) => ipcRenderer.invoke('browser-library:remove-bookmark', id),
+  bookmarkFolderSave: (name, id) => ipcRenderer.invoke('browser-library:save-folder', name, id),
+  bookmarkFolderRemove: (id) => ipcRenderer.invoke('browser-library:remove-folder', id),
+  onLibraryChanged: (cb) => subscribe('browser-library:changed', () => cb()),
+  onLibraryOpen: (cb) =>
+    subscribe('browser-library:open', (p) =>
+      cb(p as { what: 'history' | 'bookmarks' | 'add'; paneId: string })
+    ),
   getPathForFile: (file) => webUtils.getPathForFile(file),
+  agentLists: (open) => ipcRenderer.send('agent:lists', open),
   historySearch: (query) => ipcRenderer.invoke('history:search', query),
 
   setTheme: (source) => ipcRenderer.send('theme:set', source),
@@ -3124,6 +3205,9 @@ const cove: CoveApi = {
       'menu:focus-composer',
       'menu:newest',
       'menu:prompts',
+      'menu:browser-history',
+      'menu:browser-bookmarks',
+      'menu:bookmark-page',
       'menu:stop',
       'menu:shortcuts',
       ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `menu:project-${n}`)
@@ -3521,8 +3605,8 @@ const cove: CoveApi = {
   agentStart: (opts) => ipcRenderer.invoke('agent:start', opts),
   agentStepStuck: (id, stepSince) => ipcRenderer.invoke('agent:step-stuck', id, stepSince),
   agentStopStep: (id, stepSince) => ipcRenderer.invoke('agent:stop-step', id, stepSince),
-  agentSuggestTitle: (cwd, excerpt, provider) =>
-    ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider),
+  agentSuggestTitle: (cwd, excerpt, provider, chatId) =>
+    ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider, chatId),
   agentSend: (id, text, images, replyTo, standalone, silent, msgId, about) =>
     ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent, msgId, about),
   onChatStopped: (cb) => subscribe('chat:stopped', (n) => cb(n as Parameters<typeof cb>[0])),

@@ -2,6 +2,7 @@ import { cancelHttpAuth } from './browser-http-auth'
 import { authHeld, publicAddress } from './http-auth-guard'
 import { ipcMain } from 'electron'
 import { chatTab, isTabOf } from '../shared/chat-tabs'
+import { onIncognitoEnd } from './incognito-ids'
 
 /**
  * A chat's browser tabs, as the main process knows them.
@@ -91,6 +92,12 @@ export function tabByNumber(basePaneId: string, n: number): ChatTabInfo | undefi
 export function setAgentChatTab(basePaneId: string, tabId: string): void {
   agentTabByChat.set(basePaneId, tabId)
 }
+
+// Its addresses and titles are not kept in memory either, once an incognito chat is gone.
+onIncognitoEnd((chatId) => {
+  for (const all of [tabsByChat, lastTabs, agentTabByChat, numbersByChat])
+    for (const id of all.keys()) if (id.includes(chatId)) all.delete(id)
+})
 
 export function registerChatBrowserTabsIpc(): void {
   ipcMain.on('browser:tabs-report', (_e, basePaneId: string, tabs: ChatTabInfo[]) => {

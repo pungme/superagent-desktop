@@ -8922,7 +8922,7 @@ html:not(.platform-win):not(.platform-linux)
 .browser-toolbar.tighter .pane-source {
   display: none;
 }
-/* A document is not looked at in a screen of some size: in a tight pane its address has that room. */
+/* A document or a new tab is not looked at in a screen of some size: in a tight pane its address has that room. */
 .browser-toolbar.tight.document .browser-viewport,
 .browser-toolbar.tighter .browser-viewport,
 .browser-toolbar.tighter .browser-zoom {
@@ -11315,8 +11315,10 @@ html:not(.platform-win):not(.platform-linux)
 .omnibox-suggest {
   position: absolute;
   top: calc(100% + 4px);
+  /* Its place and width: BrowserPane, SUGGEST_W. */
   left: 0;
-  right: 0;
+  width: 100%;
+  box-sizing: border-box;
   z-index: 20;
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -11365,12 +11367,23 @@ html:not(.platform-win):not(.platform-linux)
 }
 
 .omnibox-sub {
+  display: flex;
   color: var(--text-tertiary);
   font-size: 11px;
+  flex: 1 0 auto;
+  max-width: 50%;
+  min-width: 0;
+}
+.omnibox-sub > * {
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 1;
   min-width: 0;
+}
+.omnibox-sub > span {
+  flex: 0 1000 auto;
+}
+.omnibox-sub > bdi {
+  flex: 0 1 auto;
 }
 
 .browser-address:focus {

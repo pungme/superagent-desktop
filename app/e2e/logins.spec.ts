@@ -630,17 +630,15 @@ test('a popup the agent opened earlier, holding window.opener, is closed before 
   expect(planted).toContain('opened')
   await window.waitForTimeout(1200)
   const popupsBefore = await app.evaluate(
-    ({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows().filter(
-        (w) => w.getTitle() === 'Sign in' || /popup/.test(w.webContents.getURL())
-      ).length
+    ({ webContents }) =>
+      webContents.getAllWebContents().filter((c) => !c.isDestroyed() && /\/login\?popup/.test(c.getURL())).length
   )
   expect(popupsBefore).toBeGreaterThan(0)
   const out = await tool('sign_in', { login: 'Acme' })
   expect(out).toMatch(/Signed in/)
   const popupsAfter = await app.evaluate(
-    ({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows().filter((w) => /popup/.test(w.webContents.getURL())).length
+    ({ webContents }) =>
+      webContents.getAllWebContents().filter((c) => !c.isDestroyed() && /\/login\?popup/.test(c.getURL())).length
   )
   expect(popupsAfter).toBe(0)
   const kept = await tool('browser_evaluate', {

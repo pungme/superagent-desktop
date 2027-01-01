@@ -22,6 +22,7 @@ import {
   takeInterrupted,
   type RestartDeps
 } from './restart-resume'
+import { noteIncognito, resetIncognito } from './incognito-ids'
 import { RESTART_STAGGER_MS, type RestartFacts } from '../shared/restart-resume'
 
 const idle: RestartFacts = {
@@ -42,6 +43,16 @@ describe('the running snapshot', () => {
     vi.setSystemTime(1_000_000)
   })
   afterEach(() => vi.useRealTimers())
+
+  it('an incognito chat and what it promised are not written down', () => {
+    noteIncognito('secret')
+    setRunningProbe(() => [{ chatId: 'secret', promised: ['zorvexquill'] }, { chatId: 'plain' }] as never)
+    startRunningSnapshot()
+    expect(kv.get(RUNNING_KEY) ?? '').not.toContain('zorvexquill')
+    expect(recordInterrupted(5)).toEqual(['plain'])
+    expect(kv.get(RUNNING_KEY)).not.toContain('zorvexquill')
+    resetIncognito()
+  })
 
   it('a quit writes the working chats and freezes, so the agents dying after it do not erase them', () => {
     let running = [{ chatId: 'a' }, { chatId: 'b', needsPerson: true }]

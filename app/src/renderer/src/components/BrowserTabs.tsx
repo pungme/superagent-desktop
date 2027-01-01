@@ -12,6 +12,7 @@ import { useStore } from '../state'
 import { showLocalMenu } from '../lib/local-menu'
 import { SLIDE, still, useDragSensors } from '../lib/reorder'
 import { BrowserPane, openWaits } from './BrowserPane'
+import { OPEN_BESIDE } from '../lib/browser-library'
 import { savedTabs, saveTabs } from '../lib/chat-tabs'
 import { chatTab } from '../../../shared/chat-tabs'
 
@@ -102,15 +103,6 @@ export function BrowserTabs({
     if (activeId !== standId) setChosenId(standId)
   }
   const pageUrls = useStore((s) => s.pageUrl)
-  // pageUrl is keyed by whatever BrowserPane's own workspaceId resolved to —
-  // the real workspaceId for the base tab (so the sidebar's "has a page"
-  // badge etc. still key off it, same as before tabs existed), the tab's own
-  // id for every other tab (BrowserPane's default when workspaceId is
-  // omitted). Matches the same split in the JSX below.
-  const pageUrlKey = useCallback(
-    (t: Tab): string => (t.id === basePaneId && workspaceId ? workspaceId : t.id),
-    [basePaneId, workspaceId]
-  )
   /**
    * Tabs brought back that would ask for a sign-in: loaded behind the page the person looks at, one shut agents
    * out of the browser, and computer use in every chat, with nothing on screen to say why.
@@ -120,9 +112,11 @@ export function BrowserTabs({
   useEffect(() => {
     setWaiting((cur) => (onScreen && cur.has(onScreen) ? new Set([...cur].filter((id) => id !== onScreen)) : cur))
   }, [onScreen])
+  // By the tab's own id, never the project's: chats of one project share that one,
+  // so a page opened in one chat (an incognito one too) was saved as another's.
   const urlOf = useCallback(
-    (t: Tab): string => pageUrls[pageUrlKey(t)] || pageAsks.get(t.id) || (waiting.has(t.id) ? (t.initialUrl ?? '') : ''),
-    [pageUrls, pageUrlKey, waiting]
+    (t: Tab): string => pageUrls[t.id] || pageAsks.get(t.id) || (waiting.has(t.id) ? (t.initialUrl ?? '') : ''),
+    [pageUrls, waiting]
   )
 
   // The project's page (the file's chip, the sidebar's badge) is the first tab's; without one, its stand-in's.
@@ -297,6 +291,18 @@ export function BrowserTabs({
     // The page itself too: left alive out of sight, it could go on starting downloads nobody can answer.
     window.cove.browserDestroy(id)
   }
+
+  // A page picked in the history or bookmarks with ⌘ held: beside the tab the panel was opened from.
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const { paneId, url } = (e as CustomEvent<{ paneId: string; url: string }>).detail
+      if (!tabs.some((t) => t.id === paneId)) return
+      e.preventDefault()
+      openTab(url, { after: paneId, background: true })
+    }
+    window.addEventListener(OPEN_BESIDE, on)
+    return () => window.removeEventListener(OPEN_BESIDE, on)
+  })
 
   // browser_open_tab / browser_switch_tab / browser_close_tab, from this
   // chat's own agent — filtered to OUR basePaneId, since every open chat with

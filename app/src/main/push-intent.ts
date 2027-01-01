@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { getDb } from './store'
 import { conductorOfWorker } from './conductor-store'
+import { isKnownIncognito } from './incognito-ids'
 import {
   NOTIFY_TOOL,
   NOTIFY_TOOL_DESCRIPTION,
@@ -60,12 +61,12 @@ export function resetNotices(): void {
 }
 
 /**
- * Every chat but a Conductor's worker (its Conductor decides what reaches the person) and a
- * routine (nobody is waiting on it) gets the tool.
+ * Every chat but a Conductor's worker (its Conductor decides what reaches the person), a routine
+ * (nobody is waiting on it) and an incognito chat (no phone hears of it) gets the tool.
  */
 export function registerNotifyTool(server: McpServer, ctx: { chatId: string | null }): void {
   const chatId = ctx.chatId
-  if (!chatId) return
+  if (!chatId || isKnownIncognito(chatId)) return
   try {
     if (conductorOfWorker(getDb(), chatId)) return
   } catch {

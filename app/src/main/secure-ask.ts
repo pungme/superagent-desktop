@@ -1,4 +1,5 @@
 import type { CardLife } from './hooks'
+import { namesIncognito } from './incognito-ids'
 
 /**
  * A question that waits longer than the agent's call can: about a key or a saved login, and from our
@@ -55,6 +56,10 @@ const grants = new Map<string, { until: number; refs: string[]; workspaceId: str
 const lapsed = new Map<string, { q: Question; until: number }>()
 
 const keyOf = (q: Pick<Question, 'chatId' | 'mark'>): string => `${q.chatId}\n${q.mark}`
+
+/** Where a question nobody answered yet stays open, for its agent. An incognito chat's is on no phone. */
+export const openOn = (...chat: (string | null | undefined)[]): string =>
+  chat.some(namesIncognito) ? 'on the Mac' : "on the Mac and on the person's phone"
 
 /** A message from Superagent into a chat (index.ts hands in the phone's own way of sending). */
 let tell: (chatId: string, text: string) => Promise<unknown> = async () => undefined

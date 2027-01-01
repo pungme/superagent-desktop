@@ -1,3 +1,4 @@
+import { isKnownIncognito } from './incognito-ids'
 import { kvDel, kvGet, kvSet } from './store'
 import {
   parseSnapshot,
@@ -28,7 +29,8 @@ const HEARTBEAT_MS = 30_000
 let runningProbe: () => RunningChat[] = () => []
 /** index.ts hands in which chats are working now (turn running or background tasks alive). */
 export function setRunningProbe(fn: () => RunningChat[]): void {
-  runningProbe = fn
+  // An incognito chat ends with the quit, and the words it promised are not written down.
+  runningProbe = () => fn().filter((c) => !isKnownIncognito(c.chatId))
 }
 
 let frozen = false

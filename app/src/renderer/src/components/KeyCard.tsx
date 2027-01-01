@@ -488,7 +488,7 @@ export function KeyUseCard({
             {open && (
               <div className="key-more-text" data-testid="key-use-details">
                 <p>{ask.card?.note}</p>
-                <p data-testid="key-use-always-note">{ask.card?.always ?? ask.card?.noAlways}</p>
+                {ask.card?.always && <p data-testid="key-use-always-note">{ask.card.always}</p>}
                 {ask.card?.hour && <p data-testid="key-use-hour-note">{ask.card.hour}</p>}
               </div>
             )}
@@ -523,6 +523,8 @@ export function KeyUseCard({
           {ask.why && <p data-testid="key-use-why">{ask.why}</p>}
           {/* How far an Always goes is read before it is pressed. */}
           {short.always && <p data-testid="key-use-always-short">{short.always}</p>}
+          {/* …and why there is none, without a click, as on a saved login's card. */}
+          {ask.card?.noAlways && <p data-testid="key-use-no-always">{ask.card.noAlways}</p>}
           {short.hour && <p data-testid="key-use-hour-short">{short.hour}</p>}
         </div>
       )}

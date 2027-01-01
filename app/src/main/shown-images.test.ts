@@ -8,6 +8,8 @@ import {
   keepShownImage,
   keepShownImageAside,
   keptShownImage,
+  mayKeepShown,
+  neverKeepShown,
   prune,
   replyImageTargets,
   setShownImagesRoot
@@ -45,6 +47,17 @@ describe('copies of pictures an agent showed', () => {
     expect(
       readdirSync(join(data, 'attachments', 'shown')).filter((n) => n.endsWith('.jpg'))
     ).toHaveLength(1)
+  })
+
+  it('makes no copy of a picture only an incognito chat showed, and one again once an ordinary chat shows it', () => {
+    neverKeepShown('/tmp/secret.png')
+    keepShownImage('/tmp/secret.png', 1000, () => Buffer.from('v1'))
+    expect(keptShownImage('/tmp/secret.png')).toBeNull()
+    keepShownImage('/tmp/plain.png', 1000, () => Buffer.from('v1'))
+    expect(keptShownImage('/tmp/plain.png')).toBeTruthy()
+    mayKeepShown('/tmp/secret.png')
+    keepShownImage('/tmp/secret.png', 1000, () => Buffer.from('v1'))
+    expect(keptShownImage('/tmp/secret.png')).toBeTruthy()
   })
 
   it('never lets a failure to keep a copy throw', () => {

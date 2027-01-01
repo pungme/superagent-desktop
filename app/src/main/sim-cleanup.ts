@@ -1,3 +1,4 @@
+import { hideIncognito } from './incognito-ids'
 import { setSimAppActivity } from './sim-app-activity'
 import { simHasWaiters, simWaiters, simWanted } from './sim-handoff'
 import { APP_GRACE_MS, SimAppCleanup, knownStarts, sharedAppDevices, type AgentSpan } from './sim-app-cleanup-core'
@@ -1088,7 +1089,7 @@ function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   spans: appOwnerSpans,
   installedAt: appInstalledAt,
   changedAt: appChangedAt,
-  saveApps: (json) => kvSet(APP_OWNERS_KEY, json),
+  saveApps: (json) => kvSet(APP_OWNERS_KEY, hideIncognito(json)),
   unused: async (u, handoff) => {
     if (chatsOnSimulator(u).length || (!handoff && (isMirroring(u) || simHasWaiters(u)))) return false
     const devices = await scanSimulators(5_000)

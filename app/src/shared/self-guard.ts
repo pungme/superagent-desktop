@@ -32,21 +32,31 @@ export interface GuardReport {
   zoom: number
 }
 
-export function parseGuardReport(raw: unknown): GuardReport | null {
-  if (!raw || typeof raw !== 'object') return null
-  const r = raw as Record<string, unknown>
-  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-  if (!Array.isArray(r.regions)) return null
-  const regions: GuardRect[] = []
-  for (const g of r.regions.slice(0, 400)) {
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/** More than this is no answer: taking the first ones dropped the newest, where a list is now. */
+export const MAX_RECTS = 400
+
+export function parseRects(raw: unknown): GuardRect[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_RECTS) return null
+  const out: GuardRect[] = []
+  for (const g of raw) {
     const o = g as Record<string, unknown>
     const x = num(o?.x),
       y = num(o?.y),
       w = num(o?.w),
       h = num(o?.h)
     if (x === null || y === null || w === null || h === null) return null
-    regions.push({ x, y, w, h })
+    out.push({ x, y, w, h })
   }
+  return out
+}
+
+export function parseGuardReport(raw: unknown): GuardReport | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const regions = parseRects(r.regions)
+  if (!regions) return null
   const zoom = num(r.zoom)
   const typedAt = num(r.typedAt)
   if (zoom === null || zoom <= 0 || typedAt === null) return null

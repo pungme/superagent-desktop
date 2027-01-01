@@ -1,3 +1,4 @@
+import { nameForOthers } from './incognito-ids'
 import { execFile } from 'child_process'
 import type { EventEmitter } from 'events'
 import { createReclaimer, type Reclaimer } from './agent-reclaim-core'
@@ -115,7 +116,7 @@ function agentFacts(chatId: string): { name: string; main: string | null; closed
     const r = getDb()
       .prepare('SELECT title, ticketNumber AS t, conductorParentId AS m, conductorClosedAt AS c, conductorState AS s FROM chats WHERE id = ?')
       .get(chatId) as { title: string | null; t: number | null; m: string | null; c: number | null; s: string | null } | undefined
-    const name = [r?.t != null ? `#${r.t}` : '', (r?.title ?? '').slice(0, 40)].filter(Boolean).join(' ') || 'an agent'
+    const name = [r?.t != null ? `#${r.t}` : '', (nameForOthers(chatId, r?.title) ?? '').slice(0, 40)].filter(Boolean).join(' ') || 'an agent'
     return { name, main: r?.m ?? null, closed: r?.c != null, done: r?.s === 'done' }
   } catch {
     return { name: 'an agent', main: null, closed: false, done: false }

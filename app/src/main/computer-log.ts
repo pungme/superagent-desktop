@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { namesIncognito } from './incognito-ids'
 
 /**
  * A record of what agents did with the Mac: every look and every action, with
@@ -24,6 +25,11 @@ export interface ComputerLogEntry {
 }
 
 const KEEP = 2000
+const INCOGNITO_WHAT = {
+  did: 'An incognito chat used the Mac',
+  looked: 'An incognito chat looked at the screen',
+  refused: 'An incognito chat was refused something'
+}
 
 function file(): string {
   const dir = app.getPath('userData')
@@ -32,6 +38,10 @@ function file(): string {
 }
 
 export function noteComputer(entry: Omit<ComputerLogEntry, 'at'> & { at?: number }): void {
+  // The record says that the Mac was used and when; what was done there is the incognito chat's own.
+  if (namesIncognito(entry.owner))
+    entry = { at: entry.at, kind: entry.kind ?? 'did', owner: 'incognito', what: INCOGNITO_WHAT[entry.kind ?? 'did'] }
+  if (entry.at === undefined) delete entry.at
   try {
     appendFileSync(file(), JSON.stringify({ at: Date.now(), kind: 'did', ...entry }) + '\n')
   } catch {

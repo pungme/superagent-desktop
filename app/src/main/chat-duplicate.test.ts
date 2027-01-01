@@ -13,7 +13,7 @@ vi.mock('./store', () => ({
   getDb: () => ({ prepare: () => ({ get: () => undefined }) }),
   getChat: (id: string) => h.chats.get(id),
   spaceOfChat: (id: string) => h.chats.get(id)?.spaceId ?? 'on-screen',
-  createChat: (workspaceId: string, _cwd?: string, _incognito?: boolean, spaceId?: string) => {
+  createChat: (workspaceId: string, _cwd?: string, incognito?: boolean, spaceId?: string) => {
     const id = `new-${++h.seq}`
     h.chats.set(id, {
       id,
@@ -22,6 +22,7 @@ vi.mock('./store', () => ({
       provider: 'claude',
       pinned: 0,
       pinnedAt: null,
+      incognito: incognito ? 1 : 0,
       spaceId
     })
     return id
@@ -110,5 +111,15 @@ describe('duplicateChat', () => {
 
   it('says nothing for a chat that is not there', async () => {
     expect(await duplicateChat('missing')).toBeNull()
+  })
+
+  it('a copy of an incognito chat is incognito too, and an ordinary one stays ordinary', async () => {
+    h.chats.set('a', { id: 'a', workspaceId: 'w1', title: 'x', provider: 'claude', incognito: 1 })
+    h.chats.set('b', { id: 'b', workspaceId: 'w1', title: 'y', provider: 'claude', incognito: 0 })
+    await duplicateChat('a')
+    await duplicateChat('b')
+    expect(h.chats.get('new-1')!.incognito).toBe(1)
+    expect(h.pending.has('new-1')).toBe(false)
+    expect(h.chats.get('new-2')!.incognito).toBe(0)
   })
 })

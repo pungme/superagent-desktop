@@ -20,6 +20,7 @@ import {
   type DownloadRow
 } from '../shared/page-downloads'
 import { siteName, siteOf } from '../shared/site-permissions'
+import { onIncognitoEnd } from './incognito-ids'
 import { isId, isOneOf, speaksFor } from './pane-caller'
 
 /**
@@ -46,6 +47,8 @@ interface Entry {
   pane: Pane | null
   /** Its tab is closed and it runs on: every tab left in that browser (browserOf) shows it. */
   left?: string
+  /** The pane it was started in, also once that is gone: whose download it was. */
+  madeIn: string
   item: DownloadItem
   /** Where the bytes are while it is not finished. */
   part: string
@@ -184,6 +187,12 @@ function forget(e: Entry): void {
   show(e)
 }
 
+/** What a crash or a quit left behind. At the app's start; once, as downloads of this run may be going. */
+export function sweepHeldDownloads(): void {
+  if (!swept) rmSync(join(app.getPath('userData'), 'browser-downloads'), { recursive: true, force: true })
+  swept = true
+}
+
 /** What the person already said yes to and is running finishes, as in any browser. */
 const runsOn = (e: Entry): boolean => e.agreed && (e.row.state === 'going' || !!e.finishing) && !e.file
 
@@ -220,10 +229,19 @@ export function closeBrowserDownloads(id: string): void {
   for (const e of [...entries.values()]) if (e.left === id || e.left?.startsWith(id + '::')) letGo(e)
 }
 
+// What an incognito chat had not finished ends with it, agreed to or not, also what its closed tabs left running
+// (an ordinary chat's runs on); what is already in Downloads, or on its way there, is the person's.
+onIncognitoEnd((chatId) => {
+  for (const id of [...refused.keys()]) if (id.includes(chatId)) refused.delete(id)
+  for (const e of [...entries.values()]) {
+    if (!e.madeIn.includes(chatId)) continue
+    if (e.finishing) entries.delete(e.row.id)
+    else throwAway(e)
+  }
+})
+
 export function wireDownloads(ses: Session, wiring: Wiring): void {
-  // What a crash or a quit left behind; once, a later session's downloads may be going.
-  if (!swept) rmSync(join(app.getPath('userData'), 'browser-downloads'), { recursive: true, force: true })
-  swept = true
+  sweepHeldDownloads()
   listen(ses)
   wirings.set(ses, wiring)
 }
@@ -288,6 +306,7 @@ function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: stri
       ...(to ? { where: basename(dirname(to)) || dirname(to) } : {})
     },
     pane,
+    madeIn: pane?.id ?? '',
     item,
     part,
     to,

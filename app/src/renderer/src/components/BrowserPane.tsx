@@ -1,3 +1,4 @@
+import { namesIncognito } from '../lib/incognito-storage'
 import { bareAddress } from '../../../shared/bare-address'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserBars, HeldSearch } from './BrowserBars'
@@ -6,6 +7,12 @@ import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
 import { useStore } from '../state'
 import { enterTarget, interpretOmnibox, topHit } from '../lib/omnibox'
+import { openBrowserLibrary } from '../lib/browser-library'
+import { keyLabel } from '../lib/platform'
+import { NewTabPage, useTopPages } from './NewTabPage'
+import { BookmarkStar, Star } from './BookmarkStar'
+import { Unseen } from './Unseen'
+import { markUnseen } from '../lib/agent-guard'
 import { connectionOf } from '../../../shared/site-address'
 
 interface BrowserPaneProps {
@@ -60,10 +67,31 @@ interface BrowserPaneProps {
 }
 
 interface Suggestion {
-  kind: 'url' | 'search'
+  kind: 'url' | 'search' | 'bookmark'
   target: string // full URL to load
   label: string // primary line
   sub?: string // secondary line (e.g. the URL under a title)
+  /** From the person's history or bookmarks. */
+  kept?: boolean
+}
+
+/** The address of a suggestion. Pages of one site differ in its end, so with little room the site gives way first. */
+function Where({ address }: { address: string }): React.JSX.Element {
+  const [, site = address, page = ''] = /^(?:https?:\/\/(?:www\.)?)?([^/?#]*)(.*)$/i.exec(address) ?? []
+  return (
+    <span className="omnibox-sub">
+      <span>{site}</span>
+      {page.length > 1 && <bdi>{page}</bdi>}
+    </span>
+  )
+}
+
+/** The list is as wide as the bar when that is wider than a narrow address field, up to this. */
+const SUGGEST_W = 480
+
+function holdFromAgents(input: HTMLInputElement, on: boolean): void {
+  input.toggleAttribute('data-agent-off', on)
+  markUnseen(input, on)
 }
 
 // Monochrome line icons for the viewport switcher (kept black/white/gray).
@@ -231,9 +259,10 @@ export function BrowserPane({
   // The user's own browser, for the way out when Google refuses this one.
   const [yours, setYours] = useState<{ id: string; name: string } | null>(null)
   const [continueError, setContinueError] = useState<string | null>(null)
+  const incognito = namesIncognito(paneId)
   useEffect(() => {
-    void window.cove.browsersYours?.().then(setYours)
-  }, [])
+    if (!incognito) void window.cove.browsersYours?.().then(setYours)
+  }, [incognito])
   const [handsOff, setHandsOff] = useState<{ on: boolean; refused: boolean }>({
     on: false,
     refused: false
@@ -262,6 +291,12 @@ export function BrowserPane({
     setPageUrl(workspaceId, state.url || '')
     return () => setPageUrl(workspaceId, '')
   }, [workspaceId, state.url, setPageUrl])
+  // And under its own id: chats of one project share the key above, and each saves its own tabs.
+  useEffect(() => {
+    if (workspaceId === paneId) return
+    setPageUrl(paneId, state.url || '')
+    return () => setPageUrl(paneId, '')
+  }, [workspaceId, paneId, state.url, setPageUrl])
   // While a sign-in question is up, only the site that asks is named: the chat's header leaves its label out.
   const setPageAsks = useStore((s) => s.setPageAsks)
   const asksHere = !!visible && !!state.asking
@@ -307,7 +342,12 @@ export function BrowserPane({
     if (pickedForRef.current !== url) pickedForRef.current = null
     setDocMode(isDocument(url) && pickedForRef.current === null)
   }, [])
-  const viewport = docMode || (forceFill && !pickedWhileForced) ? 'none' : savedViewport
+  const pageViewport = docMode || (forceFill && !pickedWhileForced) ? 'none' : savedViewport
+  // The new tab is our own screen, not a site to look at in a simulated one: it fills the pane at normal size.
+  // The buttons keep showing (and setting) the mode the next page opens in.
+  const viewport = state.empty ? 'none' : pageViewport
+  const emptyRef = useRef(false)
+  emptyRef.current = !!state.empty
   // syncBounds reads the mode through this ref so it can stay stable (deps: paneId
   // only) — otherwise recreating it on every mode change would re-run the pane's
   // setup effect and re-navigate to the initial URL.
@@ -326,7 +366,7 @@ export function BrowserPane({
     pickedForRef.current = pageUrlRef.current
     setDocMode(false)
     localStorage.setItem(`viewport:${paneId}`, v)
-    viewportRef.current = v
+    if (!emptyRef.current) viewportRef.current = v
     setViewport(v)
     if (forceFill) setPickedWhileForced(true)
   }
@@ -651,6 +691,8 @@ export function BrowserPane({
    * reads it, and kept in step with paneCovered further down.
    */
   const coveredRef = useRef(false)
+  /** The new tab is drawn by the window: the page is placed (viewRect) but not put up. */
+  const newTabRef = useRef(false)
 
   const syncBounds = useCallback((): void => {
     // Don't position the native view while this workspace is hidden (it would
@@ -685,7 +727,7 @@ export function BrowserPane({
       )
       // What the pane is actually pinned to, for the reconciler below.
       sentRectRef.current = { x: x0, y: y0, width: W, height: H }
-      window.cove.browserSetBounds(paneId, b)
+      if (!newTabRef.current) window.cove.browserSetBounds(paneId, b)
     }
     // WebContentsView bounds are window-relative CSS pixels.
     const mode = miniRef.current ? 'none' : viewportRef.current
@@ -839,7 +881,7 @@ export function BrowserPane({
     window.setTimeout(syncBounds, 220)
   }, [syncBounds])
 
-  // The effective mode changed without a pick (forceFill on or off): follow it, and place the page.
+  // The effective mode changed without a pick (forceFill on or off, a new tab opened or left): follow it, and place the page.
   useEffect(() => {
     if (viewportRef.current === viewport) return
     viewportRef.current = viewport
@@ -851,6 +893,17 @@ export function BrowserPane({
   // over a still of the page instead of shoving the live page down.
   const suggestOpen = showSuggest && suggestions.length > 0
   const suggestRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const list = suggestRef.current
+    const bar = toolbarRef.current?.getBoundingClientRect()
+    const field = list?.parentElement?.getBoundingClientRect()
+    if (!list || !bar || !field) return
+    const width = Math.max(field.width, Math.min(SUGGEST_W, bar.width - 8))
+    // From the field's start, moved back only as far as the bar's end asks.
+    const left = Math.min(0, bar.right - 4 - field.left - width)
+    list.style.left = `${left}px`
+    list.style.width = `${width}px`
+  }, [suggestOpen, suggestions, barW])
 
   /**
    * While the user is in another app the live view is taken out of the window
@@ -866,17 +919,19 @@ export function BrowserPane({
 
   // The browser picker's menu (BrowserSourceMenu): the pane's own, so it freezes gently.
   const [menuOpen, setMenuOpen] = useState(false)
-  const cover = coverKind({
-    overlay: overlayOpen,
-    away,
-    occluded,
-    snipping,
-    menu: suggestOpen || menuOpen
-  })
+  const [starOpen, setStarOpen] = useState(false)
+  // The person's own pages on a new tab: an agent can read the page itself, so the window draws them over it.
+  const topPages = useTopPages(!!state.empty && !mini && !incognito)
+  const newTab = topPages.length > 0
+  const covers = { overlay: overlayOpen, away, occluded, snipping, menu: suggestOpen || menuOpen || starOpen }
+  const cover = coverKind({ ...covers, newTab })
   const paneCovered = cover !== 'none'
+  /** By something besides the new tab, which still follows the pane's size. */
+  const coveredOver = coverKind(covers) !== 'none'
   useLayoutEffect(() => {
-    coveredRef.current = paneCovered
-  }, [paneCovered])
+    coveredRef.current = coveredOver
+    newTabRef.current = newTab
+  }, [coveredOver, newTab])
 
   // Follow the page's corner colour: once immediately, then a lazy tick — catches
   // navigations, theme flips and repaints without chasing every frame.
@@ -916,10 +971,11 @@ export function BrowserPane({
   // the next one for as long as main took: "it show as ghost for a second"). The pane being left and
   // the one being shown are in the same commit, so one page replaces the other.
   useLayoutEffect(() => {
-    if (visible && !paneCovered) syncBoundsSettled()
+    if (visible && !coveredOver) syncBoundsSettled()
     else if (!visible) window.cove.browserHide(paneId)
     // The covered case is handled below, so the page can be frozen before it goes.
-  }, [visible, paneCovered, paneId, syncBoundsSettled, positionKey])
+    // `paneCovered` too: the page comes back when the new tab drawn over it goes.
+  }, [visible, coveredOver, paneCovered, paneId, syncBoundsSettled, positionKey])
   // Closed, or another pane in its place: the same, before the next frame.
   useLayoutEffect(() => () => window.cove.browserHide(paneId), [paneId])
 
@@ -996,13 +1052,30 @@ export function BrowserPane({
     syncBoundsSettled()
   }, [viewport, paneId, syncBoundsSettled])
 
+  /** What the history was last told of this page. */
+  const notedRef = useRef({ url: '', title: '' })
+  /** An address on its way, or one that did not load: a visit when it is there. */
+  const awaitedRef = useRef('')
   useEffect(() => {
     let alive = true
     const offState = window.cove.onBrowserState(paneId, (s) => {
       setState(s)
       // Remember where this pane is, so a code project's preview can come back
       // after an app restart (browser projects use workspace.browserUrl instead).
-      if (/^(https?|file):/.test(s.url)) localStorage.setItem(`paneUrl:${paneId}`, s.url)
+      if (/^(https?|file):/.test(s.url)) {
+        // Where this pane already stood is no visit: a chat shown again, a start with yesterday's tabs.
+        const got = localStorage.getItem(`paneUrl:${paneId}`) !== s.url || awaitedRef.current === s.url
+        // A visit once the page is there: one on its way may never come.
+        awaitedRef.current = got && !s.arrived ? s.url : ''
+        const last = notedRef.current
+        if (!s.arrived) {
+          // Nothing to write down, nor its title: that is the address, or our "Couldn't load".
+        } else if (got || last.url !== s.url || last.title !== s.title) {
+          notedRef.current = { url: s.url, title: s.title }
+          window.cove.historyRecord(s.url, s.title, paneId, got)
+        }
+        localStorage.setItem(`paneUrl:${paneId}`, s.url)
+      }
       notePage(s.url)
       // A fresh load means the page recovered — drop any stale crash overlay.
       if (s.loading) setCrashed(false)
@@ -1025,7 +1098,7 @@ export function BrowserPane({
       // event on re-show, so the omnibar sat empty over a visible website until
       // the next navigation.
       if (currentUrl) {
-        setState((prev) => (prev.url ? prev : { ...prev, url: currentUrl }))
+        setState((prev) => (prev.url || prev.empty ? prev : { ...prev, url: currentUrl }))
         notePage(currentUrl)
         // …unless an explicit open request arrived while this pane was down.
         // Without this, clicking a PDF with the pane closed remounted it, the
@@ -1178,11 +1251,6 @@ export function BrowserPane({
     if (!focusedRef.current) setAddressInput(barUrl)
   }, [barUrl, state.asks, state.asking])
 
-  // Record real navigations for omnibar autocomplete.
-  useEffect(() => {
-    if (state.url && !state.closed) window.cove.historyRecord(state.url, state.title)
-  }, [state.url, state.title, state.closed])
-
   // Remember the last page so the preview restores it next launch. Debounced.
   // Only for BROWSER projects: their pane is the workspace, so one workspace-level
   // browserUrl is right. A code project's pane is per-chat (paneId = ws::chat) and
@@ -1191,12 +1259,16 @@ export function BrowserPane({
   // one navigated last, and restore them all to it on a cold start.
   useEffect(() => {
     if (closable) return // closable === true means a code project (not browser)
+    if (incognito) return // the project's next chat would open an incognito chat's page
     if (!/^https?:\/\//i.test(state.url)) return
     const t = setTimeout(() => {
-      window.cove.updateWorkspace(workspaceId, { browserUrl: state.url })
+      // Main says so too, and refuses it.
+      void window.cove.libraryMayKeep(paneId).then((may) => {
+        if (may) void window.cove.updateWorkspace(workspaceId, { browserUrl: state.url }, paneId)
+      })
     }, 1000)
     return () => clearTimeout(t)
-  }, [state.url, paneId, closable, workspaceId])
+  }, [state.url, paneId, closable, workspaceId, incognito])
 
   const doZoom = async (action: 'in' | 'out' | 'reset'): Promise<void> => {
     setZoom(await window.cove.browserZoom(paneId, action))
@@ -1231,12 +1303,18 @@ export function BrowserPane({
     setHeld(null)
     const primary = interpretOmnibox(text)
     const out: Suggestion[] = []
-    const hist = text.trim() ? await window.cove.historySearch(text.trim()).catch(() => []) : []
+    // An incognito chat reads neither: what is typed there is matched with nothing the person keeps.
+    const [hist, marks] = text.trim() && !incognito
+      ? await Promise.all([
+          window.cove.historySearch(text.trim()).catch(() => []),
+          window.cove.bookmarkSearch(text.trim()).catch(() => [])
+        ])
+      : [[], []]
     // Drop results from a superseded keystroke so suggestions can't flicker back.
     if (seq !== suggestSeqRef.current) return
     const hit = complete ? topHit(text, hist) : null
     if (hit)
-      out.push({ kind: 'url', target: hit.target, label: hit.title || hit.host, sub: hit.host })
+      out.push({ kind: 'url', target: hit.target, label: hit.title || hit.host, sub: hit.host, kept: true })
     if (primary && primary.kind !== 'held') {
       out.push(
         primary.kind === 'search'
@@ -1244,9 +1322,13 @@ export function BrowserPane({
           : { kind: 'url', target: primary.target, label: text.trim() }
       )
     }
+    // What the person kept, before what they only passed by.
+    for (const b of marks)
+      if (!out.some((s) => s.target === b.url))
+        out.push({ kind: 'bookmark', target: b.url, label: b.title, sub: b.url, kept: true })
     for (const h of hist) {
       if (out.some((s) => s.target === h.url)) continue
-      out.push({ kind: 'url', target: h.url, label: h.title || h.url, sub: h.url })
+      out.push({ kind: 'url', target: h.url, label: h.title || h.url, sub: h.url, kept: true })
       if (out.length >= 7) break
     }
     suggestForRef.current = text
@@ -1265,12 +1347,23 @@ export function BrowserPane({
       const full = text + hit.host.slice(text.length)
       // At once, not a frame later: the next key must find the rest selected, or
       // fast typing lands after it ("appstoreconnect.apple.comps").
+      holdFromAgents(input, true)
       input.value = full
       input.setSelectionRange(text.length, full.length)
       suggestForRef.current = full
       setAddressInput(full)
     }
   }
+
+  // While the bar offers or holds what the person visited, an agent neither reads, pictures nor uses it.
+  // (An agent's own typing is offered nothing: main/browser-library.ts.)
+  const offersKept = showSuggest && suggestions.some((s) => s.kept)
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    if (!input || !offersKept) return
+    holdFromAgents(input, true)
+    return () => holdFromAgents(input, false)
+  }, [offersKept])
 
   const onAddressKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (showSuggest && suggestions.length) {
@@ -1340,7 +1433,7 @@ export function BrowserPane({
     <div className={`browser-pane${mini ? ' mini' : ''}`}>
       <div
         ref={toolbarRef}
-        className={`browser-toolbar ${onCard ? 'on-card' : ''}${docMode ? ' document' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 300 ? ' tiny' : ''}`}
+        className={`browser-toolbar ${onCard ? 'on-card' : ''}${docMode || state.empty ? ' document' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 300 ? ' tiny' : ''}`}
         style={toolbarStyle}
         data-testid="browser-toolbar"
       >
@@ -1451,8 +1544,11 @@ export function BrowserPane({
               </button>
             </div>
           )}
+          {/* Reached through a sign-in: `url` is the site signed in to, not the page on screen. */}
+          <BookmarkStar paneId={paneId} url={state.closed === 'page' || state.asking ? '' : state.url} title={state.failed ? '' : state.title} onOpenChange={setStarOpen} />
           {showSuggest && suggestions.length > 0 && (
-            <div className="omnibox-suggest" ref={suggestRef}>
+            <div className="omnibox-suggest" ref={suggestRef} data-agent-off="">
+              {suggestions.some((s) => s.kept) && <Unseen />}
               {suggestions.map((s, idx) => (
                 <button
                   key={s.target}
@@ -1462,42 +1558,53 @@ export function BrowserPane({
                     go(s.target)
                   }}
                 >
-                  <span className="omnibox-icon">{s.kind === 'search' ? '🔍' : '🌐'}</span>
+                  <span className="omnibox-icon">{s.kind === 'search' ? '🔍' : s.kind === 'bookmark' ? <Star /> : '🌐'}</span>
                   <span className="omnibox-label">{s.label}</span>
-                  {s.sub && <span className="omnibox-sub">{s.sub}</span>}
+                  {s.sub && <Where address={s.sub} />}
                 </button>
               ))}
             </div>
           )}
         </div>
+        <button
+          className={`browser-nav-btn browser-library-btn${connection ? '' : ' alone'}`}
+          aria-label="History and bookmarks"
+          title={keyLabel('History (⌘Y) and bookmarks (⌥⌘B)')}
+          data-agent-off=""
+          onClick={() => openBrowserLibrary('history', paneId)}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+            <path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9L2.6 5.6M2.6 2.7v2.9h2.9M8 5v3.2l2.2 1.3" />
+          </svg>
+        </button>
         {/* Simulated screen sizes are for looking at a site you are building.
             A browser window is not previewing anything — it fills, and the
             switcher there is four buttons that only ever undo themselves. */}
         {!fill && (
           <div className="browser-viewport" role="group" title="Simulated screen size">
             <button
-              className={`browser-vp-btn ${viewport === 'desktop' ? 'on' : ''}`}
+              className={`browser-vp-btn ${pageViewport === 'desktop' ? 'on' : ''}`}
               onClick={() => pickViewport('desktop')}
               title="Desktop — simulate a 1440-wide screen"
             >
               <DesktopIcon />
             </button>
             <button
-              className={`browser-vp-btn ${viewport === 'both' ? 'on' : ''}`}
+              className={`browser-vp-btn ${pageViewport === 'both' ? 'on' : ''}`}
               onClick={() => pickViewport('both')}
               title="Both — desktop and phone side by side"
             >
               <BothIcon />
             </button>
             <button
-              className={`browser-vp-btn ${viewport === 'mobile' ? 'on' : ''}`}
+              className={`browser-vp-btn ${pageViewport === 'mobile' ? 'on' : ''}`}
               onClick={() => pickViewport('mobile')}
               title="Mobile — simulate a 390-wide phone"
             >
               <MobileIcon />
             </button>
             <button
-              className={`browser-vp-btn ${viewport === 'none' ? 'on' : ''}`}
+              className={`browser-vp-btn ${pageViewport === 'none' ? 'on' : ''}`}
               onClick={() => pickViewport('none')}
               title="Responsive — the page lays out for the pane's own width"
             >
@@ -1505,8 +1612,9 @@ export function BrowserPane({
             </button>
           </div>
         )}
-        {/* Manual zoom only applies when not simulating a device (the sim owns zoom). */}
-        {viewport === 'none' && state.pdf !== 'plain' && (
+        {/* Manual zoom only applies when not simulating a device (the sim owns zoom).
+            On a new tab it says something only when the person zoomed: the address has that room. */}
+        {viewport === 'none' && state.pdf !== 'plain' && !(state.empty && zoom === 1) && (
           <div className="browser-zoom">
             <button className="browser-nav-btn" onClick={() => doZoom('out')} title="Zoom out (⌘−)">
               −
@@ -1569,7 +1677,9 @@ export function BrowserPane({
                 Google still won’t sign in here, even with the agent paused.{' '}
                 {yours
                   ? `Carry on in ${yours.name} instead: you sign in there once, and this chat uses it from then on.`
-                  : 'Install Brave, Chrome or Edge to sign in to Google from Superagent.'}
+                  : incognito
+                    ? 'An incognito chat only uses its own browser: sign in to Google from an ordinary chat.'
+                    : 'Install Brave, Chrome or Edge to sign in to Google from Superagent.'}
                 {continueError ? ` ${continueError}` : ''}
               </span>
               {yours && (
@@ -1665,6 +1775,14 @@ export function BrowserPane({
             }}
           />
         )}
+        {newTab && viewRect && (
+          <NewTabPage
+            pages={topPages}
+            paneId={paneId}
+            at={viewRect}
+            zoom={zoom}
+          />
+        )}
         {snipping && twinStill && twinFrame && (
           // The phone, photographed: its native view is down for the snip (a
           // native view would draw over the crosshair), so this stands in at
@@ -1731,7 +1849,8 @@ export function BrowserPane({
           hugs the browser rather than floating off in the pane corner). Card modes
           only — fit mode is edge-to-edge, so ✂ stays in the omnibar there. Never
           over the native view. Row layout so more tools can sit alongside later. */}
-      {onCard && simFrame && dockFits && (
+      {/* Not over the suggestions, which reach down here in a low page. */}
+      {onCard && simFrame && dockFits && !suggestOpen && (
         <div
           className="pane-dock"
           style={{

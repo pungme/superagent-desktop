@@ -6,11 +6,13 @@
 // the dot, the remote-control banner, a native dialog (Allow, the code, quit anyway) or any other
 // window of ours is refused whatever it shows.
 
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, WebContents } from 'electron'
 import {
   inContent,
   inRegions,
+  OWN_KEY_ECHO_MS,
   parseGuardReport,
+  parseRects,
   screenRegions,
   selfKeysRefusal,
   SELF_REFUSED_POINT,
@@ -99,6 +101,121 @@ export async function readScene(): Promise<SelfScene> {
     windowId: windowIdOf(win)
   }
 }
+
+// --- lists of what the person visited or kept ----------------------------------------------------
+// The window says when one appears and when the last is gone, before that is on the screen. So a window
+// that does not answer needs no cover when none was open: it has painted nothing since.
+
+/** null: not known (the page is loading, or gone). */
+let listsOpen: boolean | null = null
+let listsClosedAt = 0
+/** Still on the screen for a moment after the window said it was gone. */
+const CLOSED_MS = 500
+const heard = new WeakSet<WebContents>()
+
+export function noteLists(wc: WebContents, open: boolean): void {
+  if (wc !== getWindow()?.webContents) return
+  if (listsOpen !== false && !open) listsClosedAt = Date.now()
+  listsOpen = open
+  if (heard.has(wc)) return
+  heard.add(wc)
+  const unknown = (): void => {
+    listsOpen = null
+  }
+  wc.on('render-process-gone', unknown)
+  wc.on('did-start-navigation', (d) => {
+    if (d.isMainFrame && !d.isSameDocument) unknown()
+  })
+}
+
+/** Whether one may be on the screen, or was since then. */
+export const listsMayShow = (since = Date.now()): boolean =>
+  listsOpen !== false || listsClosedAt >= since - CLOSED_MS
+
+export interface OwnLists {
+  /** The window could not say where: all of it. */
+  whole: boolean
+  /** Where they were, in points from the corner of the window's content. */
+  rects: ScreenRect[]
+  /** Where the window was, first to last. */
+  places: { frame: ScreenRect; content: ScreenRect }[]
+}
+
+let watchId = 0
+const wait = (ms: number): Promise<undefined> => new Promise((r) => setTimeout(r, ms, undefined))
+
+/**
+ * Follows the window and its lists while a picture is taken or its controls are read. Call it before, and
+ * what it returns after: null when no list was on the screen in between.
+ */
+export async function watchLists(): Promise<() => Promise<OwnLists | null>> {
+  const win = getWindow()
+  if (!win || win.isDestroyed()) return async () => null
+  const wc = win.webContents
+  const since = Date.now()
+  const id = ++watchId
+  const ask = (js: string): Promise<unknown> =>
+    wc.executeJavaScript(`window.__agentLists ? window.__agentLists.${js} : null`, false).catch(() => null)
+  const zoomed = wc.getZoomFactor()
+  const places: OwnLists['places'] = []
+  let shown = false
+  const note = (): void => {
+    if (win.isDestroyed()) return
+    shown ||= win.isVisible() && !win.isMinimized()
+    const [b, c] = [win.getBounds(), win.getContentBounds()]
+    places.push({
+      frame: { x: b.x, y: b.y, w: b.width, h: b.height },
+      content: { x: c.x, y: c.y, w: c.width, h: c.height }
+    })
+  }
+  note()
+  // Written out: the overloads of `on` take one name each.
+  win.on('move', note)
+  win.on('resize', note)
+  win.on('show', note)
+  win.on('restore', note)
+  const started = shown && (await Promise.race([ask(`start(${id})`), wait(listsMayShow() ? 300 : 50)])) === true
+  return async () => {
+    // Asked even when nothing is known to be open: what the window said before this answer has arrived with it.
+    const got = shown
+      ? parseRects(await Promise.race([ask(`stop(${id})`), wait(started && listsMayShow(since) ? 300 : 100)]))
+      : null
+    note()
+    if (!win.isDestroyed()) {
+      win.removeListener('move', note)
+      win.removeListener('resize', note)
+      win.removeListener('show', note)
+      win.removeListener('restore', note)
+    }
+    if (!shown) return null
+    const zoom = wc.isDestroyed() ? 0 : wc.getZoomFactor()
+    if (!started || !got || zoom !== zoomed)
+      return listsMayShow(since) ? { whole: true, rects: [], places } : null
+    if (!got.length) return null
+    const rects = got.map((r) => ({
+      x: r.x * zoom - 3,
+      y: r.y * zoom - 3,
+      w: r.w * zoom + 6,
+      h: r.h * zoom + 6
+    }))
+    return { whole: false, rects, places }
+  }
+}
+
+// --- the agent at the keys -------------------------------------------------------------------------
+
+let acts = 0
+let actsEnd = 0
+/** An agent begins to type, press, fill or click in this window; call what it returns when it is through. */
+export function agentActs(): () => void {
+  acts++
+  return () => {
+    acts--
+    actsEnd = Date.now()
+  }
+}
+/** What happens in the window now is an agent's doing, not the person's. */
+export const agentActing = (): boolean => acts > 0 || Date.now() - actsEnd < OWN_KEY_ECHO_MS
 
 /** Why a click, drag end or scroll at this screen point must not happen in Superagent, or null. */
 export function pointRefusal(

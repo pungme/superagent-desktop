@@ -327,6 +327,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
             (s.hidden.length
               ? ` The user shows you only the apps they allowed: the grey parts are covered, not empty. Covered here: ${s.hidden.slice(0, 12).join(', ')}. To work in one of them, open it with computer_open_mac_app or act in it, and the user is asked.`
               : '') +
+            (s.covered ?? '') +
             (others.length
               ? ` Other displays: ${others.map((d) => `#${d.index} (${d.width}×${d.height})`).join(', ')}; pass display to computer_screenshot to look at one.`
               : '')
@@ -599,7 +600,8 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
             type: 'text',
             text:
               `${said}${said ? ' ' : ''}${target.app.name}${p.title ? ` — ${p.title}` : ''}, its window alone (${p.width}×${p.height}), worked in from behind: ` +
-              'nothing in it is clicked by a point. Use computer_read_ui with app for its controls.'
+              'nothing in it is clicked by a point. Use computer_read_ui with app for its controls.' +
+              p.covered
           },
           { type: 'image', data: p.jpeg.toString('base64'), mimeType: 'image/jpeg' }
         ]
@@ -1177,7 +1179,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
           content: [
             {
               type: 'text',
-              text: `The region at ${Math.round(x)},${Math.round(y)}, ${Math.round(width)}×${Math.round(height)}, enlarged. Coordinates you pass are still those of the full screenshot.`
+              text: `The region at ${Math.round(x)},${Math.round(y)}, ${Math.round(width)}×${Math.round(height)}, enlarged. Coordinates you pass are still those of the full screenshot.${z.covered}`
             },
             { type: 'image', data: z.jpeg.toString('base64'), mimeType: 'image/jpeg' }
           ]

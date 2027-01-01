@@ -1,6 +1,7 @@
 import { ipcMain, type BrowserWindow, type Session, type WebContents } from 'electron'
 import { randomUUID } from 'crypto'
 import { settingGet, settingSet } from './computer-settings'
+import { namesIncognito } from './incognito-ids'
 import { isId, isOneOf, speaksFor } from './pane-caller'
 import {
   askWords,
@@ -70,6 +71,9 @@ const note = (map: WeakMap<WebContents, Set<string>>, wc: WebContents, key: stri
   map.set(wc, set.add(key))
 }
 
+/** An incognito chat's answers are for now only: a kept one is a list of the sites it opened. */
+const mayRemember = (w: Waiting): boolean => canRemember(w.kind) && !namesIncognito(w.pane.id)
+
 const grants = (): SiteGrants => parseGrants(settingGet(KEY))
 
 export function siteGrants(site: string): Partial<Record<SiteKind, Remembered>> {
@@ -85,7 +89,7 @@ function cardOf(paneId: string): PermissionCard | null {
   const w = waiting.find((x) => x.pane.id === paneId)
   if (!w) return null
   if (!w.shownAt) w.shownAt = Date.now()
-  return { id: w.id, ...askWords(w.site, w.kind, w.about), remember: canRemember(w.kind) }
+  return { id: w.id, ...askWords(w.site, w.kind, w.about), remember: mayRemember(w) }
 }
 
 function show(pane: Pane): void {
@@ -196,9 +200,9 @@ export function registerSitePermissionsIpc(): void {
     if (!w || !speaksFor(e, w.pane.window) || !isOneOf(ANSWERS, answer)) return false
     const yes = answer === 'allow' || answer === 'once'
     if (yes && (!w.shownAt || Date.now() - w.shownAt < ANSWER_AFTER_MS)) return false
-    if (answer === 'allow' && canRemember(w.kind)) setSiteGrant(w.site, w.kind, 'allow')
+    if (answer === 'allow' && mayRemember(w)) setSiteGrant(w.site, w.kind, 'allow')
     else if (yes && w.kind !== 'app') note(forNow, w.wc, noteKey(w.site, w.kind, w.about))
-    else if (answer === 'block' && canRemember(w.kind)) setSiteGrant(w.site, w.kind, 'block')
+    else if (answer === 'block' && mayRemember(w)) setSiteGrant(w.site, w.kind, 'block')
     else if (!yes) note(closed, w.wc, noteKey(w.site, w.kind))
     settle(w, yes)
     return true

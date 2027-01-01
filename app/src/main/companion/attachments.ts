@@ -1,6 +1,7 @@
 import { app, nativeImage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
+import { onIncognitoEnd } from '../incognito-ids'
 
 /**
  * Thumbnails of the pictures a message was sent with.
@@ -40,6 +41,11 @@ function fileFor(messageId: string, index: number): string {
   return join(dir(), `${safe}-${index}.jpg`)
 }
 
+const secret = new Map<string, { chatId: string; data: string }>()
+onIncognitoEnd((chatId) => {
+  for (const [f, v] of secret) if (v.chatId === chatId) secret.delete(f)
+})
+
 export interface StoredImage {
   mediaType: string
   /** base64, no data: prefix */
@@ -52,7 +58,9 @@ export interface StoredImage {
  */
 export function keepThumbnails(
   messageId: string,
-  images: { mediaType: string; data: string }[]
+  images: { mediaType: string; data: string }[],
+  /** An incognito chat: its thumbnails are kept in memory, and go with it. */
+  secretOf?: string
 ): void {
   if (!messageId || images.length === 0) return
   try {
@@ -67,9 +75,11 @@ export function keepThumbnails(
             ? img.resize({ width: LONG_EDGE })
             : img.resize({ height: LONG_EDGE })
       }
-      writeFileSync(fileFor(messageId, i), img.toJPEG(QUALITY))
+      const jpeg = img.toJPEG(QUALITY)
+      if (secretOf) secret.set(fileFor(messageId, i), { chatId: secretOf, data: jpeg.toString('base64') })
+      else writeFileSync(fileFor(messageId, i), jpeg)
     })
-    prune()
+    if (!secretOf) prune()
   } catch {
     // A thumbnail is a convenience. Never let it break sending a message.
   }
@@ -79,6 +89,8 @@ export function keepThumbnails(
 export function readThumbnail(messageId: string, index: number): StoredImage | null {
   try {
     const f = fileFor(messageId, index)
+    const mine = secret.get(f)
+    if (mine) return { mediaType: 'image/jpeg', data: mine.data }
     if (!existsSync(f)) return null
     return { mediaType: 'image/jpeg', data: readFileSync(f).toString('base64') }
   } catch {
