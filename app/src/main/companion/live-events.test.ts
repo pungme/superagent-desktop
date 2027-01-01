@@ -36,9 +36,9 @@ const h = vi.hoisted(() => {
   }
   return made
 })
-const bus = vi.hoisted(() => async (names: string[]) => {
+const bus = vi.hoisted(() => async (names: string[], own: object = {}) => {
   const { EventEmitter: E } = await import('events')
-  return h.nothing(Object.fromEntries(names.map((n) => [n, new E()])))
+  return h.nothing({ ...own, ...Object.fromEntries(names.map((n) => [n, new E()])) })
 })
 vi.mock('./relay-client', async () => {
   const { EventEmitter: E } = await import('events')
@@ -53,7 +53,7 @@ vi.mock('./relay-client', async () => {
   }
 })
 vi.mock('./session', () => ({ ClientConn: h.FakeConn }))
-vi.mock('./log', () => bus(['logBus']))
+vi.mock('./log', () => bus(['logBus'], { generatingChats: () => [] }))
 vi.mock('../drafts', () => bus(['draftBus']))
 vi.mock('../browser', () => bus(['browserBus']))
 vi.mock('../simulator', () => bus(['simBus']))
