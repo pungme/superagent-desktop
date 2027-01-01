@@ -49,6 +49,11 @@ export interface WorkFacts {
 export interface WorkMac {
   /** Absent: this Mac has none, or it was not read lately. */
   battery?: WireBattery
+  /**
+   * How busy it is, all cores together, 0 to 100: the average of the half minute before `at`. Only while something
+   * runs. It is never a reason to push: it goes along with what is sent anyway.
+   */
+  cpu?: number
 }
 
 /** At this percent without a charger the work may soon stop. The phone says "low" from the same number. */
@@ -451,6 +456,8 @@ export interface WorkActivityDeps {
   finished?(chat: string, at: number): boolean
   /** The Mac's battery now; null: it has none; undefined: not known. Without this nothing is said of the Mac. */
   battery?(): WireBattery | null | undefined
+  /** How busy the Mac is now, in percent; undefined: not known. */
+  cpu?(): number | undefined
   /** False when it could not leave (no relay link): it is tried again at the next look. */
   push(p: WorkPush): boolean
   /** Still paired? A removed phone hears nothing more. */
@@ -503,10 +510,11 @@ export class WorkActivity {
     return this.regs.size > 0
   }
 
-  private mac(): Pick<WorkFacts, 'mac'> {
+  private mac(working = false): Pick<WorkFacts, 'mac'> {
     if (!this.d.battery) return {}
     const battery = this.d.battery()
-    return { mac: battery ? { battery } : {} }
+    const cpu = working ? this.d.cpu?.() : undefined
+    return { mac: { ...(battery ? { battery } : {}), ...(cpu !== undefined ? { cpu } : {}) } }
   }
 
   /** The clock was set back: a beginning or an end in the future is none. */
@@ -545,7 +553,7 @@ export class WorkActivity {
     return {
       ...c,
       ...(items ? { more: this.spans.more() } : {}),
-      ...this.mac(),
+      ...this.mac(c.working > 0),
       at: now,
       until: now + WORK.freshMs,
       ...(c.working > 0 && this.since !== undefined ? { since: this.since } : {}),

@@ -11,7 +11,8 @@ const h = vi.hoisted(() => ({
   busyHeard: [] as (() => void)[],
   power: new Map<string, () => void>(),
   battery: undefined as { percent: number; pluggedIn: boolean } | null | undefined,
-  batteryRead: 0
+  batteryRead: 0,
+  cpu: undefined as number | undefined
 }))
 vi.mock('electron', () => ({
   powerMonitor: { on: (k: string, f: () => void) => void h.power.set(k, f) }
@@ -19,6 +20,13 @@ vi.mock('electron', () => ({
 vi.mock('./battery', () => ({
   latestBattery: () => h.battery,
   freshBattery: async () => void h.batteryRead++
+}))
+vi.mock('./cpu', () => ({
+  macCpu: {
+    look: () => undefined,
+    percent: () => h.cpu,
+    fresh: async () => undefined
+  }
 }))
 vi.mock('../hooks', () => ({
   hasPendingGate: (c: string) => h.gates.has(c),
@@ -58,6 +66,7 @@ import {
   WORK,
   WorkActivity,
   WorkSpans,
+  workPush,
   type WorkCount,
   type WorkItem,
   type WorkPush,
@@ -444,7 +453,7 @@ describe('Live Activity from the Mac', () => {
     expect(sealWork(key, f).length).toBe(blob.length)
   })
 
-  it.each(['work-activity', 'work-activity-more', 'work-activity-rest', 'work-activity-mac'])(
+  it.each(['work-activity', 'work-activity-more', 'work-activity-rest', 'work-activity-mac', 'work-activity-cpu'])(
     'the fixture the phone opens too: %s',
     (name) => {
       const v = JSON.parse(
@@ -965,6 +974,9 @@ describe('nothing runs: finished or not', () => {
   })
 })
 
+const sealedOf = (p: WorkPush): string =>
+  (p.payload.aps as { 'content-state': { sealed: string } })['content-state'].sealed
+
 describe('the computer itself', () => {
   type Battery = { percent: number; pluggedIn: boolean } | null | undefined
   // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
@@ -996,6 +1008,49 @@ describe('the computer itself', () => {
       return m.s.sent.length
     }
     expect(run({ percent: 100, pluggedIn: false })).toBe(run(null))
+  })
+  it('two hours of a CPU that never rests: it goes along, and causes not one push', () => {
+    const run = (cpu?: () => number): { pushes: number; said: (number | undefined)[] } => {
+      const m = mac(null)
+      ;(m.w as unknown as { d: { cpu?: () => number } }).d.cpu = cpu
+      for (let i = 0; i < 120 * 12; i++) {
+        m.s.now += 5_000
+        m.w.look()
+      }
+      return {
+        pushes: m.s.sent.length,
+        said: m.s.sent.map((_, i) => openWork(Buffer.from(phone.key, 'base64'), sealedOf(m.s.sent[i]))!.mac!.cpu)
+      }
+    }
+    let n = 0
+    const busy = run(() => n++ % 101)
+    expect(busy.pushes).toBe(run().pushes)
+    // The first went out before there was a reading; every later one has its own.
+    expect(busy.said.slice(1).every((p) => p !== undefined)).toBe(true)
+    expect(new Set(busy.said.slice(1)).size).toBeGreaterThan(5)
+  })
+  it('the CPU: only while something runs, never in the clear, and gone on the last words', () => {
+    const m = mac({ percent: 64, pluggedIn: false })
+    const d = (m.w as unknown as { d: { cpu: () => number | undefined } }).d
+    d.cpu = () => 42
+    expect(m.w.facts().mac).toEqual({ battery: { percent: 64, pluggedIn: false }, cpu: 42 })
+    const reg = { ...phone, at: 1 } as WorkRegistration
+    const open = (p: WorkPush): unknown => openWork(Buffer.from(phone.key, 'base64'), sealedOf(p))
+    const push = workPush(reg, m.w.facts(), 'update', 5)
+    expect(open(push)).toMatchObject({ mac: { cpu: 42 } })
+    expect(JSON.stringify(push).replace(sealedOf(push), '')).not.toMatch(/cpu|42/i)
+    expect(open(workPush(reg, m.w.facts(), 'end', 10))).not.toHaveProperty('mac')
+    expect(open(startPush({ ...phone, id: 'k' } as WorkStandby, m.w.facts()))).not.toHaveProperty('mac')
+    d.cpu = () => undefined
+    expect(m.w.facts().mac).not.toHaveProperty('cpu')
+    d.cpu = () => 42
+    m.w.leaving()
+    expect(m.last()).toMatchObject({ away: true })
+    expect(m.last().mac).not.toHaveProperty('cpu')
+    const idle = mac(null)
+    ;(idle.w as unknown as { d: { cpu: () => number; count: () => WorkCount } }).d.cpu = () => 42
+    ;(idle.w as unknown as { d: { count: () => WorkCount } }).d.count = () => ({ needsYou: 1, working: 0, ready: 0 })
+    expect(idle.w.facts().mac).toEqual({})
   })
   it('charger out, low, charger in: one push each, without budget', () => {
     const m = mac({ percent: 22, pluggedIn: true })
@@ -1549,6 +1604,15 @@ describe('on this Mac', () => {
     h.power.get('resume')!()
     expect(h.batteryRead).toBe(before + 4)
     h.battery = undefined
+  })
+
+  it('the CPU goes along with the answer, while something runs', async () => {
+    h.cpu = 42
+    h.busy = [['one', 'x']]
+    expect(await facts()).toMatchObject({ working: 1, mac: { cpu: 42 } })
+    h.busy = []
+    expect((await facts()).mac).not.toHaveProperty('cpu')
+    h.cpu = undefined
   })
 
   it('a phone waits for a start: kept sealed under a main-only name, looked for only when work runs, forgotten when off', async () => {

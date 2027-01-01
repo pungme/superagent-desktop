@@ -7,6 +7,7 @@ import { getChat, getDb, isIncognitoChat, kvDel, kvGet, kvSet } from '../store'
 import { conductorChangedStamp } from '../util'
 import { freshBattery, latestBattery } from './battery'
 import { connLog } from './conn-log'
+import { macCpu } from './cpu'
 import { listDevices } from './devices'
 import { protect, unprotect } from './identity'
 import { generatingChats, logBus } from './log'
@@ -33,6 +34,9 @@ const OLD_KEY = 'cove.companion.workActivity'
 /** A look is cheap when nothing changed, and only happens while a phone shows a card. */
 const LOOK_MS = 5_000
 const SURE_MS = 60_000
+/** An open app draws its own card and asks again within this: until then the CPU is followed for it too. */
+const ASKED_MS = 90_000
+let askedAt = -Infinity
 
 type ConductorTools = typeof import('../conductor-tools')
 /** Large, and it imports the companion: loaded once, after it. Nothing is counted before. */
@@ -174,6 +178,7 @@ export function startWorkActivity(
       finished: (chat, at) => tools!.finishedAt(chat, at),
       push,
       battery: latestBattery,
+      cpu: () => macCpu.percent(),
       paired: (id) => listDevices().some((d) => d.id === id),
       open,
       save: (regs) => keep(KEY, regs),
@@ -192,6 +197,7 @@ export function startWorkActivity(
     const due = w.startDue()
     if (due && !wasDue) dirty = true
     wasDue = due
+    if (w.active || due || Math.abs(Date.now() - askedAt) < ASKED_MS) macCpu.look()
     if (!w.active && !due) return
     const s = conductorChangedStamp()
     const now = Date.now()
@@ -286,6 +292,8 @@ export async function workActivityRpc(
   if (method !== 'activity.forget' && method !== 'activity.standby') await freshBattery().catch(() => undefined)
   switch (method) {
     case 'activity.facts':
+      askedAt = Date.now()
+      await macCpu.fresh()
       return {
         ok: true,
         result: forPhone(

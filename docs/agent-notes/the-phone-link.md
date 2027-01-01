@@ -263,6 +263,11 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
 - `mac` is the computer itself as of `at`: `{ battery?: { percent, pluggedIn } }`, `{}` for a Mac with none. Its presence lets the card say
   "Mac online" until `until`, so the last word on a card (`end`) leaves it out: nobody corrects that card any more. One reader:
   `battery.ts`, looked at every minute while a phone is connected or shows a card; a reading older than 2.5 minutes is not sent.
+- `mac.cpu` (2027-01-01, "live activity should show cpu usage pls"): whole percent, all cores together, the average of the half minute before `at`
+  (`companion/cpu.ts`, the kernel's counters through `os.cpus()`, no process; looked at every 5 s while a card is up, a start is due or an open
+  app asked within 90 s). Only while something runs, sealed like the rest, and **never a reason to push**: with the app closed it is as old as the
+  last push, four minutes at most while the link holds, and the card says that age beside it. Left out after a sleep until two looks exist, on the
+  last word of a card, on a start push and when the Mac leaves. Fixture `work-activity-cpu.json`; tests `cpu.test.ts`, `work-activity.test.ts`.
 - A percent never causes a push. The charger in or out, and 20 % without it (`LOW_BATTERY`, the same number as on the phone), cause one each, at
   most one a minute, at priority 5 (no budget at Apple). The level goes along with the 4-minute heartbeat anyway.
 - How late a dead Mac is noticed: `freshMs`, ten minutes after its last news, when iOS turns the card to "Mac offline" by itself. Sleep and quit are said at once.
