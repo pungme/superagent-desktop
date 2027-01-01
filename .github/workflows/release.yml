@@ -123,6 +123,8 @@ jobs:
           if [ -n "$x" ]; then sudo xcode-select -s "$x"; fi
           xcodebuild -version || true
       - uses: ./.github/actions/app-deps
+      - name: Install Chromium for Ship check tests
+        run: npx playwright install chromium
       - run: npm test
 
   mac:
