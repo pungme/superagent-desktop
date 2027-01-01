@@ -275,6 +275,7 @@ for (const theme of THEMES)
       await expect(panel(t.page)).toContainText('used up its allowance', { timeout: 20_000 })
       await expect.poll(() => told(t.r).at(-1)).toContain('is online, so only look at it.\n\nhttps://shop.example/start')
       expect(await t.use('browser_click', { text: 'Buy' })).toContain('not on this Mac')
+      await expect.poll(() => text(t)).toContain('The check stopped before a screen was opened.')
       await t.snap('agent-stopped')
     } finally {
       await t.close()

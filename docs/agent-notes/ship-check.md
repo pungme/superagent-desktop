@@ -75,6 +75,10 @@ tells the agent its id → `ship_look` opens the screens without a model → the
 - **Another thing, of the hidden runs alone**: now and then Electron never gets its "ready" (`app.isReady()` false, before any code of ours, in
   two runs at the same second). Why is not known. `_user-apps.ts` starts it once more and says so.
 
+- **A check that stopped says so.** When the agent's turn ends, or the person stops it, without `ended`, main puts `off` on the
+  check (`halted`) and takes it away when the agent goes on. A check cut off by quitting Superagent gets it the next time its state
+  is read (`markLeft`). The page then says "The check stopped before …" instead of what comes next. Only main can set `off`.
+
 ## What a check may not do, and where that is held (security review, 2026-12-31)
 
 Words on a button and a prompt are no limit. Rules, pure: `shared/ship-limits.ts`. What a check is about, main's own

@@ -130,6 +130,7 @@ function agentState(a: AppRow, working: boolean): AppAgentState {
   } catch (e) {
     console.error('[user-apps] could not read the result of a check', a.id, e)
   }
+  if (!working && r && !r.over) void import('./ship-check').then((m) => !isGenerating(a.chatId) && m.markLeft(a.id, a.chatId)).catch((e) => console.error('[user-apps] could not mark a check that stopped', a.id, e))
   return shipWords(g, r, step, givenJob(a.id, kvGet)?.text)
 }
 function stateOf(a: AppRow, working: boolean): AppAgentState {

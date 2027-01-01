@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { panel } from './_app-start'
+import { begin, panel } from './_app-start'
 import { inApp } from './_user-apps'
 import { checking, html, plain, serve, SHOTS, wait, type Check, type Reply, type Site } from './_ship-bad'
 
@@ -90,5 +90,41 @@ for (const [how, state] of [['stopped', 'You stopped it.'], ['died', 'used up it
       expect(await line(t)).not.toContain(GOOD)
       expect(await t.text()).toMatch(/An older check\. The newest, .*: No verdict yet\./)
       expect(await tile(t)).not.toContain(GOOD)
+      // Looked at, it says that it stopped, and no more what comes next.
+      await inApp(t.run.app, t.id, "document.querySelector('#page nav button').click()")
+      await expect.poll(() => t.text()).toMatch(/The check stopped before a screen was opened|No verdict: the check stopped before its end/)
+      expect(await t.text()).not.toMatch(/First what changed|has not finished|On it now/)
     })
   })
+
+test('a check that was cut off when Superagent was quit says that it stopped', async () => {
+  test.setTimeout(100_000)
+  const row = { id: 'c-aaaaaaa1', project: 'shop', where: '/x/shop', kind: 'web', date: '2026-12-31', began: 5, since: '', count: 0, changed: [] }
+  const t = await begin('ship-check', [{ when: 'zzz', say: 'x' }], { checks: [row], screens: [{ id: 'c-aaaaaaa1-s1', check: row.id, name: 'Start page', state: 'trying' }] })
+  try {
+    await expect.poll(() => inApp(t.run.app, t.id, 'document.body.innerText'), { timeout: 20_000 }).toContain('The check stopped before a screen was opened.')
+    expect(await inApp(t.run.app, t.id, 'document.body.innerText')).toContain('Not finished')
+  } finally {
+    await t.close()
+  }
+})
+
+test('the same for a check under way when Superagent is really quit and opened again', async () => {
+  test.setTimeout(150_000)
+  const { s } = await shop()
+  try {
+    await checking([s], s.url, async (t) => {
+      expect(await t.text()).toContain('First what changed')
+      await t.run.app.close()
+      const again = await t.r.launch()
+      try {
+        await again.page.evaluate((id) => window.cove.userApps.open(id), t.id)
+        await expect.poll(() => inApp(again.app, t.id, 'document.body.innerText').catch(() => ''), { timeout: 60_000 }).toContain('The check stopped before a screen was opened.')
+      } finally {
+        await again.app.close()
+      }
+    })
+  } finally {
+    s.s.close()
+  }
+})

@@ -39,7 +39,7 @@ dialog.look { width: min(1100px, calc(100vw - 24px)); padding: 14px } dialog.loo
 // checks: { id, project, where, kind, since, count, git, changed, date, began, over, failed, ended }, screens and problems: what the check saw, skipped: what it could not try, notes: the release notes.
 const inOne = (x) => (DB.checks.some((c) => c.id === x.check) ? '' : 'there is no such check')
 const LISTS = {
-  checks: { agent: { project: 'line', where: 'line', kind: ['web', 'iphone', 'mac', 'live', 'other'], since: 'line', count: 'number', git: 'yes', changed: 'lines', date: 'day', failed: 'text', ended: 'yes', looked: 'yes', whole: 'yes', opened: 'number', pressed: 'number', filled: 'number', began: 'number', over: 'number' }, needs: ['project'], fresh: () => ({ date: today(), changed: [] }) },
+  checks: { agent: { project: 'line', where: 'line', kind: ['web', 'iphone', 'mac', 'live', 'other'], since: 'line', count: 'number', git: 'yes', changed: 'lines', date: 'day', failed: 'text', ended: 'yes', off: 'yes', looked: 'yes', whole: 'yes', opened: 'number', pressed: 'number', filled: 'number', began: 'number', over: 'number' }, needs: ['project'], fresh: () => ({ date: today(), changed: [] }) },
   screens: { agent: { check: 'line', name: 'line', state: ['trying', 'fine', 'problem', 'unopened'], why: 'line', picture: 'picture' }, needs: ['check', 'name', 'state'], ok: inOne },
   problems: { agent: { check: 'line', screen: 'line', title: 'line', meets: 'text', steps: 'lines', weight: ['stops', 'small'], tries: 'number', seen: 'number', picture: 'picture', after: 'picture', fixing: 'line', gone: 'day or none', goneIn: 'line' }, needs: ['check', 'title', 'weight'], ok: inOne },
   skipped: { agent: { check: 'line', what: 'line', why: 'line', aside: 'yes', maybe: 'yes' }, needs: ['check', 'what'], ok: inOne },
@@ -171,10 +171,12 @@ function draw() {
   // Looked at while a newer one is there: said, with what the newest one says.
   const old = c === newest ? '' : el('p', 'old', el('b', '', 'An older check.'), ` The newest${newest.project === c.project ? '' : `, of ${newest.project}`}, ${when(newest)}: ${lineOf(verdictOf(newest, mine('screens', newest), mine('problems', newest), mine('skipped', newest)), newest)}. `, (() => { const b = button('link', 'Show it', '', () => seeCheck(newest.id)); b.dataset.key = 'newest'; return b })())
   const head = [nav, old, el('p', 'who', [c.project, KINDS[c.kind], since].filter(Boolean).join(' · ')), el('h1', v.is, TITLE[v.is](v, c), but.length ? el('span', 'but', but.join(', ')) : '')]
+  // Its agent's turn ended, or the person stopped it, before the check was over (`off`, from main): nothing is on its way any more.
+  const halted = !c.ended && !!c.off
   const SUM = {
     failed: c.failed ? `Its agent says: ${c.failed}` : 'No screen could be opened, so there is nothing to say about it yet.',
-    fix: c.ended ? `${plural(v.opened, 'screen')} opened.` : 'No verdict yet: the check has not finished.',
-    open: v.opened ? 'No verdict yet: the check has not finished.' : 'First what changed, then the screens, one by one.',
+    fix: c.ended ? `${plural(v.opened, 'screen')} opened.` : halted ? 'No verdict: the check stopped before its end.' : 'No verdict yet: the check has not finished.',
+    open: halted ? (v.opened ? 'No verdict: the check stopped before its end.' : 'The check stopped before a screen was opened.') : v.opened ? 'No verdict yet: the check has not finished.' : 'First what changed, then the screens, one by one.',
     shaky: `${count}. What goes wrong once can go wrong for your users too, so look at it before you release.`,
     part: (v.web ? counted + fine : (fine ? count + '.' + fine : `${count}, and it saw nothing wrong.`) + ' Superagent cannot measure this kind of app itself, so this is the agent’s word.') + (c.failed ? ' Its agent says: ' + c.failed : ''),
     ready: counted + fine + (v.aside.length ? ' What stands in amber was left alone on purpose.' : '')
@@ -189,7 +191,7 @@ function draw() {
   if (v.shaky.length && c.ended) box.append(el('h2', '', 'Went wrong once'), ...v.shaky.map((p) => problem(p, tall, false)))
   const unfold = !v.first.length && c.ended
   if (v.small.length && unfold) box.append(el('h2', '', things[0].toUpperCase() + things.slice(1)), ...v.small.map((p) => problem(p, tall, canFix)))
-  if (screens.length) box.append(v.first.length || v.shaky.length || v.small.length ? el('h2', '', 'Screens') : '', el('ul', 'shots' + (tall ? ' tall' : ''), ...upTo('shots' + c.id, screens, 24).map((s) => shot(s, c.ended, v.small.filter((p) => p.screen === s.id).length))), showRest('shots' + c.id, screens, 24))
+  if (screens.length) box.append(v.first.length || v.shaky.length || v.small.length ? el('h2', '', 'Screens') : '', el('ul', 'shots' + (tall ? ' tall' : ''), ...upTo('shots' + c.id, screens, 24).map((s) => shot(s, c.ended || halted, v.small.filter((p) => p.screen === s.id).length))), showRest('shots' + c.id, screens, 24))
   if (gone.length) box.append(el('h2', '', 'Fixed since the last check'), el('p', 'says', 'Its agent says:'), ...gone.map((p) => problem(p, tall, false)))
   if (v.small.length && !unfold) box.append(fold('small', plural(v.small.length, 'small thing'), ...v.small.map((p) => problem(p, tall, canFix))))
   const rest = v.once.filter((p) => !c.ended || !v.shaky.includes(p))

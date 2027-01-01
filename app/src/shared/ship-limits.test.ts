@@ -83,6 +83,7 @@ it('what was measured is not the agent’s to change', () => {
   for (const id of [`${C}-s2-status`, `${C}-s1`, `${C}-m1`, `${C}-x1`]) for (const l of ['problems', 'screens', 'skipped', 'notes']) expect(handIn({ [l]: [{ id, check: C }] }), `${l} ${id}`).toMatch(/was measured/)
   expect(handIn({ problems: [{ id: `${C}-s1-status`, gone: 'today', goneIn: C }] })).toMatch(/earlier check/)
   expect(handIn({ checks: [{ id: C, looked: true }] })).toMatch(/Only Superagent/)
+  for (const off of [true, false]) expect(handIn({ checks: [{ id: C, off }] })).toMatch(/Only Superagent/)
   expect(handIn({ checks: [{ id: OLD, ended: true }] })).toMatch(/begun by the person/)
   expect(handIn({ checks: [{ id: C, kind: 'mac' }] }, { kind: 'web' })).toMatch(/stays one/)
   expect(handIn({ checks: [{ id: C, kind: 'live' }] })).toMatch(/stays one/)

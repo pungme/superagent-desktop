@@ -40,12 +40,34 @@ type Result = { content?: { type: string; text?: string }[]; isError?: boolean }
 export function shipTurn(chatId: string): void {
   const s = shipState(chatId)
   if (!s) return
-  if (isGenerating(chatId)) s.stopped = false
+  const goes = isGenerating(chatId)
+  if (goes) s.stopped = false
   else endShipRound(chatId, false)
+  halted(s, !goes)
 }
 /** The person's Stop. Nothing of the check goes on after it. */
 export function stopShipCheck(chatId: string): void {
   endShipRound(chatId, true)
+  const s = shipState(chatId)
+  if (s) halted(s, true)
+}
+/** Checks without an end that are not the one under way: Superagent was quit in the middle, say. Each is marked once. */
+const left = new Set<string>()
+export function markLeft(appId: string, chatId: string): void {
+  // One from before Superagent was started again is not under way, even if it is the newest.
+  const s = shipState(chatId)
+  const now = s && !s.again ? s.check : undefined
+  for (const c of entries(appId, 'checks')) {
+    const id = String(c.id)
+    if (c.ended || c.off || id === now || left.has(`${appId} ${id}`)) continue
+    left.add(`${appId} ${id}`)
+    put(appId, { checks: [{ id, off: true }] })
+  }
+}
+/** A check without its end whose agent does not work on it: the page says that it stopped, not what comes next. */
+function halted(s: ShipState, off: boolean): void {
+  const c = entries(s.appId, 'checks').find((x) => x.id === s.check)
+  if (c && !c.ended && !!c.off !== off) put(s.appId, { checks: [{ id: s.check, off }] })
 }
 
 const NEEDS_CHECK = /^(browser_|ship_|sim_)/
