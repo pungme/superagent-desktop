@@ -267,7 +267,7 @@ import type { WireAutoAllowRule } from '../shared/companion-protocol'
 import type { MoveResult } from './account-move'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
-import { askSig, askThread, withAskRef } from '../shared/ask-link'
+import { answeredBeforeText, askScope, askSig, askThread, withAskRef } from '../shared/ask-link'
 import { askImagesIn, imagesInText, imagesInTexts, type AskImage } from '../shared/agent-images'
 import {
   passOutcome,
@@ -898,20 +898,11 @@ function answerDeps(ws: string): AnswerDeps {
       const m = recall(getDb(), ws, { limit: 500 }).find((r) => r.key === key)
       return m ? { text: m.text, kind: m.kind, updatedAt: m.updatedAt } : null
     },
-    earlierAnswer: (spec) => {
-      const chats = listSessions(getDb(), ws, { includeClosed: true }).map((r) => r.chatId)
-      const want = shortQ(spec.question)
-      const labels = spec.options.map((o) => o.label)
-      const hit = askLedger
-        .answeredIn(chats, Date.now() - 60 * 86400_000)
-        .find(
-          (r) =>
-            r.via !== 'auto' &&
-            r.q === want &&
-            r.choice?.length === 1 &&
-            labels.includes(r.choice[0])
-        )
-      return hit ? { choice: hit.choice![0], q: want, at: hit.at } : null
+    earlierAnswer: (spec, chatId) => {
+      const hit = askLedger.answeredRecord(chatId, spec, 0)
+      return hit && hit.via !== 'auto' && hit.choice?.length === 1
+        ? { choice: hit.choice[0], q: shortQ(spec.question), at: hit.at }
+        : null
     },
     selfLog: (chatId) => readLog().filter((x) => x.chatId === chatId),
     logSelf: (e) => {
@@ -2241,6 +2232,23 @@ export async function remindOfPromises(
   } catch {
     // a reminder that cannot be sent is tried again on the next message
   }
+}
+
+/**
+ * An agent asked the very question the person answered before (its memory was compacted, it restarted):
+ * it gets that answer again and nobody else is asked. When it cannot be given, the question is open.
+ */
+async function answeredBefore(
+  chatId: string,
+  reply: string,
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+): Promise<boolean> {
+  const ask = pendingAsk(reply)
+  const rec = ask?.scope ? askLedger.handBack(chatId, ask) : undefined
+  if (!ask || !rec) return false
+  const sent = await send(chatId, answeredBeforeText(ask, rec)).catch(() => ({ ok: false }))
+  if (!sent.ok) askLedger.reopen(chatId, ask)
+  return sent.ok
 }
 
 /**
@@ -4317,6 +4325,7 @@ export function watchConductor(
             const wasReviewer = await handleReviewTurn(chatId, text, send)
             // A reviewer's verdict is routed to Main already; any other finish is reported.
             if (wasReviewer) await remindOfPromises(chatId, send, text)
+            else if (pendingAsk(text)?.scope && (await answeredBefore(chatId, text, send))) return
             else await reportFinish(chatId, text, turnTexts, send)
             if (!wasReviewer) {
               setTimeout(() => void considerLanding(chatId, text, send), 3000)
@@ -4791,11 +4800,20 @@ function askEntry(chatId: string): {
     // saying it is done closes it.
     const thread = askThread(threadRows(tailChatTexts(chatId, 120)))
     const last = thread[thread.length - 1]
+    // Asked again word for word while it was open: one question, waiting since the first time.
+    let first = thread.length - 1
+    while (
+      first > 0 &&
+      thread[first - 1].closed === 'superseded' &&
+      askSig(thread[first - 1].spec) === askSig(last.spec) &&
+      askScope(thread[first - 1].spec) === askScope(last.spec)
+    )
+      first--
     if (last && !last.closed && !askLedger.answeredRecord(chatId, last.spec, last.at)) {
       ask = pendingAsk(last.text) ?? undefined
       if (ask) {
         asking = last.text
-        askAt = last.at
+        askAt = thread[first].at
       }
     }
     if (ask) {
@@ -7465,6 +7483,7 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
         ask: z
           .object({
             question: z.string().min(1).max(400).describe('Exactly what you want from the person'),
+            scope: z.string().min(1).max(1000).optional().describe('The exact commit or version, target and action. The same words when you ask the same thing again, new ones when any of it changed'),
             options: z
               .array(z.object({ label: z.string().min(1).max(120), hint: z.string().max(200).optional() }))
               .min(2)

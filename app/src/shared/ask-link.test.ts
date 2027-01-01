@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  askKey,
   askRef,
   askSig,
   askThread,
@@ -411,4 +412,14 @@ describe('a Conductor’s fact never takes a question away', () => {
     expect(asks).toHaveLength(1)
     expect(asks[0].closed).toBeUndefined()
   })
+})
+
+it('separates exact scoped questions relayed from different owners', () => {
+  const spec = { question: 'Deploy this revision?', scope: 'abc1234 staging', options: [{ label: 'Deploy' }, { label: 'Wait' }] }
+  expect(askKey('main', { ...spec, ask: askRef(1, spec) } as ChoiceSpec)).not.toBe(
+    askKey('main', { ...spec, ask: askRef(2, spec) } as ChoiceSpec)
+  )
+  const source = { chatId: 'w', ticket: 1, title: 'Worker', spec, at: 1 }
+  const wider = { ...spec, ask: askRef(1, spec), question: 'Deploy production instead?' } as ChoiceSpec
+  expect(matchRelayed(wider, [source])).toBeNull()
 })

@@ -195,3 +195,13 @@ describe('a go given as an answer (2026-12-04: "Yes, build and submit 1.0.6" was
     }
   })
 })
+
+
+describe('a go covers the versions it names', () => {
+  it.each(['Release 2.1.1 and release 2.1.2.', 'Release 2.1.1. Then release 2.1.2.', 'Release 2.1.1 and 2.1.2.'])('not one more: %s', (b) => {
+    expect(guardBrief(b, 'Release 2.1.1.').ok).toBe(false)
+  })
+  it('a version only mentioned does not hold it up', () => {
+    expect(guardBrief('Release 2.1.2. The one before, 2.1.1, failed in CI.', 'Release 2.1.2.').ok).toBe(true)
+  })
+})

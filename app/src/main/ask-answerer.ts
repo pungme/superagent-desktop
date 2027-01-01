@@ -50,7 +50,7 @@ export interface AnswerDeps {
   rule(id: string): { text: string; enabled: boolean } | null
   memory(key: string): { text: string; kind: string; updatedAt: number } | null
   /** An answer the person gave to this very question before (a click, the phone, words), newest. */
-  earlierAnswer(spec: ChoiceSpec): { choice: string; q: string; at: number } | null
+  earlierAnswer(spec: ChoiceSpec, chatId: string): { choice: string; q: string; at: number } | null
   /** Self-answers logged for this agent (newest last). */
   selfLog(chatId: string): { at: number; sig: string }[]
   logSelf(e: {
@@ -193,7 +193,7 @@ export function createAnswerer(d: AnswerDeps): {
       } else if (b.kind === 'obvious') {
         basis = { kind: 'obvious', text: (b.reason ?? '').slice(0, 300), ref: b.ref, pick: b.ref }
       } else {
-        const e = d.earlierAnswer(t.spec)
+        const e = d.earlierAnswer(t.spec, i.agent.chatId)
         if (!e) return no('the person has not answered this question before')
         basis = {
           kind: 'earlier_answer',

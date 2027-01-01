@@ -288,6 +288,21 @@ export function versionsIn(text: string): string[] {
     .filter((v) => /^\d+\.\d+/.test(v))
 }
 
+/** Every version a brief asks to release: each release phrase and the versions listed right after it. Only a mention is none. */
+function releasedVersions(text: string): string[] {
+  const asking = askingPart(text)
+  const list = new RegExp(String.raw`^(?:\s*(?:,|and|&|\+|then)\s*(?:then\s+)?${VERSION})+`, 'i')
+  const out = new Set<string>()
+  for (const [re, what] of STRICT) {
+    if (what !== RELEASE) continue
+    for (const m of asking.matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'))) {
+      const after = list.exec(asking.slice(m.index + m[0].length))?.[0] ?? ''
+      for (const v of versionsIn(m[0] + after)) out.add(v)
+    }
+  }
+  return [...out]
+}
+
 const clip = (s: string, n: number): string => {
   const t = s.replace(/\s+/g, ' ').trim()
   return t.length > n ? t.slice(0, n - 1) + '…' : t
@@ -330,9 +345,9 @@ export function guardBrief(
   const asked = personAsked(personWords)
   if (asked.has(m.what) || (m.what === MERGE && asked.has(RELEASE))) {
     if (m.what === RELEASE) {
-      const briefV = versionsIn(m.phrase)
+      const briefV = releasedVersions(text)
       const said = versionsIn(personWords)
-      if (briefV.length && said.length && !briefV.some((v) => said.includes(v)))
+      if (briefV.length && said.length && !briefV.every((v) => said.includes(v)))
         return {
           ok: false,
           match: m,

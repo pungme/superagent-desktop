@@ -17,12 +17,16 @@ import {
   parseAskRef,
   mayAnswer,
   type AgentRef,
+  receiptFor,
+  recordCovers,
+  wordsSig,
   type AskRecord,
   type AskVia,
   type AskView,
   type SourceAsk,
   type SourceNow
 } from '../shared/ask-link'
+import { askRisk } from '../shared/ask-answer'
 
 /** One ask block in a chat's recent history, with the first message the chat got after it. */
 export interface AskInChat {
@@ -59,8 +63,13 @@ export interface LedgerDeps {
    * which now shows the answer by itself.
    */
   answered?(a: { chatId: string; text: string; via: AskVia; copied: boolean }): void
+  /** Whether this chat is given an earlier answer when it asks again (a Conductor's agent); else one is never kept for that. */
+  handsBack?(chatId: string): boolean
   now(): number
 }
+
+/** An agent that still asks after this many reminders gets the person: something else is the matter. */
+export const MAX_HANDED = 2
 
 export interface LedgerData {
   records: Record<string, AskRecord>
@@ -72,7 +81,7 @@ export interface LedgerData {
  *  are stamped at different moments: an ask up to this much after a copy may still be its source. */
 export const RELAY_SLACK_MS = 5_000
 
-/** Kept at most: the oldest records go first (an answered question months old needs no record). */
+/** Kept at most: the oldest go first. Answers that still hold for their scope, and the links to them, stay. */
 export const MAX_RECORDS = 2000
 
 export interface AskRequest {
@@ -99,6 +108,10 @@ export function createAskLedger(deps: LedgerDeps): {
   ): Promise<AnswerResult>
   /** The answer recorded for a chat's own question since `since` (a click, "Other…"), or none. */
   answeredRecord(chatId: string, spec: ChoiceSpec, since: number): AskRecord | undefined
+  /** The agent asked again what was answered for this exact scope: the answer to give it, counted. */
+  handBack(chatId: string, spec: ChoiceSpec): AskRecord | undefined
+  /** That answer could not be given: the question is the person's again. */
+  reopen(chatId: string, spec: ChoiceSpec): void
   /** Records whose question lives in one of these chats, answered since `since`. */
   answeredIn(chatIds: string[], since: number): (AskRecord & { chatId: string })[]
   /** The agent's question a relayed copy is, or null (for tests and the phone). */
@@ -123,13 +136,17 @@ export function createAskLedger(deps: LedgerDeps): {
     const keys = Object.keys(d.records)
     if (keys.length > MAX_RECORDS) {
       keys
+        .filter((k) => !d.records[k].durable)
         .sort((a, b) => d.records[a].at - d.records[b].at)
         .slice(0, keys.length - MAX_RECORDS)
         .forEach((k) => delete d.records[k])
     }
     const links = Object.keys(d.links)
     if (links.length > MAX_RECORDS)
-      links.slice(0, links.length - MAX_RECORDS).forEach((k) => delete d.links[k])
+      links
+        .filter((k) => !d.records[d.links[k]]?.durable)
+        .slice(0, links.length - MAX_RECORDS)
+        .forEach((k) => delete d.links[k])
     try {
       deps.save(d)
     } catch {
@@ -137,6 +154,31 @@ export function createAskLedger(deps: LedgerDeps): {
     }
   }
   const chatOf = (key: string): string => key.slice(0, key.indexOf('#'))
+
+  /**
+   * A phone sends a question back without the scope it cannot read: it is the chat's question with the same
+   * words. When several scopes used those words and nothing says which one was read, it stays as it
+   * came and matches none: a go never lands on a scope the person may not have seen.
+   */
+  const whole = (req: AskRequest): AskRequest => {
+    const same = deps.asksIn(req.chatId).filter((a) => wordsSig(a.spec) === wordsSig(req.spec))
+    if (req.spec.scope) {
+      // A window cuts long hints: taken for the chat's question only when it is exactly that one, cut.
+      const sig = askSig(req.spec)
+      if (!deps.asSent || same.some((a) => askSig(a.spec) === sig)) return req
+      const cut = same.find((a) => askSig(deps.asSent!(a.spec)) === sig)
+      return cut ? { ...req, spec: { ...req.spec, options: cut.spec.options, next: cut.spec.next, question: cut.spec.question } } : req
+    }
+    if (!same.some((a) => a.spec.scope)) return req
+    const at = req.at
+    const near = at == null ? same : same.filter((a) => Math.abs(a.at - at) <= RELAY_SLACK_MS)
+    if (!near.length || new Set(near.map((a) => askSig(a.spec))).size > 1) return req
+    const { agent, ask } = req.spec as { agent?: unknown; ask?: unknown }
+    return {
+      ...req,
+      spec: { ...near[near.length - 1].spec, ...(agent != null ? { agent } : {}), ...(ask != null ? { ask } : {}) } as ChoiceSpec
+    }
+  }
 
   /**
    * Whether an agent's ask may be the source of a copy written at `copyAt`. A copy is written after
@@ -261,7 +303,7 @@ export function createAskLedger(deps: LedgerDeps): {
   ): { view: AskView; ownKey: string; sourceKey?: string; agentChat?: string } => {
     // No time given (a card, a phone answering the agent's open question): it is the latest ask of
     // that question in the chat, so an answer to an earlier, identical question does not count.
-    let req = asked
+    let req = whole(asked)
     if (req.at == null) {
       const sig0 = askSig(req.spec)
       const latest = deps
@@ -345,7 +387,8 @@ export function createAskLedger(deps: LedgerDeps): {
       const sig = r.sourceKey.slice(r.sourceKey.indexOf('#') + 1)
       return deps.asksIn(r.agentChat).filter((a) => askSig(a.spec) === sig).pop()?.closedAt
     },
-    async answer(req, answer, opts) {
+    async answer(asked, answer, opts) {
+      const req = whole(asked)
       const r = resolve(req)
       const d = get()
       const now = deps.now()
@@ -391,7 +434,14 @@ export function createAskLedger(deps: LedgerDeps): {
           via: rec.via!,
           copied: Object.values(d.links).includes(target)
         })
+      const hold = (): void => {
+        if (!deps.handsBack?.(r.agentChat ?? req.chatId)) return
+        const held = receiptFor(req.spec, rec.choice ?? [], !!askRisk(req.spec), now)
+        if (held) Object.assign(rec, { durable: true }, held)
+        save()
+      }
       if (!to) {
+        hold()
         tell()
         return { ok: true, route: 'self', view: resolve(req).view }
       }
@@ -413,12 +463,34 @@ export function createAskLedger(deps: LedgerDeps): {
         deps.changed(touched)
         return { ok: false, view: resolve(req).view, error: sent.error }
       }
+      hold()
       tell()
       return { ok: true, route: 'agent', view: resolve(req).view }
     },
     answeredRecord(chatId, spec, since) {
       const r = get().records[askKey(chatId, spec)]
-      return r && !r.aside && r.at >= since - 2_000 ? r : undefined
+      return r && !r.aside && recordCovers(r, since) ? r : undefined
+    },
+    handBack(chatId, spec) {
+      const key = askKey(chatId, spec)
+      const r = get().records[key]
+      const at = deps.asksIn(chatId).filter((a) => askSig(a.spec) === askSig(spec)).pop()?.at ?? deps.now()
+      // Answered after it asked: an ordinary answer, already delivered.
+      if (!r || r.aside || !r.durable || r.at >= at - 2_000 || !recordCovers(r, at)) return undefined
+      if ((r.handed ?? 0) >= MAX_HANDED) {
+        this.reopen(chatId, spec)
+        return undefined
+      }
+      r.handed = (r.handed ?? 0) + 1
+      save()
+      return r
+    },
+    reopen(chatId, spec) {
+      const r = get().records[askKey(chatId, spec)]
+      if (!r?.durable) return
+      delete r.durable
+      save()
+      deps.changed([chatId])
     },
     answeredIn(chatIds, since) {
       const want = new Set(chatIds)

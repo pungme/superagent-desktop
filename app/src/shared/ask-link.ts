@@ -17,14 +17,29 @@ export function norm(s: string | undefined): string {
     .trim()
 }
 
-/** A question's identity inside one chat: its words and its options' labels, in order. */
-export function askSig(spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
+/** Everything the person agrees to besides the words: the scope, the hints, what comes next. */
+export function askScope(spec: ChoiceSpec): string {
+  return JSON.stringify([spec.scope ?? '', spec.next ?? '', !!spec.multiple,
+    spec.options.map((o) => [o.label, o.hint ?? '']).sort(([a], [b]) => a.localeCompare(b))])
+}
+
+/** A question's words and its options' labels, in order: all a block without a scope says it is. */
+export function wordsSig(spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
   return `${norm(spec.question)}|${spec.options.map((o) => norm(o.label)).join('|')}`
 }
 
+/** A question's identity inside one chat. With a scope, another commit, version or target is another question. */
+export function askSig(spec: ChoiceSpec): string {
+  return spec.scope ? `${wordsSig(spec)}|scope:${askScope(spec)}` : wordsSig(spec)
+}
+
 /** Where a question lives: a chat and its signature. */
-export function askKey(chatId: string, spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
-  return `${chatId}#${askSig(spec)}`
+export function askKey(chatId: string, spec: ChoiceSpec): string {
+  if (!spec.scope) return `${chatId}#${askSig(spec)}`
+  const ref = parseAskRef((spec as { ask?: unknown }).ask)
+  const agent = (spec as { agent?: unknown }).agent
+  const relay = ref ? `${ref.ticket}/${ref.hash}` : typeof agent === 'number' || typeof agent === 'string' ? String(agent) : ''
+  return `${chatId}#${askSig(spec)}${relay ? '|relay:' + relay : ''}`
 }
 
 /** A short, stable hash of a question's signature (FNV-1a, 8 hex). */
@@ -43,7 +58,7 @@ export function sigHash(sig: string): string {
  * copy finds the agent's ask even when Main prefixed, reworded or trimmed the words (2026-12-01,
  * #224: the copy had no time and stayed open).
  */
-export function askRef(ticket: number, spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
+export function askRef(ticket: number, spec: ChoiceSpec): string {
   return `${ticket}/${sigHash(askSig(spec))}`
 }
 
@@ -182,6 +197,15 @@ export function alikeOptions(copy: ChoiceSpec, own: ChoiceSpec): boolean {
   return true
 }
 
+/** A copy that names a scope must be the source's question whole; one that names none never contradicts it. */
+function relayScopeFits(copy: ChoiceSpec, source: ChoiceSpec, title?: string): boolean {
+  if (!copy.scope) return true
+  return (
+    askScope(copy) === askScope(source) &&
+    norm(stripRelayLead(copy.question ?? '', title)) === norm(source.question)
+  )
+}
+
 /** An agent's question that a relayed copy may be (`at`: when the agent asked it). */
 export interface SourceAsk {
   chatId: string
@@ -205,9 +229,9 @@ export function matchRelayed(copy: ChoiceSpec, sources: SourceAsk[]): SourceAsk 
     const hit = sources
       .filter((s) => s.ticket === ref.ticket && sigHash(askSig(s.spec)) === ref.hash)
       .sort((a, b) => b.at - a.at)[0]
-    if (hit) return hit
+    return hit && relayScopeFits(copy, hit.spec, hit.title) ? hit : null
   }
-  const named = ref?.ticket ?? leadTicket(copy)
+  const named = leadTicket(copy)
   // Named by its ticket key instead ("WD-231 Title: …", the Conductor's id when it has one): the
   // agents whose title carries that key, if any do.
   const key = named == null ? leadKey(copy.question) : null
@@ -216,6 +240,12 @@ export function matchRelayed(copy: ChoiceSpec, sources: SourceAsk[]): SourceAsk 
     named != null ? sources.filter((s) => s.ticket === named) : keyed.length ? keyed : sources
   const scored: { s: SourceAsk; score: number }[] = []
   for (const s of pool) {
+    if (!relayScopeFits(copy, s.spec, s.title)) continue
+    // Different version/PR/commit/URL identifiers are new work even if most prose matches.
+    const refs = (q: string): string => JSON.stringify(
+      [...new Set(stripRelayLead(q, s.title).match(/https?:\/\/[^\s)]+|[\w./-]*\d[\w./-]*/g) ?? [])].sort()
+    )
+    if (refs(copy.question ?? '') !== refs(s.spec.question ?? '')) continue
     const exactOpts = sameOptions(copy, s.spec)
     if (!exactOpts && !alikeOptions(copy, s.spec)) continue
     const q = norm(stripRelayLead(copy.question ?? '', s.title))
@@ -454,6 +484,12 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
 
 /** What happened to a question. `set aside` is "Not now": nothing was sent, it may still be answered. */
 export interface AskRecord {
+  /** The answer reached its agent and the question said its exact scope: asked again, it is answered. */
+  durable?: true
+  /** The last moment the same question may be asked and still be covered by this answer. */
+  until?: number
+  /** How often the agent asked it again and was given this answer. */
+  handed?: number
   /** The labels picked, or the person's own words. */
   choice?: string[]
   /** Put aside with "Not now". */
@@ -497,6 +533,35 @@ export interface SourceNow {
   closed?: boolean
 }
 
+/** Whether a record answers a question asked at `from`: given after it, or still holding for its exact scope. */
+export function recordCovers(r: AskRecord, from: number | null): boolean {
+  if (from == null || r.at >= from - 2_000) return true
+  return r.durable === true && !r.aside && (r.until == null || from <= r.until)
+}
+
+/** An answer that only puts it off: it does not hold for ever. */
+const PUTS_OFF = /\b(?:not (?:yet|now)|later|wait|hold|postpone|tomorrow|skip for now)\b/i
+/** A commit or a version: what a go must name before it can hold. A PR's number is not enough, its commits change. */
+const EXACT = /\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b|\bv?\d+\.\d+/i
+/** A go, or a "not yet", covers the same question this long and no longer. */
+export const GO_HOLDS_MS = 2 * 3600_000
+
+/**
+ * How long a delivered answer covers the very same scoped question asked again: null not at all,
+ * `{}` for good, `{until}` up to then. `risk`: the question touches a release, deploy, merge, deletion,
+ * mail, ticket, payment, login or permission (shared/ask-answer.ts `askRisk`).
+ */
+export function receiptFor(
+  spec: ChoiceSpec,
+  choice: string[],
+  risk: boolean,
+  now: number
+): { until?: number } | null {
+  if (!spec.scope) return null
+  if (risk && !EXACT.test(spec.scope)) return null
+  return risk || choice.some((c) => PUTS_OFF.test(c)) ? { until: now + GO_HOLDS_MS } : {}
+}
+
 /**
  * What a copy shows, from (1) its own record, (2) the record of the agent's question it relays,
  * (3) the agent's chat itself, and (4) for an ask in its own chat, the message that came after it.
@@ -515,7 +580,7 @@ export function askView(args: {
   const { spec, at, own, source, sourceRecord, nextText } = args
   const agent = source?.agent
   const fresh = (r: AskRecord | undefined, from: number | null): r is AskRecord =>
-    !!r && (from == null || r.at >= from - 2_000)
+    !!r && recordCovers(r, from)
   const told = (r: AskRecord): AskView =>
     r.aside
       ? { state: 'aside', ...(agent ? { agent } : {}) }
@@ -588,4 +653,14 @@ export function settledLine(view: AskView): string {
   if (view.state === 'aside') return 'Set aside with Not now: nothing was sent'
   if (view.state === 'gone') return who ? `No longer open: ${who} moved on` : 'No longer open'
   return ''
+}
+
+/** What an agent is told when it asks again what the person answered for this exact scope. */
+export function answeredBeforeText(spec: ChoiceSpec, r: AskRecord): string {
+  const said = (r.choice ?? []).map((c) => `"${c}"`).join(', ')
+  return (
+    `[Superagent] You asked this before and the person answered it: "${(spec.question ?? '').trim()}" → ${said} ` +
+    `(${new Date(r.at).toISOString()}). It covers what that question said, for the same commit or version and target, and nothing else. Act on it if that is not done yet, ` +
+    'and do not ask it again. If you already did it and want it once more, or if anything in the scope changed, ask with a new scope that says so.'
+  )
 }
