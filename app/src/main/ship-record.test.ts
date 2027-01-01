@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 const kv = vi.hoisted(() => new Map<string, string>())
 vi.mock('./store', () => ({ kvGet: (k: string) => kv.get(k) ?? null, kvSet: (k: string, v: string) => void kv.set(k, v), kvDel: (k: string) => void kv.delete(k) }))
-import { forgetShip, noted, noteShip, shipRecord, sure, type ShipRecord } from './ship-record'
+import { dropped, forgetShip, lookForRemoved, noted, noteShip, shipRecord, sure, UNDO_MS, type ShipRecord } from './ship-record'
 import { shipResult } from './ship-result'
 
 const A = 'c-aaaaaaaa'
@@ -57,6 +57,44 @@ it('with the app goes what was kept of its checks', () => {
   expect(kv.get('shipKept.one')).toContain('Orders does not open')
   forgetShip('one')
   expect([shipRecord('one'), [...kv.keys()]]).toEqual([undefined, ['shipKept.two']])
+})
+it('a removed check goes from the record once Undo is over, and no page brings it back', () => {
+  vi.useFakeTimers()
+  const key = 'shipKept.r'
+  let store = [A]
+  const look = (): void => lookForRemoved('r', () => store)
+  noteShip('r', { checks: [begin(A)] } as never, () => [])
+  // Not taken in by the page yet: that is no removal.
+  store = []
+  look()
+  vi.advanceTimersByTime(UNDO_MS * 2)
+  for (const p of [put, end]) noteShip('r', p as never, () => [])
+  store = [A]
+  look()
+  // Removed, and Undo pressed.
+  store = []
+  look()
+  vi.advanceTimersByTime(UNDO_MS / 2)
+  store = [A]
+  look()
+  vi.advanceTimersByTime(UNDO_MS * 2)
+  expect(kv.get(key)).toContain('Orders does not open')
+  store = []
+  look()
+  vi.advanceTimersByTime(UNDO_MS + 1)
+  expect(kv.get(key)).not.toMatch(/Orders|Buy|Start/)
+  const say = (o: Record<string, Row[]>): string | undefined => shipResult(lists(o), [], shipRecord('r'))?.text
+  expect(say({})).toBe('The newest check was removed')
+  // Written back by a page, or added to by an agent that goes on: it stays removed.
+  noteShip('r', put as never, () => [])
+  expect(say({ checks: [{ ...row, id: A }], screens: [{ id: 's', check: A, name: 'x', state: 'fine' }] })).toBe('The newest check was removed')
+  expect(kv.get(key)).not.toContain('Orders')
+  // With the next check not even its id is left; and an older one that goes leaves nothing.
+  noteShip('r', { checks: [begin(B)] } as never, () => [])
+  expect(Object.keys(shipRecord('r')!.checks)).toEqual([B])
+  expect(Object.keys(dropped(noted(full(), { checks: [begin(B)] }, () => []), A).checks)).toEqual([B])
+  forgetShip('r')
+  vi.useRealTimers()
 })
 it('checks from before there was a record read as they did', () => {
   const old = { ...row, id: 'c-00000000' }

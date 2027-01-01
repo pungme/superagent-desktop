@@ -93,7 +93,7 @@ import { givenJob, keptIn, shownFile, startApp, startState } from './user-app-st
 import { registerExampleSteps } from './user-app-examples'
 import { registerShipSteps } from './ship-steps'
 import { stepsOf } from './user-app-steps'
-import { forgetShip, shipRecord } from './ship-record'
+import { forgetShip, lookForRemoved, shipRecord } from './ship-record'
 import { shipResult, shipStep, shipWords } from './ship-result'
 import { SHIP_CHECK_ID } from '../shared/ship-check'
 import { changesThisWeek } from './project-pulse'
@@ -125,6 +125,7 @@ function agentState(a: AppRow, working: boolean): AppAgentState {
   let step = shipStep(undefined)
   try {
     if (working) step = shipStep(tailChatEvents(a.chatId, 6).at(-1))
+    lookForRemoved(a.id, () => [...keptIn(p).lists('checks'), ...waiting(p).flatMap((b) => b.put.checks ?? [])].map((c) => String(c.id)))
     r = shipResult(keptIn(p).lists, waiting(p), shipRecord(a.id))
   } catch (e) {
     console.error('[user-apps] could not read the result of a check', a.id, e)
