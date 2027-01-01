@@ -484,12 +484,6 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
 
 /** What happened to a question. `set aside` is "Not now": nothing was sent, it may still be answered. */
 export interface AskRecord {
-  /** Until when this answer may be given to its agent again (`receiptFor`); absent = never. */
-  until?: number
-  /** How often the agent asked it again and was given this answer. */
-  handed?: number
-  /** When the agent asked the question this answer was last given to: that asking is settled, no later one is. */
-  handedFor?: number
   /** The labels picked, or the person's own words. */
   choice?: string[]
   /** Put aside with "Not now". */
@@ -533,36 +527,6 @@ export interface SourceNow {
   closed?: boolean
 }
 
-/** Whether a record answers a question asked at `from`: given after it, or already handed to the agent for that asking. */
-export function recordCovers(r: AskRecord, from: number | null): boolean {
-  if (from == null || r.at >= from - 2_000) return true
-  return !r.aside && r.handedFor != null && from <= r.handedFor
-}
-
-/** An answer that only puts it off is no answer to the question asked again. */
-const PUTS_OFF = /\b(?:not (?:yet|now)|later|wait|hold|postpone|tomorrow|skip for now)\b/i
-/** Asks what the person prefers. Anything else ("Go ahead?", "Turn it on?", "Should I …?") is a go. */
-const PREFERENCE = /^\s*(?:which|what|how|where)\b/i
-/** Something is done to the world, in words `askRisk` has no class for. */
-const ACTS =
-  /\b(?:go ahead|proceed|run(?:s|ning)?|execut\w*|script\w*|start\w*|stop\w*|cancel\w*|abort\w*|restart\w*|rest(?:ore|oring)\w*|turn\w*|switch\w*|enabl\w*|disabl\w*|activat\w*|transfer\w*|sent|order\w*|book\w*|sign\w*|shar(?:e|es|ed|ing)|invit\w*|upload\w*|replac\w*|renam\w*|mov(?:e|es|ed|ing)|rm|bank|money|eur|usd|live|everyone|all users)\b|[€$£]/i
-/** An answer is given to its agent again this long after it was made, and no longer. */
-export const ANSWER_HOLDS_MS = 2 * 3600_000
-
-/**
- * Whether an answer may be given to its agent again when it asks the very same scoped question, and until
- * when: null never. Only a preference the person picked from the options. A go is used once (`risk`, or any
- * word that may mean one): asked again, the person is asked again. When unsure it is a go: one question too
- * many is better than one go too many.
- */
-export function receiptFor(spec: ChoiceSpec, choice: string[], risk: boolean, now: number): { until: number } | null {
-  if (!spec.scope || risk || !PREFERENCE.test(spec.question ?? '')) return null
-  const labels = spec.options.map((o) => o.label)
-  if (!choice.length || !choice.every((c) => labels.includes(c) && !PUTS_OFF.test(c))) return null
-  const words = [spec.question, spec.scope, spec.next, ...spec.options.flatMap((o) => [o.label, o.hint])].join('\n')
-  return ACTS.test(words) ? null : { until: now + ANSWER_HOLDS_MS }
-}
-
 /**
  * What a copy shows, from (1) its own record, (2) the record of the agent's question it relays,
  * (3) the agent's chat itself, and (4) for an ask in its own chat, the message that came after it.
@@ -581,7 +545,7 @@ export function askView(args: {
   const { spec, at, own, source, sourceRecord, nextText } = args
   const agent = source?.agent
   const fresh = (r: AskRecord | undefined, from: number | null): r is AskRecord =>
-    !!r && recordCovers(r, from)
+    !!r && (from == null || r.at >= from - 2_000)
   const told = (r: AskRecord): AskView =>
     r.aside
       ? { state: 'aside', ...(agent ? { agent } : {}) }
@@ -654,14 +618,4 @@ export function settledLine(view: AskView): string {
   if (view.state === 'aside') return 'Set aside with Not now: nothing was sent'
   if (view.state === 'gone') return who ? `No longer open: ${who} moved on` : 'No longer open'
   return ''
-}
-
-/** What an agent is told when it asks again what the person answered for this exact scope. */
-export function answeredBeforeText(spec: ChoiceSpec, r: AskRecord): string {
-  const said = (r.choice ?? []).map((c) => `"${c}"`).join(', ')
-  return (
-    `[Superagent] You asked this before and the person answered it: "${(spec.question ?? '').trim()}" → ${said} ` +
-    `(${new Date(r.at).toISOString()}). It answers that question and nothing else: it is no go for a release, a deploy, a merge, a deletion or anything else that needs one. ` +
-    'Do not ask it again. If anything in the scope changed, ask with a new scope that says so.'
-  )
 }

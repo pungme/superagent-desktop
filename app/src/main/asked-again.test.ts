@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 
-/** An agent asks what the person answered already (its memory was compacted): through the real store and turn end. */
+/** An agent asks what the person answered already (its memory was compacted): always the person's again. Through the real store and turn end. */
 const h = vi.hoisted(() => ({ dir: '', sent: [] as { chatId: string; text: string; source?: string }[], up: true }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
@@ -39,7 +39,7 @@ const store = await import('./store')
 const hooks = await import('./hooks')
 const tools = await import('./conductor-tools')
 const { record, logBus } = await import('./companion/log')
-const { ledger, heardSince } = await import('./asks')
+const { ledger } = await import('./asks')
 
 let main = ''
 let agent = ''
@@ -86,16 +86,15 @@ afterAll(async () => {
   rmSync(h.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
-it('the agent gets the answer it had, once per asking, and the person is not asked', async () => {
+it('the same question after its answer is the person\'s again, and the agent is told nothing', async () => {
   const q = block('chart legend, commit abc1234')
   await turn(agent, q)
   expect(tools.pendingAskOf(agent)?.question).toContain('colour')
   expect(toAgent(agent)).toHaveLength(0)
   await answer(agent, 'Blue')
   await turn(agent, q)
-  await vi.waitFor(() => expect(toAgent(agent)).toHaveLength(1))
-  expect(toAgent(agent)[0]).toContain('→ "Blue"')
-  expect(tools.pendingAskOf(agent)).toBeUndefined()
+  expect(tools.pendingAskOf(agent)?.question).toContain('colour')
+  expect(toAgent(agent)).toHaveLength(0)
 })
 
 it('another agent with the same words is asked for itself', async () => {
@@ -108,13 +107,6 @@ it('another commit is a new question', async () => {
   await turn(agent, block('chart legend, commit def5678'))
   expect(tools.pendingAskOf(agent)?.scope).toContain('def5678')
   await answer(agent, 'Green')
-})
-
-it('an answer that cannot be handed over leaves the question to the person', async () => {
-  h.up = false
-  await turn(agent, block('chart legend, commit def5678'))
-  await vi.waitFor(() => expect(tools.pendingAskOf(agent)?.scope).toContain('def5678'))
-  h.up = true
 })
 
 it('a long hint, cut on its way to the window, is still that question', async () => {
@@ -150,14 +142,13 @@ const fresh = (): string => {
   return id
 }
 const settle = (ms = 60): Promise<void> => new Promise((r) => setTimeout(r, ms))
-const given = (chatId: string): number => toAgent(chatId).filter((t) => t.includes('answered it')).length
-const now = async (chatId: string): Promise<{ given: number; open: boolean }> => {
+const now = async (chatId: string): Promise<{ told: number; open: boolean }> => {
   await settle()
   // The card's look at a chat is kept for a moment.
   vi.setSystemTime(Date.now() + 6_000)
-  return { given: given(chatId), open: !!tools.pendingAskOf(chatId) }
+  return { told: toAgent(chatId).length, open: !!tools.pendingAskOf(chatId) }
 }
-const ASKED = { given: 0, open: true }
+const ASKED = { told: 0, open: true }
 const CHART = block('chart, commit abc1234')
 
 it('a go is used once: after the deploy was done the same question is the person\'s again', async () => {
@@ -225,33 +216,45 @@ it('a failed turn that ends in the same question leaves it to the person', async
   expect(await now(a)).toEqual(ASKED)
 })
 
-it('a reviewer that asks the same again is shown or answered', async () => {
+it('a reviewer that asks the same again is shown', async () => {
   const a = fresh()
   store.getDb().prepare('UPDATE chats SET conductorReviewOf = ? WHERE id = ?').run(agent, a)
   await turn(a, CHART)
   await answer(a, 'Blue')
   await turn(a, CHART)
-  const r = await now(a)
-  expect(r.open || r.given > 0).toBe(true)
+  expect(await now(a)).toEqual(ASKED)
 })
 
-it('news beside the repeated question still reaches Main, which is told the question is settled', async () => {
+it('news beside the repeated question still reaches Main', async () => {
   const a = fresh()
   await turn(a, CHART)
   await answer(a, 'Blue')
   await turn(a, 'Release 2.1.39 FAILED in CI and production is down; I rolled back.\n\n' + CHART)
   const told = (): string => h.sent.filter((s) => s.chatId === main).map((s) => s.text).join('\n')
   await vi.waitFor(() => expect(told()).toContain('production is down'), { timeout: 20_000, interval: 100 })
-  expect(given(a)).toBe(1)
-  expect(told()).toContain('It also asked again what the person had answered: "Blue"')
+  expect(await now(a)).toEqual(ASKED)
 })
 
-it('who wrote since an answer: unsure counts as someone', () => {
-  const row = (ts: number, d: object, kind = 'user') => ({ ts, kind, data: JSON.stringify(d) })
-  const arrived = row(10, { text: 'Blue' })
-  expect(heardSince([row(1, { text: 'hi' }), arrived, row(11, { text: 'ok' }, 'assistant'), row(12, { text: '[Superagent] x', source: 'superagent' })], 10, 'Blue')).toBe(false)
-  for (const later of [{ text: 'stop' }, { text: 'Blue' }, { text: '' }, { text: 'No.', via: 'conductor' }, { text: '[Superagent] typed by hand' }])
-    expect(heardSince([arrived, row(20, later)], 10, 'Blue')).toBe(true)
-  expect(heardSince([], 10, 'Blue')).toBe(true)
-  expect(heardSince([arrived, { ts: 11, kind: 'user', data: '{' }], 10, 'Blue')).toBe(true)
+it.each([
+  ['How many seats do I add?', ['5', '10'], 'team account, seats'],
+  ['What do I do with the 300 old files?', ['Get rid of them', 'Keep them'], 'folder exports'],
+  ['Which build goes out to the testers?', ['Build 41', 'Build 42'], 'builds 41 and 42'],
+  ['How do I go on?', ['Yes, do it', 'No'], 'commit abc1234'],
+  ['Go ahead?', ['Yes', 'No'], 'production deploy of commit abc1234'],
+  ['Go ahead?', ['Yes', 'No'], 'delete old backups'],
+  ['Turn it on for everyone?', ['Yes', 'No'], 'feature flag X'],
+  ['Run the script?', ['Yes', 'No'], 'scripts/rm-old-rows.sh on prod'],
+  ['Cancel the running job?', ['Yes', 'No'], 'job 9'],
+  ['Transfer 500 EUR to a supplier?', ['Yes', 'No'], 'bank'],
+  ['Deploy it?', ['Yes', 'No'], 'the landing at 10.30'],
+  ['Deploy it?', ['Yes', 'No'], 'landing page, budget 12.50 EUR'],
+  ['Deploy it?', ['Yes', 'No'], 'ticket 1234567'],
+  ['Deploy it?', ['Yes', 'No'], 'iOS 18.2 users']
+])('%j %j (%s), done once and asked again in the same words, is the person\'s', async (q, labels, scope) => {
+  const a = fresh()
+  await turn(a, block(scope, q, labels))
+  await answer(a, labels[0])
+  await turn(a, 'I did that now, as you picked. It is finished.\n\nDONE')
+  await turn(a, block(scope, q, labels))
+  expect(await now(a)).toEqual(ASKED)
 })
