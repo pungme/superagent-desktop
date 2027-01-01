@@ -164,7 +164,7 @@ try {
     await context.close(); results.push('Carousel: arrows both ways, a click on a neighbour, three clicks in a hurry, stays under the pointer; later slides are fetched after the first plays')
   })(),
   // One whole loop in real time, every frame, all sizes and themes side by side.
-  ...[1440, 1024, 390].flatMap(width => ['light', 'dark'].map(async theme => {
+  ...[1440, 1024, 390, 360].flatMap(width => ['light', 'dark'].map(async theme => {
     const context = await browser.newContext({ viewport: { width, height: 1700 }, colorScheme: theme }), page = await context.newPage(), errors = []
     page.on('pageerror', e => errors.push(e.message)); page.on('console', e => { if (e.type() === 'error') errors.push(e.text()) })
     await page.goto(url)
@@ -203,9 +203,12 @@ try {
           if (!box(phone).width || box(phone).left < 0 || box(phone).right > innerWidth) fail('iPhone outside the page')
           if (box(document.querySelector('.mock-bar')).right > innerWidth || [...document.querySelectorAll('.mock-nav, .mock-toggle')].some(e => box(e).left < 0 || box(e).right > innerWidth)) fail('the switch is cut')
           const bar = box(document.querySelector('.mock-bar'))
-          if (box(phone).bottom > bar.top && bar.bottom > box(phone).top) fail('iPhone over the switch')
-          // One line of controls, and an iPhone large enough to read, alone.
-          if (bar.height > 48 || box(phone).width < 320 || box(document.querySelector('.mock-win')).height) fail('the phone layout is not one line and one large iPhone')
+          if (box(phone).bottom > bar.top && bar.bottom > box(phone).top && box(phone).left < bar.right) fail('iPhone over the switch')
+          // The Mac window is the main thing, at a size that can be read; the iPhone stands small at its corner.
+          const win = box(document.querySelector('.hl-mac')), body = root.querySelector('.hl-root:not(.hl-old *)'), scale = box(body).width / 1200
+          if (win.width < innerWidth * .9 || win.height < win.width * 1.15 || box(phone).width > win.width / 3) fail('the Mac window is not the main thing')
+          if (scale < .68) fail(`too small to read: ${scale.toFixed(2)}`)
+          if (box(body).left > win.left + 1 || box(body).right < win.right - 1 || box(body).top > win.top + 1 || box(body).bottom < win.bottom - 1) { if (!root.querySelector('.hl-old')) fail('the view leaves the window') }
           if (performance.getEntriesByType('resource').some(e => /hero-card/.test(e.name))) fail('pictures of windows nobody sees are fetched')
         }
         requestAnimationFrame(sample)
