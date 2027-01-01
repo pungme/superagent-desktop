@@ -204,6 +204,44 @@ describe('waits Superagent can check', () => {
     expect(checkWait(spec, all)).toEqual({ status: 'unknown' })
   })
 
+  it.each([
+    "Apple's review of 1.1.0",
+    'App Review to pass 1.1.0',
+    '1.1.0 to come out of review',
+    'Xcode Cloud to archive 1.1.0',
+    'the phone app 1.1.0 to go live',
+    '1.1.0 to reach the iPhones',
+    'the Watch app 1.1.0',
+    'Android 1.1.0 on Google Play',
+    'external testers to get 1.1.0',
+    // A Mac app at Apple is not the download on GitHub.
+    "Apple's review of the Mac app 1.1.0",
+    'the Mac App Store to show 1.1.0',
+    '1.1.0 to reach your Mac from TestFlight',
+    'the Mac to install the iPhone app 1.1.0'
+  ])('"%s" is not the desktop release', (text) => {
+    expect(inferWait(text)).toEqual({ kind: 'release', product: 'ios', version: '1.1.0' })
+  })
+
+  it.each([
+    ['desktop 2.1.39 to be published, then the iPhone build', '2.1.39'],
+    ['the iPhone fix needs desktop 2.1.39 to be published', '2.1.39'],
+    ["after Apple's review, desktop 2.1.39 to be published", '2.1.39'],
+    ['once TestFlight is out the Mac app 2.1.39 to be published', '2.1.39'],
+    ['Mac 2.1.39 to be published (TestFlight has it)', '2.1.39'],
+    ['the iPhone fix needs 2.1.39-beta.1 to be published', '2.1.39-beta.1'],
+    ['2.1.39 to be published', '2.1.39']
+  ])('"%s" is the desktop release, the iPhone beside it or not', (text, version) => {
+    expect(inferWait(text)).toEqual({ kind: 'release', product: 'desktop', version })
+  })
+
+  it('an install on this Mac that mentions the iPhone keeps its version', () => {
+    const what = 'restart the Mac into 2.1.39 so the iPhone reconnects'
+    const spec = { kind: 'person_action', what, version: '2.1.39' }
+    expect(inferWait(what)).toEqual(spec)
+    expect(parseWait(spec)).toEqual(spec)
+  })
+
   it('the same from the tool, and a desktop beta beside the iPhone stays a desktop wait', () => {
     for (const product of ['TestFlight', 'App Store', 'iPhone'])
       expect(parseWait({ kind: 'release', product, version: '1.0.5' })).toMatchObject({

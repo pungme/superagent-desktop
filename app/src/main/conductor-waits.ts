@@ -21,6 +21,7 @@ import {
   checkWait,
   inferWait,
   resolveUntil,
+  settleWait,
   stillWaitingText,
   waitAction,
   wakeText,
@@ -60,12 +61,14 @@ export function noteWait(
     d.kvDel(WAIT_KEY + chatId)
     return
   }
-  const spec = timed(w.spec ?? inferWait(w.text), w.text, d.now())
+  const spec = timed(w.spec ? settleWait(w.spec, w.text) : inferWait(w.text), w.text, d.now())
   const prev = readWait(d, chatId)
   // The same wait said again keeps its age (the 2 h soft re-check counts from the first time) and
   // its marks, so a wake or a "still waiting?" is not sent twice for one wait.
   const same = prev && JSON.stringify(prev.spec) === JSON.stringify(spec)
-  const next: OpenWait = same ? { ...prev!, text: w.text } : { spec, text: w.text, since: d.now() }
+  const next: OpenWait = same
+    ? { ...prev!, text: w.text }
+    : { spec, text: w.text, since: d.now(), settled: true }
   d.kvSet(WAIT_KEY + chatId, JSON.stringify(next))
 }
 
@@ -77,12 +80,24 @@ function timed(spec: WaitSpec, text: string, since: number): WaitSpec {
   return at == null ? spec : { ...spec, at }
 }
 
-/** Saved before iPhone versions were told apart: "TestFlight 1.0.5" stood as the desktop's 1.0.5. */
+const isIos = (s: WaitSpec): boolean => s.kind === 'release' && s.product === 'ios'
+
+/**
+ * A row from a version that did not tell iPhone versions apart ("TestFlight 1.0.5" stood as the desktop's
+ * 1.0.5) is read from its words once more. What was said of the wrong product goes with it. One kept since
+ * is `settled`: what the agent gave is never overruled.
+ */
 function readAgain(w: OpenWait): OpenWait {
-  if (!needsProof(w.spec) || (w.spec.kind === 'release' && w.spec.product === 'ios')) return w
+  if (w.settled) return w
   const now = inferWait(w.text)
-  const same = now.kind === 'release' && now.version === w.spec.version?.replace(/^v/i, '')
-  return same && now.product === 'ios' ? { ...w, spec: now } : w
+  const other =
+    needsProof(w.spec) &&
+    needsProof(now) &&
+    now.version === w.spec.version?.replace(/^v/i, '') &&
+    isIos(now) !== isIos(w.spec)
+  if (!other) return { ...w, settled: true }
+  const { over: _, wokeAt: __, ...rest } = w
+  return { ...rest, spec: now, settled: true }
 }
 
 /** A wait on a version or a build: over only with evidence for exactly that one. */
@@ -119,8 +134,10 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
   for (const row of d.kvByPrefix(WAIT_KEY)) {
     const chatId = row.key.slice(WAIT_KEY.length)
     let w: OpenWait
+    let old: OpenWait
     try {
-      w = readAgain(JSON.parse(row.value) as OpenWait)
+      old = JSON.parse(row.value) as OpenWait
+      w = readAgain(old)
     } catch {
       d.kvDel(row.key)
       continue
@@ -136,6 +153,10 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
     // look takes the new one; writing this copy back would undo it.
     if (d.kvGet(row.key) !== row.value) continue
     const now = d.now()
+    if (w !== old) {
+      d.kvSet(row.key, JSON.stringify(w))
+      if (old.over && !w.over) d.changed(chatId)
+    }
     // A time wait kept before its exact moment was worked out (it was read as "today"): work it
     // out now from its words and when it was said, and take back an "already happened" that was
     // given before that moment (WD-374, 2026-12-14).
@@ -155,13 +176,14 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
     // Old records inferred publication/installation from tags or a higher version. Retract
     // those labels even when offline; never keep presenting the old unsupported claim.
     const proven = needsProof(w.spec)
+    const c = checkWait(w.spec, facts)
     if (proven && w.over && !w.over.exactEvidence) {
       delete w.over
-      delete w.wokeAt
+      // Told, and true by today's proof too: not told a second time.
+      if (c.status !== 'met') delete w.wokeAt
       d.kvSet(row.key, JSON.stringify(w))
       d.changed(chatId)
     }
-    const c = checkWait(w.spec, facts)
     if ((c.status === 'met' || c.status === 'stale') && !w.over) {
       w.over = {
         what: c.what,
@@ -203,7 +225,7 @@ export function staleWaitLines(
   const lines: string[] = []
   for (const row of d.kvByPrefix(WAIT_KEY)) {
     try {
-      const w = JSON.parse(row.value) as OpenWait
+      const w = readAgain(JSON.parse(row.value) as OpenWait)
       if (!w.over || !trustedOver(w)) continue
       const name = nameOf(row.key.slice(WAIT_KEY.length))
       if (!name) continue

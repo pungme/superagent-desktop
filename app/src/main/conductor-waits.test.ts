@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SOFT_RECHECK_MS, type WaitFacts } from '../shared/agent-wait'
+import { SOFT_RECHECK_MS, parseWait, type WaitFacts } from '../shared/agent-wait'
 import {
   WAIT_KEY,
   checkWaits,
@@ -278,6 +278,88 @@ describe('exact desktop evidence replaces old inferred facts', () => {
       expect(readWait(h.deps, id)).toMatchObject({ spec: { product: 'ios', version: '1.0.5' } })
       expect(readWait(h.deps, id)?.over).toBeUndefined()
     }
+    expect(h.sent).toEqual([])
+  })
+
+  const saved = (spec: object, text: string, more: object = {}): string =>
+    JSON.stringify({ spec, text, since: 1_000, ...more })
+  const label = { what: 'x', stale: false, at: 1_000 }
+
+  it('a product the tool named is never overruled by the words; one it left out is read from them', async () => {
+    const h = harness()
+    const named = parseWait({ kind: 'release', product: 'desktop', version: '2.1.39' })!
+    const open = parseWait({ kind: 'release', version: '1.0.5' })!
+    const say = (): void => {
+      noteWait(h.deps, 'a', { text: '2.1.39 to be published before the iPhone part', spec: named })
+      noteWait(h.deps, 'b', { text: 'TestFlight 1.0.5 to be published', spec: open })
+      noteWait(h.deps, 'c', { text: 'the release', spec: open })
+    }
+    say()
+    await checkWaits(h.deps)
+    h.at(5_000)
+    say()
+    const rows = ['a', 'b', 'c'].map((id) => readWait(h.deps, id))
+    expect(rows.map((w) => w?.spec)).toEqual([
+      { kind: 'release', product: 'desktop', version: '2.1.39' },
+      { kind: 'release', product: 'ios', version: '1.0.5' },
+      { kind: 'release', product: 'desktop', version: '1.0.5' }
+    ])
+    // Said again: the two hours run from the first time.
+    expect(rows.map((w) => w?.since)).toEqual([1_000, 1_000, 1_000])
+  })
+
+  it('an old row is read again once and kept, its age with it', async () => {
+    const h = harness()
+    h.kv.set(
+      WAIT_KEY + 'a',
+      saved({ kind: 'release', product: 'desktop', version: '1.1.0' }, "Apple's review of 1.1.0")
+    )
+    h.at(5_000)
+    await checkWaits(h.deps)
+    expect(JSON.parse(h.kv.get(WAIT_KEY + 'a')!)).toMatchObject({
+      spec: { product: 'ios', version: '1.1.0' },
+      since: 1_000,
+      settled: true
+    })
+  })
+
+  it('a wait already told is not told again when today’s proof agrees, and is when it was wrong', async () => {
+    const told = { over: label, wokeAt: 1_000 }
+    const row = saved({ kind: 'release', product: 'ios', version: '233' }, 'TestFlight build 233', told)
+    const right = harness({ facts: { testflightBuilt: [233] } })
+    right.kv.set(WAIT_KEY + 'a', row)
+    await checkWaits(right.deps)
+    await checkWaits(right.deps)
+    expect(right.sent).toEqual([])
+    expect(waitOverOf(right.deps, 'a')?.what).toBe('Xcode Cloud finished TestFlight build 233')
+
+    const facts: Partial<WaitFacts> = {}
+    const wrong = harness()
+    const base = wrong.deps.facts
+    wrong.deps.facts = async (id) => ({ ...(await base(id))!, ...facts })
+    wrong.kv.set(WAIT_KEY + 'a', row)
+    await checkWaits(wrong.deps)
+    expect(wrong.sent).toEqual([])
+    facts.testflightBuilt = [233]
+    await checkWaits(wrong.deps)
+    await checkWaits(wrong.deps)
+    expect(wrong.sent).toHaveLength(1)
+  })
+
+  it('a "verified" desktop label goes when the wait turns out to be the iPhone’s', async () => {
+    const h = harness()
+    h.kv.set(
+      WAIT_KEY + 'a',
+      saved({ kind: 'release', product: 'desktop', version: '1.0.5' }, 'TestFlight 1.0.5 to be published', {
+        over: { ...label, exactEvidence: true },
+        wokeAt: 1_000
+      })
+    )
+    expect(waitOverOf(h.deps, 'a')).toBeUndefined()
+    expect(staleWaitLines(h.deps, () => 'agent')).toEqual([])
+    await checkWaits(h.deps)
+    expect(readWait(h.deps, 'a')).not.toHaveProperty('over')
+    expect(readWait(h.deps, 'a')).not.toHaveProperty('wokeAt')
     expect(h.sent).toEqual([])
   })
 })
