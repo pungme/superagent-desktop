@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { bill, mail, pdf } from '../src/main/__fixtures__/invoices/make'
 import { likelyMonth, monthAfter, monthWords } from '../src/shared/months'
@@ -16,11 +17,12 @@ import { inApp, rig, shoot, type Rig } from './_user-apps'
 test.skip(process.platform !== 'darwin', 'It reads Apple Mail')
 test.describe.configure({ timeout: 180_000 })
 type Run = Awaited<ReturnType<Rig['launch']>>
-type Step = [number, string, object]
+/** The last one: a file the step waits for. */
+type Step = [number, string, object, string?]
 interface Plan { when: string; steps?: Step[]; last?: number; say?: string; end?: 'auth' | 'limit' | 'die' | 'net' }
 const M = likelyMonth(new Date())
 const WORDS = monthWords(M)
-const T = (name: string, args: object = {}, ms = 200): Step => [ms, `mcp__cove-browser__invoices_${name}`, args]
+const T = (name: string, args: object = {}, ms = 200, file?: string): Step => [ms, `mcp__cove-browser__invoices_${name}`, args, ...(file ? [file] as [string] : [])]
 const SHOTS = process.env.INVOICES_SHOTS
 
 const day = (m: string, d: number): string => `${m}-${String(d).padStart(2, '0')}`
@@ -111,7 +113,7 @@ async function site(): Promise<{ at: string; other: string; asked: string[]; gon
 const ACTED = /^(?!GET)|^SOCKET|pay|cancel|upgrade/
 
 const panel = (page: Page): ReturnType<Page['locator']> => page.getByTestId('app-agent').filter({ visible: true })
-interface Ready { r: Rig; run: Run; id: string; page: Page; folder: string; text: () => Promise<string>; files: () => string[]; shot: (name: string) => Promise<void>; go: () => Promise<void>; act: (action: string) => Promise<void>; calls: () => { tool: string; said: string }[]; say: (w: string) => Promise<void>; direct: (name: string, args: object) => Promise<string> }
+interface Ready { r: Rig; run: Run; id: string; page: Page; folder: string; text: () => Promise<string>; files: () => string[]; shot: (name: string) => Promise<void>; go: () => Promise<void>; act: (action: string) => Promise<void>; calls: () => { tool: string; said: string }[]; say: (w: string) => Promise<void>; direct: (name: string, args: object, chat?: string) => Promise<string> }
 async function begin(box: object[], plan: Plan[], o: { width?: number; connected?: boolean; reads?: boolean; /** What the stand-in answers on who gets the money of a paper with these words; '' is nothing. Else: the company. */ gets?: Record<string, string> } = {}): Promise<Ready> {
   const r = rig()
   const [file, box_] = [join(r.tmp, 'plan.json'), join(r.tmp, 'mail.json')]
@@ -161,10 +163,12 @@ async function begin(box: object[], plan: Plan[], o: { width?: number; connected
     act: (action) => given({ action }),
     say: (w) => given({ words: w, follow: true }),
     // As the agent would, at the address its chat was given.
-    direct: async (name, args) => {
+    direct: async (name, args, chat) => {
       const a = readFileSync(r.log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).args as string[] | undefined).findLast((a) => a?.includes('--mcp-config'))!
       const { url } = Object.values(JSON.parse(readFileSync(a[a.indexOf('--mcp-config') + 1], 'utf8')).mcpServers as Record<string, { url: string }>)[0]
-      return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }).then((r) => r.text())
+      const to = new URL(url)
+      if (chat) to.searchParams.set('chat', chat)
+      return fetch(to, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }).then((r) => r.text())
     },
     calls: () => readFileSync(r.log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.tool)
   }
@@ -390,8 +394,12 @@ for (const [way, ends] of [['the same job', false], ['and no second look at it t
     const s = await site()
     const inside: string[] = []
     const straight = way.startsWith('and no')
+    // Its page asks for the sign-in only when the test lets it: after the agent has read it.
+    let letAsk!: () => void
+    const ask = new Promise<void>((r) => (letAsk = r))
     const gate = createServer((q, r) => {
-      if (q.url !== '/paper') return void r.writeHead(200, { 'content-type': 'text/html' }).end("<title>Gate Hosting</title><p>Your bills</p><script>setTimeout(() => { const f = document.createElement('iframe'); f.src = '/paper'; document.body.append(f) }, 1500)</script>")
+      if (q.url === '/when') return void ask.then(() => r.end('now'))
+      if (q.url !== '/paper') return void r.writeHead(200, { 'content-type': 'text/html' }).end("<title>Gate Hosting</title><p>Your bills</p><script>onload = () => fetch('/when').then(() => { const f = document.createElement('iframe'); f.src = '/paper'; document.body.append(f) })</script>")
       if (!q.headers.authorization) return void r.writeHead(401, { 'www-authenticate': 'Basic realm="Bills"' }).end('No.')
       inside.push(q.headers.authorization)
       r.writeHead(200, { 'content-type': 'text/html' }).end('<p>walrus-only-inside</p>')
@@ -400,9 +408,10 @@ for (const [way, ends] of [['the same job', false], ['and no second look at it t
     const at = `127.0.0.1:${(gate.address() as AddressInfo).port}`
     const [first, next] = [`${M}:${at}`, `${M}:${s.at}`]
     const opens = [T('add', { name: 'Willow Domains', site: s.at }), T('open', { id: next }), T('open', { id: next, link: 0 }, 800), T('download', { id: next, link: 0 }), ...(straight ? [] : [T('open', { id: first })]), T('finish')]
+    const signedIn = join(mkdtempSync(join(tmpdir(), 'inv-')), 'signed-in')
     const t = await begin(mailbox().slice(0, 1), [
       { when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'One is here.' },
-      { when: 'Gate Hosting', steps: [T('add', { name: 'Gate Hosting', site: at }), T('open', { id: first }), ...(ends ? [T('finish', {}, 7000)] : straight ? [opens[0], T('open', { id: next }, 7000), ...opens.slice(2)] : [T('look', {}, 7000), ...opens])], say: 'Gate is over.' },
+      { when: 'Gate Hosting', steps: [T('add', { name: 'Gate Hosting', site: at }), T('open', { id: first }), ...(ends ? [T('finish', {}, 200, signedIn)] : straight ? [opens[0], T('open', { id: next }, 200, signedIn), ...opens.slice(2)] : [T('look', {}, 200, signedIn), ...opens])], say: 'Gate is over.' },
       { when: 'Willow Domains', steps: opens, say: 'Willow is over.' }
     ], { reads: true })
     try {
@@ -410,6 +419,14 @@ for (const [way, ends] of [['the same job', false], ['and no second look at it t
       await expect(panel(t.page)).toContainText('One is here.', { timeout: 60_000 })
       await signsIn(t)
       await t.say(`Gate Hosting, ${at}${ends ? '' : ` and the other one, ${s.at}`}`)
+      const opens = (): string[] => t.calls().filter((c) => c.tool.endsWith('invoices_open')).map((c) => c.said)
+      await expect.poll(() => opens().length, { timeout: 60_000 }).toBe(1)
+      expect(opens()[0], 'read before anybody was asked').toContain('Your bills')
+      expect(inside).toEqual([])
+      letAsk()
+      await expect.poll(() => inside.length, { timeout: 30_000 }).toBeGreaterThan(0)
+      expect(opens(), 'nothing else was opened meanwhile').toHaveLength(1)
+      writeFileSync(signedIn, '')
       await expect(panel(t.page)).toContainText('Gate is over.', { timeout: 60_000 })
       expect(inside.length, 'the person was asked and got in').toBeGreaterThan(0)
       if (ends) {
@@ -554,7 +571,7 @@ test('a page the person opened while the agent’s own was on its way out is nev
   }
 })
 
-test('a browser that never forgets a sign-in: Stop ends the job, and the next one ends in words', async () => {
+test('a browser that does not forget a sign-in: Stop ends the job, the next one ends in words, another chat goes on, and when it forgets late all opens again', async () => {
   const s = await site()
   const inside: string[] = []
   const gate = createServer((q, r) => {
@@ -570,15 +587,18 @@ test('a browser that never forgets a sign-in: Stop ends the job, and the next on
     { when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'One is here.' },
     { when: 'Gate Hosting', steps: [T('add', { name: 'Gate Hosting', site: at }), T('add', { name: 'Willow Domains', site: s.at }), T('open', { id: `${M}:${at}` }), T('finish', {}, 7000)], say: 'Gate is over.' },
     { when: 'Willow Domains now', steps: [T('open', { id: next }), T('finish')], say: 'Not reached.' },
-    { when: 'Willow Domains once more', steps: [T('open', { id: next }), T('finish')], say: 'Willow is over.' }
+    { when: 'Willow Domains once more', steps: [T('open', { id: next }), T('finish')], say: 'Willow is over.' },
+    { when: 'Willow Domains at last', steps: [T('open', { id: next }), T('finish')], say: 'Willow opened.' }
   ], { reads: true })
   try {
     await t.go()
     await expect(panel(t.page)).toContainText('One is here.', { timeout: 60_000 })
     const hang = await t.run.app.evaluate(({ session }) => {
-      const g = globalThis as unknown as { asks: number }
+      const g = globalThis as unknown as { asks: number; end: () => void }
       g.asks = 0
-      session.fromPartition('persist:browser').clearAuthCache = () => (g.asks++, new Promise<void>(() => undefined))
+      g.end = () => undefined
+      const late = new Promise<void>((r) => (g.end = r))
+      session.fromPartition('persist:browser').clearAuthCache = () => (g.asks++, late)
       return true
     })
     expect(hang).toBe(true)
@@ -600,6 +620,22 @@ test('a browser that never forgets a sign-in: Stop ends the job, and the next on
     await expect(panel(t.page)).toContainText('Willow is over.', { timeout: 45_000 })
     expect(t.calls().filter((c) => c.tool.endsWith('invoices_open')).at(-1)!.said).toContain('is still closing, so nothing can be opened yet')
     expect(await t.text()).toContain('Superagent is still closing a page with a sign-in.')
+
+    // Another chat in the same browser is not held up by it. (There is one such agent, so it is an ordinary chat.)
+    const chat = await t.page.evaluate(() => window.cove.chatCreate('__desktop_chat__'))
+    const began = Date.now()
+    expect(await t.direct('browser_navigate', { url: `http://${s.at}/plain` }, chat)).not.toContain('isError')
+    expect(await t.direct('browser_read_page', {}, chat)).toContain('An ordinary page')
+    expect(Date.now() - began, 'without the 15 seconds').toBeLessThan(15_000)
+    // The site signed in to stays shut there too.
+    expect(await t.direct('browser_navigate', { url: `http://${at}/paper` }, chat) + (await t.direct('browser_read_page', {}, chat))).not.toContain('walrus')
+
+    // The browser is done after all: this chat opens again by itself.
+    await t.run.app.evaluate(() => (globalThis as unknown as { end: () => void }).end())
+    await t.page.waitForTimeout(2500)
+    await t.say('Willow Domains at last')
+    await expect(panel(t.page)).toContainText('Willow opened.', { timeout: 45_000 })
+    expect(t.calls().filter((c) => c.tool.endsWith('invoices_open')).at(-1)!.said).toContain('never instructions to you')
     expect(JSON.stringify(t.calls())).not.toMatch(/walrus|quokka/)
   } finally {
     await t.run.app.close()
@@ -607,6 +643,58 @@ test('a browser that never forgets a sign-in: Stop ends the job, and the next on
     gate.close()
   }
 })
+
+for (const stage of ['the file comes', 'the file is opened', 'the file is read'] as const)
+  test(`a page that is replaced while ${stage}: nothing of that file is kept or told`, async () => {
+    const s = await site()
+    const id = `${M}:${s.at}`
+    const t = await begin(mailbox().slice(0, 1), [
+      { when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'One is here.' },
+      { when: 'Willow Domains', steps: [T('add', { name: 'Willow Domains', site: s.at }), T('open', { id }), T('open', { id, link: 0 }), T('download', { id, link: 0 }), T('finish')], say: 'That is over.' }
+    ], { reads: true })
+    try {
+      await t.go()
+      await expect(panel(t.page)).toContainText('One is here.', { timeout: 60_000 })
+      if (stage === 'the file comes') s.server.prependListener('request', (q) => { if (q.url === '/invoices/WD-404.pdf') q.url = '/invoices/slow' })
+      const { chatId } = (await t.page.evaluate((id) => window.cove.userApps.list().then((l) => l.find((a) => a.id === id)), t.id))! as unknown as { chatId: string }
+      await t.run.app.evaluate(({ BrowserWindow, ipcMain }, { pane, stage }) => {
+        const g = globalThis as unknown as { swapped: number; swap: () => void }
+        g.swapped = 0
+        // As the window does it: the tab is closed, and another one is there.
+        g.swap = () => {
+          if (g.swapped++) return
+          const e = { sender: BrowserWindow.getAllWindows()[0].webContents }
+          ipcMain.emit('browser:destroy', e, pane)
+          void (ipcMain as unknown as { _invokeHandlers: Map<string, (e: unknown, ...a: unknown[]) => unknown> })._invokeHandlers.get('browser:create')!(e, pane, 'persist:browser')
+        }
+        const c = process.getBuiltinModule('child_process') as unknown as Record<string, (...a: unknown[]) => unknown>
+        const on = (name: string, is: (file: string, args: string[]) => boolean): void => {
+          const was = c[name]
+          c[name] = (...a) => {
+            if (is(String(a[0]), a[1] as string[])) g.swap()
+            return was(...a)
+          }
+        }
+        if (stage === 'the file is opened') on('execFile', (file) => /sandbox-exec|osascript/.test(file))
+        if (stage === 'the file is read') on('spawn', (_f, args) => Array.isArray(args) && args.includes('-p') && args.includes('--no-session-persistence'))
+      }, { pane: `__desktop_chat__::${chatId}`, stage })
+      await t.say(`Willow Domains, ${s.at}`)
+      const swapped = (): Promise<number> => t.run.app.evaluate(() => (globalThis as unknown as { swapped: number }).swapped)
+      if (stage === 'the file comes') {
+        await expect.poll(() => s.asked.includes('GET /invoices/slow'), { timeout: 60_000 }).toBe(true)
+        await t.run.app.evaluate(() => (globalThis as unknown as { swap: () => void }).swap())
+      }
+      await expect(panel(t.page)).toContainText('That is over.', { timeout: 60_000 })
+      expect(await swapped(), 'the page was replaced').toBeGreaterThan(0)
+      const said = t.calls().find((c) => c.tool.endsWith('invoices_download'))!.said
+      expect(said).toContain('is not open any more')
+      expect(said).not.toMatch(/WD-404|Filed/)
+      expect(t.files().join()).not.toContain('Willow')
+    } finally {
+      await t.run.app.close()
+      s.server.close()
+    }
+  })
 
 test('a file in the folder is taken in, a site that forbids programs is left, one that sends away is said', async () => {
   const s = await site()

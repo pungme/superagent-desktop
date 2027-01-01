@@ -484,6 +484,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
       if (endsWork(e)) throw e
       const asks = await shutOut(g, j, a.id)
       if (asks) return asks
+      if (visitOf(g.run) !== v) return no(CLOSED)
       return no(v!.hold.off ? `The page leads on to ${v!.hold.off}, which is not opened here. That is often a sign-in: mark the company with invoices_mark, why sign_in, or yours.` : 'That page did not open. Try another link, or mark it with invoices_mark, why unreachable.')
     }
     if (visitOf(g.run) !== v) return no(CLOSED)
@@ -512,17 +513,24 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     const got = await g.wait(fetchFile(wc.session, url, { site: v.site, from: wc.getURL(), signal: g.signal }))
     const since = await shutOut(g, j, a.id)
     if (since) return since
+    // A file is only worth something as long as the page it is from is there: asked again after every wait, before
+    // anything of it is told, handed on or filed (#882).
+    const away = (): boolean => visitOf(g.run) !== v
+    if (away()) return no(CLOSED)
     if ('why' in got) return no(`${got.why} Try another link, or mark the company with invoices_mark, why yours.`)
     const kind = kindOf(got.data)
     if (!kind) return no('What came is not a PDF, a picture, an XML or a CSV, so it was thrown away. If it is a page, open that link with invoices_open.')
     sayDoing(id, `Reading the invoice of ${r.name}`)
     const paper = await g.wait(openPaper(got.data, kind, undefined, g.signal))
+    if (away()) return no(CLOSED)
     if (paper === 'failed') return no('This Mac could not read that file just now, so it was not kept. Try that link once more, or mark the company with invoices_mark, why yours.')
     if (!paper) return no('That file could not be opened, so it was thrown away.')
     if (paper.locked || paper.text.trim().length < 20) return no('Nobody can read that file, so nobody can say that it is the right one. It was thrown away. Mark the company with invoices_mark, why yours.')
     if (!looksLikeInvoice(paper.text)) return no('That is not an invoice, so it was thrown away. Look for the invoice itself.')
     if (!mayName(paper.text, r)) return no(`That paper does not name ${r.name}, so it was thrown away. Look for theirs, or mark the company with invoices_mark, why yours.`)
     const facts = await g.wait(readPaper(paper, readerOf(g)))
+    // Nothing waits from here to the filing.
+    if (away()) return no(CLOSED)
     if (facts.date && !facts.dated && facts.date.slice(0, 7) !== j.month) return no(`Its day is not called its invoice date, so nobody can say that it is of ${monthWords(j.month)}. It was not kept. Mark the company with invoices_mark, why yours.`)
     if (facts.date && facts.date.slice(0, 7) !== j.month) return no(`That invoice is of ${monthWords(facts.date.slice(0, 7))}, not of ${monthWords(j.month)}, so it was not kept. Find the one of ${monthWords(j.month)}, or mark this company not_found.`)
     const fit = fitOf(paper.text, facts.company, r)
