@@ -1,5 +1,6 @@
 // The picture people see when superagent.computer is shared (og:image): the landing page's logo, headline and live hero
-// (the Conductor with its three developer jobs, photographed from docs/index.html) on one 1200x630 card. Run it again when the landing hero changes: `node scripts/link-preview.mjs`.
+// (the Conductor with its three developer jobs, its neighbours in the carousel looking in from the sides; photographed from
+// docs/index.html) on one 1200x630 card. Run it again when the landing hero changes: `node scripts/link-preview.mjs`.
 // Apps cache a preview by its address, so a new picture needs a NEW file name here and in the og:/twitter: tags of
 // docs/index.html, docs/docs/index.html, docs/privacy.html and docs/support.html.
 // Everything that matters stays in the middle: some apps crop the card to a square.
@@ -9,7 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const docs = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs')
-const out = resolve(process.argv[2] || join(docs, 'link-preview-2026-12-30.png'))
+const out = resolve(process.argv[2] || join(docs, 'link-preview-2026-12-31.png'))
 const data = (file, type) => `data:image/${type};base64,${readFileSync(join(docs, file)).toString('base64')}`
 
 const card = (hero) => `<!doctype html><meta charset="utf-8"><style>
@@ -25,10 +26,11 @@ const card = (hero) => `<!doctype html><meta charset="utf-8"><style>
   h1 { position: relative; margin-top: 14px; font-size: 70px; line-height: 74px; font-weight: 700; letter-spacing: -.022em; }
   .win { position: absolute; left: 70px; top: 284px; width: 1060px; border-radius: 13px;
     box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), 0 24px 70px -12px rgba(30, 30, 60, .42); }
+  .win.side { opacity: .62; } .win.a { transform: translateX(calc(-93% - 22px)) scale(.86); } .win.b { transform: translateX(calc(93% + 22px)) scale(.86); }
 </style>
 <div class="brand"><img src="${data('logo.png', 'png')}">Superagent</div>
 <h1>A simpler way to<br>control your agent.</h1>
-<img class="win" src="${hero}">`
+<img class="win side a" src="${data('shots/hero-card-launch-light-1200.webp', 'webp')}"><img class="win side b" src="${data('shots/hero-card-expenses-light-1200.webp', 'webp')}"><img class="win" src="${hero}">`
 
 const browser = await chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic'] })
 try {
@@ -36,7 +38,7 @@ try {
   const site = await browser.newPage({ viewport: { width: 1440, height: 1600 }, deviceScaleFactor: 2, colorScheme: 'light' })
   await site.route(/^https?:/, (r) => r.abort())
   await site.goto(pathToFileURL(join(docs, 'index.html')).href, { waitUntil: 'domcontentloaded' })
-  await site.addStyleTag({ content: '.hl-phone { visibility: hidden !important; } .mock-glow { display: none !important; } .hl-mac { box-shadow: none !important; } body, main, section { background: transparent !important; }' })
+  await site.addStyleTag({ content: '.hl-phone { visibility: hidden !important; } .mock-glow, .hl-card { display: none !important; } .hl-mac { box-shadow: none !important; } body, main, section { background: transparent !important; }' })
   await site.waitForFunction(() => document.querySelector('.mock')?.dataset.step === 'asks', null, { timeout: 60_000 })
   await site.waitForTimeout(900)
   const hero = (await site.locator('.hl-mac').screenshot({ omitBackground: true })).toString('base64')

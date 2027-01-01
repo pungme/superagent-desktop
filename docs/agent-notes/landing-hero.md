@@ -14,7 +14,7 @@
 - `scripts/landing-hero-*.mjs` (in `app/`): retake the hero: the stories, the Mac window, the iPhone screens, the side windows.
 - `scripts/check-landing-hero.mjs` (in `app/`): plays the whole loop headless at several widths, light and dark, and fails on overlaps, sideways scroll or console errors. Run from `app/`: `node scripts/check-landing-hero.mjs <folder for pictures> ../docs`.
 
-**Not on main yet (2027-01-01).** The published page was made with newer scripts than main has. They are on the branch `landing-hero-carousel` (`daa72f89`): newer versions of `check-landing-hero.mjs`, `landing-hero-app.mjs`, `-capture`, `-ios`, `-scenes`, `-stills` and `link-preview.mjs`, and two that main does not have at all, `landing-hero-pages.mjs` and `landing-hero-pictures.mjs`. The check that knows the phone layout above is on `landing-hero-scripts`, which starts from that branch. Main's older ones make the previous hero, so take the branch's before you retake or check this one. The pictures of the agents section are made by `app/scripts/landing-apps/pictures.ts`, only on the branch `landing-agent-for-that` (`840e5398`).
+The pictures agents send in the stories are drawn by `landing-hero-pictures.mjs`, and the link preview by `link-preview.mjs`. The pictures of the agents section are made by `app/scripts/landing-apps/pictures.ts`; its first lines say how to run it.
 
 ## Photos
 

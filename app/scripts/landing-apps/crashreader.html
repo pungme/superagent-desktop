@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Crash reader</title><style>/* style.css */
+:root{--accent:#c81e3a}
+.chart{margin-top:26px}
+li{list-style:none;display:grid;grid-template-columns:64px 1fr auto;gap:0 12px;padding:13px 0;border-top:1px solid var(--line);align-items:baseline}ul{padding:0}
+li .n{font-size:20px;font-weight:650}li b{font-weight:650;display:block}li:first-child .n{color:var(--accent)}code{font:13px ui-monospace,Menlo,monospace;color:var(--soft)}
+</style><main></main><script>
+fetch('work.json').then(r=>r.json()).then(w=>{
+ const max=Math.max(...w.days.map(d=>d[1])),H=150,n=w.days.length,s=100/n,at=w.days.findIndex(d=>d[2])
+ const bars=w.days.map(([d,v],i)=>{const h=v/max*H;return `<rect x="${i*s+s*.14}%" width="${s*.72}%" y="${180-h}" height="${h}" rx="3" fill="${i>=at?'var(--accent)':'#c9c9d0'}"/>${v===max||i===0?`<text class="b" x="${i*s+s/2}%" y="${172-h}" text-anchor="middle">${v}</text>`:''}<text x="${i*s+s/2}%" y="200" text-anchor="middle">${d}</text>`}).join('')
+ document.querySelector('main').innerHTML=`<p class="when">${w.when}</p><h1>${w.line}</h1><svg class="chart" width="100%" height="206" role="img" aria-label="Crashes a day, ${w.days.map(d=>d[0]+' '+d[1]).join(', ')}"><line x1="${at*s}%" x2="${at*s}%" y1="6" y2="184" stroke="#1c1c1e" stroke-dasharray="3 4"/><text class="b" x="${at*s-1}%" y="18" text-anchor="end">${w.days[at][2]} came out</text>${bars}</svg><h2>What to fix first</h2><ul>${w.causes.map(c=>`<li><span class="n">${c.n}</span><span><b>${c.what}</b><span class="src">${c.why}</span></span><code>${c.where}</code></li>`).join('')}</ul>`
+})</script>
