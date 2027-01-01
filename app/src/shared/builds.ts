@@ -4,6 +4,7 @@
  * whether a project has the page at all; the window, the phone and the tool all ask it.
  */
 import { isBookkeeping } from './release-overview'
+import { appleProblemWord, type AppleLink, type AppleStatus, type BuildStatus } from './apple-builds'
 import type { TestflightBuilds } from './testflight-build'
 
 export type BuildChannel = 'stable' | 'beta' | 'testflight' | 'release'
@@ -22,6 +23,10 @@ export interface Build {
   at: number
   sha: string
   url?: string
+  /** What its commit's title says of the build, and when it was committed. */
+  titled?: { number: number; at: number; version?: string }
+  /** Where it stands at Apple; only with an App Store Connect key, and never in place of `state`. */
+  apple?: AppleStatus
 }
 
 export interface BuildChange {
@@ -64,6 +69,8 @@ export interface RepoBuilds {
   waitingTotal: number
   /** Newest first, the ones in `out` included. */
   past: Build[]
+  /** App Store Connect has no Xcode Cloud product for this repository: nothing can be matched. */
+  noApp?: true
 }
 
 export interface BuildsPage {
@@ -76,7 +83,16 @@ export interface BuildsPage {
   /** Repositories GitHub has answered about, those that ship nothing included: a later look it does
    *  not answer changes nothing about them. */
   answered?: string[]
+  /** Its connection to App Store Connect; absent without a key. */
+  apple?: AppleLink
 }
+
+const isApple = (r: RepoBuilds): boolean =>
+  [...r.out, ...r.past, ...(r.failed ? [r.failed] : [])].some((b) => b.channel === 'testflight') ||
+  r.label === 'iPhone app'
+
+/** The repositories App Store Connect may know builds of. */
+export const appleRepos = (page: BuildsPage): RepoBuilds[] => page.repos.filter(isApple)
 
 /** Whether a project has a Builds page: only one that really ships something. */
 export function buildsShown(page: BuildsPage | null | undefined): page is BuildsPage {
@@ -328,6 +344,9 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
       channel: 'testflight',
       ...buildName(b.sha, b.at, b.number),
       state: b.sure ? 'built' : 'said',
+      ...(b.number != null
+        ? { titled: { number: b.number, at: b.at, ...(b.version ? { version: b.version } : {}) } }
+        : {}),
       at: a?.completedAt ?? b.at,
       sha: b.sha,
       ...link(a?.url)
@@ -476,6 +495,28 @@ export function stateWord(b: Build): string {
   return b.state === 'said' ? 'Release commit' : 'Released'
 }
 
+/**
+ * The status on a row: Apple's word where it is known, else what GitHub says, which is "Built" at most.
+ * Nothing seen it built: only a commit's title says there was one.
+ */
+export function rowStatus(b: Build): BuildStatus {
+  if (b.apple) return b.apple
+  if (b.state === 'failed') return { word: 'Failed', tone: 'bad' }
+  if (b.state === 'built') return { word: 'Built', tone: 'off' }
+  if (b.state === 'said') return { word: 'Not confirmed', tone: 'off' }
+  return { word: 'Released', tone: 'good' }
+}
+
+/** "1.0.7 (231)" where Apple named it. */
+export const rowName = (b: Build): string => b.apple?.name ?? b.title
+
+/** Why the statuses at Apple are missing or old; null when they are fresh, or there is no key. */
+export function appleWord(page: BuildsPage, now: number): string | null {
+  const a = page.apple
+  if (!a || a.ok) return null
+  return appleProblemWord(a.problem ?? 'silent', a.checkedAt ? dayWord(a.checkedAt, now) : '')
+}
+
 /** How long a running build still takes; how long it has run when the usual time is not known. */
 export function leftWord(
   r: Pick<RunningBuild, 'startedAt' | 'usualMs' | 'queued'>,
@@ -507,6 +548,9 @@ export function waitingWord(
   return r.out.length ? 'Everything is in the last build' : 'Nothing is waiting'
 }
 
+export const NO_APP_WORD =
+  'App Store Connect has no Xcode Cloud app for this repository, so its builds can’t be matched.'
+
 /** What an unchecked page says about itself. */
 export function uncheckedWord(page: BuildsPage, now: number): string {
   return page.checkedAt
@@ -521,9 +565,22 @@ export function buildsText(page: BuildsPage | null, project: string, now: number
     `${r.label} (${r.repo})`,
     ...r.out.map(
       (b) =>
-        `  ${CHANNEL_WORD[b.channel]}: ${b.title}${b.note ? ` (${b.note})` : ''}, ${stateWord(b).toLowerCase()} ${dayWord(b.at, now)} (${b.sha.slice(0, 7)})` +
-        (b.state === 'built' ? '; whether testers have it is not known' : '')
+        `  ${CHANNEL_WORD[b.channel]}: ${rowName(b)}${b.note ? ` (${b.note})` : ''}, ${stateWord(b).toLowerCase()} ${dayWord(b.at, now)} (${b.sha.slice(0, 7)})` +
+        (b.apple?.found
+          ? `; at Apple: ${b.apple.word}${b.apple.detail ? ` (${b.apple.detail.replaceAll('\n', '; ')})` : ''}`
+          : b.apple
+            ? `; ${b.apple.word}`
+            : b.state === 'built'
+              ? '; whether testers have it is not known'
+              : '')
     ),
+    ...r.past
+      .filter((b) => b.channel === 'testflight' && !r.out.some((o) => o.id === b.id))
+      .slice(0, 5)
+      .map(
+        (b) => `  Earlier: ${rowName(b)}, ${dayWord(b.at, now)}, ${rowStatus(b).word} (${b.sha.slice(0, 7)})`
+      ),
+    ...(r.noApp ? [`  ${NO_APP_WORD}`] : []),
     ...(r.running
       ? [
           `  ${r.running.queued ? 'Asked for' : 'Running now'}: ${r.running.title}, ${leftWord(r.running, now)}, ${r.running.changes} new changes in it` +
@@ -545,5 +602,13 @@ export function buildsText(page: BuildsPage | null, project: string, now: number
       : [])
   ])
   if (!page.checked) lines.push(uncheckedWord(page, now))
+  const apple = appleWord(page, now)
+  if (apple) lines.push(apple)
+  else if (page.apple?.asking) lines.push('Apple is being asked for the statuses; they are not known yet.')
+  else if (page.apple) lines.push(`Status at Apple checked ${dayWord(page.apple.at, now)}.`)
+  else if (appleRepos(page).length)
+    lines.push(
+      'Status at Apple is not known: no App Store Connect key is connected. Only the person can connect one, on the Builds page.'
+    )
   return lines.join('\n')
 }

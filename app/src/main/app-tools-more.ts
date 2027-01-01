@@ -453,7 +453,7 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
     'app_builds',
     {
       description:
-        'What a project has released and what waits (its Builds view): the newest stable, beta and TestFlight build, a release that runs now with its steps and time left, a failed one, and the changes in no build yet. Read only.',
+        'What a project has released and what waits (its Builds view): the newest stable, beta and TestFlight build, a release that runs now with its steps and time left, a failed one, and the changes in no build yet. With the person\'s App Store Connect key also version, build number and status at Apple (processing, testers, review, refused, live). Read only.',
       inputSchema: { project: z.string().max(200).optional() }
     },
     async ({ project: name }) => {

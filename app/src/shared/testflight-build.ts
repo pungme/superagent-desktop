@@ -29,6 +29,8 @@ export interface TestflightBuild {
   at: number
   /** Only when the commit's title names it. GitHub does not know Xcode Cloud's build numbers. */
   number?: number
+  /** Only beside `number`: the app's version, when the title names that too. */
+  version?: string
   /** False: only a title says so (GitHub could not be asked), nobody saw the build succeed. */
   sure: boolean
 }
@@ -55,6 +57,24 @@ export function archiveState(runs: CheckRun[]): ArchiveState | null {
 export function buildNumberIn(subject: string): number | null {
   const m = /\bbuild (\d+) for (?:TestFlight|App Store)/i.exec(subject)
   return m ? Number(m[1]) : null
+}
+
+/**
+ * The app's version such a title names, "1.0.15" above: the one nearest before "build", else the first after it.
+ * Behind a system's name it is the system's ("Fix iOS 18.2 crash, build 272"), unless "build" follows at once.
+ */
+export function versionNamedIn(subject: string): string | null {
+  const at = subject.search(/\bbuild \d+ for\b/i)
+  const named = [
+    ...subject.matchAll(/\bv(?:ersion )?(\d+(?:\.\d+)*)|(?<![\d.])(\d+(?:\.\d+)+)/gi)
+  ]
+    .filter(
+      (m) =>
+        !/\b(?:iOS|iPadOS|macOS|watchOS|tvOS|visionOS|Xcode|Swift)\s+$/i.test(subject.slice(0, m.index)) ||
+        /^\s+build \d/i.test(subject.slice(m.index + m[0].length))
+    )
+    .map((m) => ({ i: m.index, v: m[1] ?? m[2] }))
+  return (named.findLast((n) => n.i < at) ?? named[0])?.v ?? null
 }
 
 const skipsCi = (c: TitledCommit): boolean =>
@@ -91,7 +111,14 @@ export function testflightBuilds(i: {
       // without that mark is a build whose check has yet to appear.
       if (!state && i.asked && i.archives.size && !skipsCi(c) && i.now - c.at < CHECK_COMES_MS)
         continue
-      found.set(c.sha, { sha: c.sha, at: c.at, number, sure: true })
+      const version = versionNamedIn(c.subject)
+      found.set(c.sha, {
+        sha: c.sha,
+        at: c.at,
+        number,
+        ...(version ? { version } : {}),
+        sure: true
+      })
     } else if (!state && !i.asked && isReleaseTitle(c)) {
       found.set(c.sha, { sha: c.sha, at: c.at, sure: false })
     }

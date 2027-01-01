@@ -208,7 +208,7 @@ export function BoardPanel({
     return (
       <div className="board-panel">
         {head}
-        {ships && <BuildsPanel page={builds} />}
+        {ships && <BuildsPanel page={builds} workspaceId={workspaceId} />}
       </div>
     )
 

@@ -53,10 +53,16 @@ export function KeysSettings({
             <strong>
               {k.name}
               {k.shape !== 'one line' && <span className="logins-chip quiet">{k.shape}</span>}
-              <span className="logins-chip quiet">{projectName(k.workspaceId)}</span>
+              {(k.own ?? [k.workspaceId]).map((w) => (
+                <span className="logins-chip quiet" key={w}>
+                  {projectName(w)}
+                </span>
+              ))}
             </strong>
             <span className="logins-meta">
-              {k.lastUsedAt
+              {k.own
+                ? 'Reads build status for the Builds page. Agents can’t use it.'
+                : k.lastUsedAt
                 ? `Last used ${ago(k.lastUsedAt, Math.max(now, k.lastUsedAt))} · ${k.useCount} ${k.useCount === 1 ? 'time' : 'times'}`
                 : 'Not used yet'}
             </span>
