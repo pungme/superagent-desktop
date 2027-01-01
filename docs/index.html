@@ -402,7 +402,7 @@
        footnote under the picture. */
     main > section { padding-top: var(--section); padding-bottom: var(--section); }
     main > section.hero { padding-bottom: 0; }
-    main > section.statement { padding-bottom: calc(var(--section) - 40px); }
+    main > section.jobs-sec { padding-bottom: 40px; } /* white on white with the Conductor below, like .why above it */
     main > section.final { padding-top: var(--section); }
     .alt { background: #f5f5f7; }
     .feature .head { max-width: 820px; }
@@ -492,21 +492,6 @@
       .cmp td span { margin-top: 0; }
       .who-foot { margin-top: 56px; }
     }
-    @media (max-width: 1068px) {
-      .statement p.big { font-size: 28px; line-height: 1.25; }
-    }
-    @media (max-width: 734px) {
-      .statement p.big { font-size: 24px; line-height: 1.16667; }
-      .statement .spec { font-size: 14px; flex-direction: column; align-items: center; gap: 4px; }
-      .statement .spec li + li::before { content: none; }
-    }
-    /* The hero's longer promise, set as Apple's large statement paragraph */
-    .statement { text-align: center; }
-    .statement p.big { font-family: var(--display); font-size: 32px; line-height: 1.25; font-weight: 600; letter-spacing: 0; max-width: 900px; margin: 0 auto; text-wrap: balance; }
-    .spec { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 0; margin-top: 12px; list-style: none; font-size: 14px; line-height: 1.42859; letter-spacing: -0.016em; color: var(--ink-2); }
-    .spec li + li::before { content: "\00b7"; margin: 0 14px; color: #86868b; }
-    .statement .spec { margin-top: 32px; font-size: 17px; }
-    .statement .ctas { margin-top: 28px; }
     /* Welcome home */
     .final .home-jp { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", -apple-system, sans-serif; font-size: 17px; letter-spacing: 0.24em; color: var(--ink-2); margin-bottom: 12px; }
     .final .how-line { margin-top: 20px; }
@@ -1670,17 +1655,6 @@
           <div><h3>You see what it does</h3><p>You can watch an agent work, and stop it. When one works by itself, it is told to send, pay, post and delete nothing. That is an instruction, not a lock, so look over what it made.</p></div>
         </div>
         <p class="job-own">Need another one? Say what it should do, and Superagent builds it. <a class="link" href="#apps">See a few</a></p>
-      </div>
-    </section>
-
-    <section class="statement" id="about">
-      <div class="content">
-        <p class="big">AI can already write. Superagent lets it do the work: your code, your browser, your files, your email, on your own computer, where you can watch.</p>
-        <ul class="spec"><li>Runs locally on Mac and Windows</li><li>No account</li><li>Open source</li></ul>
-        <div class="ctas">
-          <a class="link" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener">Get the iPhone app</a>
-          <a class="link" href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener">View on GitHub</a>
-        </div>
       </div>
     </section>
 
