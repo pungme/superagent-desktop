@@ -7,7 +7,17 @@ import { join } from 'path'
  * The words of an open incognito chat are never in the store's files, so nothing of them can be left there:
  * the real store and the real transcripts, with the worker (a file of the build) run in place.
  */
-const h = vi.hoisted(() => ({ dir: '', ipc: new Map<string, (...a: unknown[]) => unknown>() }))
+const h = vi.hoisted(() => ({ dir: '', ipc: new Map<string, (...a: unknown[]) => unknown>(), dbs: [] as { open: boolean; close(): void }[] }))
+vi.mock('better-sqlite3', async (actual) => {
+  const { default: Database } = await actual<typeof import('better-sqlite3')>()
+  return { default: new Proxy(Database, {
+    construct(target, args) {
+      const db = Reflect.construct(target, args) as import('better-sqlite3').Database
+      h.dbs.push(db)
+      return db
+    }
+  }) }
+})
 vi.mock('electron', () => ({
   app: { getPath: () => h.dir, getVersion: () => '0.0.0', on: () => undefined },
   ipcMain: {
@@ -42,6 +52,7 @@ vi.mock('node:worker_threads', async (orig) => {
 })
 h.dir = mkdtempSync(join(tmpdir(), 'cove-incog-memory-'))
 vi.stubEnv('HOME', join(h.dir, 'home'))
+vi.stubEnv('USERPROFILE', join(h.dir, 'home'))
 vi.stubEnv('TMPDIR', h.dir)
 vi.mock('./agent', () => ({ killAllAgents: () => undefined }))
 vi.mock('./loops', () => ({ _resetLoopsForTests: () => undefined }))
@@ -62,7 +73,7 @@ beforeAll(() => {
   project = store.createWorkspace(store.createGroup('Work'), 'demo', h.dir)
 })
 afterAll(() => {
-  store.getDb().close()
+  for (const db of h.dbs) if (db.open) db.close()
   vi.unstubAllEnvs()
   rmSync(h.dir, { recursive: true, force: true })
 })

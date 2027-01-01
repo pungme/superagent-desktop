@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3'
-import { execFile } from 'child_process'
+import { Worker } from 'node:worker_threads'
 import { constants, existsSync, statSync } from 'fs'
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'fs/promises'
 import { join } from 'path'
@@ -16,7 +16,7 @@ import { INCOGNITO_ROWS, incognitoIds } from './incognito-ids'
  * style: APFS clones are instant and cost no space; elsewhere a plain copy). A checkpoint may write
  * pages into the main file meanwhile, but only pages whose frames are in the WAL we copy, so opening
  * the copy replays the WAL and is consistent. The copy is then folded into one plain file by the
- * system sqlite3 working on the COPY (async, never the live file). The -shm is never copied.
+ * bundled SQLite library in a worker on the COPY (async, never the live file). The -shm is never copied.
  *
  * Copies live under `root/<stamp>/` and are reused for an hour while their files are untouched,
  * so five agents asking at once share one; copies older than a day are removed. No Electron.
@@ -63,16 +63,28 @@ export async function snapshotStore(src: string, dest: string): Promise<void> {
   if (existsSync(dest + '-wal')) await foldWal(dest)
 }
 
-/** Replay and fold the copy's WAL into its file, off the main thread (the system sqlite3, on the copy). */
+/** Replay and rebuild the COPY off the main thread, using the SQLite library shipped with the app. */
 function foldWal(dest: string, rebuild = false): Promise<void> {
-  return new Promise<void>((resolve, reject) =>
-    execFile(
-      '/usr/bin/sqlite3',
-      [dest, `${rebuild ? 'VACUUM; ' : ''}PRAGMA wal_checkpoint(TRUNCATE);`],
-      { timeout: 5 * 60_000 },
-      (err) => (err ? reject(err) : resolve())
-    )
-  ).then(async () => {
+  return new Promise<void>((resolve, reject) => {
+    const worker = new Worker(`
+      const { workerData } = require('node:worker_threads')
+      const Database = require(workerData.sqlite)
+      const db = new Database(workerData.dest, { fileMustExist: true })
+      try {
+        if (workerData.rebuild) db.exec('VACUUM')
+        db.pragma('wal_checkpoint(TRUNCATE)')
+      } finally { db.close() }
+    `, { eval: true, workerData: { dest, rebuild, sqlite: require.resolve('better-sqlite3') } })
+    const timer = setTimeout(() => {
+      void worker.terminate().then(() => reject(new Error('Store copy checkpoint timed out')))
+    }, 5 * 60_000)
+    worker.once('error', (error) => { clearTimeout(timer); reject(error) })
+    worker.once('exit', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolve()
+      else reject(new Error(`Store copy checkpoint stopped (${code})`))
+    })
+  }).then(async () => {
     await rm(dest + '-wal', { force: true })
     await rm(dest + '-shm', { force: true })
   })

@@ -302,8 +302,8 @@ it('a data copy for an agent goes out without them', async () => {
 
 it('a data copy holds no scrap of pages cleared before it was taken', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-library-'))
+  const d = new Database(join(dir, 'cove.db'))
   try {
-    const d = new Database(join(dir, 'cove.db'))
     d.pragma('journal_mode = WAL')
     d.exec(HISTORY)
     ensureBrowserLibrary(d)
@@ -315,6 +315,7 @@ it('a data copy holds no scrap of pages cleared before it was taken', async () =
     d.close()
     expect(readFileSync(join(c.folder, 'cove.db')).includes('orchid')).toBe(false)
   } finally {
+    if (d.open) d.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })

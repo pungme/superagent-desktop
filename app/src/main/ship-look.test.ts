@@ -16,7 +16,13 @@ const said: string[] = []
 beforeAll(async () => void (browser = await chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic'] })))
 afterAll(async () => {
   await browser?.close()
-  for (const p of running) p.kill()
+  await Promise.all(running.map((p) => {
+    if (p.exitCode !== null || p.signalCode !== null) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      p.once('close', () => resolve())
+      p.kill()
+    })
+  }))
   rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 let made = 0
