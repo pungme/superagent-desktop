@@ -5,6 +5,7 @@ import { createRequire } from 'module'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { quietRunFromEnv } from '../shared/quiet-run'
+import { useQuietElectron } from '../test/quiet-electron'
 
 const req = createRequire(import.meta.url)
 
@@ -25,6 +26,7 @@ describe('boot: errors of agent and test runs never reach a dialog', () => {
     'a build missing better-sqlite3 exits with 1 and the error in its log, no dialog',
     async () => {
       if (process.platform !== 'darwin') return
+      useQuietElectron()
       const electron = req('electron') as unknown as string
       const { transformSync } = req('esbuild') as typeof import('esbuild')
       const dir = mkdtempSync(join(tmpdir(), 'sa-boot-'))
