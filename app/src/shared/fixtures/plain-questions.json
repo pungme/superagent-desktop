@@ -289,40 +289,5 @@
     }
    ]
   }
- ],
- "harmless": [
-  {
-   "question": "Which header should the pricing page get?",
-   "options": [
-    {
-     "label": "The short one"
-    },
-    {
-     "label": "The tall one"
-    }
-   ]
-  },
-  {
-   "question": "Should the list keep its order in `list.ts` or sort by name?",
-   "options": [
-    {
-     "label": "Keep the order"
-    },
-    {
-     "label": "Sort by name"
-    }
-   ]
-  },
-  {
-   "question": "Welche Farbe f\u00fcr die Kopfzeile?",
-   "options": [
-    {
-     "label": "Rot"
-    },
-    {
-     "label": "Blau"
-    }
-   ]
-  }
  ]
 }

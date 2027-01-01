@@ -7,7 +7,6 @@
  */
 import type { AskImage } from './agent-images'
 import type { ChoiceSpec } from './ask-block'
-import { askRisk } from './ask-answer'
 import { askSig, leadTicket, parseAskRef } from './ask-link'
 import type { ConductorSession } from './conductor'
 
@@ -50,24 +49,6 @@ export function goWord(ask: Pick<ChoiceSpec, 'question' | 'options'>): 'release'
   if (/\b(release|deploy|publish|ship|testflight|app store|go live|push (it |this )?live|roll ?(out|back)|production)\b/.test(q)) return 'release'
   if (/\b(merge|land|push to main)\b/.test(q)) return 'merge'
   return null
-}
-
-/** Words the checks can read: English and German. Another script says nothing to them, and nothing is not "harmless". */
-const READABLE = /^(?:[A-Za-zÄÖÜäöüß]|\P{L})*$/u
-
-/**
- * Nothing found in the question, its choices, hints or `next` that lets something out, takes something away or cannot be
- * undone. Only to decide whether a long question may be cut under its plain summary (ask-plain.ts): in doubt it may not.
- */
-export function harmless(ask: ChoiceSpec): boolean {
-  const all = [ask.question ?? '', ask.next ?? '', ...ask.options.flatMap((o) => [o.label, o.hint ?? ''])].join('\n')
-  return !goWord(ask) && !askRisk(ask) && READABLE.test(all.normalize('NFC'))
-}
-
-/** The question with this Mac's own verdict, for the card and the phone; none reads as "not harmless". */
-function judged(ask: ChoiceSpec): ChoiceSpec {
-  const { harmless: _said, ...rest } = ask
-  return rest.plain && harmless(rest) ? { ...rest, harmless: true } : rest
 }
 
 export function decisionId(s: DecisionSource): string | null {
@@ -180,7 +161,7 @@ export function decisionFeed(
       ...who,
       updatedAt: s.updatedAt,
       ...{
-            ask: judged(s.ask!),
+            ask: s.ask,
             ...(s.askAt ? { askAt: s.askAt } : {}),
             ...(s.askImages?.length ? { askImages: s.askImages } : {})
           }
@@ -193,7 +174,7 @@ export function decisionFeed(
     if (named == null || !open.some((s) => s.ticket === named))
       open.push({
         ...own,
-        ask: judged(main.ask),
+        ask: main.ask,
         ...(main.at ? { askAt: main.at } : {}),
         ...(main.images?.length ? { askImages: main.images } : {}),
         updatedAt: main.at ?? 0

@@ -416,7 +416,6 @@ function Body({
         plain={plain}
         question={spec.question!}
         by={d.main ? 'the Conductor' : 'the agent'}
-        harmless={spec.harmless === true && d.kind !== 'go'}
       />
     )
     return (

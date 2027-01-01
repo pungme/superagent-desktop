@@ -12,7 +12,7 @@ test.skip(!DATA, 'set COVE_PERF_DATA')
 
 const LONG = {
   question:
-    'The sorter in `src/list/order.ts` keeps rows in the order they arrive, so two rows with the same name can swap places when the list is drawn again. Should `compareRows()` fall back to the row number when the names are equal (3 lines, O(n log n) as before), or should the list keep a second array with the first order and look each row up in it (no change to the sorter, about 40 lines, twice the memory for the 12,000 rows)?',
+    'The sorter in `src/list/order.ts` keeps rows in the order they arrive, so two rows with the same name can swap places when the list is drawn again. Should `compareRows()` fall back to the row number when the names are equal (3 lines, O(n log n) as before), or should the list keep a second array with the first order and look each row up in it (no change to the sorter, about 40 lines, twice the memory for the 12,000 rows)? Both keep the tests as they are.\n\nTurn off two-factor and take the site offline while I change it?',
   next: 'I change the sorter or add the second array, and run the list tests.',
   options: [
     { label: 'Use the row number', hint: 'In compareRows(). Recommended.' },
@@ -48,7 +48,6 @@ test('real data: a technical question in plain words first', async () => {
   const { page, agents, shoot } = d
   const card = page.locator('[data-testid="conductor-escalations"]:visible')
   const plain = card.getByTestId('decision-plain-text')
-  const details = card.getByTestId('decision-plain-details')
   const original = card.getByTestId('decision-original')
   const label = BEFORE ? 'before' : 'after'
   const labels = (): Promise<(string | null)[]> => card.locator('.easy-choice-label').allTextContents()
@@ -56,6 +55,14 @@ test('real data: a technical question in plain words first', async () => {
     await d.ask(who, spec)
     await expect(card).toContainText(says, { timeout: 30_000 })
     await page.waitForTimeout(1100)
+  }
+  /** All its words, no line of them hidden in the box, no ellipsis, and the choices under it. */
+  const whole = async (q: string): Promise<void> => {
+    expect(await original.evaluate((el) => el.textContent)).toBe(q)
+    expect(await original.evaluate((el) => [el.scrollHeight - el.clientHeight, el.scrollWidth - el.clientWidth, getComputedStyle(el).webkitLineClamp])).toEqual([0, 0, 'none'])
+    await expect(card.getByRole('button', { name: /Show (all|less)/ })).toHaveCount(0)
+    const q0 = (await original.boundingBox())!, c0 = (await card.locator('.easy-choice').first().boundingBox())!
+    expect(q0.y + q0.height).toBeLessThanOrEqual(c0.y)
   }
   const answer = async (name: string): Promise<void> => {
     const was = d.said().filter((s) => s === name).length
@@ -73,24 +80,16 @@ test('real data: a technical question in plain words first', async () => {
     await open(agents[0], { ...LONG, plain: PLAIN }, 'Two lines with the same name')
     await expect(plain).toHaveText(PLAIN)
     await expect(card).toContainText('In plain words, by the agent')
-    // The question itself is there, its first three lines, and says that there is more.
-    await expect(original).toHaveText(LONG.question)
-    await expect(original).toHaveClass('cut')
-    await expect(details).toHaveText('Show all')
+    // The question itself, whole: it asks in its last line.
+    await whole(LONG.question)
     // The choices: all of them, as written, in their order, none picked.
     expect(await labels()).toEqual([...LONG.options.map((o) => o.label), 'Other…'])
     await expect(card.locator('.easy-choice.on')).toHaveCount(0)
     await shoot(`${label}-mac-1-plain`, card)
     await shoot(`${label}-mac-1-window`)
-    await details.click()
-    await expect(original).not.toHaveClass('cut')
-    await expect(details).toHaveText('Show less')
-    await shoot(`${label}-mac-2-original`, card)
     // Looking answered nothing.
     expect(d.said().filter((s) => LONG.options.some((o) => o.label === s))).toEqual([])
-    await details.click()
     await d.size(820, 760)
-    await expect(details).toHaveText('Show all')
     await shoot(`${label}-mac-3-narrow`, card)
     const box = (await card.boundingBox())!
     for (const el of await card.locator('.dec-plain p, .dec-plain button, .easy-choice').all()) {
@@ -98,6 +97,16 @@ test('real data: a technical question in plain words first', async () => {
       expect(r.x).toBeGreaterThanOrEqual(box.x - 7)
       expect(r.x + r.width).toBeLessThanOrEqual(box.x + box.width + 0.5)
     }
+    // A low window: the card scrolls, every word and every choice can be reached.
+    await d.size(820, 520)
+    const pane = card.locator('.dec-pane')
+    expect(await pane.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(20)
+    await whole(LONG.question)
+    await shoot(`${label}-mac-8-low`, card)
+    const last = card.locator('.easy-choice').last()
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toBeInViewport({ ratio: 1 })
+    expect(d.said().filter((s) => LONG.options.some((o) => o.label === s))).toEqual([])
     await d.size(1440, 900)
     await answer('Use the row number')
 
@@ -105,13 +114,10 @@ test('real data: a technical question in plain words first', async () => {
     await open(agents[1], FORCE, 'This tidies up')
     await expect(original).toBeVisible()
     await expect(original).toHaveText(FORCE.question)
-    await expect(original).not.toHaveClass('cut')
-    await expect(details).toHaveCount(0)
     await shoot(`${label}-mac-6-force-push`, card)
     await answer('Not yet')
     await open(agents[1], SECOND, 'Two lines with the same name')
-    await expect(original).not.toHaveClass('cut')
-    await expect(details).toHaveCount(0)
+    await whole(SECOND.question)
     await shoot(`${label}-mac-7-risk-in-second`, card)
     await answer('Use the row number')
 
@@ -146,7 +152,6 @@ test('real data: a technical question in plain words first', async () => {
     ])
     await expect(plain).toHaveText(/^These words go on and on\. .{300,}…$/, { timeout: 30_000 })
     await expect(original).toHaveText(SHORT.question)
-    await expect(details).toHaveCount(0)
   } finally {
     await d.close()
   }

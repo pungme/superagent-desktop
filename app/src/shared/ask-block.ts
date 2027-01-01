@@ -14,8 +14,6 @@ export interface ChoiceSpec {
   next?: string
   /** A technical question in plain words, by the agent itself (ask-plain.ts): read it with `plainOf`. */
   plain?: string
-  /** Superagent's own verdict, never the agent's (decisions.ts `harmless`): only then may the question be cut. */
-  harmless?: true
 }
 
 export const ASK_RE = /```ask\s*\n([\s\S]*?)```/g
@@ -62,7 +60,6 @@ export function parseChoiceSpec(source: string): ChoiceSpec | null {
         const plain = plainOf(value)
         if (plain) value.plain = plain
         else delete value.plain
-        delete value.harmless
         return value as ChoiceSpec
       }
     } catch {

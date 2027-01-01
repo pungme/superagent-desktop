@@ -3,7 +3,7 @@ import { askBlockOf, parseStatusCall, withStatus } from './agent-status'
 import { extractAsk, pendingAsk } from './ask-block'
 import { askSig } from './ask-link'
 import { looksTechnical, PLAIN_MAX, PLAIN_RULE, plainOf } from './ask-plain'
-import { decisionFeed, goWord, harmless, phoneFeed, toDecision } from './decisions'
+import { decisionFeed, phoneFeed, toDecision } from './decisions'
 import { askRisk } from './ask-answer'
 import type { ChoiceSpec } from './ask-block'
 import questions from './fixtures/plain-questions.json'
@@ -74,19 +74,20 @@ describe('a technical question in plain words', () => {
     phoneFeed(
       decisionFeed('m', [{ chatId: 'a', title: 'T', ticket: 1, summary: '', status: 'needs-you', updatedAt: 1, askAt: 1, ask } as unknown as ConductorSession])
     ).open[0].ask!
-  it.each(questions.risky as ChoiceSpec[])('never cut: $question', (q) => {
-    expect(harmless(q)).toBe(false)
-    expect(fed({ ...q, plain: PLAIN })).toEqual({ ...q, plain: PLAIN })
-    // Not by the agent's word either.
-    expect(fed({ ...q, plain: PLAIN, harmless: true })).not.toHaveProperty('harmless')
-    expect(pendingAsk(block({ ...q, plain: PLAIN, harmless: true }))).not.toHaveProperty('harmless')
-    // All but the one the check cannot read are found by askRisk itself.
-    if (!/[а-я]/i.test(q.question!)) expect(askRisk(q)).not.toBeNull()
+  it('the question goes on whole beside it, to the card and the phone: the ask often stands last', () => {
+    const question = 'Why it is slow, in many words. '.repeat(60) + '\n\nOne more line.\n\nTurn off two-factor and take the site offline?'
+    expect(fed({ ...Q, question, plain: PLAIN }).question).toBe(question)
+    expect(pendingAsk(block({ ...Q, question, plain: PLAIN }))!.question).toBe(question)
   })
-  it.each(questions.harmless as ChoiceSpec[])('may be cut: $question', (q) => {
-    expect(fed({ ...q, plain: PLAIN })).toEqual({ ...q, plain: PLAIN, harmless: true })
-    expect(fed(q)).toEqual(q)
-    expect(goWord(q)).toBeNull()
+  it('an agent that calls its question harmless changes nothing', () => {
+    const said = { ...Q, plain: PLAIN, harmless: true }
+    expect(pendingAsk(block(said))).toEqual(pendingAsk(block({ ...Q, plain: PLAIN })))
+    const c = parseStatusCall({ state: 'needs_you', summary: 's', ask: said })!
+    expect(c.ask).not.toHaveProperty('harmless')
+  })
+  // The review's table: what the Conductor may never answer by itself.
+  it.each(questions.risky.filter((q) => !/[\u0400-\u04ff]/.test(q.question)) as ChoiceSpec[])('askRisk finds: $question', (q) => {
+    expect(askRisk(q)).not.toBeNull()
   })
 
   it('agent_status carries it, also into a block the reply already has', () => {
