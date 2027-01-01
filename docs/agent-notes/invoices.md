@@ -38,8 +38,10 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
 - **The browser's own sign-in window** (`http-auth-guard.ts`) shuts agents out of a chat's pages, and these tools do not pass its gate in mcp.ts:
   `shutOut` asks before and after every look and file. **A page signed in to there stays shut for as long as it lives, blank or not**, so
   `leave` throws it away (`retireClosedPage`) and waits until the browser forgot the sign-in, also after Stop; before, every later company
-  was refused (#881). Its site stays closed to the chat (`isClosedSite`): marked `locked`, never "sign in, then press Get it". Another page of
-  the person's that holds the guard is left alone: `busy` says to close it. A held page is never
+  was refused (#881). **Whose page shut the chat out is asked of the page (`visitOf`: the very page, still there and held), never of the company
+  asked for now** (#882): the agent's own goes and its company is marked `locked`, then the next one opens in the same call; one of the person's stays and is
+  named (`busy`). `locked` never says "sign in, then press Get it": the site stays closed to the chat (`isClosedSite`). The wait is at most 15 s
+  (`LEAVE_MS`), then the row says `closing`; nothing is opened before that page is gone. A held page is never
   swapped for a new one (`pageFor`), which would not be held. Electron has one `onBeforeRequest` listener per session, so that guard and
   the hold both go through `page-requests.ts`: **never call `onBeforeRequest` on the browser's session yourself**.
 - **Downloads:** `fetchFile` is our own GET with the browser's sign-ins, each hop on the company's site; the paper has to name

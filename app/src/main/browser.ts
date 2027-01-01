@@ -2330,12 +2330,12 @@ export function pageFor(id: string, url: string): Electron.WebContents | undefin
  * the browser forgot that sign-in too. What was closed to this chat, its sites and addresses, stays closed. Only for a
  * page Superagent opened itself (invoices.ts): one the person opened is theirs to close.
  */
-export async function retireClosedPage(id: string): Promise<void> {
-  const old = getPaneWebContents(id)
-  if (!old) return
-  const ses = old.session
-  const page = pageFor(id, 'about:blank')
-  if (page && page !== old) showEmptyPage(id, page)
+export async function retireClosedPage(id: string, old: Electron.WebContents, ses: Electron.Session): Promise<void> {
+  // Another page can have its place by now, maybe the person's: that one is not touched.
+  if (getPaneWebContents(id) === old) {
+    const page = pageFor(id, 'about:blank')
+    if (page && page !== old) showEmptyPage(id, page)
+  }
   await signInsForgotten(ses)
 }
 

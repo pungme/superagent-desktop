@@ -15,7 +15,7 @@ import { shutsAgentsOut } from './browser-http-auth'
 import { askLeanClaude } from './claude/session'
 import { isGenerating, logBus } from './companion/log'
 import { externalBrowserForPane } from './external-browser'
-import { authHeld, isClosedSite } from './http-auth-guard'
+import { authHeld, heldPages, isClosedSite } from './http-auth-guard'
 import { csv, kindOf, markOf, nameIt, partName, putFile, savedFiles } from './invoice-files'
 import { beginMail, goOnMail, type MailDeps, type MailPass } from './invoice-mail'
 import { MAX_FILE } from './invoice-mime'
@@ -46,7 +46,7 @@ const PART_MS = 75_000
 
 /** Of the run that is on: gone with it. */
 const passes = new WeakMap<Run, MailPass<MailHead>>()
-interface Visit { row: string; site: string; hold: Hold; links: string[]; refused?: true }
+interface Visit { /** The page it was opened in. */ page: Electron.WebContents; row: string; site: string; hold: Hold; links: string[]; refused?: true }
 /** The company whose site is open, per run. */
 const visits = new WeakMap<Run, Visit>()
 
@@ -78,58 +78,89 @@ async function settled(wc: Electron.WebContents): Promise<void> {
   for (let i = 0; i < 30 && !wc.isDestroyed() && wc.isLoading(); i++) await pause(250)
 }
 
-const leaving = new Map<string, Promise<void>>()
+const leaving = new Map<string, { over: Promise<void>; since: number }>()
+/** So long a job waits for the page before to be gone. The browser can fail to say so for ever. */
+const LEAVE_MS = 15_000
 /**
  * Away from a company's site. One the person signed in to, in the browser's own window, stays shut to agents for as long
  * as the page lives, blank or not: so that page is thrown away too, or no other company could ever be opened (#881).
- * Only the page this agent opened: one of the person's own is left alone.
+ * Only the page this agent opened, known by itself and not by its place: one of the person's own is left alone.
  */
 function leave(chatId: string): Promise<void> {
   const pane = paneOf(chatId)
   const wc = getPaneWebContents(pane)
   const before = leaving.get(chatId)
-  if (!wc || !isHeld(wc)) return before ?? Promise.resolve()
-  const end = Promise.all([letGo(wc), before])
-    .then(() => retireClosedPage(pane))
+  if (!wc || !isHeld(wc)) return before?.over ?? Promise.resolve()
+  const ses = wc.session
+  const gone = letGo(wc)
+    .then(() => retireClosedPage(pane, wc, ses))
     .catch((e) => console.error('[invoices] a page was not left cleanly', (e as Error)?.name))
-    .finally(() => {
-      if (leaving.get(chatId) === end) leaving.delete(chatId)
-    })
-  leaving.set(chatId, end)
-  return end
+  const mine = { over: Promise.resolve(), since: before?.since ?? Date.now() }
+  mine.over = Promise.all([gone, before?.over]).then(() => {
+    if (leaving.get(chatId) === mine) leaving.delete(chatId)
+  })
+  leaving.set(chatId, mine)
+  return mine.over
+}
+/** Waits for the page before to be gone. False: it takes too long, and nothing is opened until it is. Stop ends the wait. */
+async function gone(g: Grip): Promise<boolean> {
+  const l = leaving.get(g.run.chatId)
+  if (!l) return true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await g.wait(Promise.race([l.over.then(() => true), new Promise<boolean>((r) => (timer = setTimeout(() => r(false), Math.max(0, l.since + LEAVE_MS - Date.now()))))]))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+/** The visit of this run, as long as the very page it was opened in is there and held: another in its place is not its. */
+function visitOf(run: Run): Visit | undefined {
+  const v = visits.get(run)
+  return v && getPaneWebContents(paneOf(run.chatId)) === v.page && isHeld(v.page) ? v : undefined
 }
 const LOCKED = 'That site uses the browser’s own sign-in, so it is closed to you. It is marked for the person. Go on with the next company.'
 /**
  * The browser's own username and password window (http-auth-guard.ts) shuts agents out of this chat's pages, and so
  * this one too, whose tools do not go through that gate by themselves. Asked before and after each look and file.
+ * Whose page did it is asked of the page, never of the company that is asked for now (#882): this agent's own goes,
+ * and its company is marked; then another company may go on. One of the person's stays, and nothing opens beside it.
  */
 async function shutOut(g: Grip, j: Job, row: string): Promise<Result | undefined> {
   const { id, chatId } = g.run
-  // The page before is still on its way out, maybe with a sign-in.
-  const before = leaving.get(chatId)
-  if (before) await g.wait(before)
-  if (!authHeld(paneOf(chatId))) return undefined
-  const wc = getPaneWebContents(paneOf(chatId))
-  // Another page of the person's did it: nothing here can, or may, close that.
-  if (visits.get(g.run)?.row !== row || !wc || !shutsAgentsOut(wc)) {
-    setWhy(id, j, row, 'busy')
-    return no('A page with the browser’s own sign-in is open, so nothing can be opened beside it now. It is marked for the person. Go on with the next company.')
+  const still = (): Result => {
+    setWhy(id, j, row, 'closing')
+    return no('A page with a sign-in is still closing, so nothing can be opened yet. It is marked for the person. Call invoices_finish.')
   }
-  visits.delete(g.run)
-  setWhy(id, j, row, 'locked')
-  await g.wait(leave(chatId))
-  return no(LOCKED)
+  if (!(await gone(g))) return still()
+  if (!authHeld(paneOf(chatId))) return undefined
+  const v = visitOf(g.run)
+  if (v && shutsAgentsOut(v.page)) {
+    visits.delete(g.run)
+    setWhy(id, j, v.row, 'locked')
+    void leave(chatId)
+    if (!(await gone(g))) return v.row === row ? no(LOCKED) : still()
+    if (v.row === row) return no(LOCKED)
+    if (!authHeld(paneOf(chatId))) return undefined
+  }
+  // No page does it: a sign-in the browser could not forget.
+  if (!heldPages().length) return still()
+  setWhy(id, j, row, 'busy')
+  return no('A page with the browser’s own sign-in is open, so nothing can be opened beside it now. It is marked for the person. Go on with the next company.')
 }
+const CLOSED = 'The page of that company is not open any more. Open it again with invoices_open and its id.'
 
 /** The page as the agent sees it. A site that keeps programs out is left at once, and stays left. */
 async function look(g: Grip, j: Job, v: Visit, from = 0): Promise<Result> {
   const { id, chatId } = g.run
   const shut = await shutOut(g, j, v.row)
   if (shut) return shut
-  const wc = pageOf(chatId)
+  if (visitOf(g.run) !== v) return no(CLOSED)
+  const wc = v.page
   const at = wc.getURL()
   const host = URL.canParse(at) ? new URL(at).hostname : ''
   const read = (await g.wait(auto.readPage(paneOf(chatId), from))) as { url: string; title: string; text: string; textMore?: string }
+  // What was read is of another page then, maybe the person's: it goes nowhere.
+  if (visitOf(g.run) !== v) return no(CLOSED)
   if (keepsOut(host) || saysKeepOut(read.text)) {
     v.refused = true
     void leave(chatId)
@@ -139,6 +170,7 @@ async function look(g: Grip, j: Job, v: Visit, from = 0): Promise<Result> {
   const found = (await g.wait(ask<{ links: { to: string; says: string }[]; presses: number }>(wc, LINKS))) ?? { links: [], presses: 0 }
   const since = await shutOut(g, j, v.row)
   if (since) return since
+  if (visitOf(g.run) !== v) return no(CLOSED)
   const shown = [...new Map(found.links.filter((l) => typeof l.to === 'string' && !followRefusal(l.to, v.site)).map((l) => [l.to, l])).values()].slice(0, 120)
   v.links = shown.map((l) => l.to)
   const off = v.hold.off && `The page wanted to lead on to ${v.hold.off}, which is not opened here. That is often a sign-in: then mark the company with invoices_mark, why sign_in.`
@@ -428,11 +460,16 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     const shut = await shutOut(g, j, a.id)
     if (shut) return shut
     const wc = pageOf(chatId)
+    // Its page went meanwhile, with a sign-in or by the person: this one is opened anew.
+    if (v && visitOf(g.run) !== v) {
+      if (a.link !== undefined) return no(CLOSED)
+      v = v.row === a.id || !visits.has(g.run) ? undefined : v
+    }
     // The one before was left without a word: said to the person as it is.
     if (v && v.row !== a.id && rowOf(j, v.row)?.state === 'fetching') setWhy(id, j, v.row, 'yours')
     if (v?.row !== a.id) {
       const hold = await g.wait(holdPage(wc, r.site))
-      v = { row: a.id, site: r.site, hold, links: [] }
+      v = { page: wc, row: a.id, site: r.site, hold, links: [] }
       visits.set(g.run, v)
     }
     tellMonth(id, 'sites')
@@ -440,6 +477,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     sayDoing(id, `Opening ${r.name}: ${r.site}`)
     v!.links = []
     v!.hold.off = undefined
+    if (visitOf(g.run) !== v) return no(CLOSED)
     try {
       await g.wait(auto.navigate(paneOf(chatId), url, { quiet: true }))
     } catch (e) {
@@ -448,6 +486,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
       if (asks) return asks
       return no(v!.hold.off ? `The page leads on to ${v!.hold.off}, which is not opened here. That is often a sign-in: mark the company with invoices_mark, why sign_in, or yours.` : 'That page did not open. Try another link, or mark it with invoices_mark, why unreachable.')
     }
+    if (visitOf(g.run) !== v) return no(CLOSED)
     await g.wait(settled(wc))
     return look(g, j, v!)
   })
@@ -467,7 +506,8 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (!url) return no('There is no link with that number on the page. Call invoices_look.')
     const shut = await shutOut(g, j, a.id)
     if (shut) return shut
-    const wc = pageOf(chatId)
+    if (visitOf(g.run) !== v) return no(CLOSED)
+    const wc = v.page
     sayDoing(id, `Downloading from ${r.name}`)
     const got = await g.wait(fetchFile(wc.session, url, { site: v.site, from: wc.getURL(), signal: g.signal }))
     const since = await shutOut(g, j, a.id)
@@ -520,7 +560,7 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
   tool('invoices_finish', 'table', 'The last step: writes the table and the zip beside the invoices and says how it stands. Say that sentence to the person, nothing more.', {}, async (g, j) => {
     const pass = passes.get(g.run)
     if (pass ? !pass.done : g.run.powers.includes('mail')) return no('Not all mails were looked at yet. Call invoices_from_mail again.')
-    for (const r of rowsOf(id, j.month)) if (r.state === 'fetching') setWhy(id, j, r.id, visits.get(g.run)?.row === r.id ? 'yours' : 'later')
+    for (const r of rowsOf(id, j.month)) if (r.state === 'fetching') setWhy(id, j, r.id, visits.get(g.run)?.row !== r.id ? 'later' : isClosedSite(paneOf(chatId), siteUrl(r.site)) ? 'locked' : 'yours')
     const s = sendersOf(id)
     for (const r of leftOut(id, j.month)) if (r.why === 'none' && s[r.key]) s[r.key].quiet = true
     saveSenders(id, s)
