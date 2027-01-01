@@ -423,10 +423,12 @@ import {
   createWatcher,
   describeWatches,
   listWatches,
+  readTold,
+  writeTold,
   type WatchAgent,
   type Watcher
 } from './conductor-watches'
-import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCond } from '../shared/conductor-watch'
+import { describeCond, newFacts, overlapFacts, parseTime, promiseReminderDue, waitsOnLoad, withTold, type WatchCond } from '../shared/conductor-watch'
 import { sleepingHint } from '../shared/agent-sleep'
 import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { loadRouted } from './routed-images'
@@ -2189,7 +2191,7 @@ const reminded = new Map<string, string>()
  * The promises that wait on this agent and are due a reminder for this turn ("what" (done when: …)),
  * marked as reminded. Only a turn that says where it stands, once per promise and state.
  */
-function duePromises(chatId: string, reply?: string): { title: string; due: string[] } | null {
+function duePromises(chatId: string, reply?: string): { title: string; due: string[]; accepted: () => void } | null {
   const info = conductorOfWorker(getDb(), chatId)
   if (!info) return null
   const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find(
@@ -2200,16 +2202,18 @@ function duePromises(chatId: string, reply?: string): { title: string; due: stri
     chatId
   })
   const turn = reply != null ? judgeReply(reply) : null
+  const receipts: [string, string][] = []
   const mine = turn
     ? all.filter((p) => {
         const k = `${chatId} ${p.key}`
         const r = promiseReminderDue(turn, p.key, reminded.get(k))
-        if (r.due) reminded.set(k, r.sig)
+        if (r.due) receipts.push([k, r.sig])
         return r.due
       })
     : all
   return {
     title: row?.title || 'A session',
+    accepted: () => { for (const [k, sig] of receipts) reminded.set(k, sig) },
     due: mine.map((p) => `"${p.what}" (done when: ${p.doneWhen})`)
   }
 }
@@ -2223,12 +2227,13 @@ export async function remindOfPromises(
     const info = conductorOfWorker(getDb(), chatId)
     const d = info ? duePromises(chatId, reply) : null
     if (!info || !d?.due.length) return
-    await send(
+    const sent = await send(
       info.chatId,
       `[Superagent] "${d.title}" just finished a turn. You promised: ${d.due.join(
         '; '
       )}. Check whether that is now true (its last reply, the files it saved, the commits on main). If so, do the follow-up now, tell the person, and close the promise; if not, keep it and reply with exactly [quiet] and nothing else.`
     )
+    if (sent.ok) d.accepted()
   } catch {
     // a reminder that cannot be sent is tried again on the next message
   }
@@ -2298,7 +2303,9 @@ function finishItemOf(
   )
   let promises: string[] = []
   try {
-    promises = duePromises(chatId, reply)?.due ?? []
+    const d = duePromises(chatId, reply)
+    promises = d?.due ?? []
+    d?.accepted()
   } catch {
     // no promise store in this run
   }
@@ -3016,11 +3023,21 @@ export async function considerCombined(
       )
     })
     if (!dec.check) return
+    // The list changes whenever an agent closes or finishes something else: no news for Main by itself.
+    const facts = overlapFacts(
+      dec.titles,
+      dec.shared,
+      edits.flatMap((e) => e.commits.filter((c) => c.files.some((f) => dec.shared.includes(f))).map((c) => c.key))
+    )
+    const told = readTold(db, info.chatId)
+    if (!newFacts(facts, told, Date.now()).length) return
     const sent = await send(
       info.chatId,
       combinedRequestText({ titles: dec.titles, shared: dec.shared })
     )
-    if (sent.ok) remember(db, info.workspaceId, key, 'fact', dec.signature)
+    if (!sent.ok) return
+    remember(db, info.workspaceId, key, 'fact', dec.signature)
+    writeTold(db, info.chatId, withTold(facts, readTold(db, info.chatId), Date.now()), Date.now())
   } catch {
     // a check that cannot be asked for is asked at the next finish
   }

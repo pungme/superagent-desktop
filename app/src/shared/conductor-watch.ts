@@ -1,4 +1,5 @@
 import { NO_SELF_ANSWER } from './awaits-person'
+import { waitsOnPerson } from './conductor-state'
 import type { PrWatchCond } from './pr-autofix'
 /**
  * Watches: what the Conductor waits for, checked by Superagent itself (no LLM) so Main is woken
@@ -562,4 +563,90 @@ export function promiseReminderDue(
     turn.state === 'needs-you' ||
     (turn.state === 'waiting' && !!turn.marked)
   return { due: standing && sig !== lastSig, sig }
+}
+
+/**
+ * One thing a notice tells a Main: `key` what it is about, `sig` how it stands. 2026-12: 1,801 automatic turns in two
+ * weeks ended in [quiet], many on a wait nobody here can move, told again. So a
+ * notice is its facts: it wakes Main when one of them is new, never because one is gone.
+ */
+export interface WakeFact {
+  key: string
+  sig: string
+}
+export type WakeTold = Record<string, { sig: string; at: number }>
+
+/** The slow check for what never changes: told again after this long, in case it is stuck. */
+export const NOTICE_SAFETY_MS = 6 * 60 * 60_000
+
+/** The facts Main does not know yet, or was told so long ago that it looks again. */
+export function newFacts(facts: WakeFact[], told: WakeTold, now: number): WakeFact[] {
+  return facts.filter((f) => {
+    const t = told[f.key]
+    return !t || t.sig !== f.sig || now < t.at || now - t.at >= NOTICE_SAFETY_MS
+  })
+}
+
+/** What Main knows after a notice reached it. What has not been true for a day is forgotten. */
+export function withTold(facts: WakeFact[], told: WakeTold, now: number): WakeTold {
+  const out: WakeTold = {}
+  for (const [k, v] of Object.entries(told)) if (now - v.at < 24 * 3600_000) out[k] = v
+  for (const f of facts) out[f.key] = { sig: f.sig, at: now }
+  return out
+}
+
+type Named = { ticket: number | null; title: string }
+const nameOf = (a: Named): string => (a.ticket != null ? `#${a.ticket}` : a.title)
+
+/** The day and hour a wait names ("2027-01-01 10:00", "past 11:00 on 2026-12-26"), the Mac's own time unless it says UTC. */
+function waitsUntil(why: string): number | null {
+  const d = /\b(\d{4})-(\d{2})-(\d{2})/.exec(why)
+  if (!d) return null
+  const t = /\b(\d{2}):(\d{2})(?::\d{2})?(Z|\s?UTC)?/.exec(why)
+  const at: [number, number, number, number, number] = [+d[1], +d[2] - 1, +d[3], +(t?.[1] ?? 0), +(t?.[2] ?? 0)]
+  return t?.[3] ? Date.UTC(...at) : new Date(...at).getTime()
+}
+
+/**
+ * A wait nobody here can move: the person, Apple, an hour that has not come. Said again it is no news. A
+ * simulator, a review, commits off main, an agent that stopped are not: those are Main's to move, so they
+ * are told as often as before (in two weeks replayed, Main acted on many of those repeats).
+ */
+export function outsideWait(why: string, now: number): boolean {
+  const w = why.trim()
+  // "the person's go; agent: 34 to take its copy down": half of it is Main's.
+  if (/\bagents?\s*:/i.test(w)) return false
+  // Something has to run meanwhile: an hourly check that stopped is exactly what the notice is for.
+  if (/\b(?:hourly|every \w+|watch|monitor\w*)\b/i.test(w)) return false
+  const until = waitsUntil(w)
+  if (until != null && until <= now) return false
+  return (
+    waitsOnPerson(w) ||
+    /^(?:time|person[ _]?action)\s*:/i.test(w) ||
+    /^your (?:go|part|answer)\b/i.test(w) ||
+    /\b(?:Apple|App Store|TestFlight)\b[^.;]*\breview\b|\breview\b[^.;]*\b(?:Apple|App Store)\b/i.test(w)
+  )
+}
+
+/** An agent gone quiet: on an outside wait it is that wait; else this stop, at this level of silence, as before. */
+export function silentFacts(
+  list: (Named & { waitsOn?: string; endedAt: number; failed: boolean; level: number })[],
+  now: number
+): WakeFact[] {
+  return list.map((a) => ({
+    key: `quiet:${nameOf(a)}`,
+    sig: a.waitsOn && !a.failed && outsideWait(a.waitsOn, now) ? steadyWhy(a.waitsOn) : `${a.endedAt}:${a.level}`
+  }))
+}
+
+/**
+ * Agents that changed the same files: another agent, another file or another commit in them is new. An agent
+ * that left the list, or one that finished without touching them, is not. `commits`: the ones that did.
+ */
+export function overlapFacts(titles: string[], shared: string[], commits: string[]): WakeFact[] {
+  return [
+    ...titles.map((t) => ({ key: `overlap agent:${t}`, sig: '' })),
+    ...shared.map((f) => ({ key: `overlap file:${f}`, sig: '' })),
+    ...commits.map((c) => ({ key: `overlap commit:${c}`, sig: '' }))
+  ]
 }
