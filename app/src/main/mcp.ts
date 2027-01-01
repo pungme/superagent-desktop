@@ -13,6 +13,8 @@ import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
+import { registerShipTools, shipAround, shipPane } from './ship-check'
+import { shipAppId } from './ship-guard'
 import { invoicesAppId, invoicesBeforeTool } from './invoices-guard'
 import { registerInvoiceTools } from './invoices'
 import { noteCreated } from './sim-created'
@@ -229,8 +231,11 @@ function scrubOutputs(server: McpServer, chatId: string | null, paneId: string):
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
-        out = (await inToolCall(chatId, String(args[0]), h, () =>
-          noteActing(chatId, String(args[0]), h, () => handler(...h))
+        out = (await shipAround(
+          chatId,
+          String(args[0]),
+          (h[0] ?? {}) as Record<string, unknown>,
+          () => inToolCall(chatId, String(args[0]), h, () => noteActing(chatId, String(args[0]), h, () => handler(...h))) as Promise<typeof out>
         )) as typeof out
       } catch (e) {
         if (e instanceof Error) e.message = scrub(e.message)
@@ -336,7 +341,9 @@ function buildServer(
    * so a tab the user opens to look something up is not taken over by the
    * agent's next navigate.
    */
+  const ownBrowser = isDesktop && !!shipAppId(CHAT_ID)
   const browserPane = (): string => {
+    if (ownBrowser) return shipPane(CHAT_ID!)
     if (!isDesktop) return agentChatTab(PANE_ID)
     const tab = activeDesktopTab()
     // A second net: an incognito chat does not drive the Computer (above), whose tabs' ids would not say so.
@@ -975,6 +982,8 @@ function buildServer(
       }
     }
   }
+
+  registerShipTools(server, { chatId: CHAT_ID, phone: async () => (await grabScreen()).buf })
 
   const sizeFor = async (): Promise<{ w: number; h: number }> => {
     const known = screenSize.get(simTarget(CHAT_ID))

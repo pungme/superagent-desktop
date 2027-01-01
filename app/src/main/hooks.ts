@@ -51,6 +51,7 @@ import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
 import { screenBeforeShell } from './screen-guard'
 import { dataCopyText, liveDataBeforeShell } from './live-data'
 import { userAppBeforeTool } from './user-app-guard'
+import { shipBeforeAgent } from './ship-guard'
 import { invoicesBeforeTool } from './invoices-guard'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL } from '../shared/agent-provider'
 import { backgroundCapVerdict } from '../shared/bg-tasks'
@@ -896,14 +897,15 @@ async function judgePreTool(
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
   const useId = typeof body.tool_use_id === 'string' ? body.tool_use_id : ''
-  const askHeld = async (what: string, why?: string): Promise<boolean> => {
+  const askHeld = async (what: string, why?: string, as?: string): Promise<boolean> => {
     if (useId) heldByHook.add(useId)
     const yes = await requestApproval(
       workspaceId,
       sessionId,
-      toolName,
+      as ?? toolName,
       what,
-      'guardrail',
+      // Words of its own, and no "for this turn".
+      as ? 'permission' : 'guardrail',
       undefined,
       false,
       why ? { ...life, why } : life
@@ -924,6 +926,9 @@ async function judgePreTool(
   // What the person keeps in their apps is not read off the disk (shared/user-app-guard.ts).
   const kept = userAppBeforeTool(toolName, body.tool_input, chatId, body.cwd)
   if (kept) return DENY_JSON(kept)
+  // Ship check looks and tries: no push, no release, no edit of the project (shared/ship-check.ts).
+  const checking = shipBeforeAgent(chatId, toolName, body.tool_input, typeof body.cwd === 'string' ? body.cwd : undefined)
+  if (checking && 'no' in checking) return DENY_JSON(checking.no)
   const bills = invoicesBeforeTool(chatId, toolName, body.tool_input)
   if (bills) return DENY_JSON(bills)
   // A test this agent is judged by is never edited by it (shared/judged-tests.ts).
@@ -976,6 +981,10 @@ async function judgePreTool(
   // An Apple Watch message started this turn: a release, deploy, merge, push to a main branch or
   // deletion is asked about, once, whatever the turn read (watch-turn.ts).
   const act = watchAct(chatId, toolName, body.tool_input, body.cwd)
+  const line = act ? WATCH_CARD_LINE : ''
+  // Not on Ship check's short list, and nothing that is always refused: the person says, each time.
+  if (checking?.as) return (await askHeld(checking.ask, undefined, checking.as)) ? '' : DENY_JSON(SHIP_DENY_REASON)
+  if (checking) return (await askHeld(line + toolPreview(toolName, body.tool_input) + (checking.note ? `\n# ${checking.note}` : ''), act ? watchWhy(act) : undefined)) ? '' : DENY_JSON(SHIP_DENY_REASON)
   if (act) {
     const yes = await askHeld(WATCH_CARD_LINE + toolPreview(toolName, body.tool_input), watchWhy(act))
     return yes ? '' : DENY_JSON(WATCH_DENY_REASON)
@@ -1014,6 +1023,8 @@ async function judgePreTool(
   return DENY_JSON(GATE_DENY_REASON)
 }
 
+const SHIP_DENY_REASON =
+  'Not allowed by the person. Do not try it another way: put what you could not do into "skipped", and go on.'
 /** What this tool call would do that the Watch message behind the turn does not allow, or null. */
 function watchAct(
   chatId: string | null | undefined,
@@ -1078,8 +1089,11 @@ async function decideAntigravityTool(
   if (live) return agyDecision('deny', live)
   const kept = userAppBeforeTool(call.name, call.input, chatId, undefined)
   if (kept) return agyDecision('deny', kept)
+  const checking = shipBeforeAgent(chatId, call.name, call.input)
+  if (checking && 'no' in checking) return agyDecision('deny', checking.no)
   const bills = invoicesBeforeTool(chatId, call.name, call.input)
   if (bills) return agyDecision('deny', bills)
+  if (checking) return (await (checking.as ? requestApproval(workspaceId, key, checking.as, checking.ask, 'permission') : requestApproval(workspaceId, key, call.name, preview))) ? agyDecision('allow') : agyDecision('deny', SHIP_DENY_REASON)
   const sim = await simulatorBeforeShell(call.name, call.input, chatId)
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)
@@ -1536,6 +1550,19 @@ const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop',
 
 type HookSettings = { hooks?: Record<string, unknown[]> } & Record<string, unknown>
 
+const PRE_TOOLS =
+  'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__invoices_(look|open)|mcp__cove-browser__mail_(accounts|search|read|draft|send)'
+
+/**
+ * Ship check's own conversation: every other tool is asked about too, whatever server or later version of
+ * the CLI brings it. Only there: each asked tool costs every chat a moment.
+ */
+export function everyToolHook(scriptPath = hookScriptPath(), platform: NodeJS.Platform = process.platform): Record<string, unknown> {
+  const longer = platform !== 'win32'
+  const cmd = hookCommand(scriptPath, 'PreToolUse', platform)
+  return { PreToolUse: [{ matcher: `^(?!(${PRE_TOOLS})$).+$`, hooks: [{ type: 'command', command: longer ? `${cmd} ${HOOK_WAIT_S}` : cmd, timeout: longer ? HOOK_WAIT_S * 2 : 600 }] }] }
+}
+
 /** Pure: additively merge Superagent's hooks into a settings object. Idempotent; preserves the user's own hooks. */
 export function mergeCoveHooks(
   settings: HookSettings,
@@ -1567,8 +1594,7 @@ export function mergeCoveHooks(
   // Grep and Glob are here for a chat in a folder of repos, whose search would
   // otherwise pass over every repo it only links to (copy-on-write.ts).
   addEntry('PreToolUse', {
-    matcher:
-      'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__invoices_(look|open)|mcp__cove-browser__mail_(accounts|search|read|draft|send)|' + WATCHED_MCP,
+    matcher: `${PRE_TOOLS}|${WATCHED_MCP}`,
     hooks: [asking('PreToolUse')]
   })
   // Real tool approvals, for chats running in the "Ask" mode: Claude Code asks

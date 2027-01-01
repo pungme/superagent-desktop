@@ -78,10 +78,12 @@ function useStarting(app: UserApp): Starting {
   return { busy, error, chat, go, connect, say: (text) => setError({ text, given: {} }) }
 }
 /** The words, with a mic; Return or the button sends them. */
-function Field({ label, button, busy, ready, first, extra, onEmpty, onSend }: {
+function Field({ label, button, busy, off, ready, first, extra, onEmpty, onSend }: {
   label: string
   button?: string
   busy: boolean
+  /** It cannot be started now, and why stands above. */
+  off?: boolean
   /** The button may be pressed without words. */
   ready?: boolean
   first?: boolean
@@ -97,6 +99,7 @@ function Field({ label, button, busy, ready, first, extra, onEmpty, onSend }: {
   }, [first])
   const words = text.trim()
   const send = (): void => {
+    if (off) return
     if (!words && !ready) return box.current?.focus()
     void onSend(words).then((ok) => ok && setText(''))
   }
@@ -118,7 +121,7 @@ function Field({ label, button, busy, ready, first, extra, onEmpty, onSend }: {
       <FieldMic field={() => box.current} setValue={setText} />
       {extra}
       {button && (
-        <button className="uapp-job" disabled={busy} onClick={(e) => (onEmpty && !words && !ready ? onEmpty(e.currentTarget) : send())}>
+        <button className="uapp-job" disabled={busy || off} onClick={(e) => (onEmpty && !words && !ready ? onEmpty(e.currentTarget) : send())}>
           {busy ? 'Starting…' : button}
         </button>
       )}
@@ -228,7 +231,7 @@ function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starti
       {shown.map((x) => (
         <p key={x.id} className="uapp-open" data-testid="app-open-item">
           <span>
-            <b>{x.text}</b> {!open?.button && <small>{HOW_FAR[x.how ?? 'open']}</small>}
+            {open?.before} <b>{x.text}</b> {!open?.button && <small>{HOW_FAR[x.how ?? 'open']}</small>}
           </span>
           <button className="uapp-stop" disabled={s.busy} onClick={() => void s.go({ item: x.id })}>
             {open?.button ?? button}
@@ -241,6 +244,45 @@ function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starti
         </button>
       )}
     </>
+  )
+}
+
+/**
+ * An app whose limits hold in Claude alone, on a Mac where Claude is not signed in: said before anything is
+ * pressed, with the way to connect it. Looks again when the person comes back to the window.
+ */
+function useNeedsClaude(job: AppAgent): boolean {
+  const [needs, setNeeds] = useState(false)
+  useEffect(() => {
+    if (job.only !== 'claude') return
+    let on = true
+    const look = (): void =>
+      void Promise.all([window.cove.envDetect(), window.cove.accountsList().catch(() => null)])
+        // An account added here counts as well as the one of the Mac's own Claude Code.
+        .then(([e, a]) => on && setNeeds(!e.claude?.loggedIn && !(e.claude?.installed && a?.claude.some((x) => x.kind !== 'login' && !x.needsAuth))))
+        .catch(() => undefined)
+    look()
+    window.addEventListener('focus', look)
+    // Connected in Settings, in this very window.
+    const t = needs ? setInterval(look, 4000) : undefined
+    return () => {
+      on = false
+      window.removeEventListener('focus', look)
+      clearInterval(t)
+    }
+  }, [job.only, needs])
+  return needs
+}
+function NeedsClaude({ app }: { app: UserApp }): React.JSX.Element {
+  return (
+    <p className="uapp-trouble" role="status" data-testid="app-needs-claude">
+      <span>
+        <b>{app.name} works with Claude only for now.</b> Its limits do not hold with other agents yet, and Claude is not connected on this Mac.
+      </span>
+      <button className="uapp-job" onClick={toAgents}>
+        Connect Claude
+      </button>
+    </p>
   )
 }
 
@@ -286,7 +328,10 @@ function PlaceIcon({ p }: { p: { id: string; path: string } }): React.JSX.Elemen
  * projects, and what changed in them this week). Superagent's own, not the page's: the page cannot start anything.
  */
 export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; children?: React.ReactNode }): React.JSX.Element {
-  const s = useStarting(app)
+  const needs = useNeedsClaude(job)
+  const starting = useStarting(app)
+  // Nothing to press that could not start.
+  const s = needs ? { ...starting, busy: true } : starting
   const [over, setOver] = useState(false)
   const [picked, setPicked] = useState<string[] | null>(null)
   const [pulse, setPulse] = useState<Record<string, number>>({})
@@ -330,11 +375,12 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
   // It answered without putting anything in, such as with a question: what is said next goes on with that.
   const goesOn = !!children
   return (
-    <div className={`uapp-first${over ? ' over' : ''}`} data-testid="app-first" {...dropping(ways.length > 0, setOver, give)}>
+    <div className={`uapp-first${over ? ' over' : ''}`} data-testid="app-first" {...dropping(ways.length > 0 && !needs, setOver, give)}>
       <div className="uapp-first-in">
         <AppTile app={app} size={68} />
         <h1>{start.title ?? line}</h1>
-        {g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} again={() => void s.go({ again: true })} busy={s.busy} />}
+        {!needs && g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} result={g.job.result} again={() => void s.go({ again: true })} busy={s.busy} />}
+        {needs && <NeedsClaude app={app} />}
         {children && (
           <div className="uapp-answered">
             {children}
@@ -345,7 +391,7 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
         )}
         {!start.open?.apart && <Waiting app={app} job={job} s={s} most={3} />}
         {some && (
-          <div className="uapp-projects" role="group" aria-label={start.many ? 'Projects for it' : 'Start with a project'}>
+          <div className={`uapp-projects${needs ? ' off' : ''}`} role="group" aria-label={start.many ? 'Projects for it' : 'Start with a project'}>
             {shown.map((p) => {
               const on = ticked.includes(p.path)
               const n = pulse[p.path]
@@ -372,7 +418,8 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
         {start.month && !goesOn ? <MonthStart app={app} job={job} s={s} first /> : <Field
           label={goesOn ? 'Answer, or say what to change' : start.hint}
           button={goesOn ? 'Send' : start.button}
-          busy={s.busy}
+          busy={starting.busy}
+          off={needs}
           ready={ticked.length > 0}
           first
           extra={!goesOn && more}
@@ -380,7 +427,7 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
           onSend={(words) => s.go({ words, ...given(ticked), ...(goesOn && !ticked.length ? { follow: true } : {}) })}
         />}
         <Problem s={s} />
-        {job.never && <p className="uapp-never">{job.never}</p>}
+        {(job.never || job.know) && <p className="uapp-never">{[job.never, ...(job.know ?? [])].filter(Boolean).join(' ')}</p>}
         {(!g?.blank || !(start.tiles || start.month)) && (
           <button className="uapp-act" onClick={() => showStart(app.id, 'page')}>
             {g?.blank ? 'Fill it in by hand' : 'Back to what is there'}
@@ -396,7 +443,9 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
  * its first job, or when one stopped, the box starts a new one.
  */
 export function AppStartField({ app, job, done, children }: { app: UserApp; job: AppAgent; done?: React.ReactNode; children?: React.ReactNode }): React.JSX.Element {
-  const s = useStarting(app)
+  const needs = useNeedsClaude(job)
+  const starting = useStarting(app)
+  const s = needs ? { ...starting, busy: true } : starting
   const [over, setOver] = useState(false)
   const { start } = job
   const g = app.agent
@@ -434,8 +483,9 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
     else if (!r) s.say('That file is not there any more.')
   }
   return (
-    <div className={`uapp-start${over ? ' over' : ''}`} data-testid="app-start" {...dropping(ways.length > 0, setOver, give)}>
-      {g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} again={() => void s.go({ again: true })} busy={s.busy} />}
+    <div className={`uapp-start${over ? ' over' : ''}`} data-testid="app-start" {...dropping(ways.length > 0 && !needs, setOver, give)}>
+      {needs && <NeedsClaude app={app} />}
+      {!needs && g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} result={g.job.result} again={() => void s.go({ again: true })} busy={s.busy} />}
       {(done || children) && (
         <div className="uapp-done">
           {done}
@@ -469,7 +519,8 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
       {start.month && !done ? <MonthStart app={app} job={job} s={s} /> : <Field
         label={done ? (job.follow ?? 'Ask about this, or say what to change') : start.hint}
         button={done ? 'Send' : start.button}
-        busy={s.busy}
+        busy={starting.busy}
+        off={needs}
         extra={
           ways.length > 0 &&
           !done && (
@@ -487,7 +538,7 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
 }
 
 /** Why it stopped, in plain words, and the one button that helps. */
-function Trouble({ trouble, what, found, again, busy }: { trouble: AppTrouble; what: string; found?: string; again: () => void; busy: boolean }): React.JSX.Element {
+function Trouble({ trouble, what, found, result, again, busy }: { trouble: AppTrouble; what: string; found?: string; result?: string; again: () => void; busy: boolean }): React.JSX.Element {
   const [nobody, setNobody] = useState(false)
   const [signing, setSigning] = useState(false)
   // An agent that never began may be one that was never signed in: only then is it worth asking.
@@ -508,6 +559,7 @@ function Trouble({ trouble, what, found, again, busy }: { trouble: AppTrouble; w
     <p className="uapp-trouble" role="alert" data-why={why}>
       <span>
         <b>{what}</b> {nobody ? 'It runs on Claude, Codex or Gemini, and none of them is signed in.' : trouble.text}
+        {result && <small> {result}.</small>}
         {found && <small> What it found so far is kept: {found}.</small>}
       </span>
       {why === 'signin' && (

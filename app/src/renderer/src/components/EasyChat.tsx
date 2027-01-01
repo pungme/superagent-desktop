@@ -36,7 +36,8 @@ import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus, refocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
-import { describeApproval, UPLOAD_TOOL } from '../../../shared/approval-words'
+import { CATALOG } from '../../../shared/app-catalog'
+import { describeApproval, SHIP_PAGE_TOOL, SHIP_SEND_TOOL, UPLOAD_TOOL } from '../../../shared/approval-words'
 import { isTodosTool, parseTodosCall } from '../../../shared/agent-todos'
 import {
   askBlockOf,
@@ -285,6 +286,8 @@ interface ChatMessage {
  * work silently reads as one that did nothing, and gets pressed again.
  */
 /** Whether thinking opens in full; the last choice made on any block. */
+/** Ship check's own questions: a reason in their own words, asked each time and never for the rest of a turn. */
+const SHIP_ASKS: readonly string[] = [SHIP_SEND_TOOL, SHIP_PAGE_TOOL]
 const THOUGHT_FULL_KEY = 'cove.thoughtFull'
 
 /**
@@ -3823,14 +3826,16 @@ export const EasyChat = memo(function EasyChat({
   // one backend: switching globally would orphan every other open conversation.
   const ownApp = useUserApps((s) => s.apps.find((a) => a.chatId === chatId))
   const receivedApp = !!ownApp && 'origin' in ownApp && ownApp.origin === 'received'
+  // Its agent is Claude and stays Claude: somebody else's app, or one whose limits hold nowhere else.
+  const claudeOnly = receivedApp || (!!ownApp && !!CATALOG.find((c) => c.id === ownApp.catalogId)?.agent?.only)
   const storedProvider = useStore((s) => s.chatProvider(workspaceId, chatId))
-  const provider = receivedApp ? 'claude' : storedProvider
+  const provider = claudeOnly ? 'claude' : storedProvider
   const effectiveModel = startModel(provider, undefined, chatModel ?? undefined, model) ?? ''
   const setChatProvider = useStore((s) => s.setChatProvider)
   useEffect(() => {
-    if (receivedApp && storedProvider !== 'claude')
+    if (claudeOnly && storedProvider !== 'claude')
       void setChatProvider(workspaceId, chatId, 'claude', false)
-  }, [receivedApp, storedProvider, workspaceId, chatId, setChatProvider])
+  }, [claudeOnly, storedProvider, workspaceId, chatId, setChatProvider])
   // Read again whenever the agent changes: a switch moves the pick with it (main
   // keeps each agent's own and restores it), whoever made it — the picker here,
   // the phone, or a limit that carried the chat on.
@@ -8652,7 +8657,7 @@ export const EasyChat = memo(function EasyChat({
    * chat continues rather than starting blank.
    */
   const pickProvider = (value: AgentProvider): void => {
-    if (receivedApp && value !== 'claude') return
+    if (claudeOnly && value !== 'claude') return
     setControlMenu(null)
     if (value === provider) return
     resumeIdRef.current = null
@@ -8690,7 +8695,7 @@ export const EasyChat = memo(function EasyChat({
   const pickByHand = (value: AgentProvider): void => {
     const cut =
       value !== provider &&
-      !(receivedApp && value !== 'claude') &&
+      !(claudeOnly && value !== 'claude') &&
       turnInFlightRef.current &&
       !takingOverRef.current &&
       !pendingSendsRef.current.length
@@ -9493,6 +9498,9 @@ export const EasyChat = memo(function EasyChat({
             {(() => {
               // What it is about, in words, before Approve (shared with the Conductor's cards).
               const words = describeApproval(guardHere.preview, guardHere.toolName)
+              // A question of its own words.
+              if (guardHere.toolName === SHIP_PAGE_TOOL)
+                return <strong data-testid="guard-line">{guardHere.preview.split('\n')[0]}</strong>
               return (
                 <strong data-testid="guard-line">
                   {guardHere.card?.once ?? agentName} {words.line.replace(/^Wants/, 'wants')}
@@ -9506,7 +9514,10 @@ export const EasyChat = memo(function EasyChat({
             })()}
           </div>
           <p className="easy-guard-why">
-            {guardHere.why
+            {/* Ship check's questions have their reason in their own words. */}
+            {SHIP_ASKS.includes(guardHere.toolName)
+              ? guardHere.preview.split('\n').slice(1).filter((l) => !l.startsWith('First: ')).join(' ')
+              : guardHere.why
               ? guardHere.why
               : guardHere.card?.once
                 ? guardHere.card.note
@@ -9515,7 +9526,7 @@ export const EasyChat = memo(function EasyChat({
                   : GUARD_WHY}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
-          <CommandPreview
+          {!SHIP_ASKS.includes(guardHere.toolName) && <CommandPreview
             key={guardHere.requestId}
             open={!!guardHere.card?.once || guardHere.kind === 'guardrail'}
             command={
@@ -9523,7 +9534,7 @@ export const EasyChat = memo(function EasyChat({
                 describeApproval(guardHere.preview, UPLOAD_TOOL).command) ||
               guardHere.preview
             }
-          />
+          />}
           <div className={`easy-guard-actions${guardPause.waiting ? ' wait' : ''}`} {...guardPause.handlers}>
             {/* The same answer as on the Conductor's strip and the agent's card (PermissionButtons):
                 Allow · Deny, with the keys, then "for the rest of this turn" as a quieter extra. */}
@@ -9534,7 +9545,7 @@ export const EasyChat = memo(function EasyChat({
               onAllow={() => resolveGuardrailAsk(guardHere.requestId, true, false)}
               onDeny={() => resolveGuardrailAsk(guardHere.requestId, false, false)}
               extra={
-                guardHere.why || guardHere.card?.once ? undefined : (
+                guardHere.why || guardHere.card?.once || SHIP_ASKS.includes(guardHere.toolName) ? undefined : (
                   <button
                     type="button"
                     className="perm-extra"
@@ -10376,7 +10387,7 @@ export const EasyChat = memo(function EasyChat({
           </button>
           {controlMenu === 'agent' && (
             <div className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu">
-              {AGENT_PROVIDERS.filter((p) => !receivedApp || p === 'claude').map((p) => {
+              {AGENT_PROVIDERS.filter((p) => !claudeOnly || p === 'claude').map((p) => {
                 const list = p === provider ? accounts.all : (accounts.byProvider[p] ?? [])
                 // An agent with a single account needs no row of its own for it.
                 const nested = list.length > 1
@@ -10544,7 +10555,7 @@ export const EasyChat = memo(function EasyChat({
                   </span>
                 </button>
               )}
-              {!receivedApp && appleRows && appleRows.length > 0 && (
+              {!claudeOnly && appleRows && appleRows.length > 0 && (
                 <>
                   <div className="easy-model-section" data-testid="apple-models">
                     Apple

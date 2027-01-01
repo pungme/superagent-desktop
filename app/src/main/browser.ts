@@ -1404,6 +1404,16 @@ function attachPaneView(pane: BrowserPane): void {
   refreshHttpAuth(pane.id)
 }
 
+/**
+ * Panes with a session and limits of their own, whoever makes or wakes them: never the person's signed-in
+ * browser, and nothing is loaded before `made` has set the limits (Ship check, main/ship-session.ts).
+ */
+const ownPanes = new Map<string, { partition: string; made: (wc: Electron.WebContents) => void }>()
+export function setOwnPane(id: string, own: { partition: string; made: (wc: Electron.WebContents) => void } | null): void {
+  if (own) ownPanes.set(id, own)
+  else ownPanes.delete(id)
+}
+
 export function createBrowserPane(
   window: BrowserWindow,
   id: string,
@@ -1411,6 +1421,7 @@ export function createBrowserPane(
   closed: string | null = null
 ): void {
   if (panes.has(id)) return
+  if (ownPanes.has(id)) return ensureOffscreenPane(window, id, partition)
   paneLog('create', id, partition)
   makePane(window, id, partition, false, closed ?? opensOn.get(id)?.by ?? null)
 }
@@ -1430,8 +1441,9 @@ function makePane(
 ): void {
   // Asked for just before its chat was deleted: nothing would ever close it.
   if (namesEndedIncognito(id)) return
-  // Decided here, where every page is made (shown, hidden, woken, revived), never by the window's word.
-  partition = profileFor(id, partition)
+  const own = ownPanes.get(id)
+  // Own panes keep their limits; incognito identity still forces an in-memory profile.
+  partition = profileFor(id, own?.partition ?? partition)
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
   const view = new WebContentsView({
     webPreferences: {
@@ -1446,7 +1458,8 @@ function makePane(
       disableHtmlFullscreenWindowResize: true
     }
   })
-  wireSession(view.webContents.session)
+  // Its own limits are the only ones there: ours would answer its downloads, permissions and pop-ups first.
+  if (!own) wireSession(view.webContents.session)
   view.setBackgroundColor('#ffffff')
   if (offscreen) view.setBounds({ x: -20000, y: -20000, width: 1280, height: 800 })
   // A native view isn't clipped by the card's CSS radius, so its corners are its
@@ -1456,7 +1469,7 @@ function makePane(
   // rounded bottom from the card showing beneath it. Default square; the
   // renderer sets the real value on the first bounds sync.
   view.setBorderRadius?.(0)
-  wireContextMenu(view, window)
+  if (!own) wireContextMenu(view, window)
 
   const pane: BrowserPane = { id, view, window, visible: false, partition, radius: 0 }
   if (offscreen) pane.offscreen = true
@@ -1465,13 +1478,22 @@ function makePane(
 
   const wc = view.webContents
   applyBrowserIdentity(wc)
-  watchHttpAuth(wc, id, window, 'pane', undefined, () => sendState(), closed)
+  // Nobody signs in on a page of its own: a server's password question is refused there, never shown to the person.
+  if (!own) watchHttpAuth(wc, id, window, 'pane', undefined, () => sendState(), closed)
   const sendState = (): void => {
     // A page that was thrown away (freshPage) says nothing more for this pane.
     if (window.isDestroyed() || panes.get(id)?.view !== view) return
     emitPaneState(id, wc, window)
   }
   watchPlace(window, id, wc)
+  if (own) {
+    // Only what the window shows of it. All below is for a page the person browses with: it opens pop-ups and tabs, fetches
+    // icons outside the page's session, lets the agent go for a Google sign-in, puts an error page in and brings a dead page back.
+    for (const e of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading'] as const) wc.on(e as 'did-stop-loading', sendState)
+    trackDocLoaded(id, wc, sendState)
+    wireBigEsc(id, wc)
+    return own.made(wc)
+  }
   watchPdf(id, wc, sendState)
   wc.on('did-navigate', sendState)
   wc.on('did-navigate', () => holdZoom(id))
@@ -1970,6 +1992,12 @@ export function ensureOffscreenPane(
 export function ensureBackgroundPane(window: BrowserWindow, paneId: string): void {
   if (panes.has(paneId)) return
   ensureOffscreenPane(window, paneId, SHARED_BROWSER_PARTITION)
+}
+
+/** The size a pane nobody has shown yet is laid out at (Ship check looks at a page as wide as a laptop shows it). */
+export function setUnseenSize(id: string, size: { width: number; height: number }): void {
+  const pane = panes.get(id)
+  if (pane && !pane.visible) pane.shown = size
 }
 
 /** A page went away: the ones still on screen may have carried its zoom. */

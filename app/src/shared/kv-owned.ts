@@ -14,6 +14,8 @@ const OWNED = [
   'promptLibrary.',
   // The PR auto-fix chats whose push guard is armed (main/pr-autofix.ts), kept across restarts.
   'prAutofix.',
+  // What each Ship check is about: its folder, its address (main/ship-state.ts).
+  'shipCheck.',
   // What Auto picked for each chat, and what it ran before (main/auto-model.ts).
   'model.auto.',
   'dot.enabled',

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  everyToolHook,
   mergeCoveHooks,
   removeCoveHooks,
   backgroundCapBeforeTool,
@@ -9,6 +10,15 @@ import { UNTRUSTED_READ_TOOLS } from './guardrail'
 import { MAX_BACKGROUND_TASKS } from '../shared/bg-tasks'
 
 const SCRIPT = '/Users/x/Library/Application Support/SuperAgent/cove-hook.sh'
+
+it('Ship check’s conversation is asked about every tool, once each', () => {
+  const [mine] = everyToolHook(SCRIPT, 'darwin').PreToolUse as { matcher: string }[]
+  const [all] = mergeCoveHooks({}, SCRIPT, 'darwin').hooks!.PreToolUse as { matcher: string }[]
+  // How Claude Code reads a matcher: a name or names between bars are exact, anything else is searched for.
+  const hears = (m: string, t: string): boolean => new RegExp(m === all.matcher ? `^(?:${m})$` : m).test(t)
+  for (const t of ['Bash', 'Read', 'Monitor', 'WebFetch', 'WebSearch', 'Task', 'Skill', 'mcp__claude_ai_Gmail__send', 'mcp__cove-browser__ship_look', 'mcp__cove-browser__browser_click', 'SomethingNew'])
+    expect([hears(mine.matcher, t), hears(all.matcher, t)].filter(Boolean), t).toHaveLength(1)
+})
 
 describe('mergeCoveHooks', () => {
   it('adds all events to an empty settings object', () => {

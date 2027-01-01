@@ -121,7 +121,7 @@ export function rig(): Rig {
         'quiet-launch.cjs'
       )
       copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
-      const app = await electron.launch({
+      const start = (): Promise<ElectronApplication> => electron.launch({
         // Playwright makes every page light unless told not to; an app must follow Superagent's own.
         colorScheme: null,
         args: ['--use-mock-keychain', '--password-store=basic', ...args, entry],
@@ -144,7 +144,16 @@ export function rig(): Rig {
           ...env
         }
       })
-      const page = await app.firstWindow()
+      let app = await start()
+      let page = await app.firstWindow({ timeout: 12_000 }).catch(() => null)
+      if (!page && !(await app.evaluate((e) => e.app.isReady()))) {
+        // Now and then macOS never tells a freshly started Electron that it is ready, always two runs
+        // side by side in the same second: none of our code has run yet. Only then is it started again.
+        console.log('[e2e] Electron never became ready: started once more')
+        app.process().kill('SIGKILL')
+        app = await start()
+      }
+      page ??= await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
       await page.evaluate(() => {
         localStorage.setItem('cove.onboarded', '1')

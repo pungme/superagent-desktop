@@ -34,6 +34,7 @@ import {
   takeAppFile
 } from './user-app-share'
 import { appPaths, keepVersion, listSource, newAppId, undoSteps, undoVersion, type AppPaths } from './user-app-files'
+import { waiting } from './user-app-hand'
 import {
   appPage,
   appStill,
@@ -85,11 +86,16 @@ import { setUserAppProbe } from './prompts'
 import { appDesign } from './user-app-design'
 import { setStaysOnAgent } from './accounts'
 import { receivedChatScope } from './user-app-guard'
+import { onlyClaude } from './ship-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
-import { shownFile, startApp, startState } from './user-app-start'
+import { givenJob, keptIn, shownFile, startApp, startState } from './user-app-start'
 import { registerExampleSteps } from './user-app-examples'
+import { registerShipSteps } from './ship-steps'
 import { stepsOf } from './user-app-steps'
+import { forgetShip, lookForRemoved, lookInStore, shipRecord } from './ship-record'
+import { shipResult, shipStep, shipWords } from './ship-result'
+import { SHIP_CHECK_ID } from '../shared/ship-check'
 import { changesThisWeek } from './project-pulse'
 import { INVOICES_ID } from '../shared/invoices'
 import { forgetInvoices } from './invoices-job'
@@ -111,6 +117,23 @@ export const pathsOf = (id: string): AppPaths => appPaths(root(), id)
 /** The chat's word for a deliberate Stop; the module is loaded late (it needs this one). */
 let stoppedAtOf = (_chatId: string): number => 0
 function agentState(a: AppRow, working: boolean): AppAgentState {
+  const g = stateOf(a, working)
+  if (a.catalogId !== SHIP_CHECK_ID) return g
+  // Above a Ship check stands Superagent's own result, never what its agent says of it.
+  const p = pathsOf(a.id)
+  let r: ReturnType<typeof shipResult>
+  let step = shipStep(undefined)
+  try {
+    if (working) step = shipStep(tailChatEvents(a.chatId, 6).at(-1))
+    lookForRemoved(a.id, () => lookInStore(p.data), () => waiting(p).flatMap((b) => b.put.checks ?? []).map((c) => String(c.id)))
+    r = shipResult(keptIn(p).lists, waiting(p), shipRecord(a.id))
+  } catch (e) {
+    console.error('[user-apps] could not read the result of a check', a.id, e)
+  }
+  if (!working && r && !r.over) void import('./ship-check').then((m) => !isGenerating(a.chatId) && m.markLeft(a.id, a.chatId)).catch((e) => console.error('[user-apps] could not mark a check that stopped', a.id, e))
+  return shipWords(g, r, step, givenJob(a.id, kvGet)?.text)
+}
+function stateOf(a: AppRow, working: boolean): AppAgentState {
   const wait = authWaitOf(a.chatId)
   try {
     const offer = stepsOf(a)?.offer?.(a)
@@ -240,7 +263,7 @@ export function setAppOwnTime(id: string, when: string | null): boolean {
  * from are written in one step: there is never half an app, or one whose origin is not known.
  */
 export function createUserApp(
-  o: { name: string; icon?: string; color?: string; provider?: AgentProvider },
+  o: { name: string; icon?: string; color?: string; provider?: AgentProvider; agent?: { only?: 'claude' } },
   staged?: { dir: string; origin: AppRow['origin']; sourceHash?: string }
 ): UserApp {
   let id = ''
@@ -258,6 +281,7 @@ export function createUserApp(
       const chatId = createChat(ensureDesktopWorkspace().workspaceId, p.files)
       // Somebody else's app is worked on by a confined Claude, whatever the default agent is.
       if (staged?.origin === 'received') setChatProvider(chatId, 'claude')
+      else if (o.agent?.only) setChatProvider(chatId, o.agent.only)
       else if (o.provider) setChatProvider(chatId, o.provider)
       setChatTitle(chatId, name)
       // Its name is the app's: never renamed from what is said in it.
@@ -297,7 +321,7 @@ function chatOf(a: AppRow): string {
     false,
     a.spaceId ?? undefined
   )
-  if (a.origin === 'received') setChatProvider(chatId, 'claude')
+  if (a.origin === 'received' || agentOf(a)?.only) setChatProvider(chatId, 'claude')
   setChatTitle(chatId, a.name)
   kvSet(`agentTitle.by:${chatId}`, 'person')
   setAppRow(getDb(), a.id, { chatId })
@@ -412,6 +436,10 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   forgetMac(id)
   dropOwnTime(getDb(), id)
   kvDel(`appJob:${id}`)
+  if (a.catalogId === SHIP_CHECK_ID) {
+    forgetShip(id)
+    kvDel(`shipCheck.${a.chatId}`)
+  }
   if (a.catalogId === INVOICES_ID) forgetInvoices(id)
   ;(await import('./meetings')).meetingsLeft(id)
   broadcastToWindows('routines:changed')
@@ -544,9 +572,10 @@ export function registerUserApps(): void {
     const a = appRow(getDb(), id)
     if (a && agentOf(a)) tellApps()
   })
+  registerShipSteps()
   if (process.env.COVE_E2E_QUIET) registerExampleSteps()
   setUserAppProbe(userAppPrompt)
-  setStaysOnAgent((chatId) => !!receivedChatScope(chatId))
+  setStaysOnAgent((chatId) => !!receivedChatScope(chatId) || onlyClaude(chatId))
   const winOf = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): BrowserWindow | null =>
     BrowserWindow.fromWebContents(e.sender)
 
@@ -591,6 +620,7 @@ export function registerUserApps(): void {
     const a = isAppId(String(id)) ? appRow(getDb(), String(id)) : undefined
     if (!a) return false
     const { stopFromDot } = await import('./companion/rpc')
+    if (a.catalogId === SHIP_CHECK_ID) (await import('./ship-check')).stopShipCheck(a.chatId)
     const done = await stopFromDot(a.chatId)
     tellApps()
     return done
@@ -698,6 +728,7 @@ export function registerUserApps(): void {
   logBus.on('busy', ({ chatId }: { chatId?: string }) => {
     const a = chatId ? appRowByChat(getDb(), chatId) : undefined
     if (!a) return
+    if (a.catalogId === SHIP_CHECK_ID) void import('./ship-check').then((m) => m.shipTurn(a.chatId))
     try {
       if (!listSource(pathsOf(a.id).files).over) keepVersion(pathsOf(a.id))
     } catch (e) {

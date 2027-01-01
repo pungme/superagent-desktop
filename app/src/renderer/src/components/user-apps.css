@@ -496,6 +496,7 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-first-in > .uapp-act { margin: 4px 0 0 -9px; }
 .uapp-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 8px; margin: 0 0 14px; }
 .uapp-projects button { display: grid; gap: 2px; min-width: 0; padding: 12px 14px; border: 1.5px solid var(--border); border-radius: 13px; background: none; color: var(--text-primary); text-align: left; font-size: 14px; }
+.uapp-projects.off button { opacity: .5; }
 .uapp-projects button:hover:not(:disabled) { background: var(--hover); }
 .uapp-projects button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .uapp-projects button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }

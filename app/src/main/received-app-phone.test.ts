@@ -52,7 +52,7 @@ vi.mock('./claude/session', async (actual) => ({ ...(await actual<object>()), st
 vi.mock('./codex/session', async (actual) => ({ ...(await actual<object>()), startCodexSession: start }))
 
 const store = await import('./store')
-const { addAppRow, ensureUserApps } = await import('./user-apps-store')
+const { addAppRow, ensureUserApps, setAppRow } = await import('./user-apps-store')
 const { handleRpc } = await import('./companion/rpc')
 
 let chatId: string
@@ -120,4 +120,22 @@ it("the person's own app takes the mode and the agent the phone picks, as before
   expect(h.runs.map((r) => [r.killed, r.opts.permissionMode])).toEqual([[true, 'bypassPermissions'], [false, 'plan']])
   expect(await handleRpc('chat.setAgent', { chatId, provider: 'codex' })).toEqual({ ok: true })
   expect([h.runs[1].killed, store.getChatProvider(chatId)]).toEqual([true, 'codex'])
+})
+
+it('Ship check runs on Claude alone, whatever the chat, the default or the phone names', async () => {
+  const id = (++n).toString(16).padStart(12, 'a')
+  addAppRow(store.getDb(), { id, chatId, name: 'Ship check', icon: 'check', color: 'green', spaceId: null, createdAt: 1, origin: 'ours' })
+  setAppRow(store.getDb(), id, { catalogId: 'ship-check' })
+  store.setChatProvider(chatId, 'codex')
+  await send('change-one', { model: 'gpt-5.5-codex' })
+  await reached([['change-one']])
+  expect(h.runs[0].opts.provider).toBe('claude')
+  expect(await handleRpc('chat.setAgent', { chatId, provider: 'codex' })).toMatchObject({ ok: false })
+  expect([h.runs[0].killed, store.getChatProvider(chatId)]).toEqual([false, 'claude'])
+  // Started from the window, naming the other agent.
+  const { startAgent } = await import('./agent')
+  h.runs = []
+  startAgent(null, { chatId, workspaceId: store.ensureDesktopWorkspace().workspaceId, cwd: h.dir, provider: 'codex', model: 'gpt-5.5-codex' } as never)
+  await vi.waitFor(() => expect(h.runs).toHaveLength(1))
+  expect(h.runs[0].opts.provider).toBe('claude')
 })

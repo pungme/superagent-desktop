@@ -3,6 +3,7 @@
  * person's own apps when added (main/user-app-catalog.ts); raise `version` when a page changes and
  * copies nobody edited follow. "Builds" is a feature of a project, shown here to explain and hide it.
  */
+import { SHIP_CHECK } from './ship-check'
 import { INVOICES } from './invoices'
 import type { AppColor, AppIcon } from './user-apps'
 
@@ -50,6 +51,10 @@ export interface AppAgent {
   uses: AppUse[]
   /** What it never does, or who has the last word, in one short sentence: "I write drafts. You send." Beside Get and on its first screen. */
   never?: string
+  /** What the person has to know before they start it, one plain sentence each: on its first screen and beside Get. */
+  know?: string[]
+  /** Its limits hold in one agent alone: its conversation runs on that one, whatever the default is. */
+  only?: 'claude'
   /** What it reads outside the app to do that, said on its page: true of `fill` and `own.job`. */
   reads: string
   /** It can do this by itself, once the person switches it on (main/user-app-own.ts). `when`: shared/app-schedule.ts. */
@@ -85,8 +90,9 @@ export interface AppStart {
    * (`button`, else the one above), the one `picked` in the page first. `typed`: what the person types becomes one.
    * `apart`: the button starts a conversation of its own, in the project it is about (AppSteps.apart), not a job here.
    * `month`: the field with its month, said beside its name.
+   * `before`: what stands before its words.
    */
-  open?: { list: string; text: string; month?: string; done: string; button?: string; say?: string; typed?: true; apart?: true }
+  open?: { list: string; text: string; month?: string; done: string; before?: string; button?: string; say?: string; typed?: true; apart?: true }
   /** The agent's own code says that its last job did not come to its end, whatever its agent said: the field of its newest entry (`at`). */
   over?: { list: string; field: string; is: string }
 }
@@ -127,6 +133,7 @@ const FOLDER = 'In a folder only read: never change, move, rename or delete anyt
 
 export const CATALOG: CatalogApp[] = [
   INVOICES,
+  SHIP_CHECK,
   {
     // Drawn and run by Superagent itself (components/inbox/, main/inbox/); its page is a line that says so.
     id: 'inbox',

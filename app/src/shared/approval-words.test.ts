@@ -1,7 +1,7 @@
 import { WATCH_CARD_LINE } from './watch-message'
 import { describe, expect, it } from 'vitest'
 import MAIN_RISKS from './approval-words.main-risks.json'
-import { UPLOAD_TOOL, describeApproval, describeShell, shortPath } from './approval-words'
+import { UPLOAD_TOOL, describeApproval, SHIP_PAGE_ASK, SHIP_PAGE_TOOL, describeShell, shortPath } from './approval-words'
 
 const ROOT = '/Users/me/HOBBY/superagent/.worktrees/wt-abc/superagent-desktop'
 
@@ -566,4 +566,11 @@ describe('a key for several commands', () => {
     )
     expect(key('Use the key “prod” in:\n/usr/bin/kubectl get pods\n\nRuns in /a')).toBe('Wants to use the key “prod”: kubectl get pods')
   })
+})
+
+it('Ship check’s one question says where the app would send first', () => {
+  const T = 'mcp__cove-browser__ship_send'
+  expect(describeApproval('Let Corner Cafe save and send while it is checked\nFirst: POST http://localhost:4173/orders\nWhy.', T).line).toBe('Wants to let Corner Cafe save and send. First: POST http://localhost:4173/orders')
+  expect(describeApproval('Press and type in Tea in the simulator while it is checked\nWhy.', T)).toMatchObject({ line: 'Wants to press and type in Tea in the simulator', risk: 'may send or pay' })
+  expect(describeApproval(SHIP_PAGE_ASK, SHIP_PAGE_TOOL).line).toBe('Wants to change the page of Ship check. It shows and keeps the results of your checks, and could change them.')
 })

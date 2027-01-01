@@ -780,6 +780,30 @@ function ensureDebugger(paneId: string, opts: Quiet = {}): WebContents {
   return contents
 }
 
+/** Runs before the page's own scripts, in every page and frame of this pane from now on. The pane has shown a page already. */
+export async function firstInEveryPage(paneId: string, source: string, everywhere = false): Promise<void> {
+  const contents = ensureDebugger(paneId, { quiet: true })
+  await contents.debugger.sendCommand('Page.enable')
+  await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source })
+  if (!everywhere) return
+  // A frame of another site has a process of its own, and a worker no page: each is held until it has it too.
+  const send = (m: string, p: object, sid?: string): Promise<unknown> => contents.debugger.sendCommand(m, p, sid)
+  const follow = (sid?: string): Promise<unknown> => send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sid)
+  contents.debugger.on('message', (_e, method, p) => {
+    if (method !== 'Target.attachedToTarget') return
+    const sid = p.sessionId as string
+    const page = p.targetInfo?.type === 'iframe'
+    void (async () => {
+      if (page) {
+        await send('Page.enable', {}, sid)
+        await send('Page.addScriptToEvaluateOnNewDocument', { source }, sid)
+      }
+      await Promise.all([send('Runtime.evaluate', { expression: source }, sid), follow(sid).catch(() => undefined), send('Runtime.runIfWaitingForDebugger', {}, sid)])
+    })().catch(() => undefined)
+  })
+  await follow()
+}
+
 /** Poll until `check` is true or the timeout elapses. Used to await a lazily-created pane. */
 async function pollUntil(check: () => boolean, timeoutMs: number): Promise<void> {
   const start = Date.now()
@@ -1946,12 +1970,28 @@ export async function history(
   }, paneId)
 }
 
+/**
+ * A pane whose Return is looked at first (Ship check, main/ship-check.ts): `before` runs after the key went down and
+ * before its character, reads what is in focus then, and throws to stop it; false: the key is done already. `after`
+ * throws when the page moved the focus in the last moment and nothing was pressed. Without one nothing changes.
+ */
+export interface ReturnGuard {
+  before: (key: string) => Promise<boolean>
+  after: () => Promise<void>
+}
+const returnGuards = new Map<string, ReturnGuard>()
+export const guardReturn = (paneId: string, guard: ReturnGuard | null): void =>
+  void (guard ? returnGuards.set(paneId, guard) : returnGuards.delete(paneId))
+
 export async function typeText(paneId: string, text: string): Promise<string> {
   return withoutStealingFocus(async () => {
     const page = await driver(paneId)
     agentInputAt.set(paneId, Date.now())
     for (const char of text) {
+      const guard = /[\r\n]/.test(char) ? returnGuards.get(paneId) : undefined
+      if (guard && !(await guard.before('Enter'))) continue
       await page.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: char })
+      await guard?.after()
     }
     return withDialogs(paneId, `typed ${text.length} characters`, 0)
   }, paneId)
@@ -1983,31 +2023,39 @@ async function pressKeyInner(paneId: string, key: string): Promise<string> {
   if (!k) throw new Error(`Unsupported key "${key}" (supported: ${Object.keys(codes).join(', ')})`)
   // Space is the one key here that also writes a character.
   const name = key === 'Space' ? ' ' : key
+  const guard = key === 'Enter' || key === 'Space' ? returnGuards.get(paneId) : undefined
   // Those two press the button in focus.
   if (key === 'Enter' || key === 'Space') await holdFileWindows(paneId, page)
   await asAgent(
     paneId,
     () =>
       page.sendCommand('Input.dispatchKeyEvent', {
-        type: key === 'Space' ? 'keyDown' : 'rawKeyDown',
+        type: key === 'Space' && !guard ? 'keyDown' : 'rawKeyDown',
         windowsVirtualKeyCode: k.keyCode,
         code: k.code,
         key: name,
-        ...(key === 'Space' ? { text: ' ' } : {})
+        ...(key === 'Space' && !guard ? { text: ' ' } : {})
       }),
     'keydown'
   )
-  await asAgent(
-    paneId,
-    () =>
-      page.sendCommand('Input.dispatchKeyEvent', {
-        type: 'keyUp',
-        windowsVirtualKeyCode: k.keyCode,
-        code: k.code,
-        key: name
-      }),
-    'keyup'
-  )
+  try {
+    // Its character, which presses what is in focus, only once that was looked at after the key went down.
+    if (guard && (await guard.before(key)))
+      await page.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: key === 'Space' ? ' ' : '\r' })
+  } finally {
+    await asAgent(
+      paneId,
+      () =>
+        page.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          windowsVirtualKeyCode: k.keyCode,
+          code: k.code,
+          key: name
+        }),
+      'keyup'
+    )
+  }
+  await guard?.after()
   return withDialogs(paneId, `pressed ${key}`)
 }
 

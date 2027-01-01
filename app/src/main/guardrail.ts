@@ -30,6 +30,7 @@ import { UPLOAD_TOOL, uploadPreview } from './upload-approval'
 // by the consent to use the Mac at all, and by the briefing in prompts.ts.)
 export const UNTRUSTED_READ_TOOLS: ReadonlySet<string> = new Set([
   'mcp__cove-browser__browser_read_page',
+  'mcp__cove-browser__ship_look',
   'mcp__cove-browser__invoices_look',
   'mcp__cove-browser__invoices_open',
   'mcp__cove-browser__mail_accounts',

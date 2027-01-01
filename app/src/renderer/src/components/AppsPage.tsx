@@ -432,7 +432,9 @@ export function AppsPage(): React.JSX.Element {
                 <p>
                   {c.runs ?? (c.self
                     ? 'What reads for it is started without tools, and its answer is thrown away if it uses one. Every send asks you first, whatever your permission setting.'
-                    : 'Its agent works with your current permission setting, like any chat.')}
+                    : c.agent!.only
+                      ? 'It works with Claude only for now, and these limits hold whatever your permission setting is.'
+                      : 'Its agent works with your current permission setting, like any chat.')}
                 </p>
               </>
             ) : (
@@ -441,6 +443,7 @@ export function AppsPage(): React.JSX.Element {
           </section>
           <section>
             <h2>Good to know</h2>
+            {c?.agent?.know?.map((k) => <p key={k}>{k}</p>)}
             <p>
               {c
                 ? 'Made by Superagent. New versions come with Superagent’s own updates.'

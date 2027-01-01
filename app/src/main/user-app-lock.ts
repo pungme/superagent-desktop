@@ -7,7 +7,7 @@ import type { BaseWindow, WebContents } from 'electron'
  * - the Mac's print window, the list of installed fonts, and writing the clipboard on a press.
  * Found by name, so what a newer engine adds to WebRTC goes too.
  */
-const TAKE_OUT = `(() => {
+export const TAKE_OUT = `(() => {
   for (const k of Object.getOwnPropertyNames(window))
     if (/^(webkit)?RTC|^queryLocalFonts$/.test(k)) delete window[k]
   const fixed = (on, k, value) => Object.defineProperty(on, k, { value, configurable: false, writable: false })

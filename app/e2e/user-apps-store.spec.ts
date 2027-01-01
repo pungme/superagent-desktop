@@ -117,9 +117,9 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await page.getByTestId('sidebar-apps').click()
       await expect(store.locator('.appsp-mine')).toHaveCount(5)
       await expect(store.locator('[data-app="bills"]').getByRole('button', { name: 'Open Bills' })).toBeVisible()
-      // Only Inbox is left: it has no page to use here, and inbox.spec.ts of its own.
-      await expect(store.getByRole('button', { name: /^Get / })).toHaveCount(1)
-      await expect(store.getByRole('button', { name: 'Get Inbox' })).toBeVisible()
+      // Left are those with specs of their own, and no others. (The card of "Get my invoices" begins with Get too.)
+      await expect(store.locator('button.appsp-get:not(.has)')).toHaveCount(3)
+      for (const name of ['Inbox', 'Get my invoices', 'Ship check']) await expect(store.getByRole('button', { name: `Get ${name}`, exact: true })).toBeVisible()
       // Theirs come first once they had some.
       await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your agents')
       await both('04-yours')
