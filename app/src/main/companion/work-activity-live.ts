@@ -18,6 +18,7 @@ import {
   WorkActivity,
   type WorkCount,
   type WorkItem,
+  type WorkNeed,
   type WorkPush,
   type WorkRegistration,
   type WorkStandby
@@ -66,23 +67,23 @@ function noteStarted(now: number): void {
  */
 export function countWork(
   tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork' | 'needsThePerson'> &
-    Partial<Pick<ConductorTools, 'promptSince' | 'waitsForChecks'>>,
+    Partial<Pick<ConductorTools, 'promptSince' | 'promptsOf' | 'waitsForChecks'>>,
   /** Filled with who they are, for the taller card. */
-  items: WorkItem[] = []
+  items: WorkItem[] = [],
+  /** Filled with everything that waits for the person: as many as `needsYou` says, and what a tap opens. */
+  needs: WorkNeed[] = []
 ): WorkCount {
   const c: WorkCount = { needsYou: 0, working: 0, ready: 0 }
   let waits = 0
   let checks = true
-  let needs: { chat: string; request?: string } | undefined
   let busy: { chat: string } | undefined
   let steps: { done: number; total: number } | undefined
   // Chats whose requests the list holds already: the Conductor's own is held inside its running turn.
   const listed = new Set<string>()
   for (const p of tools.conductorOverview()) {
-    for (const n of tools.needsThePerson(p.workspaceId)) {
-      c.needsYou++
-      listed.add(n.chatId)
-      needs ??= { chat: n.chatId, request: n.request }
+    for (const { chatId, ...n } of tools.needsThePerson(p.workspaceId)) {
+      listed.add(chatId)
+      needs.push({ chat: chatId, project: p.workspaceId, ...n })
     }
     c.working += p.working
     c.ready += p.ready ?? 0
@@ -91,52 +92,69 @@ export function countWork(
       checks &&= !!tools.waitsForChecks?.(p.workspaceId)
     }
     for (const a of tools.agentsAtWork(p.workspaceId)) {
-      if (a.state === 'needs-you' && !listed.has(a.chatId)) continue
+      if (a.state !== 'working') continue
       items.push({
         chat: a.chatId,
         project: p.workspaceId,
         title: a.title,
-        ...(a.state === 'working'
-          ? { state: 'work' as const, at: started.get(a.chatId)?.at }
-          : { state: 'ask' as const, kind: a.kind, at: a.askedAt }),
+        state: 'work',
+        at: started.get(a.chatId)?.at,
         done: a.done,
         total: a.total
       })
-      if (a.state !== 'working') continue
       busy ??= { chat: a.chatId }
       const { done, total } = a
       if (total && done !== undefined && done >= 0 && done <= total) steps ??= { done, total }
     }
   }
+  let conductors = 0
   for (const [chat, workspace] of generatingChats()) {
-    if (isIncognitoChat(chat) || conductorOfWorker(getDb(), chat)) continue
-    const waits = listed.has(chat) || hasPendingGate(chat)
-    items.push({
+    // What the list holds of it is there already: the Conductor's own request is held inside its running turn.
+    if (listed.has(chat) || isIncognitoChat(chat) || conductorOfWorker(getDb(), chat)) continue
+    const main = !!conductorOfMain(getDb(), chat)
+    const who = {
       chat,
       project: workspace ?? '',
-      ...(conductorOfMain(getDb(), chat)
-        ? { title: 'Conductor', main: true as const }
-        : { title: getChat(chat)?.title || 'Chat' }),
-      ...(waits
-        ? { state: 'ask' as const, kind: 'permission' as const, at: tools.promptSince?.(chat) }
-        : { state: 'work' as const, at: started.get(chat)?.at })
-    })
-    if (listed.has(chat)) continue
-    if (waits) {
-      c.needsYou++
-      needs ??= { chat }
-    } else {
-      c.working++
-      busy ??= { chat }
+      title: main ? 'Conductor' : getChat(chat)?.title || 'Chat',
+      ...(main ? { main: true as const } : {})
     }
+    if (hasPendingGate(chat)) {
+      const open = tools.promptsOf?.(chat) ?? []
+      for (const p of open.length ? open : [{ at: tools.promptSince?.(chat) }])
+        needs.push({ ...who, kind: 'permission', plain: true, ...p })
+      continue
+    }
+    items.push({ ...who, state: 'work', at: started.get(chat)?.at })
+    busy ??= { chat }
+    if (main) conductors++
+    else c.working++
   }
-  const open = needs ?? busy
+  // The app counts a Conductor's agents without the Conductor, so the card does too. Alone at work, it is the one.
+  if (!c.working) c.working = conductors
+  c.needsYou = needs.length
+  // One line for each who asks, with the first thing it waits for.
+  const asks = new Map<string, WorkItem>()
+  for (const { chat, project, title, kind, at, main } of needs) {
+    const old = asks.get(chat)
+    if (old && !(at !== undefined && (old.at === undefined || at < old.at))) continue
+    asks.set(chat, {
+      chat,
+      project,
+      title,
+      state: 'ask',
+      ...(kind && kind !== 'signIn' ? { kind } : {}),
+      at,
+      ...(main ? { main } : {})
+    })
+  }
+  items.push(...asks.values())
+  const open = needs[0] ?? busy
   return {
     ...c,
     waits: { waits, ...(waits && checks ? { checks: true as const } : {}) },
     ...(c.working === 1 && steps ? steps : {}),
     ...(open ? { chat: open.chat } : {}),
-    ...(needs?.request ? { request: needs.request } : {})
+    ...(needs[0]?.request ? { request: needs[0].request } : {})
   }
 }
 
@@ -170,11 +188,13 @@ export function startWorkActivity(
     (e: Error) => connLog(`live activity: ${e.message}`)
   )
   let items: WorkItem[] = []
+  let needs: WorkNeed[] = []
   noteStarted(Date.now())
   const w = (work = new WorkActivity(
     {
-      count: () => countWork(tools!, (items = [])),
+      count: () => countWork(tools!, (items = []), (needs = [])),
       items: () => items,
+      needs: () => needs,
       finished: (chat, at) => tools!.finishedAt(chat, at),
       push,
       battery: latestBattery,
@@ -289,7 +309,7 @@ export async function workActivityRpc(
   await conductor?.catch(() => undefined)
   if (!work || !tools)
     return { ok: false, error: { code: 'unavailable', message: 'not ready yet' } }
-  if (method !== 'activity.forget' && method !== 'activity.standby') await freshBattery().catch(() => undefined)
+  if (!['activity.forget', 'activity.standby', 'activity.needs'].includes(method)) await freshBattery().catch(() => undefined)
   switch (method) {
     case 'activity.facts':
       askedAt = Date.now()
@@ -301,6 +321,12 @@ export async function workActivityRpc(
           z.object({ titles: z.boolean() }).safeParse(params).data?.titles
         )
       }
+    // What a tap on the card opens: the very things its number counted, as they are now. Over the encrypted link.
+    case 'activity.needs': {
+      const needs: WorkNeed[] = []
+      countWork(tools, [], needs)
+      return { ok: true, result: { needs } }
+    }
     case 'activity.register': {
       const p = registerParams.safeParse(params)
       if (!p.success || !phone)

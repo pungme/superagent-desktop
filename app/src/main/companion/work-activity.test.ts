@@ -53,6 +53,7 @@ vi.mock('../conductor-tools', () => ({
   agentsAtWork: () => [],
   finishedAt: () => true,
   needsThePerson: () => [],
+  promptsOf: () => [{ request: 'r1', at: 5 }, { request: 'r2', at: 6 }],
   promptSince: () => undefined // no chat has an open prompt here
 }))
 vi.mock('./devices', () => ({ listDevices: () => [{ id: 'p1' }] }))
@@ -69,6 +70,7 @@ import {
   workPush,
   type WorkCount,
   type WorkItem,
+  type WorkNeed,
   type WorkPush,
   type WorkRegistration,
   type WorkStandby
@@ -453,7 +455,7 @@ describe('Live Activity from the Mac', () => {
     expect(sealWork(key, f).length).toBe(blob.length)
   })
 
-  it.each(['work-activity', 'work-activity-more', 'work-activity-rest', 'work-activity-mac', 'work-activity-cpu'])(
+  it.each(['work-activity', 'work-activity-more', 'work-activity-rest', 'work-activity-mac', 'work-activity-cpu', 'work-activity-words'])(
     'the fixture the phone opens too: %s',
     (name) => {
       const v = JSON.parse(
@@ -480,7 +482,7 @@ describe('what counts as working', () => {
       needsThePerson: () => needs
     }) as never
 
-  it('agents, the Conductor itself and ordinary chats; agents once; never an incognito chat', () => {
+  it('agents and ordinary chats; agents once; never an incognito chat, nor the Conductor beside its agents', () => {
     h.busy = [
       ['agent', 'w'],
       ['main', 'w'],
@@ -495,7 +497,48 @@ describe('what counts as working', () => {
         ready: 2
       })
     )
-    expect(c).toEqual({ needsYou: 0, working: 3, ready: 2, chat: 'agent', waits: { waits: 0 } })
+    expect(c).toEqual({ needsYou: 0, working: 2, ready: 2, chat: 'agent', waits: { waits: 0 } })
+  })
+  it('the Conductor alone at work is the one that works', () => {
+    h.busy = [['main', 'w']]
+    expect(countWork(tools([]))).toMatchObject({ needsYou: 0, working: 1, chat: 'main' })
+  })
+  it('ten that need the person are ten in the parts too, and ten behind a tap', () => {
+    // As on the person's Lock Screen: five agents "need you", and five more stand in the list under another state.
+    const q = (chatId: string, at: number): object => ({ chatId, title: chatId, id: `q:${chatId}`, kind: 'question', at })
+    const needs = [
+      { chatId: 'a1', title: 'a1', id: 'a:r1', kind: 'permission', request: 'r1', at: T - 2000 },
+      { chatId: 'a1', title: 'a1', id: 'a:r2', kind: 'permission', request: 'r2', at: T - 1000 },
+      ...['a2', 'a3', 'a4', 'a5', 'waiting', 'stopped', 'done'].map((c, i) => q(c, T - 9000 + i)),
+      { ...q('main', T - 20_000), main: true }
+    ]
+    h.busy = [['agent', 'w']]
+    h.workers.add('agent')
+    const at = ['a1', 'a2', 'a3', 'a4', 'a5'].map((chatId) => ({ chatId, state: 'needs-you' }))
+    const items: WorkItem[] = []
+    const open: WorkNeed[] = []
+    const c = countWork(tools([...at, { chatId: 'agent', state: 'working' }], { working: 1 }, needs), items, open)
+    expect(c).toMatchObject({ needsYou: 10, working: 1 })
+    expect(open).toHaveLength(10)
+    const s = new WorkSpans()
+    s.see(items, T, () => true)
+    expect(s.more(open)).toMatchObject({ questions: 8, permissions: 2, asked: T - 20_000, projects: 1 })
+    expect(s.more(open).rows![0]).toEqual({ title: 'main', state: 'ask', at: T - 20_000 })
+  })
+  it('two permissions of one chat are two', () => {
+    h.busy = [['solo', 'x']]
+    h.gates.add('solo')
+    const open: WorkNeed[] = []
+    const t = { ...(tools([]) as object), promptsOf: () => [{ request: 'r1', at: T }, { request: 'r2', at: T + 1 }] } as never
+    expect(countWork(t, [], open)).toMatchObject({ needsYou: 2, chat: 'solo', request: 'r1' })
+    expect(open[1]).toMatchObject({ request: 'r2', plain: true, title: 'Title of solo' })
+  })
+  it('a sign-in is none of the two kinds: no parts that do not add up', () => {
+    const s = new WorkSpans()
+    s.see([], T, () => true)
+    const more = s.more([{ kind: 'question', at: T }, { kind: 'signIn', at: T - 1 }])
+    expect(more).toMatchObject({ signIns: 1, asked: T - 1 })
+    expect(more).not.toHaveProperty('questions')
   })
   it('steps only for the one agent that works', () => {
     const c = countWork(
@@ -634,6 +677,45 @@ describe('the summary under the counts', () => {
     expect(s.more()).toMatchObject({ longest: T })
     s.see([item('a', 'work')], T + MIN)
     expect(s.more()).not.toHaveProperty('last')
+  })
+  it('how many finished: each once, the last hour while work goes on, all of it when it is over', () => {
+    const s = spans()
+    const main = item('main', 'work', { main: true })
+    const all = ['a', 'b', 'c', 'd'].map((c) => item(c, 'work'))
+    s.see([...all, main], T)
+    expect(s.more()).not.toHaveProperty('finished')
+    let now = T
+    const run = (items: WorkItem[], min: number): void => {
+      for (let i = 0; i < min; i++) s.see(items, (now += MIN))
+    }
+    run(all.slice(1), 10) // a and the Conductor are gone
+    expect(s.more().finished).toEqual({ n: 1, from: T })
+    run(all.slice(2), 55) // b as well; a is more than an hour ago
+    expect(s.more().finished).toEqual({ n: 1, from: now - 60 * MIN })
+    run([all[1], all[2]], 2) // b works again, d ends
+    expect(s.more().finished).toEqual({ n: 1, from: now - 60 * MIN })
+    run([], 2)
+    expect(s.more().finished).toEqual({ n: 4, from: T })
+  })
+  it('that an hour goes by is no reason to push', () => {
+    const { s, w } = setup()
+    const d = (w as unknown as { d: Record<string, unknown> }).d
+    d.finished = () => true
+    d.items = () => [item('a', 'work'), item('b', 'work')]
+    w.register(phone)
+    d.items = () => [item('a', 'work')]
+    const pass = (min: number): void => {
+      for (let i = 0; i < min; i++) {
+        s.now += MIN
+        w.look()
+      }
+    }
+    pass(5)
+    expect(w.facts().more!.finished!.n).toBe(1)
+    const before = s.sent.length
+    pass(60)
+    expect(w.facts().more).not.toHaveProperty('finished')
+    expect(s.sent.length - before).toBe((60 * MIN) / WORK.heartbeatMs)
   })
   it('a kind that is not known leaves the breakdown out rather than count wrong', () => {
     const s = spans()
@@ -1638,5 +1720,20 @@ describe('on this Mac', () => {
     await ask('activity.register', { token: phone.token, env: phone.env, key: phone.key })
     workActivityRevoked('p1')
     expect([h.kv.get(NAME), h.kv.get('companion.workActivity')]).toEqual(['', ''])
+  })
+  it('a tap on the card is told exactly what the number counted, and the facts say the same number', async () => {
+    startWorkActivity(() => true)
+    h.busy = [['solo', 'x']]
+    h.gates.add('solo')
+    const got = await workActivityRpc('activity.needs', {}, 'p1')
+    const facts = await workActivityRpc('activity.facts', {}, 'p1')
+    h.busy = []
+    h.gates.clear()
+    const needs = (got as { result: { needs: WorkNeed[] } }).result.needs
+    expect(needs).toMatchObject([
+      { chat: 'solo', request: 'r1', plain: true },
+      { chat: 'solo', request: 'r2', plain: true }
+    ])
+    expect(facts).toMatchObject({ ok: true, result: { needsYou: 2, more: { permissions: 2, asked: 5 } } })
   })
 })

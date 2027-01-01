@@ -263,10 +263,18 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
 - `mac` is the computer itself as of `at`: `{ battery?: { percent, pluggedIn } }`, `{}` for a Mac with none. Its presence lets the card say
   "Mac online" until `until`, so the last word on a card (`end`) leaves it out: nobody corrects that card any more. One reader:
   `battery.ts`, looked at every minute while a phone is connected or shows a card; a reading older than 2.5 minutes is not sent.
+- ONE list for "needs you" (2027-01-01: a card said "10 agents need you" and "5 questions"). `needsPerson` gives every open decision with its kind and
+  time, `countWork` adds the prompts of ordinary chats, and `needsYou`, `questions`, `permissions`, `signIns` and `asked` all come from that list
+  (`WorkNeed[]`). The smaller number had been only agents whose state is "needs you"; the Conductor's own questions, a second request of one agent
+  and questions of agents marked Waiting or Done were in the larger one only. `questions` and `permissions` are left out when a sign-in is among them.
+  `activity.needs` gives the phone the list itself when the person taps the card. `working` leaves the Conductors out, as the app's counts do,
+  unless nothing else runs.
+- `more.finished` `{n, from}`: who finished, each once: in the last hour while something runs, since the watch began when nothing does. Never a reason to
+  push (`toldOf`), because it changes by itself. Fixture `work-activity-words.json`.
 - `mac.cpu` (2027-01-01, "live activity should show cpu usage pls"): whole percent, all cores together, the average of the half minute before `at`
   (`companion/cpu.ts`, the kernel's counters through `os.cpus()`, no process; looked at every 5 s while a card is up, a start is due or an open
   app asked within 90 s). Only while something runs, sealed like the rest, and **never a reason to push**: with the app closed it is as old as the
-  last push, four minutes at most while the link holds, and the card says that age beside it. Left out after a sleep until two looks exist, on the
+  last push, four minutes at most while the link holds; after ten minutes the card drops it. Left out after a sleep until two looks exist, on the
   last word of a card, on a start push and when the Mac leaves. Fixture `work-activity-cpu.json`; tests `cpu.test.ts`, `work-activity.test.ts`.
 - A percent never causes a push. The charger in or out, and 20 % without it (`LOW_BATTERY`, the same number as on the phone), cause one each, at
   most one a minute, at priority 5 (no budget at Apple). The level goes along with the 4-minute heartbeat anyway.

@@ -82,12 +82,20 @@ export interface WorkMore {
   /** What waits for the person, when every one of them is known. */
   questions?: number
   permissions?: number
+  /** Accounts to sign in to again. With one of these the two above stay away: they would not add up to `needsYou`. */
+  signIns?: number
   /** Since when the first of them waits (ms). Absent when not known. */
   asked?: number
   /** Since when the one that is longest at work runs (ms). Absent when not known. */
   longest?: number
   /** When an agent last finished (ms): ready or done, or an ordinary chat whose turn ended by itself. */
   last?: number
+  /**
+   * How many agents and chats finished since `from` (ms), each once and only if it is not at work again. While something
+   * runs that is the last hour, or less when nobody watched for so long; when all is over, everything since the card's
+   * Mac began to watch. Never a reason to push.
+   */
+  finished?: { n: number; from: number }
   /** The few that matter most, only for a phone with titles on. */
   rows?: WorkRow[]
 }
@@ -115,7 +123,23 @@ export interface WorkItem {
   main?: true
 }
 
+/** One thing the person has to do, from the same list a tap opens. Stays on the Mac until a tap asks for it. */
+export interface WorkNeed {
+  chat: string
+  project: string
+  title: string
+  kind?: 'question' | 'permission' | 'signIn'
+  at?: number
+  /** As the phone's list of decisions names it. */
+  id?: string
+  request?: string
+  main?: true
+  /** A chat of its own, in no Conductor's list. */
+  plain?: true
+}
+
 export const ROWS = 3
+const HOUR = 3600_000
 const TITLE = 60
 
 /** Follows who works and who waits from look to look: since when, and who finished last. */
@@ -123,6 +147,9 @@ export class WorkSpans {
   /** `sure`: the time is known, not just that of the first look after a while. */
   private seen = new Map<string, { item: WorkItem; at: number; sure: boolean; gone?: number }>()
   private last: { at: number; chat: string; title: string } | undefined
+  /** Who finished when, since `from`. */
+  private done = new Map<string, number>()
+  private from = 0
   private looked: number | undefined
   /** How the last work of this stretch ended; several in one look count as one. */
   private ended: { at: number; chats: string[]; main: boolean; ok: boolean } | undefined
@@ -136,6 +163,8 @@ export class WorkSpans {
       this.seen.clear()
       this.last = undefined
       this.ended = undefined
+      this.done.clear()
+      this.from = now
     }
     // Work begins after a rest: how the time before ended says nothing about it.
     if (items.length && !this.seen.size) this.ended = undefined
@@ -157,6 +186,8 @@ export class WorkSpans {
       this.seen.delete(chat)
       // Off the list is also who waits for CI, was stopped or was closed.
       const ok = finished(chat, s.gone)
+      // The Conductor's own turns end all the time.
+      if (ok && s.item.state === 'work' && !s.item.main) this.done.set(chat, s.gone)
       if (ok && s.item.state === 'work' && s.gone >= (this.last?.at ?? 0))
         this.last = { at: s.gone, chat, title: s.item.title }
       this.end(chat, s.gone, !!s.item.main, ok)
@@ -184,7 +215,8 @@ export class WorkSpans {
     return !this.seen.size && !!this.ended?.ok
   }
 
-  more(): WorkMore {
+  /** `needs`: everything that waits for the person. Without it the items stand for it. */
+  more(needs?: Pick<WorkNeed, 'kind' | 'at'>[]): WorkMore {
     const here = [...this.seen.values()].filter((s) => s.gone === undefined)
     const of = (state: WorkItem['state']): typeof here =>
       here.filter((s) => s.item.state === state).sort((a, b) => a.at - b.at)
@@ -193,11 +225,21 @@ export class WorkSpans {
     // The first of them is only known when each one's time is.
     const first = (l: typeof here): number | undefined =>
       l.length && l.every((s) => s.sure) ? l[0].at : undefined
-    const asked = first(asks)
+    const waits: Pick<WorkNeed, 'kind' | 'at'>[] =
+      needs ?? asks.map((s) => ({ kind: s.item.kind, at: s.sure ? s.at : undefined }))
+    const asked =
+      waits.length && waits.every((n) => n.at !== undefined)
+        ? Math.min(...waits.map((n) => n.at!))
+        : undefined
     const longest = first(work)
-    const kinds = (k: WorkItem['kind']): number => asks.filter((s) => s.item.kind === k).length
+    const kinds = (k: WorkNeed['kind']): number => waits.filter((n) => n.kind === k).length
     const questions = kinds('question')
     const permissions = kinds('permission')
+    const signIns = kinds('signIn')
+    const now = this.looked ?? 0
+    const from = Math.max(this.from, now - (here.length ? HOUR : WORK.forgetMs))
+    const again = new Set(here.map((s) => s.item.chat))
+    const n = [...this.done].filter(([chat, at]) => at >= from && !again.has(chat)).length
     const row = (s: (typeof here)[number]): WorkRow => ({
       title: short(s.item.title),
       state: s.item.state,
@@ -212,10 +254,12 @@ export class WorkSpans {
       rows.push({ title: short(this.last.title), state: 'done', at: this.last.at })
     return {
       projects: new Set(work.map((s) => s.item.project).filter(Boolean)).size,
-      ...(asks.length && questions + permissions === asks.length ? { questions, permissions } : {}),
+      ...(waits.length && questions + permissions === waits.length ? { questions, permissions } : {}),
+      ...(signIns ? { signIns } : {}),
       ...(asked !== undefined ? { asked } : {}),
       ...(longest !== undefined ? { longest } : {}),
       ...(this.last ? { last: this.last.at } : {}),
+      ...(n ? { finished: { n, from } } : {}),
       rows
     }
   }
@@ -229,6 +273,9 @@ const short = (t: string): string => {
         .trimEnd() + '…'
     : c.join('')
 }
+
+/** The summary without what changes by itself as time goes on. */
+const toldOf = (m?: WorkMore): string => JSON.stringify({ ...m, finished: undefined })
 
 /** What one phone may be told: titles only by its person's choice. */
 export function forPhone(f: WorkFacts, titles: boolean | undefined): WorkFacts {
@@ -452,6 +499,8 @@ export interface WorkActivityDeps {
   count(): WorkCount
   /** Who works and who waits, as of the last count(). */
   items?(): WorkItem[]
+  /** Everything that waits for the person, as of the last count(). */
+  needs?(): WorkNeed[]
   /** This chat stopped working then: did it finish (and not wait, fail, or get stopped or closed)? */
   finished?(chat: string, at: number): boolean
   /** The Mac's battery now; null: it has none; undefined: not known. Without this nothing is said of the Mac. */
@@ -552,7 +601,7 @@ export class WorkActivity {
     const finished = !waits?.waits && this.spans.finished
     return {
       ...c,
-      ...(items ? { more: this.spans.more() } : {}),
+      ...(items ? { more: this.spans.more(this.d.needs?.()) } : {}),
       ...this.mac(c.working > 0),
       at: now,
       until: now + WORK.freshMs,
@@ -774,7 +823,7 @@ export class WorkActivity {
         )
       // "Finished" or "Nothing running", and who waits: the words at the top, so like a number.
       const rested = !!r.sent && JSON.stringify(r.sent.rest) !== JSON.stringify(facts.rest)
-      const told = !!r.sent && JSON.stringify(r.sent.more) !== JSON.stringify(facts.more)
+      const told = !!r.sent && toldOf(r.sent.more) !== toldOf(facts.more)
       // The charger in or out, or running low. At priority 5: no budget, and every later word carries it too.
       const power = !!r.sent && powerOf(r.sent) !== powerOf(facts)
       if (
