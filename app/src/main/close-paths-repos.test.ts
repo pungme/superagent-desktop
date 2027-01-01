@@ -469,6 +469,44 @@ describe('merging needs the person\'s go', () => {
     expect(onMain(b)).toBe(false)
   })
 
+  it('two merges called at once on one "merge it": one goes', async () => {
+    const [a, b] = [ready('first'), ready('second')]
+    said('main', 'merge it', Date.now() - 8_000, 'user')
+    const answers = await Promise.all([merge(a), merge(b)])
+    expect(answers.filter((t) => t.startsWith('Merged'))).toHaveLength(1)
+    expect([onMain(a), onMain(b)].filter(Boolean)).toHaveLength(1)
+  })
+
+  it('"merge them all" covers each; a merge that did not go through gives "merge it" back', async () => {
+    const [a, b, c] = [ready('first'), ready('second'), ready('third')]
+    said('main', 'merge them all', Date.now() - 8_000, 'user')
+    expect([await merge(a), await merge(b)].every((t) => t.startsWith('Merged'))).toBe(true)
+    said('main', 'stop', Date.now() - 7_000, 'user')
+    expect(await merge(c)).toMatch(/^Not merged/)
+    said('main', 'merge it', Date.now() - 6_000, 'user')
+    // The project has an edit of the person's in the way.
+    writeFileSync(join(proj, 'web', 'third.txt'), 'mine\n')
+    expect(await merge(c)).not.toMatch(/^Merged/)
+    rmSync(join(proj, 'web', 'third.txt'))
+    expect(await merge(ready('fourth'))).toMatch(/^Merged/)
+    expect(await merge(c)).toMatch(/^Not merged/)
+  })
+
+  it('moves no clone that git cannot read: refused, all of it stays', async () => {
+    const id = agent('with-clone', ['web'], (c) => {
+      writeFileSync(join(c, 'web', 'n.txt'), 'new\n')
+      commit(join(c, 'web'), 'work')
+      git(c, 'clone', '-q', join(proj, 'api'), join(c, 'mine'))
+      writeFileSync(join(c, 'mine', 'a.txt'), 'only here\n')
+      rmSync(join(c, 'mine', '.git', 'HEAD'))
+    })
+    said('main', `merge #${num(id)}`, Date.now() - 8_000, 'user')
+    expect(await merge(id)).toContain('could not be read, so nothing was merged')
+    expect(readFileSync(join(proj, '.worktrees', id, 'mine', 'a.txt'), 'utf8')).toBe('only here\n')
+    expect(existsSync(join(proj, 'mine'))).toBe(false)
+    expect(git(join(proj, 'web'), 'log', '--format=%s', 'main').trim()).toBe('start of web')
+  })
+
   it('says where it lands when that is not main', async () => {
     const id = agent('feature', ['web'], (c) => {
       writeFileSync(join(c, 'web', 'feature.txt'), 'new\n')

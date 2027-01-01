@@ -545,8 +545,8 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId)
         return said('That is this conversation; it cannot delete itself.', true)
-      const { copyStays } = await import('./chat-copy')
-      const kept = chat.cwd && inWorktree(chat.cwd) ? copyStays(chat.cwd, [chatId]) : undefined
+      const { copyStaysNow } = await import('./chat-copy')
+      const kept = chat.cwd && inWorktree(chat.cwd) ? await copyStaysNow(chat.cwd, [chatId]) : undefined
       const yes = await requestApproval(
         ctx.workspaceId,
         ctx.sessionId,

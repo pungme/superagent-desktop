@@ -22,6 +22,7 @@ import {
   createWorktree,
   gitBranch,
   gitDirFast,
+  gitReads,
   gitSubrepos,
   isAutoNamed,
   mergeWorktree,
@@ -41,6 +42,7 @@ import {
   looseEntries,
   lostRepos,
   readSetMeta,
+  reposBeside,
   repoSetRoot,
   setMembers,
   setMetaPath,
@@ -48,7 +50,7 @@ import {
   type SetMember
 } from './repo-set'
 import { madeWith, NOTE, noteRenamed } from './copy-branch'
-import { removeMetaOf, removeShellFolder } from './leftover-folder'
+import { isShellFolder, removeMetaOf, removeShellFolder } from './leftover-folder'
 import { noteLazyCut } from './lazy-copy'
 import { chatIdByCwd, getChat, getDb, setChatCwd, takePendingBranch } from './store'
 import { folderUse } from './folder-use'
@@ -641,6 +643,29 @@ export function copyUse(wtPath: string, leaving: readonly string[] = []): Folder
   }
 }
 
+/**
+ * The parts of a copy git cannot answer for: a lost repository (repo-set.ts), and one that only looks whole,
+ * with a broken index or without its HEAD, a clone of the agent's own included. Empty: all of it could be
+ * read. Null: not even the folder could be listed. A folder that is gone, or holds only links, holds nothing.
+ */
+export async function unreadParts(wtPath: string): Promise<string[] | null> {
+  if (!existsSync(wtPath)) return []
+  if (!isRepoSet(wtPath)) return isShellFolder(wtPath) || (await gitReads(wtPath)) ? [] : [basename(wtPath)]
+  const lost = lostRepos(wtPath)
+  if (!lost || lost.length) return lost
+  const parts = [...setMembers(wtPath), ...reposBeside(wtPath)]
+  const read = await Promise.all(parts.map((p) => gitReads(p.path)))
+  return parts.filter((_, i) => !read[i]).map((p) => p.name)
+}
+const isUnread = async (wtPath: string): Promise<boolean> => (await unreadParts(wtPath))?.length !== 0
+
+/** `copyStays`, and a copy that cannot be read stays too. For the words before a delete. */
+export const copyStaysNow = async (
+  wtPath: string,
+  leaving: readonly string[] = []
+): Promise<string | undefined> =>
+  copyStays(wtPath, leaving) ?? ((await isUnread(wtPath)) ? UNREAD_KEPT : undefined)
+
 /** Why this copy stays when these chats go, in words for the person; undefined when it goes with them. */
 export const copyStays = (wtPath: string, leaving: readonly string[] = []): string | undefined =>
   folderStaysWords(copyUse(wtPath, leaving))
@@ -701,6 +726,9 @@ async function takeCopyNow(
   }
   const how = { keepBranch: opts.keepBranch, mayGo }
   if (!mayGo()) return { removed: false, held }
+  // The last lock, whoever asked and whatever was read before: git is asked once more, and what nobody can
+  // read is never deleted, nor anything beside it.
+  if (await isUnread(wtPath)) return { removed: false, unread: true }
   if (!isRepoSet(wtPath)) {
     const ok = await removeWorktree(projectPath, wtPath, how)
     if (!ok && !mayGo()) return { removed: false, held }
@@ -710,9 +738,6 @@ async function takeCopyNow(
     removeMetaOf(wtPath)
     return { removed: ok || shell }
   }
-  // The last lock, whoever asked and whatever was read before: what nobody can read is never deleted, and
-  // neither is anything beside it.
-  if (hasLostRepos(wtPath)) return { removed: false, unread: true }
   const members = setMembers(wtPath)
   // Read while its repos are there: what the next one cut in it is called, should it stay.
   const meta = readSetMeta(wtPath) ?? setBranch(wtPath)
@@ -740,10 +765,17 @@ export interface CopyStatus {
   ahead: number
   /** The repos with something unkept, for a copy of several. */
   repos?: string[]
+  /** Part of it cannot be read, so it is never clean (`dirty` is set too) and the folder stays. */
+  unread?: true
 }
 
 /** Whether a chat's copy holds anything the user has not kept. */
 export async function copyStatus(projectPath: string, wtPath: string): Promise<CopyStatus> {
+  const [status, unread] = await Promise.all([statusOf(projectPath, wtPath), isUnread(wtPath)])
+  return unread ? { ...status, dirty: true, unread } : status
+}
+
+async function statusOf(projectPath: string, wtPath: string): Promise<CopyStatus> {
   if (!isRepoSet(wtPath)) return worktreeStatus(projectPath, wtPath)
   const members = setMembers(wtPath)
   const each = await Promise.all(members.map((m) => worktreeStatus(m.repo, m.path)))
@@ -876,8 +908,8 @@ export async function mergeCopy(
   // No worktree is a chat that changed no repo. What it wrote beside them, if
   // anything, is still its work and still goes home below.
   // One that cannot be read is no file of the chat's to move into the project: nothing is merged.
-  const lost = lostRepos(wtPath)
-  if (lost?.length !== 0) return { ok: false, reason: 'error', detail: UNREAD_REPO, repo: lost?.[0] }
+  const unread = await unreadParts(wtPath)
+  if (unread?.length !== 0) return { ok: false, reason: 'error', detail: UNREAD_REPO, repo: unread?.[0] }
   const members = setMembers(wtPath)
 
   const refusal = (
@@ -1086,7 +1118,7 @@ export function registerChatCopyIpc(): void {
   // `chatId`: the chat that goes with it (none for a branch row that has no chat).
   const leaves = (chatId: unknown): string[] => (typeof chatId === 'string' ? [chatId] : [])
   ipcMain.handle('worktree:stays', (_e, wtPath: string, chatId?: string) =>
-    copyStays(String(wtPath), leaves(chatId))
+    copyStaysNow(String(wtPath), leaves(chatId))
   )
   ipcMain.handle('worktree:remove', (_e, projectPath: string, wtPath: string, chatId?: string) =>
     removeAndSay(projectPath, wtPath, leaves(chatId))

@@ -1074,6 +1074,20 @@ export async function worktreeStatus(
 }
 
 /**
+ * Whether git can say what is in this repository or worktree at all: its own (git looks upward, so a folder
+ * without a readable `.git` is answered for by the project around it), with an index and a HEAD it can read.
+ */
+export async function gitReads(path: string): Promise<boolean> {
+  const top = await git(['rev-parse', '--show-toplevel'], path)
+  try {
+    if (top.code !== 0 || realpathSync(top.out.trim()) !== realpathSync(path)) return false
+  } catch {
+    return false
+  }
+  return (await git(STATUS, path)).code === 0
+}
+
+/**
  * The same question asked where "I could not tell" must not read as "nothing there": worktreeStatus
  * answers clean when git fails, and a folder that lost its .git answers for the project around it.
  * A folder that is gone holds nothing (removing it leaves its branch alone).

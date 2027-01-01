@@ -120,7 +120,7 @@ import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
 import { FOLDER_STAYED } from '../../shared/folder-stays'
-import { copyKind, copyStays, copyUse, cutChatBranch, removeAndSay } from '../chat-copy'
+import { copyKind, copyStaysNow, copyUse, cutChatBranch, removeAndSay } from '../chat-copy'
 import { deleteSettled, isBeingDeleted, stopAndWait } from '../chat-stop'
 import { deleteChatFromPhone } from './chat-delete'
 import { clearLazyCopy, lazyState, snapshotSharedFolder } from '../lazy-copy'
@@ -2402,7 +2402,7 @@ export async function deleteChatFully(
     !dying.cwd || !inWorktree(dying.cwd)
       ? undefined
       : opts.folderStays
-        ? { stays: copyStays(dying.cwd, [chatId]) ?? FOLDER_STAYED }
+        ? { stays: (await copyStaysNow(dying.cwd, [chatId])) ?? FOLDER_STAYED }
         : await removeAndSay(worktreeProject(dying.cwd), dying.cwd, [chatId])
   deleteChat(chatId)
   broadcastToWindows('projects:changed', {})

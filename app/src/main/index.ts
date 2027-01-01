@@ -270,7 +270,7 @@ registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
 import { startCopyShrink } from './copy-shrink'
 import { cleanupMode } from '../shared/conductor-cleanup'
-import { registerChatCopyIpc, copyStatus, copyStays, setChatCutProbe } from './chat-copy'
+import { registerChatCopyIpc, copyStatus, copyStays, copyStaysNow, setChatCutProbe } from './chat-copy'
 import {
   registerSimulatorIpc,
   stopAllSimStreams,
@@ -1207,7 +1207,7 @@ app.whenReady().then(async () => {
     p: { chatId: string; workspaceId: string }
   ): Promise<void> => {
     const cwd = getChat(p.chatId)?.cwd
-    const stays = cwd && inWorktree(cwd) ? copyStays(cwd, [p.chatId]) : undefined
+    const stays = cwd && inWorktree(cwd) ? await copyStaysNow(cwd, [p.chatId]) : undefined
     const { response } = await dialog.showMessageBox(win, {
       type: 'warning',
       buttons: [stays ? 'Delete chat' : 'Throw away', 'Cancel'],

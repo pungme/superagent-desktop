@@ -239,6 +239,39 @@ describe('the last chat in it', () => {
   )
 })
 
+describe('a folder git cannot read (review #912, B)', () => {
+  const index = (): string => join(git(copy, 'rev-parse', '--absolute-git-dir').trim(), 'index')
+  const UNREAD = 'Its folder could not be read, so the folder and its branch stay as they are.'
+  it.each(ways)('deleted from %s: it stays with its only copy of an edit', async (_n, remove) => {
+    const a = chat(copy, 'Broken')
+    writeFileSync(index(), 'garbage')
+    await remove(a)
+    untouched()
+  })
+  it('is never clean, and the person is told before and after', async () => {
+    const a = chat(copy, 'Broken')
+    writeFileSync(index(), 'garbage')
+    expect(await ipc('worktree:status', project, copy)).toMatchObject({ dirty: true, unread: true })
+    expect(await ipc('worktree:stays', copy, a)).toBe(UNREAD)
+    expect(await ipc('worktree:remove', project, copy, a)).toEqual({ removed: false, stays: UNREAD })
+    expect(await appTool('app_delete_chat', { chatId: a })).toContain(UNREAD)
+    expect(h.asked.join()).toContain(UNREAD)
+    expect(h.asked.join()).not.toContain('not kept')
+    untouched()
+  })
+  it('one that breaks between the question and the yes stays as well', async () => {
+    const a = chat(copy, 'Breaks')
+    h.onAsk = () => writeFileSync(index(), 'garbage')
+    expect(await appTool('app_delete_chat', { chatId: a })).toContain(UNREAD)
+    untouched()
+  })
+  it('a readable one says nothing of it', async () => {
+    const a = chat(copy, 'Fine')
+    expect(await ipc('worktree:stays', copy, a)).toBeUndefined()
+    expect(await ipc('worktree:status', project, copy)).toEqual({ dirty: true, ahead: 0 })
+  })
+})
+
 describe('a chat that starts between the question and the yes', () => {
   it('phone: asked about the changes, then Throw away', async () => {
     const a = chat(copy, 'Going')
