@@ -255,6 +255,16 @@ async function endLive(ses: Session): Promise<void> {
   ses.webRequest.onResponseStarted(null)
 }
 
+const endings = new Map<Session, Set<Promise<void>>>()
+/**
+ * The browser is told to forget a left page's sign-in, which takes a moment. This waits until nothing of that is under
+ * way in this browser session any more, also what began meanwhile. It does NOT say that all was forgotten: an ending
+ * is also over when the clearing failed, or when somebody signed in anew. The sites then stay closed to agents (`lives`).
+ */
+export async function signInsForgotten(ses: Session): Promise<void> {
+  for (let on = endings.get(ses); on?.size; on = endings.get(ses)) await Promise.all(on)
+}
+
 let registered = false
 let asked = 0
 const STOPPED_MS = 300
@@ -387,7 +397,17 @@ export function watchHttpAuth(
   const retire = (): void => {
     forgetHttpSecret(token)
     signed.clear()
-    if (signedAny) void endLive(ses)
+    if (signedAny) {
+      const on = endings.get(ses) ?? new Set()
+      endings.set(ses, on)
+      const end: Promise<void> = endLive(ses)
+        .catch(() => undefined) // Not known to be cleared: its sites stay closed.
+        .finally(() => {
+          on.delete(end)
+          if (!on.size && endings.get(ses) === on) endings.delete(ses)
+        })
+      on.add(end)
+    }
     signedAny = false
   }
   const answer = (raw: unknown): void => {

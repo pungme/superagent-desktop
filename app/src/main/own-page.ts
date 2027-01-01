@@ -36,8 +36,17 @@ export async function holdPage(wc: WebContents, site: string): Promise<Hold> {
   const w = watched.get(ses)
   if (w) w.n++
   else {
-    watched.set(ses, { n: 1, off: onPageRequest(ses, stops, true) })
-    ses.webRequest.onHeadersReceived(noWorkers)
+    let off: (() => void) | undefined
+    try {
+      off = onPageRequest(ses, stops, true)
+      ses.webRequest.onHeadersReceived(noWorkers)
+    } catch (e) {
+      // Nobody would hold it: then it is not held, and nothing is opened in it.
+      off?.()
+      held.delete(wc.id)
+      throw e
+    }
+    watched.set(ses, { n: 1, off })
   }
   const id = wc.id
   wc.once('destroyed', () => drop(id, ses))

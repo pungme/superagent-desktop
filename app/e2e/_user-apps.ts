@@ -36,8 +36,10 @@ const mcp = args.includes('--mcp-config') ? Object.values(JSON.parse(fs.readFile
 const wait = (n) => new Promise((r) => setTimeout(r, n))
 const speak = (content) => out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content: [content] } })
 async function work(plan) {
-  for (const [after, name, input] of plan.steps || []) {
+  for (const [after, name, input, file] of plan.steps || []) {
     await wait(after)
+    // Not before the test says so.
+    while (file && !fs.existsSync(file)) await wait(50)
     const id = 't' + Math.random()
     speak({ type: 'tool_use', id, name, input })
     let said = 'ok'

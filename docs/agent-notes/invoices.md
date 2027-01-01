@@ -36,7 +36,15 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
   earlier ordinary visit is the person's: it is not removed, and may send by itself, also after Stop. `followRefusal` picks the links. The word lists there only narrow
   it; they are not what protects. The rest is the person's ("Get it yourself"): saved into the month's folder, "Look again" takes it in.
 - **The browser's own sign-in window** (`http-auth-guard.ts`) shuts agents out of a chat's pages, and these tools do not pass its gate in mcp.ts:
-  `shutOut` asks before and after every look and file. A site that asks is marked for the person and left. A held page is never
+  `shutOut` asks before and after every look and file. **A page signed in to there stays shut for as long as it lives, blank or not**, so
+  `leave` throws it away (`retireClosedPage`) and waits until the browser forgot the sign-in, also after Stop; before, every later company
+  was refused (#881). **Whose page shut the chat out is asked of the page (`visitOf`: the very page, still there and held), never of the company
+  asked for now** (#882): the agent's own goes and its company is marked `locked`, then the next one opens in the same call; one of the person's stays and is
+  named (`busy`). `locked` never says "sign in, then press Get it": the site stays closed to the chat (`isClosedSite`). The wait is at most 15 s
+  (`LEAVE_MS`), then the row says `closing`; nothing is opened before that page is gone. **Limit, on purpose:** a browser that NEVER says
+  it forgot keeps this chat's later jobs shut until Superagent restarts (each call ends at once, in words). The guard is not released and the
+  work is not dropped on a timeout. When it ends late, all opens again by itself; other chats browse on meanwhile. What `invoices_download`
+  fetched is thrown away when its page went, asked after each wait. A held page is never
   swapped for a new one (`pageFor`), which would not be held. Electron has one `onBeforeRequest` listener per session, so that guard and
   the hold both go through `page-requests.ts`: **never call `onBeforeRequest` on the browser's session yourself**.
 - **Downloads:** `fetchFile` is our own GET with the browser's sign-ins, each hop on the company's site; the paper has to name
