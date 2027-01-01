@@ -26,6 +26,15 @@ export function clip(s: string, max = SHORT): string {
   return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t
 }
 
+/**
+ * What to add to a command cut by `clip`: its "…" alone is enough only for plain words, options and paths.
+ * A quote, a `$` or an operator out of sight is said.
+ */
+function unread(s: string, max = SHORT): string {
+  const t = s.replace(/\s+/g, ' ').trim()
+  return t.length > max && !/^[\w./:=, -]*$/.test(t.slice(clip(s, max).length - 1)) ? ' and more to read' : ''
+}
+
 /** A path as a person reads it: relative to the project when inside it, else its last parts. */
 export function shortPath(p: string, root?: string): string {
   let path = p.trim().replace(/^["']|["']$/g, '')
@@ -125,7 +134,8 @@ function readPlain(src: string): Cmd[] | null {
     const dollar = (quoted: boolean): boolean => {
       const sub = at(SUBST)
       const m = sub ?? at(NAME) ?? (quoted ? at(DOLLAR) : null)
-      if (!m) return false
+      // `$name[…]`: zsh reads what is in the brackets.
+      if (!m || (!sub && src[i + m[0].length] === '[')) return false
       if (sub) runs = true
       text.push(m[0])
       i += m[0].length
@@ -347,7 +357,8 @@ function isQuiet(c: Cmd, first: boolean): boolean {
     case 'echo':
       return true
     case 'printf':
-      return args.length > 0 && !args[0].startsWith('-')
+      // A number format (`%d`) reads its argument as a sum, which can run a command; `%n` sets a name.
+      return args.length > 0 && /^(?!-)([^%$]|%[sbq%])*$/.test(args[0])
     case 'set':
       return args.length > 0 && args.every((a) => /^([-+][a-zA-Z]+|pipefail|errexit|nounset)$/.test(a))
     case 'sleep':
@@ -424,7 +435,8 @@ const LANG: Record<string, string> = {
 
 /** "Python" when a command does nothing but run the code given in it (heredoc, `-c`, `-e`). */
 function interpreter(c: Cmd): string | undefined {
-  const base = verbOf(c).split('/').pop() ?? ''
+  // Only the Mac's own: `./python3` may be anything.
+  const base = verbOf(c).replace(/^(\/usr\/bin|\/bin|\/opt\/homebrew\/bin|\/usr\/local\/bin)\/(?=[^/]+$)/, '')
   const lang = LANG[base] ?? LANG[base.replace(/[\d.]+$/, '')]
   const args = c.words.slice(1).map((w) => w.text)
   if (!lang || doesMore(c)) return undefined
@@ -454,14 +466,15 @@ function sayFetch(args: string[]): string | undefined {
     if (FETCH_FLAG.test(a)) continue
     if (Object.hasOwn(FETCH_WITH, a)) {
       const value = args[++n] ?? ''
-      if (!FETCH_WITH[a].test(value)) return undefined
+      // `-H "X: $SECRET"`: what goes out with it is to be seen.
+      if (/[$`]/.test(value) || !FETCH_WITH[a].test(value)) return undefined
       if (/^(-d|--data)$/.test(a) || (a === '-X' && !/^(GET|HEAD)$/.test(value))) send = true
       continue
     }
     if (url || !/^https?:\/\/[^{}[\]\s]+$/.test(a)) return undefined
     url = a
   }
-  return url ? `Wants to ${send ? 'send to' : 'fetch'} ${clip(url, 52)}` : undefined
+  return url ? `Wants to ${send ? 'send to' : 'fetch'} ${clip(url, 52)}${unread(url, 52)}` : undefined
 }
 
 /** The plain-language line for one command. What it cannot say in words it shows as it is. `admin`: the tag says sudo. */
@@ -480,7 +493,7 @@ function sayCommand(c: Cmd, admin: boolean, root?: string): string {
     w = w.slice(1)
   }
   const one: Cmd = { ...c, words: w, raw }
-  const asItIs = `Wants to run: ${clip(raw)}`
+  const asItIs = `Wants to run: ${clip(raw)}${unread(raw)}`
   const lang = interpreter(one)
   if (lang) return `Wants to run a ${lang} script`
   if (doesMore(one) || one.doc !== undefined) return asItIs
@@ -493,20 +506,20 @@ function sayCommand(c: Cmd, admin: boolean, root?: string): string {
     const files = rm.filter((x, n) => (stop >= 0 && n > stop) || !x.startsWith('-'))
     const recursive = flags.some((x) => /^-[a-zA-Z]*[rR]/.test(x) || x === '--recursive')
     if (files.length === 1) {
-      const p = clip(shortPath(files[0], root), 100)
-      return recursive ? `Wants to remove ${p} and everything in it` : `Wants to remove ${p}`
+      const path = shortPath(files[0], root)
+      return `Wants to remove ${clip(path, 100)}${recursive ? ' and everything in it' : ''}${unread(path, 100)}`
     }
     if (files.length > 1) {
       const dirs = new Set(files.map((a) => (a.includes('/') ? a.slice(0, a.lastIndexOf('/')) : '.')))
       const where = dirs.size === 1 ? [...dirs][0] : ''
       const n = `${files.length} ${recursive ? 'items' : 'files'}`
       return where && where !== '.'
-        ? `Wants to remove ${n} in ${clip(shortPath(where, root), 100)}`
+        ? `Wants to remove ${n} in ${clip(shortPath(where, root), 100)}${unread(shortPath(where, root), 100)}`
         : `Wants to remove ${n}`
     }
   }
   if (verb === 'open' && args.length === 1 && /^https?:\/\//.test(args[0]))
-    return `Wants to open ${clip(args[0], 56)}`
+    return `Wants to open ${clip(args[0], 56)}${unread(args[0], 56)}`
   return (verb === 'curl' && sayFetch(args)) || asItIs
 }
 
@@ -527,6 +540,7 @@ const RISKS = [
   'deletes a tag',
   'changes what runs on this Mac',
   'writes outside the project',
+  'changes the owner',
   'changes permissions recursively',
   'pushes'
 ]
@@ -621,7 +635,8 @@ function riskOf(cmd: string, root?: string): string | undefined {
   if (/^(cargo|twine|gem|pod)$/.test(verb) && /\b(publish|upload|push|trunk\s+push)\b/.test(k))
     return 'publishes'
   if (verb === 'make' && /\b(deploy|release|publish|ship)\b/.test(k)) return 'publishes'
-  if (/^(dd|mkfs\S*|diskutil|shred|chown)$/.test(verb)) return 'changes the disk'
+  if (/^(dd|mkfs\S*|diskutil|shred)$/.test(verb)) return 'changes the disk'
+  if (verb === 'chown') return 'changes the owner'
   if (verb === 'chmod' && w.some((x) => /^-[a-zA-Z]*R/.test(x)))
     return 'changes permissions recursively'
   if (/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE\s+TABLE|DELETE\s+FROM)\b/i.test(k))
@@ -660,7 +675,8 @@ export function describeShell(script: string, root?: string): ApprovalWords {
     ...(risk ? { risk } : {})
   })
   const cmds = readPlain(text)
-  if (!cmds?.length) return say(startOf(text), worst(risksIn(text, root)))
+  if (!cmds?.length)
+    return say(startOf(text), worst([...risksIn(text, root), ...(/\bsudo\b/.test(text) ? ['runs as administrator'] : [])]))
 
   const found = cmds.flatMap((c) => [
     riskOf(c.raw, root),
@@ -689,10 +705,12 @@ export function describeShell(script: string, root?: string): ApprovalWords {
     } else if (!isQuiet(pipe[0], shown.length === 0)) shown.push(pipe[0])
     n = to
   }
+  // `docker exec c sudo make`: wherever it stands, in a text or a comment too.
+  if (/\bsudo\b/.test(text)) found.push('runs as administrator')
   const risk = worst(found)
   if (shown.length === 0) {
     const last = cmds.findLast((c) => !c.piped) ?? cmds[0]
-    return say(`Wants to run: ${clip(last.raw)}`, risk)
+    return say(`Wants to run: ${clip(last.raw)}${unread(last.raw)}`, risk)
   }
   // The first command that is not a read-only look is the point of the script when there is one
   // (`git status && git commit …` is about the commit); plain looks lead otherwise.
@@ -705,7 +723,7 @@ export function describeShell(script: string, root?: string): ApprovalWords {
   // `sudo` is left out of the name only when the tag beside it says so.
   const line = sayCommand(lead, risk === 'runs as administrator', root)
   const more = shown.length - 1
-  return say(more > 0 ? `${line} and ${more} more` : line, risk)
+  return say(more > 0 ? `${line}${line.endsWith(' to read') ? ',' : ''} and ${more} more` : line, risk)
 }
 
 /** A host cut from the front: its end is what says whose it is. */
