@@ -827,7 +827,7 @@ export function registerKeyTools(
       // A wide yes still counts once the command can be pinned. A pinned one never stands in for a wide one.
       const widely = vault().isAllowed(ids, hourOf.mark, true)
       const stands = (): boolean =>
-        !watch && !secret && (vault().isAllowed(ids, hourOf.mark, true) || (!wide && vault().isAllowed(ids, mark)))
+        !watch && (vault().isAllowed(ids, hourOf.mark, true) || (!wide && vault().isAllowed(ids, mark)))
       const before = stands()
       const inHour = !watch && !secret && !before && hourLeft(hourOf) > 0
       const said = before
@@ -858,7 +858,7 @@ export function registerKeyTools(
             extra.signal,
             USE_WAIT_MS
           )
-      const answer = (watch || secret) && (said === 'always' || said === 'hour') ? 'once' : said
+      const answer = watch && (said === 'always' || said === 'hour') ? 'once' : said
       if (answer === 'cancelled') return text('Not run: the call was cancelled.')
       if (answer === 'full')
         return text('Not run: this chat already has several such questions open. Wait for those.')
