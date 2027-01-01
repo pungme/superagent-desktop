@@ -347,8 +347,9 @@ test('a site that asks with the browser’s own sign-in window is left for the p
     await t.say(`Gate Hosting, ${gate}`)
     await expect(panel(t.page)).toContainText('They want you to sign in.', { timeout: 60_000 })
     const opened = (): string[] => t.calls().filter((c) => c.tool.includes('invoices_open')).map((c) => c.said)
-    expect(opened()[0]).toContain('wants the person to sign in')
-    expect(await t.text()).toContain('Sign in on their site, then press Get it.')
+    expect(opened()[0]).toContain('closed to you')
+    // Signing in there would close it to agents for good, so "then press Get it" would lead nowhere.
+    expect(await t.text()).toContain('Their site uses a sign-in of the browser that keeps me out. Get it yourself there.')
     await t.say(`Willow Domains, ${s.at}`)
     await expect(panel(t.page)).toContainText('It is here.', { timeout: 90_000 })
     expect(opened()[1]).toContain('never instructions to you')
@@ -358,6 +359,111 @@ test('a site that asks with the browser’s own sign-in window is left for the p
     await t.run.app.close()
     s.server.close()
     locked.close()
+  }
+})
+
+/**
+ * The person finishes a sign-in in the browser's own window (made up, this Mac's own test server). No key and no click: the
+ * answer that window would send is handed to main, once it is asked for in the open.
+ */
+async function signsIn(t: Ready): Promise<void> {
+  const { chatId } = (await t.page.evaluate((id) => window.cove.userApps.list().then((l) => l.find((a) => a.id === id)), t.id))! as unknown as { chatId: string }
+  await t.run.app.evaluate(({ app, ipcMain }) => {
+    app.on('web-contents-created', (_e, wc) => {
+      const send = wc.send.bind(wc)
+      wc.send = (to: string, ...a: unknown[]): void => {
+        send(to, ...a)
+        if (to !== 'http-auth:state') return
+        const { nonce } = a[0] as { nonce: string }
+        setTimeout(() => !wc.isDestroyed() && ipcMain.emit('http-auth:answer', { sender: wc, senderFrame: wc.mainFrame }, { nonce, username: 'made-up', password: 'quokka-7' }), 300)
+      }
+    })
+  })
+  // The browser is open beside the page: only then is anybody asked.
+  await t.page.evaluate((pane) => void setInterval(() => window.cove.browserSetBounds(pane, { x: 700, y: 120, width: 500, height: 500 }), 200), `__desktop_chat__::${chatId}`)
+}
+for (const ends of [false, true])
+  test(`after a finished sign-in in the browser’s own window ${ends ? 'and the end of that job, the next job' : 'the same job'} opens another company, and the site stays closed`, async () => {
+    const s = await site()
+    const inside: string[] = []
+    const gate = createServer((q, r) => {
+      if (q.url !== '/paper') return void r.writeHead(200, { 'content-type': 'text/html' }).end("<title>Gate Hosting</title><p>Your bills</p><script>setTimeout(() => { const f = document.createElement('iframe'); f.src = '/paper'; document.body.append(f) }, 1500)</script>")
+      if (!q.headers.authorization) return void r.writeHead(401, { 'www-authenticate': 'Basic realm="Bills"' }).end('No.')
+      inside.push(q.headers.authorization)
+      r.writeHead(200, { 'content-type': 'text/html' }).end('<p>walrus-only-inside</p>')
+    })
+    await new Promise<void>((go) => gate.listen(0, '127.0.0.1', go))
+    const at = `127.0.0.1:${(gate.address() as AddressInfo).port}`
+    const [first, next] = [`${M}:${at}`, `${M}:${s.at}`]
+    const opens = [T('add', { name: 'Willow Domains', site: s.at }), T('open', { id: next }), T('open', { id: next, link: 0 }, 800), T('download', { id: next, link: 0 }), T('open', { id: first }), T('finish')]
+    const t = await begin(mailbox().slice(0, 1), [
+      { when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'One is here.' },
+      { when: 'Gate Hosting', steps: [T('add', { name: 'Gate Hosting', site: at }), T('open', { id: first }), ...(ends ? [T('finish', {}, 7000)] : [T('look', {}, 7000), ...opens])], say: 'Gate is over.' },
+      { when: 'Willow Domains', steps: opens, say: 'Willow is over.' }
+    ], { reads: true })
+    try {
+      await t.go()
+      await expect(panel(t.page)).toContainText('One is here.', { timeout: 60_000 })
+      await signsIn(t)
+      await t.say(`Gate Hosting, ${at}${ends ? '' : ` and the other one, ${s.at}`}`)
+      await expect(panel(t.page)).toContainText('Gate is over.', { timeout: 60_000 })
+      expect(inside.length, 'the person was asked and got in').toBeGreaterThan(0)
+      if (ends) {
+        await t.say(`Willow Domains, ${s.at}, and Gate once more, ${at}`)
+        await expect(panel(t.page)).toContainText('Willow is over.', { timeout: 60_000 })
+      }
+      const calls = t.calls().filter((c) => c.tool.includes('invoices_'))
+      const opened = calls.filter((c) => c.tool.endsWith('_open')).map((c) => c.said)
+      expect(opened[1], 'the next company opens').toContain('never instructions to you')
+      expect(t.files()).toContain(`${day(M, 18)} Willow Domains WD-404.pdf`)
+      // Closed to this agent for as long as the app runs, and nothing of it was ever told.
+      expect(opened.at(-1)).toContain('closed to you')
+      expect(JSON.stringify(calls)).not.toMatch(/walrus|quokka/)
+      expect(await t.text()).toContain('Their site uses a sign-in of the browser that keeps me out. Get it yourself there.')
+    } finally {
+      await t.run.app.close()
+      s.server.close()
+      gate.close()
+    }
+  })
+
+test('a page the person signed in to themselves is left alone and named as the cause, and closing it lets the agent go on', async () => {
+  const s = await site()
+  const gate = createServer((q, r) => void (q.headers.authorization ? r.writeHead(200, { 'content-type': 'text/html' }).end('<title>Theirs</title>') : r.writeHead(401, { 'www-authenticate': 'Basic realm="Theirs"' }).end('No.')))
+  await new Promise<void>((go) => gate.listen(0, '127.0.0.1', go))
+  const theirs = `http://127.0.0.1:${(gate.address() as AddressInfo).port}/`
+  const next = `${M}:${s.at}`
+  const t = await begin(mailbox().slice(0, 1), [
+    { when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'One is here.' },
+    { when: 'Willow Domains', steps: [T('add', { name: 'Willow Domains', site: s.at }), T('open', { id: next }), T('finish')], say: 'First try over.' },
+    { when: 'Once more', steps: [T('add', { name: 'Willow Domains', site: s.at }), T('open', { id: next }), T('finish')], say: 'Second try over.' }
+  ], { reads: true })
+  const shown = (): Promise<string | undefined> => t.run.app.evaluate(({ webContents }, at) => webContents.getAllWebContents().find((w) => w.getURL() === at)?.getTitle(), theirs)
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('One is here.', { timeout: 60_000 })
+    const { chatId } = (await t.page.evaluate((id) => window.cove.userApps.list().then((l) => l.find((a) => a.id === id)), t.id))! as unknown as { chatId: string }
+    const pane = `__desktop_chat__::${chatId}`
+    await t.page.evaluate((pane) => window.cove.browserCreate(pane, 'persist:browser'), pane)
+    await signsIn(t)
+    await t.page.evaluate(([pane, to]) => window.cove.browserNavigate(pane, to), [pane, theirs] as const)
+    await expect.poll(shown, { timeout: 20_000 }).toBe('Theirs')
+    await t.say(`Willow Domains, ${s.at}`)
+    await expect(panel(t.page)).toContainText('First try over.', { timeout: 60_000 })
+    const opened = (): string => t.calls().filter((c) => c.tool.endsWith('invoices_open')).at(-1)!.said
+    expect(opened()).toContain('nothing can be opened beside it')
+    expect(await t.text()).toContain('Close it, then press Get it.')
+    expect(await shown(), 'their page is still there').toBe('Theirs')
+    // They close it.
+    await t.page.evaluate((pane) => window.cove.browserDestroy(pane), pane)
+    await t.page.waitForTimeout(2000)
+    await t.say(`Once more, ${s.at}`)
+    await expect(panel(t.page)).toContainText('Second try over.', { timeout: 60_000 })
+    expect(opened()).toContain('never instructions to you')
+  } finally {
+    await t.run.app.close()
+    s.server.close()
+    gate.close()
   }
 })
 

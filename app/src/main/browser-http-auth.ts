@@ -255,6 +255,10 @@ async function endLive(ses: Session): Promise<void> {
   ses.webRequest.onResponseStarted(null)
 }
 
+const endings = new Map<Session, Promise<void>>()
+/** The browser is told to forget a left page's sign-in, which takes a moment. Until then its sites count as signed in. */
+export const signInsForgotten = (ses: Session): Promise<void> => endings.get(ses) ?? Promise.resolve()
+
 let registered = false
 let asked = 0
 const STOPPED_MS = 300
@@ -387,7 +391,12 @@ export function watchHttpAuth(
   const retire = (): void => {
     forgetHttpSecret(token)
     signed.clear()
-    if (signedAny) void endLive(ses)
+    if (signedAny) {
+      const end = endLive(ses).finally(() => {
+        if (endings.get(ses) === end) endings.delete(ses)
+      })
+      endings.set(ses, end)
+    }
     signedAny = false
   }
   const answer = (raw: unknown): void => {

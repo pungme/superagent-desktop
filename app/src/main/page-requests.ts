@@ -1,7 +1,7 @@
 import type { Session } from 'electron'
 
 type Details = Electron.OnBeforeRequestListenerDetails
-/** True: this request does not leave. */
+/** True: this request does not leave. One that throws: neither does it. */
 type Rule = (d: Details) => boolean | void
 
 /**
@@ -12,12 +12,26 @@ type Rule = (d: Details) => boolean | void
  */
 const rules = new Map<Session, Rule[]>()
 
-/** Returns what takes it away again. */
+/** What went wrong, never for which address: an error can carry it in its words. */
+const failed = (what: string, e: unknown): void => console.error(`[page-requests] ${what}`, e instanceof Error ? e.name : typeof e)
+
+/** Whether this request stays here. A guard that cannot say so stops it. */
+function stopped(ses: Session, d: Details): boolean {
+  try {
+    // A copy: a rule may take itself away meanwhile.
+    return [...(rules.get(ses) ?? [])].some((rule) => rule(d) === true)
+  } catch (e) {
+    failed('a rule failed, so the request was stopped', e)
+    return true
+  }
+}
+
+/** Returns what takes it away again, which never throws. Throws itself when the browser takes no listener: then nothing is kept. */
 export function onPageRequest(ses: Session, rule: Rule, first = false): () => void {
   let all = rules.get(ses)
   if (!all) {
+    ses.webRequest.onBeforeRequest((d, answer) => answer(stopped(ses, d) ? { cancel: true } : {}))
     rules.set(ses, (all = []))
-    ses.webRequest.onBeforeRequest((d, answer) => answer(rules.get(ses)?.some((r) => r(d) === true) ? { cancel: true } : {}))
   }
   // Each its own, also when the same function is given twice.
   const mine: Rule = (d) => rule(d)
@@ -30,6 +44,11 @@ export function onPageRequest(ses: Session, rule: Rule, first = false): () => vo
     now.splice(at, 1)
     if (now.length) return
     rules.delete(ses)
-    ses.webRequest.onBeforeRequest(null)
+    try {
+      ses.webRequest.onBeforeRequest(null)
+    } catch (e) {
+      // The browser session is gone, or keeps a listener that lets everything through. The next one takes its place.
+      failed('the listener could not be taken away', e)
+    }
   }
 }

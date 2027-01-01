@@ -18,6 +18,7 @@ import {
   shutAddress,
   shutsAgentsOut,
   leavesClosedPage,
+  signInsForgotten,
   pageClosedBy,
   personRetriesHttpAuth,
   refreshHttpAuth,
@@ -2322,6 +2323,20 @@ export function pageFor(id: string, url: string): Electron.WebContents | undefin
   wc.on('did-stop-loading', nothing)
   wc.once('did-navigate', () => wc.removeListener('did-stop-loading', nothing))
   return wc
+}
+
+/**
+ * A page a sign-in shut to agents is thrown away with all it has, and an empty one is in its place (pageFor). Done once
+ * the browser forgot that sign-in too. What was closed to this chat, its sites and addresses, stays closed. Only for a
+ * page Superagent opened itself (invoices.ts): one the person opened is theirs to close.
+ */
+export async function retireClosedPage(id: string): Promise<void> {
+  const old = getPaneWebContents(id)
+  if (!old) return
+  const ses = old.session
+  const page = pageFor(id, 'about:blank')
+  if (page && page !== old) showEmptyPage(id, page)
+  await signInsForgotten(ses)
 }
 
 function showEmptyPage(id: string, wc: Electron.WebContents): void {
