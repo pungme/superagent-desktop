@@ -50,7 +50,7 @@ import {
 } from './pairing'
 import { watchStatuses, effectiveStatus } from './status'
 import { startReaper } from './reaper'
-import { startWorkActivity, workActivityLeaving } from './work-activity-live'
+import { startWorkActivity, workActivityCards, workActivityLeaving } from './work-activity-live'
 import {
   composePush,
   macOnlyPushDue,
@@ -257,7 +257,7 @@ export function startCompanion(): void {
   })
   // The Mac's battery, told to every phone when it changes.
   watchBattery(
-    () => [...conns.values()].filter((c) => c.authenticated).length,
+    () => [...conns.values()].filter((c) => c.authenticated).length + workActivityCards(),
     (battery) => {
       for (const c of conns.values()) if (c.authenticated) c.send({ t: 'battery', battery })
     }

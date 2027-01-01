@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto'
+import type { WireBattery } from '../../shared/companion-protocol'
 
 /**
  * The iPhone's Live Activity while the app is closed: is Superagent still working?
@@ -10,7 +11,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'crypto'
  *
  *   blob = base64( nonce(12, random) ‖ ciphertext ‖ tag(16) )   AES-256-GCM, AAD "sa-activity"
  *
- * Only counts, times and the ids a tap opens are in it: never a question or a command, and an agent's
+ * Only counts, times, the Mac's battery and the ids a tap opens are in it: never a question or a command, and an agent's
  * title only for a phone whose person turned titles on for the card (`titles` at registration).
  * The Swift side is Shared/WorkActivityAttributes.swift; both suites open the same fixture.
  */
@@ -38,6 +39,25 @@ export interface WorkFacts {
   more?: WorkMore
   /** Only when nothing runs and nobody asks. An older phone ignores it and says "Finished" as it always did. */
   rest?: WorkRest
+  /**
+   * The computer itself, as of `at`. Its presence says this Mac will speak again, so the card may call it
+   * online until `until`: the last word on a card (`end`) leaves it out. An older phone ignores it.
+   */
+  mac?: WorkMac
+}
+
+export interface WorkMac {
+  /** Absent: this Mac has none, or it was not read lately. */
+  battery?: WireBattery
+}
+
+/** At this percent without a charger the work may soon stop. The phone says "low" from the same number. */
+export const LOW_BATTERY = 20
+
+/** What about the battery is worth a push of its own: the charger, and running low. Never a percent. */
+const powerOf = (f: WorkFacts): string => {
+  const b = f.mac?.battery
+  return b ? (b.pluggedIn ? 'charger' : b.percent <= LOW_BATTERY ? 'low' : 'battery') : 'none'
 }
 
 /** Nothing runs: is it finished? */
@@ -319,6 +339,8 @@ export function workPush(
   priority: 5 | 10
 ): WorkPush {
   const s = (ms: number): number => Math.floor(ms / 1000)
+  // After this nobody corrects the card any more, and it may lie there for half an hour: nothing "online".
+  if (event === 'end') facts = { ...facts, mac: undefined }
   return {
     token: reg.token,
     env: reg.env,
@@ -342,6 +364,8 @@ export interface WorkActivityDeps {
   items?(): WorkItem[]
   /** This chat stopped working then: did it finish (and not wait, fail, or get stopped or closed)? */
   finished?(chat: string, at: number): boolean
+  /** The Mac's battery now; null: it has none; undefined: not known. Without this nothing is said of the Mac. */
+  battery?(): WireBattery | null | undefined
   /** False when it could not leave (no relay link): it is tried again at the next look. */
   push(p: WorkPush): boolean
   /** Still paired? A removed phone hears nothing more. */
@@ -384,6 +408,12 @@ export class WorkActivity {
     return this.regs.size > 0
   }
 
+  private mac(): Pick<WorkFacts, 'mac'> {
+    if (!this.d.battery) return {}
+    const battery = this.d.battery()
+    return { mac: battery ? { battery } : {} }
+  }
+
   /** Something runs (or stopped): keeps "since when", card or not. */
   note(running: boolean): void {
     const now = this.now()
@@ -413,6 +443,7 @@ export class WorkActivity {
     return {
       ...c,
       ...(items ? { more: this.spans.more() } : {}),
+      ...this.mac(),
       at: now,
       until: now + WORK.freshMs,
       ...(c.working > 0 && this.since !== undefined ? { since: this.since } : {}),
@@ -519,13 +550,15 @@ export class WorkActivity {
       // "Finished" or "Nothing running", and who waits: the words at the top, so like a number.
       const rested = !!r.sent && JSON.stringify(r.sent.rest) !== JSON.stringify(facts.rest)
       const told = !!r.sent && JSON.stringify(r.sent.more) !== JSON.stringify(facts.more)
+      // The charger in or out, or running low. At priority 5: no budget, and every later word carries it too.
+      const power = !!r.sent && powerOf(r.sent) !== powerOf(facts)
       if (
         !r.unsure &&
         !moved &&
         !asks &&
         !other &&
         !((counted || rested) && quiet >= WORK.countGapMs) &&
-        !(told && quiet >= WORK.moreGapMs) &&
+        !((told || power) && quiet >= WORK.moreGapMs) &&
         quiet < WORK.heartbeatMs
       )
         continue
@@ -547,7 +580,7 @@ export class WorkActivity {
       if (!this.d.paired(r.device)) continue
       // What it last knew, not a fresh count: the agents are being stopped as this runs.
       const last = forPhone(r.sent ?? this.facts(), r.titles)
-      const facts: WorkFacts = { ...last, at: now, until: now + WORK.freshMs, away: true }
+      const facts: WorkFacts = { ...last, ...this.mac(), at: now, until: now + WORK.freshMs, away: true }
       if (this.d.push(workPush(r, facts, 'update', 10))) {
         r.sent = facts
         r.sentAt = now
