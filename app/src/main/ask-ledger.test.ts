@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createAskLedger, type AskInChat, type LedgerData } from './ask-ledger'
+import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
 import type { ChoiceSpec } from '../shared/ask-block'
 import { askRef } from '../shared/ask-link'
 
@@ -472,7 +472,7 @@ describe('one answer counts once, for its exact scope', () => {
     w.chats.w.push({ spec, at })
     w.setOpen(spec)
   }
-  const on = (spec: ChoiceSpec) => ({ chatId: 'w', at: null, spec, open: true })
+  const on = (spec: ChoiceSpec): AskRequest => ({ chatId: 'w', at: null, spec, open: true })
 
   it('asked again after a restart: the person is not asked, the agent is given the answer', async () => {
     const w = world()
@@ -558,7 +558,7 @@ describe('one answer counts once, for its exact scope', () => {
   })
   it('a phone that drops the scope still answers it, but not when two scopes share the words', async () => {
     const w = world()
-    const { scope: _, ...bare } = GO
+    const bare: ChoiceSpec = { question: GO.question, options: GO.options }
     asks(w, GO, 3000)
     const r = await w.make().answer(on(bare), 'Deploy', { via: 'phone', deliver: true })
     expect(r.ok).toBe(true)
