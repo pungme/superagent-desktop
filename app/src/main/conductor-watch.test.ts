@@ -14,6 +14,7 @@ vi.mock('./prompts', () => ({ setConductorProbe: () => undefined }))
 vi.mock('./store', () => ({
   onChatsCleared: () => undefined,
   getDb: () => h.db,
+  getChatIdBySession: (s: string) => s,
   getChat: () => ({ cwd: null }),
   getWorkspace: () => ({ name: 'proj', path: '/tmp' }),
   createChat: () => 'x',
@@ -24,7 +25,8 @@ vi.mock('./store', () => ({
   setChatTitle: () => undefined
 }))
 
-const { failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
+const { agentsAtWork, waitsForChecks, finishedAt, promptSince, setStoppedProbe, failedAgentStopped, watchConductor, sessionsOf, setGeneratingProbe } = await import('./conductor-tools')
+const { mainEditNote } = await import('./main-edits')
 const { enableConductor, connectChat, getConductor } = await import('./conductor-store')
 
 let logBus: EventEmitter
@@ -83,6 +85,78 @@ describe('conductor: what the workers say without being asked', () => {
     hookBus.emit('approval-end', { requestId: 'r1' })
     expect(sessions()[0].status).toBe('idle')
     expect(sessions()[0].approval).toBeUndefined()
+  })
+
+  it('the Live Activity hears of the agents that work or ask, with the request, and of no other', () => {
+    expect(agentsAtWork('w1')).toEqual([])
+    setGeneratingProbe((c) => c === 'wk')
+    expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'working' }])
+    hookBus.emit('approval', { requestId: 'r1', sessionId: 'wk', toolName: 'Run', preview: 'Run: ls' })
+    expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'needs-you', request: 'r1' }])
+    expect(promptSince('wk')).toBeGreaterThan(Date.now() - 5000)
+    hookBus.emit('approval-end', { requestId: 'r1' })
+    expect(promptSince('wk')).toBeUndefined()
+  })
+
+  it('"for CI or a review" only when that is what every waiting agent waits for', () => {
+    const db = h.db as InstanceType<typeof Database>
+    const put = (why: string, id = 'wk'): void =>
+      void db.prepare("UPDATE chats SET conductorState = 'waiting', conductorStateWhy = ?, conductorStateBy = 'agent' WHERE id = ?").run(why, id)
+    expect(waitsForChecks('w1')).toBe(false)
+    const got = ['CI', 'review', 'CI, checks every 5 min', 'Apple review (+1 more)', 'deploy', 'a reply', 'review fixes', 'not on main yet', 'asks you: ship it?'].map((why) => {
+      put(why)
+      return waitsForChecks('w1')
+    })
+    expect(got).toEqual([true, true, true, true, false, false, false, false, false])
+    put('CI')
+    db.prepare("INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('w2', 'w1', 'Other', 3)").run()
+    connectChat(h.db as never, 'w1', 'w2')
+    put('a reply', 'w2')
+    expect(waitsForChecks('w1')).toBe(false)
+  })
+
+  it('finished, for the Live Activity: ready or done; not waiting, put off, idle, stopped, closed or failed', () => {
+    const now = Date.now()
+    const db = h.db as InstanceType<typeof Database>
+    const put = (state: string): void =>
+      void db.prepare("UPDATE chats SET conductorState = ?, conductorStateBy = 'person', conductorStateAt = ? WHERE id = 'wk'").run(state, now)
+    const got = ['done', 'ready', 'waiting', 'later', 'idle', 'needs-you'].map((s) => {
+      put(s)
+      return [s, sessions()[0].state, finishedAt('wk', now)]
+    })
+    for (const [, shown, fin] of got) expect([shown, fin]).toEqual([shown, shown === 'done' || shown === 'ready'])
+    expect(got.map((g) => g[2])).toContain(true)
+    put('done')
+    setStoppedProbe(() => false, () => now - 2000)
+    expect(finishedAt('wk', now)).toBe(false)
+    expect(finishedAt('solo', now)).toBe(false)
+    setStoppedProbe(() => false, () => now - 60 * 60_000)
+    expect(finishedAt('wk', now)).toBe(true)
+    db.prepare("UPDATE chats SET conductorClosedAt = ? WHERE id = 'wk'").run(now)
+    expect(finishedAt('wk', now)).toBe(false)
+    // An ordinary chat: its turn ended by itself.
+    const end = (o: object): void => void logBus.emit('event', { event: { chatId: 'solo', data: { kind: 'turn_end', ...o } } })
+    end({})
+    expect(finishedAt('solo', now)).toBe(true)
+    end({ ok: false })
+    expect(finishedAt('solo', now)).toBe(false)
+    logBus.emit('event', { event: { chatId: 'solo', data: { kind: 'assistant', text: "You've hit your usage limit · resets 3pm" } } })
+    end({})
+    expect(finishedAt('solo', now)).toBe(false)
+    setStoppedProbe(() => false, () => 0)
+  })
+
+  it("a Conductor's file edits are counted from the turn's end and from the person's words, not a notice's", () => {
+    const edit = (): string => mainEditNote({ session_id: 'main', tool_name: 'Edit', tool_input: { file_path: '/p/a.ts' } })
+    const say = (data: object): unknown => logBus.emit('event', { event: { chatId: 'main', data } })
+    for (const over of [{ kind: 'turn_end' }, { kind: 'user', text: 'now the footer' }]) {
+      expect(edit() + edit()).toBe('')
+      say(over)
+      expect(edit() + edit()).toBe('')
+      say({ kind: 'user', text: '[Superagent] heartbeat', source: 'superagent' })
+      expect(edit()).toContain('3 file edits')
+      say({ kind: 'turn_end' })
+    }
   })
 
   it('ignores a chat that is not a session', () => {

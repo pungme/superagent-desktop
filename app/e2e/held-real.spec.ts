@@ -12,6 +12,7 @@ import {
 } from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
+import { ownHook } from '../src/test/own-app'
 
 /**
  * Auto-allow (shared/auto-allow.ts) on a CLONE of the person's real stores (COVE_PERF_DATA): a
@@ -100,7 +101,7 @@ test('real data: a held request says why Auto-allow does not answer it', async (
     await expect.poll(() => sql(`SELECT claudeSessionId FROM chats WHERE id='${a}'`), { timeout: 30_000 }).toMatch(/^s-\d+$/)
     const env = { ...JSON.parse(readFileSync(join(fake, 'env.json'), 'utf8')), ws: wsId, sid: sql(`SELECT claudeSessionId FROM chats WHERE id='${a}'`) }
     const hook = async (ev: string, body: Record<string, unknown>): Promise<string> =>
-      fetch(`${env.hook}/${ev}`, {
+      fetch(`${ownHook(env.hook, app.process().pid)}/${ev}`, {
         signal: AbortSignal.timeout(20_000),
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-cove-workspace': env.ws },

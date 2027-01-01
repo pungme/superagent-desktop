@@ -12,6 +12,8 @@ describe('why a job stopped', () => {
     ['nothing, when it finished', [e('turn_end', { ok: true })], {}, undefined],
     ['sign in', [], { signIn: { accountId: 'a1', who: 'Claude' } }, 'signin'],
     ['stopped', [], { stopped: true }, 'stopped'],
+    ['stopped, though the cut turn ended well a moment later', [e('turn_end', { ok: true }, 9)], { stopped: true, stoppedAt: 8 }, 'stopped'],
+    ['nothing, when it had finished before', [e('assistant', { text: 'All here.' }, 6), e('turn_end', { ok: true }, 7)], { stopped: true, stoppedAt: 8 }, undefined],
     ['stopped, in a turn that ends well', [e('turn_end', { ok: true })], { stopped: true }, 'stopped'],
     ['nothing, when it answered before Stop', [e('assistant', { text: 'Done.' }), e('turn_end', { ok: true })], { stopped: true }, undefined],
     ['limit', [e('notice', { text: "You've hit your weekly limit · resets 9pm (Europe/Berlin)" })], {}, 'limit'],

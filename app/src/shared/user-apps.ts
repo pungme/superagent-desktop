@@ -79,6 +79,8 @@ export interface UserApp {
   own?: AppOwnTime
   /** It asks to use this Mac (shared/user-app-mac.ts). Only one the person's own agent made. */
   mac?: MacState
+  /** A page here changed entries the phone had changed too: what it had is kept beside them (readAside). */
+  aside?: boolean
 }
 
 /** One of these at most, or none before its first job. */
@@ -98,7 +100,7 @@ export interface AppAgentState {
   /** The page's say on which of its buttons stands out now (AppAction.label). */
   next?: string
   /** What a start for a month begins with: the month asked for most likely now, and the folder used last. */
-  offer?: { month: string; folder: string }
+  offer?: { month: string; folder: string; /** Never started yet: `before` is said. */ first?: true }
   /** Nothing is in it yet: its first screen shows instead of an empty page. */
   blank?: true
   /** What waits in the app and was never looked into. */

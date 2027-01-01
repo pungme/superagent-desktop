@@ -72,6 +72,9 @@ agent: {
   app ("Fix this" on a problem, "Get it" on a missing invoice). `say` is told with the entry's text and id. The entry
   picked in the page comes first: the page only does `superagent.data.set('picked', id)`. With `typed: true`
   what the person types becomes such an entry at once.
+- **`before`** (in `start`): a short text above the month until the first start: what leaves this Mac, what stays (`offer.first`).
+- **`open.month`** names the entry's month field: the bar then says "Kestrel Mobile, December".
+- **`over: { list, field, is }`**: when the newest entry of `list` says so as the job ends, the bar says that it was stopped, never "Done".
 - **`opens`: proof one click away.** The picked entry's `where` (a web address or a file's path) is offered as "Open
   the page" or "Show the file". Nothing else is opened, and the page itself cannot.
 - **`open.apart: true`**: the button starts a conversation of its own in the project (Ship check's "Fix this"), not a job here.

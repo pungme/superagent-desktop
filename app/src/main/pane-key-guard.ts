@@ -17,6 +17,17 @@
 export const APP_PLACE = 'app'
 export const FLOAT_PLACE = 'float'
 export type Place = string
+/**
+ * Nobody: every key is dropped, in our own pages too, until the person clicks somewhere or presses a shortcut.
+ * `nobody:<whose>`: something they were typing in was taken away under their fingers (a sign-in question), and the
+ * rest of it is for nothing else. Only the same thing, back again, may take it from there.
+ */
+export const NOBODY = 'nobody'
+export const nobodyBut = (whose: string): Place => `${NOBODY}:${whose}`
+export const isNobody = (p: Place): boolean => p === NOBODY || p.startsWith(`${NOBODY}:`)
+/** A shortcut (⌘L, ⌘W): the person's own move. Not one that edits: a password pasted goes on being dropped. */
+export const isShortcut = (i: { key: string; meta?: boolean; control?: boolean; alt?: boolean }, mac: boolean): boolean =>
+  !!(mac ? i.meta : i.control && !i.alt) && /^[^\sacvxyz]$/i.test(i.key)
 
 /** Someone who typed a key this recently is typing: an agent waits rather than act in that page. */
 export const TYPING_MS = 2500
@@ -31,6 +42,8 @@ export interface KeyboardOwner {
   owner: () => Place
   /** Put there on purpose: a shortcut, a command. */
   give: (place: Place) => void
+  /** Put there without the person: what they clicked or typed before says nothing about this place. */
+  pass: (place: Place) => void
   /** The person pressed the mouse there. */
   mouseDown: (place: Place) => void
   /** A key arrived there. Null: it is where it belongs. Otherwise the place it was typed for. */
@@ -58,6 +71,10 @@ export function createKeyboardOwner(now: () => number = Date.now): KeyboardOwner
   return {
     owner: () => owner,
     give: move,
+    pass(place): void {
+      move(place)
+      actedAt = gestureAt = -Infinity
+    },
     mouseDown(place): void {
       move(place)
       tabAt = -Infinity
@@ -65,6 +82,7 @@ export function createKeyboardOwner(now: () => number = Date.now): KeyboardOwner
     },
     key(place, key, repeat): Place | null {
       // Only a page can hold the keyboard without the person: our own pages take it when asked to.
+      if (isNobody(owner)) return owner
       if (place !== owner && !ours(place)) {
         keyAt = now()
         return owner

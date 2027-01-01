@@ -1,5 +1,6 @@
 // Before everything: what the released app will not be started with.
 import { noAgentNear } from './login-hand'
+import { watchMainEdits } from './main-edits'
 import { setHandOverAsk } from './external-browser'
 import { requestApprovalOutcome } from './hooks'
 import { restoreKeyboard } from './keyboard-owner'
@@ -259,6 +260,7 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { registerInvoices } from './invoices'
 import { registerMeetings } from './meetings'
 import { registerInbox } from './inbox'
 import { catchAppFiles } from './user-app-share'
@@ -793,6 +795,7 @@ app.whenReady().then(async () => {
   )
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
+  watchMainEdits(agentBus)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
   agentBus.on(
     'compacted',
@@ -817,7 +820,6 @@ app.whenReady().then(async () => {
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()
   // Key boxes left open when the app stopped are open again (main/keys.ts).
-  restoreKeyAsks()
   setSimOwnerProbe((udid) => {
     const chatId = chatHoldingSimulator(udid)
     if (!chatId) return null
@@ -899,6 +901,8 @@ app.whenReady().then(async () => {
   setLiveAgentProbe((id) => findSessionByChat(id) !== undefined)
   setLiveModelProbe((id, model) => setLiveModel(id, model))
   watchConductor(logBus, hookBus)
+  // Only now: the Conductor's card has what the watcher heard (a box left open stood in its chat alone).
+  restoreKeyAsks()
   // A sleeping Mac runs no timers: on wake the Conductor's watcher catches up at once, and agents
   // that stopped on the network are tried again (2026-12-11: a send died overnight, nobody looked).
   powerMonitor.on('resume', () => void catchUpAfterWake())
@@ -994,6 +998,7 @@ app.whenReady().then(async () => {
   registerConnectorsIpc()
   registerDrafts()
   registerUserApps()
+  registerInvoices()
   registerMeetings(() => (appWindow && !appWindow.isDestroyed() ? appWindow : null))
   registerInbox()
   void watchScreenshots()

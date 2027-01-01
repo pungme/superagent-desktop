@@ -108,6 +108,8 @@ export interface ChatRef {
   spaceId: string
   /** The chat, or its project, is in the Archive. */
   archived: boolean
+  /** The Main chat of the Conductor it is, or works for (today.ts): its requests are answered there. */
+  conductor?: string
 }
 
 export function chatRefs(
@@ -120,7 +122,7 @@ export function chatRefs(
             COALESCE(CASE WHEN c.workspaceId = @desk THEN c.spaceId ELSE w.spaceId END, @first) AS spaceId,
             (c.archivedAt IS NOT NULL OR (w.archivedAt IS NOT NULL AND c.workspaceId != @desk)) AS archived
      FROM chats c LEFT JOIN workspaces w ON w.id = c.workspaceId`
-  type Row = Omit<ChatRef, 'key' | 'archived'> & { session: string | null; archived: number }
+  type Row = Omit<ChatRef, 'key' | 'archived' | 'conductor'> & { session: string | null; archived: number }
   const names = { desk: desktopWorkspaceId, first: firstSpaceId }
   const found = new Map<string, Row>()
   const byId = db.prepare(`${select} WHERE c.id = @key`)

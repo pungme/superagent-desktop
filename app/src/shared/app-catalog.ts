@@ -4,6 +4,7 @@
  * copies nobody edited follow. "Builds" is a feature of a project, shown here to explain and hide it.
  */
 import { SHIP_CHECK } from './ship-check'
+import { INVOICES } from './invoices'
 import type { AppColor, AppIcon } from './user-apps'
 
 export interface CatalogApp {
@@ -80,14 +81,20 @@ export interface AppStart {
   choose?: ('project' | 'folder' | 'files' | 'pages')[]
   /** Started for one month and into one folder, with nothing to type: a month to turn, a folder to change, the button. What it begins with: AppSteps.offer. */
   month?: true
+  /** Said above the button until it was started once: what leaves this Mac, what stays, how to remove it. */
+  before?: string
   /** What it finds, counted while it works. `having`: only entries with this field count. */
   found: { list: string; one: string; many: string; having?: string }
   /**
    * A list whose entries each wait for the agent until `done` is set: each has its button above the app
    * (`button`, else the one above), the one `picked` in the page first. `typed`: what the person types becomes one.
-   * `before`: what stands before its words. `apart`: the button starts a conversation of its own, in the project it is about (AppSteps.apart), not a job here.
+   * `apart`: the button starts a conversation of its own, in the project it is about (AppSteps.apart), not a job here.
+   * `month`: the field with its month, said beside its name.
+   * `before`: what stands before its words.
    */
-  open?: { list: string; text: string; done: string; before?: string; button?: string; say?: string; typed?: true; apart?: true }
+  open?: { list: string; text: string; month?: string; done: string; before?: string; button?: string; say?: string; typed?: true; apart?: true }
+  /** The agent's own code says that its last job did not come to its end, whatever its agent said: the field of its newest entry (`at`). */
+  over?: { list: string; field: string; is: string }
 }
 /** A job started by its button; the first of them is the main next step, and stands out. `choose`: a folder is asked for first, such as where to save. Sending mail always asks by itself (mail_send). */
 export interface AppAction {
@@ -125,6 +132,7 @@ const WEB =
 const FOLDER = 'In a folder only read: never change, move, rename or delete anything there, and open no other folder.'
 
 export const CATALOG: CatalogApp[] = [
+  INVOICES,
   SHIP_CHECK,
   {
     // Drawn and run by Superagent itself (components/inbox/, main/inbox/); its page is a line that says so.

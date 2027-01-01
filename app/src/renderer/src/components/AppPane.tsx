@@ -132,7 +132,7 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
         </span>
       )}
       <span className={`uapp-where${app.unsaved ? ' unsaved' : ''}`} role="status" title={app.unsaved ? UNSAVED : KEPT}>
-        {app.unsaved ? UNSAVED : note ?? (working && !app.agent ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
+        {app.unsaved ? UNSAVED : note ?? (working && !app.agent ? (app.empty ? 'Being built…' : 'Being changed…') : app.agent?.offer ? 'Files stay on this Mac' : 'Saved on this Mac')}
       </span>
       <div className="workspace-toolbar-spacer" />
       {!isMeetingsApp(app) && <AppActions app={app} onRename={() => setRenaming(true)} />}
@@ -162,6 +162,15 @@ export function AppActions({
         <span className="uapp-where unsaved" role="status" title={UNSAVED}>
           Not saved yet
         </span>
+      )}
+      {app.aside && (
+        <button
+          className="uapp-act"
+          title="The same entries were changed somewhere else since, and those were kept. See or copy what a page on this Mac had."
+          onClick={() => void window.cove.userApps.aside(app.id)}
+        >
+          Older entries
+        </button>
       )}
       {page && <button
         className="uapp-act"

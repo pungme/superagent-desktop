@@ -5,6 +5,7 @@
 import { agentOf, type AppStart } from './app-catalog'
 import { authFailureIn } from './auth-expired'
 import { stepWords } from './app-agent-words'
+import { isMonth, monthWords } from './months'
 import { friendlyFailure, isNetworkFailure, isOfflineBubble } from './network-failure'
 import type { AppJobState, AppOpenItem, AppTrouble } from './user-apps'
 
@@ -37,12 +38,13 @@ const LIMIT = /\b(usage limit|hit your [\w-]* ?limit|limit reached|quota|out of 
 /** Why it stopped without finishing, and the one thing that helps. Undefined: it finished. */
 export function troubleOf(
   after: JobEvent[],
-  o: { online: boolean; stopped: boolean; signIn?: { accountId: string; who: string } }
+  o: { online: boolean; stopped: boolean; stoppedAt?: number; signIn?: { accountId: string; who: string } }
 ): AppTrouble | undefined {
   if (o.signIn) return { why: 'signin', text: `${o.signIn.who} is signed out.`, accountId: o.signIn.accountId }
   const end = after.findLast((e) => e.kind === 'turn_end')
-  // Stopped before a word came back: some runs still end that turn as a good one.
-  const ended = !!end && read(end).ok !== false && !(o.stopped && !after.some((e) => e.kind === 'assistant'))
+  // Stopped before a word came back, or in the middle: some runs still end that turn as a good one, a moment later.
+  const cut = o.stopped && (!after.some((e) => e.kind === 'assistant') || (!!o.stoppedAt && !!end && end.ts >= o.stoppedAt))
+  const ended = !!end && read(end).ok !== false && !cut
   if (o.stopped && !ended) return { why: 'stopped', text: 'You stopped it.' }
   const said = after
     .filter((e) => e.kind === 'notice')
@@ -109,7 +111,9 @@ export function jobState(
   const asked = after.filter((e) => e.kind === 'user' && !String(read(e).text ?? '').startsWith('[Superagent]'))
   if (!start || asked.length > 1) return undefined
   const n = Math.max(0, countFound(start, lists) - job.had)
-  const trouble = o.working ? undefined : troubleOf(after, o)
+  const last = start.over && lists(start.over.list).filter((x) => Math.abs(Number(x.at) - job.at) < 10_000).sort((x, y) => Number(y.at) - Number(x.at))[0]
+  const cut = last?.[start.over!.field] === start.over?.is && last ? { why: 'stopped' as const, text: o.stopped ? 'You stopped it.' : 'It stopped before the end.' } : undefined
+  const trouble = o.working ? undefined : (troubleOf(after, o) ?? cut)
   const steps = o.working ? stepsOf(after) : []
   const waits = o.working ? waitsFor(after, o.online) : undefined
   return {
@@ -129,7 +133,7 @@ export function openItems(a: { origin: string; catalogId: string | null }, lists
   if (!open) return []
   return lists(open.list)
     .filter((x) => x && typeof x.id === 'string' && !x[open.done] && String(x[open.text] ?? '').trim())
-    .map((x) => ({ id: x.id as string, text: String(x[open.text]).replace(/\s+/g, ' ').trim().slice(0, 300) }))
+    .map((x) => ({ id: x.id as string, text: `${String(x[open.text]).replace(/\s+/g, ' ').trim().slice(0, 300)}${open.month && isMonth(x[open.month]) ? `, ${monthWords(x[open.month] as string).split(' ')[0]}` : ''}` }))
     .reverse()
     .sort((a, b) => Number(b.id === picked) - Number(a.id === picked))
 }

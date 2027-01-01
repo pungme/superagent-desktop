@@ -15,4 +15,17 @@ the page editor (Milkdown), pictures and PDFs are as before. Both places that sh
   contenteditable, not a textarea: use `isTypingIn` (lib/typing.ts).
 - ⌘[ ⌘] ⌘L stay the app's (filtered from CodeMirror's keymap). ⌘F inside the viewer or file list is the file's find.
 
-Tests: `lib/code-editor.test.ts` (with `lib/code-setup.ts`, the editor state they check); e2e `file-editor.spec.ts` (updated to the new editor, not yet run).
+## Saving never drops words (2026-12-31, review #851)
+
+- Words not on disk are kept per path (`unsaved` in FileViewer.tsx) across closing and switching; in memory only,
+  so quitting the app still loses them. Each path gets its own `FileDocument` (keyed), so a draft cannot be written
+  to another file, and nothing is written to a file that was not read.
+- Words put back into a viewer leave `unsaved` at once (review C1: a stale copy was written over the file on a later
+  open); leaving with them still unsaved stores them again.
+- A failed write says "Could not save" (Try Again / Discard Changes) and is not retried until the text changes.
+  A file gone or unreadable meanwhile counts as failed; it is not recreated.
+- `readTextFile` refuses anything that is not UTF-8. Pasted line ends become the file's own (code-setup.ts).
+- Close waits for a running save, then saves again if the text differs.
+
+Tests: `components/FileViewer.test.ts` (the real viewer on a made-up disk, jsdom), `lib/code-editor.test.ts` (with
+`lib/code-setup.ts`, the editor state they check); e2e `file-editor.spec.ts` (hidden app, 3 tests).

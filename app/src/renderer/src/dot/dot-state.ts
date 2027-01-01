@@ -17,6 +17,8 @@ export interface DotApproval {
    * from your phone): something for you to do there, not an action to allow.
    */
   handoff: boolean
+  /** The use of a key: allowed on its own card in Superagent, never here (main refuses it too). */
+  inApp?: boolean
 }
 
 export interface DotTask {
@@ -194,7 +196,8 @@ export function applyEvent(task: DotTask, chatId: string, data: Record<string, u
               ? `Use your ${s(data.toolName)}? ${s(data.preview)}`
               : s(data.preview),
           ...(s(data.line) ? { line: s(data.line) } : {}),
-          handoff: data.approvalKind === 'handoff'
+          handoff: data.approvalKind === 'handoff',
+          ...(/__run_with_key$/.test(s(data.toolName)) ? { inApp: true } : {})
         }
       }
     case 'approval_end':

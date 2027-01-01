@@ -234,6 +234,8 @@ function listen(ses: Session): void {
   ses.on('will-download', (event, item, wc) => {
     // A local PDF saved back to its own file (browser.ts).
     if (item.getSavePath()) return
+    // Refused already, by the listener before this one (own-page.ts): no row for it.
+    if (event.defaultPrevented) return
     const choice = takeChoice((wc && choices.get(wc)) ?? [], item.getURLChain()[0], Date.now())
     const wiring = wirings.get(ses)
     // Not ours to answer: the app's own window, and nobody picked a place.

@@ -13,6 +13,18 @@ const fs = require('fs'), path = require('path')
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('2.1.325 (Claude Code)'); process.exit(0) }
 if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
+// Asked with no tools what a paper says, it says that the company gets the money; FAKE_GETS (JSON: words on the paper to
+// a whole answer) says otherwise, and "slow:" before it takes two seconds. FAKE_READS: it also names its first line as who issued it.
+if (args.includes('-p') && !args.includes('stream-json')) {
+  const asked = fs.readFileSync(0, 'utf8')
+  const doc = asked.split(/^(=====[\\w-]+=====)$/m.exec(asked)?.[1])[1]
+  const [, told] = Object.entries(JSON.parse(process.env.FAKE_GETS && fs.existsSync(process.env.FAKE_GETS) ? fs.readFileSync(process.env.FAKE_GETS, 'utf8') : '{}')).find(([w]) => doc?.includes(w)) ?? []
+  if (told?.startsWith('slow:')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000)
+  const other = told?.replace('slow:', '')
+  const company = process.env.FAKE_READS && doc ? { company: doc.trim().split('\\n')[0].trim() } : {}
+  if (doc && other !== '') console.log(!other || /^(company|reader|unclear)$/.test(other) ? JSON.stringify({ ...company, gets: other || 'company' }) : other)
+  process.exit(0)
+}
 if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
 const r = args.indexOf('--resume')
 const sid = r >= 0 ? args[r + 1] : 's-' + process.pid
@@ -29,7 +41,7 @@ async function work(plan) {
     const id = 't' + Math.random()
     speak({ type: 'tool_use', id, name, input })
     let said = 'ok'
-    if (name.endsWith('__apps_hand_in')) said = await fetch(mcp, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apps_hand_in', arguments: input } }) }).then((r) => r.text(), String)
+    if (/__(apps_hand_in|invoices_\\w+)$/.test(name)) said = await fetch(mcp, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: name.split('__').pop(), arguments: input } }) }).then((r) => r.text(), String)
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ tool: name, said }) + '\\n')
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: said }] } })
   }
@@ -52,7 +64,7 @@ process.stdin.on('data', (c) => {
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text, pid: process.pid, cwd: process.cwd() }) + '\\n')
     // FAKE_PLAN: [{ when, steps: [[ms, tool, input], …], say, end: 'auth' | 'limit' | 'die' }], read anew each time: an agent
-    // that works in steps. apps_hand_in is really called, at the address this chat was given.
+    // that works in steps. apps_hand_in and the invoices_ tools are really called, at the address this chat was given.
     let plan
     try { plan = JSON.parse(fs.readFileSync(process.env.FAKE_PLAN, 'utf8')).find((k) => text.includes(k.when)) } catch {}
     if (plan) { void work(plan); continue }
@@ -196,19 +208,19 @@ export async function pressToPage(app: ElectronApplication, page: Page, id: stri
   await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 30_000, message: `${id}: one press opens its page` }).toBe('complete')
 }
 
-/** Runs a script in an app's own page (its main world, as its own code would run). */
-export const inApp = (app: ElectronApplication, id: string, code: string): Promise<unknown> =>
+/** Runs a script in an app's own page (its main world, as its own code would run). `limit`: how long it may take, for one that waits longer by itself. */
+export const inApp = (app: ElectronApplication, id: string, code: string, limit = 4000): Promise<unknown> =>
   app.evaluate(
-    async ({ webContents }, { id, code }) => {
+    async ({ webContents }, { id, code, limit }) => {
       const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(`sa-app://${id}/`))
       if (!wc) return '(not open)'
       // Asked just as the page loads, it never answers: then the next look does.
       return Promise.race([
         wc.executeJavaScript(code, true).catch((e: Error) => `threw: ${e.message}`),
-        new Promise((r) => setTimeout(r, 4000, '(no answer)'))
+        new Promise((r) => setTimeout(r, limit, '(no answer)'))
       ])
     },
-    { id, code }
+    { id, code, limit }
   )
 
 /**

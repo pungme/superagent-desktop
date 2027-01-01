@@ -127,16 +127,24 @@ const READ_TIMEOUT_MS = 30_000
 /** A test copy of Superagent talks to a made-up Mail (e2e/_fake-mail.cjs), never to the person's. */
 const OSASCRIPT = (process.defaultApp && process.env.COVE_USER_DATA && process.env.COVE_E2E_MAIL) || '/usr/bin/osascript'
 
+/** Any other quiet test copy never talks to Apple Mail either: its mailbox is a made-up file (main/mail-made-up.ts, COVE_E2E_MAILBOX). */
+let madeUpMail: ((input: { op: string } & Record<string, unknown>) => Promise<unknown>) | undefined
+if (process.env.COVE_E2E_QUIET === '1' && process.env.COVE_USER_DATA && OSASCRIPT === '/usr/bin/osascript')
+  madeUpMail = async (input) => (await import('./mail-made-up')).madeUpMailbox(input)
+
 function runMail(
   input: { op: string } & Record<string, unknown>,
-  timeoutMs = input.op === 'connect' ? 120_000 : READ_TIMEOUT_MS
+  timeoutMs = input.op === 'connect' ? 120_000 : READ_TIMEOUT_MS,
+  /** Only for reads: ending one changes nothing. */
+  signal?: AbortSignal
 ): Promise<unknown> {
   const startedGeneration = generation
+  if (madeUpMail) return madeUpMail(input)
   return new Promise((resolve, reject) => {
     execFile(
       OSASCRIPT,
       scriptArgs(input),
-      { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 },
+      { timeout: timeoutMs, signal, maxBuffer: (input.op === 'source' || input.op === 'between' ? 90 : 2) * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
           // Never echo the command: it contains draft text and recipient addresses.
@@ -245,6 +253,31 @@ export async function callMail(op: keyof typeof mailSchemas, input: unknown): Pr
   }
   return guard(await runRead({ ...data, op }))
 }
+
+/**
+ * Mail for "Get my invoices" (main/invoices.ts), which reads it in main and shows its agent none of it:
+ * not among `mailSchemas`, so no tool can ask for a whole mailbox or a raw mail.
+ */
+export interface MailHead {
+  accountId: string
+  mailboxPath: string[]
+  messageId: number
+  subject: string
+  sender: string
+  date: string
+  rfc: string
+}
+async function readForMain<T>(input: { op: string } & Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+  if (!mailConnected()) throw new Error('Apple Mail is not connected.')
+  const current = generation
+  const r = await runMail(input, timeoutMs, signal)
+  if (current !== generation || !mailConnected()) throw new Error('Apple Mail was disconnected meanwhile.')
+  return r as T
+}
+export const mailBetween = (from: string, to: string, signal?: AbortSignal, budgetMs = 45_000): Promise<{ messages: MailHead[]; cut: boolean }> =>
+  readForMain({ op: 'between', from, to, budgetMs }, budgetMs + 45_000, signal)
+export const mailSource = (m: Pick<MailHead, 'accountId' | 'mailboxPath' | 'messageId'>, signal?: AbortSignal): Promise<{ source: string; files: number; tooBig?: boolean }> =>
+  readForMain({ op: 'source', accountId: m.accountId, mailboxPath: m.mailboxPath, messageId: m.messageId }, 60_000, signal)
 
 /** What Inbox (main/inbox/) reads: its own questions, no agent's tool. Gated like every other. */
 export async function mailForInbox(input: { op: `inbox.${string}` } & Record<string, unknown>): Promise<unknown> {

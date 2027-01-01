@@ -18,6 +18,7 @@
  */
 
 import { isUntilDoneMessage } from '../shared/keep-until-done'
+import { carriesWatchMessage } from '../shared/watch-message'
 import { visible } from '../shared/keys'
 import { UPLOAD_TOOL, uploadPreview } from './upload-approval'
 
@@ -30,6 +31,8 @@ import { UPLOAD_TOOL, uploadPreview } from './upload-approval'
 const UNTRUSTED_READ_TOOLS = new Set([
   'mcp__cove-browser__browser_read_page',
   'mcp__cove-browser__ship_look',
+  'mcp__cove-browser__invoices_look',
+  'mcp__cove-browser__invoices_open',
   'mcp__cove-browser__mail_accounts',
   'mcp__cove-browser__mail_search',
   'mcp__cove-browser__mail_read'
@@ -79,8 +82,10 @@ export function clearTurn(sessionId: string): void {
  * read from the web before that is as untrusted as it was, and nobody looked at it in between. A yes the
  * person gave for the rest of the turn ends all the same.
  */
-export function promptSubmitted(sessionId: string, prompt: unknown): void {
-  if (typeof prompt === 'string' && isUntilDoneMessage(prompt)) trustedForTurn.delete(sessionId)
+/** `fromWatch`: this chat works on an Apple Watch message, which nobody checked the page for either. */
+export function promptSubmitted(sessionId: string, prompt: unknown, fromWatch = false): void {
+  if (fromWatch || (typeof prompt === 'string' && (isUntilDoneMessage(prompt) || carriesWatchMessage(prompt))))
+    trustedForTurn.delete(sessionId)
   else clearTurn(sessionId)
 }
 

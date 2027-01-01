@@ -1,5 +1,6 @@
 import { extractAsk } from './ask-block'
 import { isStepMenu } from './settle-first'
+import { handOverIn } from './who-builds'
 
 /**
  * Acting, not describing (2026-12-10, wepush: the person asked for a frontend change; Main said it
@@ -181,7 +182,8 @@ export function offerNote(text: string, tools: string[]): string {
  * "just merge directly to main!!!!", "NO STUPID PR!!!", "FUCKING HELL", "FIX IT NOW" (2026-12-11, wepush
  * WD-513): four messages in a row and the Conductor each time only wrote "I told #240 to push… I'll send
  * the screenshots when it reports" and waited. An order to push or merge a fix straight to main is the
- * person's explicit go for that one merge; the Conductor checks git itself and does the small push itself.
+ * person's explicit go for that one merge; the Conductor checks git itself and lands the finished commit itself;
+ * what still has to be built or repaired goes to an agent (shared/who-builds.ts).
  */
 export function mainOrderIn(message: string): boolean {
   const t = message.trim()
@@ -198,6 +200,8 @@ export function mainOrderIn(message: string): boolean {
 
 /** The person's recent order, still open, and this message pushes on it ("FIX IT NOW"): the order stands. */
 export function mainOrderOpen(message: string, earlier: { text: string; at: number }[], now: number): boolean {
+  // "dont do it yourself" is no push on an earlier order: it hands the work over.
+  if (handOverIn(message)) return false
   if (mainOrderIn(message)) return true
   const t = message.trim()
   const pushing = !!escalationIn(t) || /\b(?:fix|do|push|merge|land|ship|finish|make)\b[^.?!]{0,15}\b(?:it|this|that|now)\b/i.test(t) || /^[^a-z]*[A-Z][A-Z\s!?']{6,}$/.test(t)
@@ -206,7 +210,7 @@ export function mainOrderOpen(message: string, earlier: { text: string; at: numb
 }
 
 export const MAIN_ORDER_NOTE =
-  'THE PERSON ORDERED A FIX STRAIGHT ONTO MAIN (no PR, no waiting for a staging build). Their words ARE the go for that one merge, and every later push of theirs ("fix it now") repeats it: do not ask again and do not wait for the agent to report. This turn, yourself: (1) git fetch and check whether the fix commit is already on origin/main (git branch -r --contains, or the done check); if it is, check the live page or the changed files and report the checked result in one line; (2) if it is not, and the owning agent is not mid-push, do the small push yourself: only that fix commit, a fast-forward or cherry-pick onto main, never a force, never other work, then verify it landed; if the agent is mid-push, read its terminal output and its branch, and take over when the push did not go; (3) only then answer, in one or two lines, with what you checked (the commit on main, the page). "I told X to do it and I will report when it does" is not an answer: it is the failure the person is shouting about.'
+  'THE PERSON ORDERED A FIX STRAIGHT ONTO MAIN (no PR, no waiting for a staging build). Their words ARE the go for that one merge, and every later push of theirs ("fix it now") repeats it: do not ask again and do not wait for the agent to report. This turn, yourself: (1) git fetch and check whether the fix commit is already on origin/main (git branch -r --contains, or the done check); if it is, check the live page or the changed files and report the checked result in one line; (2) if it is not, and the owning agent is not mid-push, land its finished commit: only that one, a fast-forward or cherry-pick onto main, never a force, never other work, then verify it landed; a conflict, or a fix that is not built yet, goes to the agent now, never written by you; if the agent is mid-push, read its terminal output and its branch, and land the commit when its push did not go; (3) only then answer, in one or two lines, with what you checked (the commit on main, the page). "I told X to do it and I will report when it does" is not an answer: it is the failure the person is shouting about.'
 
 const DELEGATED =
   /\b(?:i(?:['’]ve| have)? (?:told|asked|sent|messaged|set)\b[^.\n]{0,80}|(?:as soon as|once|when) (?:it|they|#?\d+|the agent)[^.\n]{0,30}(?:reports?|finish(?:es)?|goes idle|is done|lands?)|i['’]ll (?:send|open|come back|show|report)[^.\n]{0,60}(?:when|as soon as|once|after)|(?:i )?(?:already )?have a (?:promise|watch)\b)/i
@@ -221,7 +225,7 @@ export function delegatedOnlyNote(text: string, tools: string[], pressed: boolea
   const said = text.replace(/```[\s\S]*?```/g, ' ').trim()
   if (!said || /^\[quiet\]/.test(said) || !DELEGATED.test(said)) return ''
   if (tools.some((t) => /(?:^|__)Bash$/.test(t) || /conductor_(?:verify|merge_session)$/.test(t))) return ''
-  return 'YOU HANDED IT TO AN AGENT AND WAITED, TO A PERSON WHO HAS ALREADY REPEATED THEMSELVES: your last reply said you told an agent and would report when it does, and that turn ran no git, no done check and no merge of your own. A person who says it again, or shouts, wants it DONE, not delegated again. This turn: look at the real state yourself (git fetch, is the commit on origin/main, is the page live), do the missing step yourself if it is small and the person already ordered it, and answer with the checked result in two lines. Never "I told X" twice in a row.'
+  return 'YOU HANDED IT TO AN AGENT AND WAITED, TO A PERSON WHO HAS ALREADY REPEATED THEMSELVES: your last reply said you told an agent and would report when it does, and that turn ran no git, no done check and no merge of your own. A person who says it again, or shouts, wants it DONE, not delegated again. This turn: look at the real state yourself (git fetch, is the commit on origin/main, is the page live), land a finished commit the person already ordered onto main, send on whatever still has to be built, and answer with the checked result in two lines. Never "I told X" twice in a row.'
 }
 
 const NOT_YET =
@@ -234,5 +238,5 @@ export function unseenStateNote(text: string, tools: string[]): string {
   const said = text.replace(/```[\s\S]*?```/g, ' ').trim()
   if (!said || /^\[quiet\]/.test(said) || !NOT_YET.test(said)) return ''
   if (tools.some((t) => STATE_CHECK.test(t))) return ''
-  return 'YOU SAID IT IS NOT LIVE / LANDED YET WITHOUT LOOKING: that turn ran no git, no done check and no page check, so "not yet" and "I have not confirmed" were a guess (reading an agent\'s chat is not looking at the result). Look now: git fetch and whether the commit is on origin/main, the done check, the live page. Correct what you told the person if it was wrong, and if it really is not there, do the next step yourself instead of waiting.'
+  return 'YOU SAID IT IS NOT LIVE / LANDED YET WITHOUT LOOKING: that turn ran no git, no done check and no page check, so "not yet" and "I have not confirmed" were a guess (reading an agent\'s chat is not looking at the result). Look now: git fetch and whether the commit is on origin/main, the done check, the live page. Correct what you told the person if it was wrong, and if it really is not there, get the next step going now (its agent, or a new one) instead of waiting.'
 }

@@ -27,6 +27,8 @@ const OWNED = [
   'app.sidebarKey',
   'computer.',
   'companion.',
+  // The Live Activity card's key under its first name: the window's copy is dropped, never written back.
+  'cove.companion.workActivity',
   'connections.',
   'power.',
   'migrated.',

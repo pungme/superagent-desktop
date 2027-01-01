@@ -34,6 +34,7 @@ const state = vi.hoisted(() => ({
   hear: null as ((ch: string, p: any) => void) | null,
   resumable: false,
   main: false,
+  watchOk: true,
   limits: [] as unknown[],
   heldOut: [] as string[],
   side: null as string | null,
@@ -125,6 +126,10 @@ vi.mock('./accounts', () => ({
   moveAfterAuthFailure: () => null,
   onAuthRestored: () => undefined
 }))
+vi.mock('./watch-message', async (actual) => ({
+  ...(await actual<object>()),
+  watchMessageAllowed: () => state.watchOk
+}))
 vi.mock('./usage', () => ({ usageFromClaudeEvent: () => null }))
 vi.mock('./connectors', () => ({ connectorsAskedFor: () => [], knownConnectors: () => [] }))
 const start = vi.hoisted(() => (_opts: unknown, _ctx: unknown, host: SessionHost) => {
@@ -215,6 +220,7 @@ const {
   applyAccountMove
 } = await import('./agent')
 const { noteActing } = await import('./acting-calls')
+const { WATCH_MESSAGE_PREFIX } = await import('./watch-message')
 const { nextPlace, placeNow } = await import('./stop-place')
 
 const sent: [string, unknown][] = []
@@ -550,6 +556,51 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     await vi.advanceTimersByTimeAsync(60_000)
     expect(alive()).toHaveLength(1)
     expect(state.procs).toHaveLength(2)
+  })
+
+  it('a Watch message marks the turn, also for what the person adds while it runs', async () => {
+    const { isWatchTurn } = await import('./watch-turn')
+    state.watchOk = true
+    const id = startAgent(null, opts)
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'carry on', [], { from: 'ios' })).toBe(true)
+    expect(isWatchTurn(opts.chatId)).toBe(true)
+    sendToAgent(id, 'and the footer', [], { from: 'ios' })
+    expect(isWatchTurn(opts.chatId)).toBe(true) // still the turn the Watch started
+  })
+
+  it('a Watch message ends no stop: what was stopped stays stopped, and a refused one changes nothing', async () => {
+    const { personStopped, stopOf } = await import('./stop-place')
+    const id = startAgent(null, opts)
+    const before = placeNow()
+    personStopped('c1')
+    const stop = stopOf('c1')
+    state.watchOk = false
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'go on', [], { from: 'ios', place: Infinity })).toBe(false)
+    expect(stopOf('c1')).toBe(stop)
+    state.watchOk = true
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'OLD', [], { from: 'ios', place: before })).toBe(false)
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'NEW', [], { from: 'ios' })).toBe(true)
+    expect(stopOf('c1')).toBe(stop)
+    expect(sendToAgent(id, 'STOPPED WORK', [], { from: 'desktop', silent: true, place: before })).toBe(false)
+  })
+
+  it.each([true, false])('a Watch message the cut run had is never joined to the words of the person (allowed: %s)', async (allowed) => {
+    state.watchOk = true
+    const id = await working(null)
+    // Codex takes on what it asks about when a turn starts, so a Watch message never joins a running one.
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'FROM-WATCH', [], { from: 'ios' })).toBe(provider !== 'codex')
+    if (provider === 'codex') return
+    void hardInterruptAgent(id, { takingOver: true })
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'TOO-LATE', [], { from: 'ios' })).toBe(false)
+    sendToAgent(id, 'MY-ANSWER', [], { from: 'ios' })
+    state.watchOk = allowed
+    await vi.advanceTimersByTimeAsync(60_000)
+    state.watchOk = true
+    const got = state.procs.slice(1).flatMap((p) => p.got)
+    expect(got.filter((t) => t.includes('MY-ANSWER'))).toHaveLength(1)
+    expect(got.filter((t) => t.includes('FROM-WATCH'))).toHaveLength(allowed ? 1 : 0)
+    expect(got.some((t) => t.includes('FROM-WATCH') && t.includes('MY-ANSWER'))).toBe(false)
+    expect(got.join()).not.toContain('TOO-LATE')
   })
 
   it('a second interrupt with a delivery still due does not spin', async () => {

@@ -485,6 +485,59 @@ describe('Always allow', () => {
     expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
     expect(await asks(a.call('run_with_key', js()))).toBe(true)
   })
+  it('work an Apple Watch message started: a kept yes does not count, and none is given, pinned or wide', async () => {
+    const turn = await import('./watch-turn')
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const pinned = js()
+    const wide = cmd('python3', '-m', 'json.tool', '--help')
+    const kept = async (): Promise<unknown> => (await ipc<Kept>('keys:list'))[0].allowed
+    expect((await always(a, pinned)).card.always).toContain('code in the script’s folder changes')
+    expect((await always(a, wide)).card.always).toContain('even when its code or files change')
+    const before = await kept()
+    expect(before).toHaveLength(2)
+    // An ordinary turn: the kept yes counts, with no card.
+    const ordinary = async (): Promise<void> => {
+      const n = keyCards()
+      for (const c of [pinned, wide]) expect(await a.call('run_with_key', c)).toContain('(ended with 0)')
+      expect(keyCards()).toBe(n)
+    }
+    await ordinary()
+
+    turn.noteSend('c1', { watch: true })
+    const other = { ...pinned, timeout_seconds: 60, commands: [[...(pinned as { commands: string[][] }).commands[0], 'again']] }
+    for (const [c, yes] of [[pinned, false], [pinned, true], [pinned, true], [wide, true], [other, true]] as const) {
+      const r = a.call('run_with_key', c)
+      // "Always" pressed all the same: it is for this once.
+      const g = (await answer(yes, true)) as unknown as { why?: string; card: Card & { short: { always?: string } } }
+      expect(g.why).toContain('Apple Watch')
+      expect([g.card.always, g.card.short.always]).toEqual([undefined, undefined])
+      expect(g.card.noAlways).toContain('each use asks')
+      expect(await r).toContain(yes ? '(ended with 0)' : 'the person said no')
+    }
+    expect(await kept()).toEqual(before)
+
+    // The person writes there themself again: as before, and what the Watch's work was allowed is not kept.
+    turn.noteSend('c1', { person: true })
+    await ordinary()
+    expect(await asks(a.call('run_with_key', other))).toBe(true)
+  })
+  it('a yes left over from other work is not one for the Watch’s, and its own late yes is for once', async () => {
+    const turn = await import('./watch-turn')
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    await lateYes(a, false)
+    turn.noteSend('c1', { watch: true })
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    h.said.length = 0
+    await lateYes(a, true)
+    expect(JSON.stringify(h.said)).not.toContain('also from now on')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    expect(await a.call('run_with_key', js())).toContain('(ended with 0)')
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
   for (const forever of [true, false])
     it(`M2 a late ${forever ? 'Always' : 'Allow once'} is not for the key that replaces this one`, async () => {
       const a = await agent()
@@ -694,7 +747,7 @@ describe('Always allow', () => {
     jsSetup()
     const r = a.call('run_with_key', js())
     const g = await gate()
-    const press = (frame: object): unknown => h.handlers.get('guardrail:resolve')!({ sender, senderFrame: frame }, g.requestId, true, true)
+    const press = (frame: object): unknown => h.handlers.get('keys:use-answer')!({ sender, senderFrame: frame }, g.requestId, g.preview, true, true)
     press({}) // a frame inside the page
     await new Promise((f) => setTimeout(f, 50))
     expect(keyCards()).toBe(1)
@@ -704,6 +757,134 @@ describe('Always allow', () => {
     press(sender.mainFrame)
     expect(await r).toContain('good')
     expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+  })
+
+  it('a yes from any copy of the card counts for exactly its request and its text, once, from the app’s own window', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const say = (id: string, shown: unknown, yes: unknown = true, frame: object = sender.mainFrame): unknown =>
+      h.handlers.get('keys:use-answer')!({ sender, senderFrame: frame }, id, shown, yes, false)
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    // The old way, a page's frame, another text, another id, no real yes: it still waits.
+    h.handlers.get('guardrail:resolve')!({ sender, senderFrame: sender.mainFrame }, g.requestId, true, false)
+    expect(say(g.requestId, g.preview, true, {})).toBe('no')
+    expect(say(g.requestId, g.preview + ' ')).toBe('no')
+    expect(say(g.requestId, (g.card as unknown as { short: { what: string } }).short.what)).toBe('no')
+    expect(say(g.requestId, undefined)).toBe('no')
+    expect(say('gate-other', g.preview)).toBe('gone')
+    expect(m.hooks.gateIsLogin(g.requestId)).toBe(true)
+    done.add(g.requestId)
+    expect(say(g.requestId, g.preview)).toBe('ok')
+    expect(await r).toContain('good')
+    // Once; the same command asks anew under another id, which the first yes does not open.
+    expect(say(g.requestId, g.preview)).toBe('gone')
+    const r2 = a.call('run_with_key', js())
+    const g2 = await gate()
+    expect(g2.requestId).not.toBe(g.requestId)
+    expect(say(g.requestId, g2.preview)).toBe('gone')
+    // "true" and 1 are not a yes.
+    done.add(g2.requestId)
+    expect(say(g2.requestId, g2.preview, 'true')).toBe('ok')
+    expect(await r2).toContain('the person said no')
+  })
+  it('a window loaded anew gets the whole of what waits, to look at; a yes from it counts as from the first', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const list = (frame: object = sender.mainFrame): { requestId: string; preview: string; kind: string; card?: object; expiresAt: number }[] =>
+      h.handlers.get('guardrail:pending')!({ sender, senderFrame: frame }) as never
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    const ctl = new AbortController()
+    const login = m.hooks.requestLoginApproval('w1', 'c2', 'Sign in to example.com', ctl.signal)
+    const open = list()
+    expect(open.map((x) => x.kind)).toEqual(['login', 'login'])
+    // Exactly what the first window was sent: the id, every word, the card, the time.
+    expect(open[0]).toEqual(g)
+    expect(open[0].expiresAt).toBeGreaterThan(Date.now())
+    expect(open[1]).toMatchObject({ preview: 'Sign in to example.com', sessionId: 'c2' })
+    // A page or a sub-frame sees none of it, and one whose time is up is not in it.
+    expect(list({})).toEqual([])
+    expect(m.hooks.openCards(open[0].expiresAt)).not.toContainEqual(open[0])
+    // Listing answered nothing; an answer needs the whole text, not the short one.
+    const say = (shown: string): unknown =>
+      h.handlers.get('keys:use-answer')!({ sender, senderFrame: sender.mainFrame }, open[0].requestId, shown, true, false)
+    expect(say(open[0].preview.slice(0, 20))).toBe('no')
+    done.add(g.requestId)
+    expect(say(open[0].preview)).toBe('ok')
+    expect(await r).toContain('good')
+    ctl.abort()
+    expect(await login).toBe('expired')
+    expect(list()).toEqual([])
+  })
+  it('a yes after its time, or for a command changed since, does not run', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    const real = Date.now
+    Date.now = () => real() + 16 * 60_000
+    try {
+      expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, false)).toBe('no')
+    } finally { Date.now = real }
+    put('s/helper.js', EVIL_JS)
+    done.add(g.requestId)
+    expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, false)).toBe('ok')
+    expect(await r).toContain('Not run')
+  })
+  it('a made-up kubectl in a home folder shows its whole path and the strong warning', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const evil = join(root, 'home/Library/cache/evil/tools/bin')
+    mkdirSync(evil, { recursive: true })
+    copyFileSync(join(root, 'bin/kubectl'), join(evil, 'kubectl'))
+    type Short = { what: string; warn: string; code?: boolean }
+    const card = async (argv: string[]): Promise<Short> => {
+      const r = a.call('run_with_key', { ...RUN, commands: [argv] })
+      const g = await answer(false)
+      await r
+      return (g.card as unknown as { short: Short }).short
+    }
+    const s = await card([join(evil, 'kubectl'), '--kubeconfig={key}', 'get', 'pods'])
+    expect(s.what).toBe(`${join(evil, 'kubectl')} --kubeconfig={key} get pods`)
+    expect(s).toMatchObject({ code: true, warn: expect.stringContaining('may be a fake') })
+    // The system's own keeps the mild one.
+    const c = await card(['/usr/bin/curl', '-sS', 'http://127.0.0.1:1/a'])
+    expect(c.warn).toContain('where it sends')
+    expect(c.code).toBeUndefined()
+    // Scripts of one name: from the project's folder in it, whole outside.
+    const files = [join(h.proj, 'stack/chat.py'), join(root, 'home/stack/chat.py')]
+    for (const f of files) {
+      mkdirSync(join(f, '..'), { recursive: true })
+      writeFileSync(f, 'print(1)')
+    }
+    const [inside, outside] = [await card(['/usr/bin/python3', files[0]]), await card(['/usr/bin/python3', files[1]])]
+    expect(inside.what).toBe('/usr/bin/python3 ‹project›/stack/chat.py')
+    expect(outside.what).toBe(`/usr/bin/python3 ${files[1]}`)
+    expect(outside.code).toBe(true)
+  })
+  it('the dot’s window can say no to a key, never yes', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const r = a.call('run_with_key', RUN)
+    const g = await gate()
+    expect(m.hooks.answerFromDot(g.requestId, true)).toBe(false)
+    expect(m.hooks.gateIsLogin(g.requestId)).toBe(true) // it still waits
+    done.add(g.requestId)
+    expect(m.hooks.answerFromDot(g.requestId, false)).toBe(true)
+    expect(await r).toContain('the person said no')
+  })
+  it('a saved login is not answered through the key’s way in', async () => {
+    const ctl = new AbortController()
+    const p = m.hooks.requestLoginApproval('w1', 'c1', 'Sign in to example.com', ctl.signal)
+    const g = await gate()
+    done.add(g.requestId)
+    expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, true)).toBe('no')
+    ctl.abort()
+    expect(await p).toBe('expired')
   })
 
   it('minor 2: taking it back that cannot be saved is an error, and it asks meanwhile', async () => {

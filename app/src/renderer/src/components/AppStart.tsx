@@ -181,20 +181,26 @@ function MonthStart({ app, job, s, first }: { app: UserApp; job: AppAgent; s: St
       return p ?? ''
     })
   return (
-    <div className="uapp-month" data-testid="app-month">
-      <div role="group" aria-label="Month">
-        <button aria-label="Month before" disabled={s.busy} onClick={() => setTurned(monthAfter(now, -1))}>
-          ‹
-        </button>
-        <b aria-live="polite">{monthWords(now)}</b>
-        <button aria-label="Month after" disabled={s.busy || now >= latest} onClick={() => setTurned(monthAfter(now, 1))}>
-          ›
-        </button>
-      </div>
-      <button className="uapp-into" title={into} disabled={s.busy} onClick={() => void choose()}>
-        {into ? (
-          <>
-            Into <b>{nameOf(into)}</b> <small>Change</small>
+    <>
+      {offer?.first && job.start.before && (
+        <p className="uapp-before" data-testid="app-before">
+          {job.start.before}
+        </p>
+      )}
+      <div className="uapp-month" data-testid="app-month">
+        <div role="group" aria-label="Month">
+          <button aria-label="Month before" disabled={s.busy} onClick={() => setTurned(monthAfter(now, -1))}>
+            ‹
+          </button>
+          <b aria-live="polite">{monthWords(now)}</b>
+          <button aria-label="Month after" disabled={s.busy || now >= latest} onClick={() => setTurned(monthAfter(now, 1))}>
+            ›
+          </button>
+        </div>
+        <button className="uapp-into" title={into} disabled={s.busy} onClick={() => void choose()}>
+          {into ? (
+            <>
+              Into <b>{nameOf(into)}</b> <small>Change</small>
           </>
         ) : (
           'Choose a folder…'
@@ -209,6 +215,7 @@ function MonthStart({ app, job, s, first }: { app: UserApp; job: AppAgent; s: St
         {s.busy ? 'Starting…' : job.start.button}
       </button>
     </div>
+    </>
   )
 }
 
@@ -421,7 +428,7 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
         />}
         <Problem s={s} />
         {(job.never || job.know) && <p className="uapp-never">{[job.never, ...(job.know ?? [])].filter(Boolean).join(' ')}</p>}
-        {(!g?.blank || !start.tiles) && (
+        {(!g?.blank || !(start.tiles || start.month)) && (
           <button className="uapp-act" onClick={() => showStart(app.id, 'page')}>
             {g?.blank ? 'Fill it in by hand' : 'Back to what is there'}
           </button>

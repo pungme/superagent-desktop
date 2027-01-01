@@ -52,6 +52,25 @@ test('nothing the shared page wiring does reaches a check', async () => {
   })
 })
 
+test('a server that asks for a password gets none: no window for the person, and the check goes on', async () => {
+  test.setTimeout(150_000)
+  const shut = { s: 401, h: { 'www-authenticate': 'Basic realm="Shop"' }, b: '<h1>Members only</h1>' }
+  const s = await serve((u): Reply => (u === '/' ? html('<h1>Shop</h1><a href=/staff>Staff</a>') : u === '/staff' ? shut : plain(u)))
+  await checking([s], s.url, async (t) => {
+    const from = Date.now()
+    await t.use('ship_look', { check: t.check, url: s.url })
+    await t.use('browser_navigate', { url: `${s.url}/staff` })
+    // It hangs on no question: waiting for a person would take until the page is given up (PAGE_MS).
+    expect(Date.now() - from).toBeLessThan(40_000)
+    const said = await t.use('browser_read_page', {})
+    expect(said).toContain('Members only')
+    expect(said).not.toContain('sign-in')
+    const pages = await t.run.app.evaluate(({ webContents }) => webContents.getAllWebContents().map((w) => w.getURL()))
+    expect(pages.filter((u) => /http-auth|username/i.test(decodeURIComponent(u)))).toEqual([])
+    expect(s.log.filter((x) => x === 'GET /staff').length).toBeGreaterThan(1)
+  })
+})
+
 test('a page that does not answer or dies is not replaced or brought back', async () => {
   test.setTimeout(150_000)
   const s = await serve((u): Reply => (u === '/' ? html('<h1>Shop</h1><a href=/gone>Gone</a>') : u === '/gone' ? null : plain(u)))

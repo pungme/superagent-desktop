@@ -103,11 +103,12 @@ const isDeaf = (m: Mail): boolean => isRobot(m.from.address) && !m.replyTo.some(
 export function personOf(sender: string): MailPerson {
   const s = plain(sender).replace(/\s+/g, ' ').trim()
   const at = /<([^<>\s]+@[^<>\s]+)>\s*$/.exec(s)
-  const address = (at?.[1] ?? /[^\s<>"',;]+@[^\s<>"',;]+/.exec(s)?.[0] ?? '').toLowerCase()
+  // Two addresses written as one are none: nobody could say which of them it goes to.
+  const address = (at ? (/[,;]/.test(at[1]) ? '' : at[1]) : /[^\s<>"',;]+@[^\s<>"',;]+/.exec(s)?.[0] ?? '').toLowerCase()
   const name = (at ? s.slice(0, at.index) : s.replace(/<?[^\s<>]+@[^\s<>]+>?/, '')).replace(/^["'\s]+|["'\s]+$/g, '')
   // A name that is somebody else's address would stand where people look for the real one.
   const poses = (usualAt(name).match(ADDRESS_LIKE) ?? []).some((a) => a.toLowerCase() !== address)
-  return { name: (!poses && oneLine(name, 60)) || address, address }
+  return { name: (!poses && oneLine(name, 60)) || address || oneLine(s, 60), address }
 }
 const ADDRESS_LIKE = /(?:"(?:[^"\\\n]|\\.)+"|[^\s<>"'(),;:[\]]+)@[^\s<>"'(),;:[\]]+/g
 /** The wide and small forms of @ that look like one. */
@@ -377,7 +378,7 @@ export const sameTalk = (a: string, b: string): boolean => talk(a) === talk(b)
  */
 const mayFold = (c: Card, busy: string[]): boolean => !busy.includes(c.id) && c.kind === 'answer' && c.state === 'open' && !c.by && !c.apart && !isEdited(c) && !c.fact?.found
 const mayHold = (n: Card, c: Card): boolean =>
-  n.kind === 'answer' && n.state === 'open' && n.from.address === c.from.address && n.to === c.to && !n.unproven && String(n.elsewhere ?? '') === String(c.elsewhere ?? '') && sameTalk(n.subject, c.subject)
+  n.kind === 'answer' && n.state === 'open' && !!n.from.address && n.from.address === c.from.address && n.to === c.to && !n.unproven && String(n.elsewhere ?? '') === String(c.elsewhere ?? '') && sameTalk(n.subject, c.subject)
 export function joined(cards: Card[], busy: string[] = []): Card[] {
   const out: Card[] = []
   for (const c of [...cards].sort((a, b) => b.at - a.at)) {

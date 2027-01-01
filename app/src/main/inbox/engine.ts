@@ -46,8 +46,8 @@ export interface InboxMail {
   /** `me.name` is what Mail sends as the person's own name. */
   sent(since: number, max: number): Promise<SentMail[]>
   save(m: OutMail): Promise<void>
-  /** Shows the person the whole mail and sends it only after their yes. */
-  send(m: OutMail): Promise<'sent' | 'no'>
+  /** Shows the person the whole mail and sends it only after their yes. `signal`: Inbox was deleted, so the question goes and nothing is sent. */
+  send(m: OutMail, signal: AbortSignal): Promise<'sent' | 'no'>
 }
 export interface OutMail {
   to: string[]
@@ -85,6 +85,7 @@ export const KEPT_DAYS = 45
 type Did = InboxDid
 const no = (why: string): Did => ({ ok: false, why })
 const OK: Did = { ok: true }
+const GONE = 'That agent is gone.'
 
 export class Inbox {
   private k: Kept
@@ -93,6 +94,8 @@ export class Inbox {
   addresses: string[] = []
   busy: InboxState['busy'] = {}
   private stopper?: AbortController
+  /** Ends with `close`: what is done to a card stops. */
+  private life = new AbortController()
   private mark = (): string => randomBytes(8).toString('hex')
   private now: () => number
 
@@ -113,15 +116,15 @@ export class Inbox {
   }
   /** Not while something is read or done to a card: what it holds would be another one. */
   private takeBack(): void {
-    if (this.run || Object.keys(this.busy).length) return
+    if (this.run || this.life.signal.aborted || Object.keys(this.busy).length) return
     const all = this.d.back?.(this.k)
     if (!all) return
     this.k = all
-    this.d.keep(this.k)
+    this.save_()
   }
   private tell(save = true): void {
     this.takeBack()
-    if (save) this.d.keep(this.k)
+    if (save) this.save_()
     this.d.changed()
   }
   private today(): string {
@@ -131,12 +134,23 @@ export class Inbox {
   stop(): void {
     this.stopper?.abort()
   }
+  /** Deleted: from here on it starts nothing, sends nothing and writes nothing to the disk. */
   close(): void {
+    this.life.abort()
     this.stop()
+  }
+  /** It could not be deleted after all: it goes on, with everything it had. */
+  reopen(): void {
+    this.life = new AbortController()
+    this.tell()
+  }
+  private save_(): void {
+    if (!this.life.signal.aborted) this.d.keep(this.k)
   }
 
   /** The one action. `days`: look further back than since the last time. */
   async read(o: { days?: number; own?: true } = {}): Promise<Did> {
+    if (this.life.signal.aborted) return no(GONE)
     if (this.run) return no('It is reading already.')
     const at = this.now()
     const last = this.k.done && !this.k.done.left && !o.days ? this.k.done.at - 60 * 60_000 : this.k.done?.since
@@ -338,7 +352,7 @@ export class Inbox {
       this.k.cards.length + this.k.unanswered.length + this.k.quiet.length + this.k.cards.reduce((n, c) => n + (c.also?.length ?? 0), 0)
     const before = size()
     this.forgetOld()
-    if (size() !== before) this.d.keep(this.k)
+    if (size() !== before) this.save_()
   }
 
   // ---------- one card ----------
@@ -347,14 +361,16 @@ export class Inbox {
     return this.k.cards.find((c) => c.id === id) ?? this.k.unanswered.find((u) => u.id === id)
   }
   /** One thing at a time per card, and the window sees which. */
-  private async on(id: string, what: InboxState['busy'][string], work: (c: Card | Unanswered) => Promise<Did>): Promise<Did> {
+  private async on(id: string, what: InboxState['busy'][string], work: (c: Card | Unanswered, signal: AbortSignal) => Promise<Did>): Promise<Did> {
+    const { signal } = this.life
+    if (signal.aborted) return no(GONE)
     const c = this.at(id)
     if (!c) return no('That one is no longer here.')
     if (this.busy[id]) return no('It is still busy with this one.')
     this.busy[id] = what
     this.tell(false)
     try {
-      return await work(c)
+      return await work(c, signal)
     } catch (e) {
       return no(mailTrouble(e).text)
     } finally {
@@ -362,7 +378,6 @@ export class Inbox {
       this.tell()
     }
   }
-  private never = new AbortController().signal
 
   private async mailOf(c: Card): Promise<Mail | null> {
     const m = (await this.d.mail.mails([c.mail]))[0]
@@ -390,7 +405,7 @@ export class Inbox {
   }
 
   rewrite(id: string, words: string, draft: string): Promise<Did> {
-    return this.on(id, 'draft', async (c) => {
+    return this.on(id, 'draft', async (c, signal) => {
       if ('kind' in c && c.kind === 'warn') return no('No answer is written to this one.')
       const mark = this.mark()
       let said: Said
@@ -399,13 +414,13 @@ export class Inbox {
         const mine = (await this.d.mail.sent(c.at - 60_000, 200)).find((s) => `s${s.id}` === c.id)
         if (!mine) return no('Your mail to them is no longer in Sent.')
         source = ownPart(plain(mine.body))
-        said = await this.d.ask(WRITER_SYSTEM, nudgePrompt(c, source, { today: this.today(), style: this.k.style, mark }), this.never)
+        said = await this.d.ask(WRITER_SYSTEM, nudgePrompt(c, source, { today: this.today(), style: this.k.style, mark }), signal)
       } else {
         // A fact from the person's files is in this draft: from then on the stranger's mail is not shown beside it.
         const looked = 'mail' in c && !!c.looked
         const m = 'mail' in c && !looked ? await this.mailOf(c) : null
         source = `${m ? `${m.subject}\n${plain(m.body)}` : ''}\n${draft}\n${words}`
-        said = await this.d.ask(WRITER_SYSTEM, rewritePrompt({ mail: m ? plain(m.body) : looked ? '(not shown to you)' : '(none)', draft: draft || '(nothing yet: write the answer)', words: words || 'Write the answer.', style: this.k.style, mark }), this.never)
+        said = await this.d.ask(WRITER_SYSTEM, rewritePrompt({ mail: m ? plain(m.body) : looked ? '(not shown to you)' : '(none)', draft: draft || '(nothing yet: write the answer)', words: words || 'Write the answer.', style: this.k.style, mark }), signal)
       }
       if (!said.ok) return no(said.text)
       const next = draftOf(said.text, draft, source)
@@ -417,15 +432,15 @@ export class Inbox {
   }
 
   look(id: string): Promise<Did> {
-    return this.on(id, 'look', async (c) => {
+    return this.on(id, 'look', async (c, signal) => {
       const f = 'fact' in c ? c.fact : undefined
       if (!f) return no('Nothing is missing here.')
       if (!this.k.projects.length) return no('Choose a project to look in first.')
-      const passages = await this.d.passages(f.question, f.words ?? [], this.k.projects, this.never)
+      const passages = await this.d.passages(f.question, f.words ?? [], this.k.projects, signal)
       const where = this.k.projects.map((p) => p.name).join(', ')
       delete f.nothing
       if (passages.length) {
-        const said = await this.d.ask(FINDER_SYSTEM, finderPrompt(f.question, passages, this.mark()), this.never)
+        const said = await this.d.ask(FINDER_SYSTEM, finderPrompt(f.question, passages, this.mark()), signal)
         if (!said.ok) return no(said.text)
         const found = foundOf(said.text, passages)
         if (found) {
@@ -496,11 +511,11 @@ export class Inbox {
     })
   }
   send(id: string, draft: string): Promise<Did> {
-    return this.on(id, 'send', async (c) => {
+    return this.on(id, 'send', async (c, signal) => {
       const m = this.out(c, draft)
       if (typeof m === 'string') return no(m)
       c.draft = m.body
-      if ((await this.d.mail.send(m)) === 'no') return no('Not sent. The draft is still here.')
+      if ((await this.d.mail.send(m, signal)) === 'no') return no('Not sent. The draft is still here.')
       this.went(c, m.body, 'sent')
       return OK
     })

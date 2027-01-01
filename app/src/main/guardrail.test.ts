@@ -10,6 +10,7 @@ import {
   toolPreview
 } from './guardrail'
 import { continueMessage, mainContinueMessage } from '../shared/keep-until-done'
+import { WATCH_MESSAGE_PREFIX } from '../shared/watch-message'
 
 const S = 'sess-1'
 
@@ -143,5 +144,21 @@ describe('"Until done" sends the agent on after it read a page or a mail', () =>
     markTainted(S)
     promptSubmitted(S, undefined)
     expect(isTainted(S)).toBe(false)
+  })
+})
+
+describe('a message from the Watch after a page or a mail was read (R2)', () => {
+  it.each([WATCH_MESSAGE_PREFIX + 'carry on', 'A note in front.\n\n' + WATCH_MESSAGE_PREFIX + 'carry on'])('a command still asks', (text) => {
+    markTainted(S)
+    trustTurn(S)
+    promptSubmitted(S, text)
+    expect(gateDecision(S, 'Bash')).toBe('ask')
+    promptSubmitted(S, 'carry on')
+    expect(gateDecision(S, 'Bash')).toBe('allow')
+  })
+  it('nor does a notice in a turn the Watch started', () => {
+    markTainted(S)
+    promptSubmitted(S, '[Superagent] A job ended.', true)
+    expect(gateDecision(S, 'Bash')).toBe('ask')
   })
 })

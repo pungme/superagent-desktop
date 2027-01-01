@@ -1,8 +1,9 @@
 import { isMeetingsApp } from '../shared/meetings'
 import { agentOf, CATALOG } from '../shared/app-catalog'
 import { writeFile } from 'node:fs/promises'
-import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, shell } from 'electron'
 import { isInboxApp } from '../shared/inbox'
+import { asideText } from './companion/apps-core'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -38,13 +39,17 @@ import {
   appPage,
   appStill,
   appUnsaved,
+  savedNow,
   onAppSaved,
   onAppUnsaved,
   appsWindowFocused,
   closeAppsOf,
+  dropAside,
   flushAllAppData,
   forgetApp,
+  hasAside,
   placeApp,
+  readAside,
   reloadApp,
   setUserAppsRoot
 } from './user-app-view'
@@ -92,6 +97,8 @@ import { forgetShip, shipRecord } from './ship-record'
 import { shipResult, shipStep, shipWords } from './ship-result'
 import { SHIP_CHECK_ID } from '../shared/ship-check'
 import { changesThisWeek } from './project-pulse'
+import { INVOICES_ID } from '../shared/invoices'
+import { forgetInvoices } from './invoices-job'
 import { authWaitOf } from './auth-waits'
 import { closeAsk, disconnect, forgetMac, macState, onMacChanged, registerUserAppMac } from './user-app-mac'
 import { dropOwnTime, ownTime, runOwnJob, setAppJob, setOwnTime } from './user-app-own'
@@ -161,6 +168,7 @@ function full(a: AppRow): UserApp {
     empty: !existsSync(join(p.files, 'index.html')),
     working,
     unsaved: appUnsaved(a.id),
+    aside: hasAside(a.id),
     ...(a.origin === 'received' ? {} : { agent: agentState(a, working) }),
     ...(own ? { own } : {}),
     ...(mac ? { mac } : {})
@@ -201,6 +209,11 @@ let counting: ReturnType<typeof setTimeout> | undefined
 /** The person's one action: their words, files or folder, and the agent is on it. */
 export async function startUserApp(id: string, given: AppGiven): Promise<AppStarted> {
   const { askFromDot } = await import('./companion/rpc')
+  // What stands on its page at the press counts, also what it has not saved yet: the month of a draft, say.
+  const fresh = await savedNow(id)
+  const a = isAppId(id) ? appRow(getDb(), id) : undefined
+  if (!fresh && a && given.month === undefined && agentOf(a)?.start.month)
+    return { ok: false, why: 'Its page did not answer, so the month on it is not known for sure. Try again.' }
   const done = await startApp(id, given, {
     app: (id) => {
       const a = isAppId(id) ? appRow(getDb(), id) : undefined
@@ -393,7 +406,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   await (await import('./meetings')).meetingsGone(id)
   // Its helpers stop now, and what was allowed ends, whatever happens to the folder.
   disconnect(id)
-  ;(await import('./inbox')).inboxGone(id)
+  const inbox = (await import('./inbox')).closeInbox(id)
   // Its last changes are written before the folder moves.
   flushAllAppData()
   forgetApp(id)
@@ -410,12 +423,14 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
       await shell.trashItem(named)
     } catch (e) {
       if (existsSync(named) && !existsSync(from)) renameSync(named, from)
+      inbox?.(false)
       ;(await import('./meetings')).meetingsBack(id)
       console.error('[user-apps] could not move to the Trash', id, e)
       return { ok: false, why: 'It could not be moved to the Trash, so nothing was deleted.' }
     }
   }
   dropAppRow(getDb(), id)
+  inbox?.(true)
   forgetMac(id)
   dropOwnTime(getDb(), id)
   kvDel(`appJob:${id}`)
@@ -423,6 +438,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
     forgetShip(id)
     kvDel(`shipCheck.${a.chatId}`)
   }
+  if (a.catalogId === INVOICES_ID) forgetInvoices(id)
   ;(await import('./meetings')).meetingsLeft(id)
   broadcastToWindows('routines:changed')
   if (getChat(a.chatId)) {
@@ -521,6 +537,26 @@ export function userAppPrompt(chatId?: string): string {
     'apps_check returns a picture and any errors from a copy of the data, and can run a small script in the page to try a button. Fix what it shows before you say it is ready. On the first build also call apps_change with a short name (1 to 3 words), an icon and a colour that fit.',
     'Tell the person in one or two short lines what it does or what changed; they can see it. "Undo last change" in its toolbar goes back one of your turns; apps_undo does the same when they ask.'
   ].join(' ')
+}
+
+/** What a page had for entries changed somewhere else since (the phone, a newer page here): the person takes it along, or lets it go. */
+async function showAside(win: BrowserWindow | null, id: string): Promise<void> {
+  const a = userApp(id)
+  if (!a?.aside) return
+  const aside = readAside(id)
+  const text = asideText(aside)
+  const gone = aside.skipped ? `\n\n${aside.skipped === 1 ? 'One more version' : `${aside.skipped} more versions`} did not fit and could not be kept.` : ''
+  const o = {
+    type: 'question' as const,
+    message: `${a.name}: older entries from this Mac`,
+    detail: `The same entries were changed somewhere else since, and those were kept. This is what a page on this Mac had:\n\n${text.length > 600 ? `${text.slice(0, 600)}…` : text}${gone}`,
+    buttons: ['Copy', 'Delete Them', 'Not Now'],
+    defaultId: 0,
+    cancelId: 2
+  }
+  const { response } = await (win ? dialog.showMessageBox(win, o) : dialog.showMessageBox(o))
+  if (response === 0) clipboard.writeText(text)
+  if (response === 1) dropAside(id)
 }
 
 export function registerUserApps(): void {
@@ -649,6 +685,7 @@ export function registerUserApps(): void {
   )
   ipcMain.handle('user-apps:undo', (_e, id: string) => undoUserApp(String(id)))
   ipcMain.handle('user-apps:delete', (e, id: string) => askAndDelete(winOf(e), String(id)))
+  ipcMain.handle('user-apps:aside', (e, id: string) => showAside(winOf(e), String(id)))
   ipcMain.on('user-apps:reload', (_e, id: string) => reloadApp(String(id)))
   ipcMain.on('user-apps:place', (e, id: string, bounds: Electron.Rectangle | null) => {
     const win = winOf(e)

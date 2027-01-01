@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { ConductorSession } from '../shared/conductor'
 import type { SessionRow } from './conductor-store'
+import { IN_DECISION_CARD } from '../shared/decisions'
 
 /**
  * Every datapoint of an agent's card in one table (2026-12-27, "conductor should be able to change any
@@ -102,7 +103,7 @@ const APP = 'Superagent keeps it'
 const REVIEW =
   "a review's verdict and history are kept as they were given. Record what a check of its findings showed with conductor_check_review, or ask for a new review with conductor_review"
 const ASK =
-  "the agent's own question to the person: relay it, or answer with conductor_answer_ask when that is allowed"
+  `the agent's own question to the person. It ${IN_DECISION_CARD}. Send their answer, or yours when that is allowed, with conductor_answer_ask`
 
 /** What the card shows and nobody edits, each with its reason. */
 export const FIXED: Record<string, Fixed> = {
@@ -220,6 +221,7 @@ export const CARD_KEYS: Record<keyof Required<ConductorSession>, string> = {
   approval: 'approval',
   ask: 'ask',
   askImages: 'ask',
+  askAt: 'ask',
   branch: 'branch',
   unmerged: 'unmerged',
   base: 'unmerged',

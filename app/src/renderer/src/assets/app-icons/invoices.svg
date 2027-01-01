@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Get my invoices">
+<defs><clipPath id="sa-inv-clip"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z"/></clipPath><linearGradient id="sa-inv-bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFE9DD"/><stop offset="1" stop-color="#FFBFA3"/></linearGradient><linearGradient id="sa-inv-f" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#F2653A"/><stop offset="1" stop-color="#C23510"/></linearGradient><filter id="sa-inv-sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#6B1D06" flood-opacity=".34"/></filter></defs>
+<g clip-path="url(#sa-inv-clip)"><path d="M0 0H120V120H0Z" fill="url(#sa-inv-bg)"/>
+<g filter="url(#sa-inv-sh)"><path d="M20 38A8 8 0 0 1 28 30H46L55 39H92A8 8 0 0 1 100 47V92H20Z" fill="#A92C0B"/></g>
+<g filter="url(#sa-inv-sh)" transform="rotate(-6 50 48)"><path d="M34 20H60L72 32V84H34Z" fill="#fff"/><path d="M60 20L72 32H60Z" fill="#FFCDB6"/><path d="M42 40H62M42 49H56" stroke="#E98662" stroke-width="5" stroke-linecap="round"/></g>
+<g filter="url(#sa-inv-sh)" transform="rotate(7 76 50)"><path d="M58 24H80L92 36V86H58Z" fill="#fff"/><path d="M80 24L92 36H80Z" fill="#FFCDB6"/><path d="M66 45H84M66 54H78" stroke="#E98662" stroke-width="5" stroke-linecap="round"/></g>
+<g filter="url(#sa-inv-sh)"><path d="M14 66A7 7 0 0 1 21 59H99A7 7 0 0 1 106 66L101 95A8 8 0 0 1 93 102H27A8 8 0 0 1 19 95Z" fill="url(#sa-inv-f)"/></g><path d="M46 80L56 90L76 70" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="none" stroke="#000" stroke-opacity=".1" stroke-width="1.6"/></g>
+</svg>

@@ -2,6 +2,7 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { join } from 'path'
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
+import { decide } from './decide'
 
 /**
  * The conductor's baton: when the Conductor instructs an agent a pulse runs down the wire and the
@@ -148,7 +149,7 @@ for (const [label, count] of [
       expect(breathing).toBe('cr-breathe')
       await page.waitForTimeout(350)
       await shot(page, `${label}-needs-you-back`)
-      await page.getByTestId('conductor-approve').click()
+      await decide(page, 'approve')
       await ask
 
       // A fresh agent: the row grows in and the wire draws first.

@@ -9,11 +9,16 @@ import {
   type TransactionSpec
 } from '@codemirror/state'
 import { indentUnit } from '@codemirror/language'
+import { EditorView } from '@codemirror/view'
 import { changeBetween, indentOf, lineBreakOf } from './code-document'
 
 export function textSettings(text: string, fallbackIndent: string): Extension {
   return [
     EditorState.lineSeparator.of(lineBreakOf(text)),
+    // Pasted or dropped text takes the file's own line ends.
+    EditorView.clipboardInputFilter.of((given, state) =>
+      given.replace(/\r\n?|\n/g, state.lineBreak)
+    ),
     indentUnit.of(indentOf(text, fallbackIndent)),
     EditorState.tabSize.of(4)
   ]

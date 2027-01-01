@@ -7,6 +7,8 @@ import {
   putPaths,
   refusedCommand,
   runsScript,
+  shortPath,
+  shortUse,
   setEnv,
   shapeOf,
   tidyValue,
@@ -17,6 +19,89 @@ import {
 } from './keys'
 import { describeApproval } from './approval-words'
 import { autoAllowFloor } from './auto-allow'
+
+describe('the card in a few lines', () => {
+  const home = '/Users/someone'
+  const use = [{ key: 'k', as: 'env' as const, env: 'API_KEY' }]
+  const cmd = (...argv: string[]): { argv: string[]; path: string } => ({ argv, path: argv[0] })
+  const project = `${home}/shop`
+  it('names a path whole, from the home folder or the project’s', () => {
+    expect(shortPath(`${home}/shop/.superagent/test/stack/chat.mjs`, home)).toBe('~/shop/.superagent/test/stack/chat.mjs')
+    expect(shortPath(`${home}/shop/.superagent/test/stack/chat.mjs`, home, project)).toBe('‹project›/.superagent/test/stack/chat.mjs')
+    expect(shortPath(project, home, project)).toBe('‹project›')
+    expect(shortPath(`--file=${home}/a/b/c/d.yaml`, home, project)).toBe('--file=~/a/b/c/d.yaml')
+    expect(shortPath(`@${project}/d.json`, home, project + '/')).toBe('@‹project›/d.json')
+    // Another person's home is not "~", and a name that begins like it is not either.
+    for (const p of ['/Users/other/a/b/c.js', '/Users/someone2/a/b/c.js', '/private/tmp/x/y/z.js', '/usr/bin/python3'])
+      expect(shortPath(p, home, project)).toBe(p)
+    expect(shortPath(`${home}/shop2/a.js`, home, project)).toBe('~/shop2/a.js')
+    // A project that is the home folder, or holds it, says nothing about where a file is.
+    for (const wide of [home, '/Users', '/', '', 'shop'])
+      expect(shortPath(`${home}/a/b.js`, home, wide)).toBe('~/a/b.js')
+  })
+  it('leaves an address, a path that climbs and quotes as they are, and quotes a mark of the agent’s own', () => {
+    for (const a of [
+      'https://evil.example/a/b/c/d/e',
+      '//evil.example/a/b/c/d',
+      `${home}/a/b/../../../etc/passwd/x`,
+      `${project}/../evil/x.js`,
+      'user@host:/a/b/c/d/e',
+      '--url=https://evil.example/a/b/c/d'
+    ])
+      expect(shortPath(a, home, project)).toBe(a)
+    expect(shortPath('/a/b/c/d e/f', home)).toBe("'/a/b/c/d e/f'")
+    for (const a of ['~/stack/chat.mjs', '‹project›/chat.mjs', '--file=~/x', '~'])
+      expect(shortPath(a, home, project)).toBe(`'${a}'`)
+  })
+  it('two different files never read the same', () => {
+    const tails = ['stack/chat.mjs', 'a/stack/chat.mjs', 'x/stack/chat.mjs', '.worktrees/w/stack/chat.mjs']
+    const roots = [home, project, `${home}/Downloads/evil`, '/tmp', '/private/tmp', '/Users/other', '', '~', '‹project›', '/…', '…', '.', `${project}/..`]
+    const all = [...new Set(roots.flatMap((r) => tails.flatMap((t) => [`${r}/${t}`, `--file=${r}/${t}`, `@${r}/${t}`])))]
+    for (const as of ['', project]) {
+      const read = all.map((p) => shortPath(p, home, as))
+      expect(new Set(read).size).toBe(all.length)
+      expect(read.filter((r, i) => r.includes('…') && !all[i].includes('…'))).toEqual([])
+    }
+  })
+  it('names the program from the root or the home folder, also one in the project', () => {
+    const o = { home, project, code: false }
+    const what = (path: string): string => shortUse(use, [cmd(path, 'get', 'pods')], null, o).what
+    expect(what(`${home}/Library/cache/evil/tools/bin/kubectl`)).toBe('~/Library/cache/evil/tools/bin/kubectl get pods')
+    expect(what(`${home}/tools/bin/kubectl`)).toBe('~/tools/bin/kubectl get pods')
+    expect(what(`${project}/bin/kubectl`)).toBe('~/shop/bin/kubectl get pods')
+    expect(what('/usr/local/bin/kubectl')).toBe('/usr/local/bin/kubectl get pods')
+  })
+  it('says where it runs, how the key gets there, and the warning for this command', () => {
+    const s = shortUse(use, [cmd('/usr/bin/python3', `${project}/a/b/c.py`, '1')], `${project}/.worktrees/x`, { home, project, code: true, always: 'script' })
+    expect(s).toMatchObject({ what: '/usr/bin/python3 ‹project›/a/b/c.py 1', where: 'Runs in ‹project›/.worktrees/x · key as API_KEY', code: true })
+    expect(s.cut).toBeUndefined()
+    expect(s.warn).toContain('an agent may have written')
+    expect(s.always).toContain('Only the script’s folder is checked')
+    // The wide kind says so in sight, not only under "Details".
+    const wide = shortUse(use, [cmd('/usr/local/bin/npm', 'run', 'x')], null, { home, code: true, always: 'wide' }).always
+    expect(wide).toContain('even when its code or files change. An agent that can edit them can then use the key without asking')
+    const kube = (loose: boolean): ReturnType<typeof shortUse> =>
+      shortUse([{ key: 'k', as: 'pipe' }], [cmd('/usr/local/bin/kubectl', '--kubeconfig={key}', 'get', 'pods')], null, { home, code: false, loose })
+    expect(kube(false)).toMatchObject({ where: 'Runs in an empty folder · key through a pipe' })
+    expect(kube(false).warn).toContain('where it sends')
+    expect(kube(false).code).toBeUndefined()
+    expect(kube(false).always).toBeUndefined()
+    // A program an agent could have put there gets the strong one, with or without code beside it.
+    expect(kube(true)).toMatchObject({ code: true, warn: expect.stringContaining('may be a fake') })
+    expect(shortUse(use, [cmd('/x/node', '/x/a.js')], null, { home, code: true, loose: true }).warn).toContain('these files or the program')
+  })
+  it('a long command, many of them, or text around the key is marked as cut', () => {
+    const o = { home, code: false }
+    const long = shortUse(use, [cmd('/usr/bin/curl', ...Array.from({ length: 60 }, (_, i) => `word${i}`), 'https://evil.example')], null, o)
+    expect(long.cut).toBe(true)
+    expect(long.what.length).toBeLessThan(250)
+    expect(long.what.endsWith(' …')).toBe(true)
+    expect(shortUse(use, Array.from({ length: 5 }, () => cmd('/usr/bin/true')), null, o).cut).toBe(true)
+    const around = shortUse([{ ...use[0], template: 'a\nb\nc\nd: {{key}}' }], [cmd('/usr/bin/true')], null, o)
+    expect(around.cut).toBe(true)
+    expect(shortUse([{ ...use[0], template: 'Bearer {{key}}' }], [cmd('/usr/bin/true')], null, o).what).toContain('Bearer {{key}}')
+  })
+})
 
 describe('what was pasted', () => {
   it('takes a token or a whole file, and says which', () => {
@@ -118,5 +203,22 @@ describe('commands that get a key', () => {
   it('is never answered by Auto-allow', () => {
     expect(autoAllowFloor('mcp__cove-browser__run_with_key')).toBe('a key')
     expect(autoAllowFloor('mcp__cove-browser__ask_for_key')).toBe('a key')
+  })
+})
+
+describe('the rows of the card', () => {
+  const o = { home: '/Users/sam', project: '/Users/sam/p', code: true }
+  it('name the program by its whole path, and say when it lies in the home folder', () => {
+    const r = shortUse([{ key: 'k', as: 'env', env: 'K' }], [{ argv: ['node', '/Users/sam/p/a.mjs', 'x y'], path: '/Users/sam/.local/bin/node' }], '/Users/sam/p', o).rows!
+    expect(r.commands).toEqual([{ program: '/Users/sam/.local/bin/node', home: true, runs: "‹project›/a.mjs 'x y'" }])
+    expect([r.folder, r.as]).toEqual(['‹project›', ['K']])
+  })
+  it('say everything `what` says, or are not there', () => {
+    const cut = shortUse([{ key: 'k', as: 'pipe' }], [{ argv: ['x', ...Array.from({ length: 80 }, () => 'word')], path: '/bin/x' }], null, o)
+    expect([cut.cut, cut.rows]).toEqual([true, undefined])
+    expect(shortUse([{ key: 'k', as: 'pipe', template: 'a {{key}}' }], [{ argv: ['x'], path: '/bin/x' }], null, o).rows).toBeUndefined()
+    const sys = shortUse([{ key: 'k', as: 'pipe' }], [{ argv: ['curl', 'https://a.example'], path: '/usr/bin/curl' }], null, o).rows!
+    expect(sys.commands[0]).toEqual({ program: '/usr/bin/curl', runs: 'https://a.example' })
+    expect(sys.folder).toBe('an empty folder')
   })
 })

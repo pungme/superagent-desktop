@@ -120,7 +120,7 @@ Say what an app should do (Apps → Create an app, ⌘K, or in any chat) and an 
   in the same step (`addChildView` names the owner again). It uses Electron's internal `_setOwnerWindow` and throws when that did
   not take: run `e2e/user-apps-crash.spec.ts` after every Electron update. Electron's file window needs the owner, so file inputs
   go through `user-app-pick.ts`. Pages in the browser pane are not covered.
-- Not built: mail and other data, network, links out, downloads, a schedule for made apps, iPhone, publishing to others.
+- Not built: mail and other data, network, links out, downloads, a schedule for made apps, publishing to others.
 
 Tests: `main/user-app-files.test.ts`, `shared/user-apps.test.ts`, `e2e/user-apps.spec.ts` (confinement with a control that
 does get out; restart, change, Undo), `e2e/user-apps-names.spec.ts` (network log),
@@ -408,3 +408,36 @@ the work: the page opens on the job and its result, and what is typed by hand is
 - Pictures: `node e2e/_shot-pages.cjs <out> [app,app]` (every state, light, dark, narrow, wide); `CATALOG=1` makes the Agents page's own.
 - An app's id is the host of its address, so it must hold a letter: twelve digits are read as an IP address and the page never opens
   (`newAppId`, 2026-12-31). Copies made before with such an id still do not open.
+
+## Own apps on iPhone and iPad (2026-12-29, "and i can open this app on ios?")
+
+The person picked "run the page on the phone": iOS shows the page itself in a locked web view. Plan, lock measurements, App
+Review note: `.superagent/apps-ios/PLAN.md`. iOS side: `SuperAgent/Sources/Features/YourApps/`.
+
+- `companion/apps-rpc.ts`: `apps.list / open / state / piece / save`, offered as `packages.apps` (1). **Only rows whose origin is
+  `made` or `ours`, and never Inbox or Meetings** (Superagent draws those itself; what they keep is not a page's): a received app is counted (`others`), never named, opened, read or saved. Nothing here makes, adds, shares
+  or deletes an app. For the whole app only, never the share sheet's link (`forFullPhone`, `history-gate.test.ts`). `companion/apps-core.ts` is the pure part (pieces that fit a relay frame, versions, joining changes).
+- **One truth, on the Mac.** The phone sends `[key, value or null, fingerprint of the value it started from or null]`. All of a
+  save is written or none. A value that is there already is fine (a lost answer sent twice); a different one is `conflict`, which
+  the phone asks the person about. "Saved" is said only after `keep.flush` wrote the disk; else `unsaved`, `full` or `busy`.
+- **The Mac's own open page** (`savePhoneChanges`, user-app-view.ts): it is asked to hand over what it has and hold (`sa-app:hold`
+  in the preload), then loads again with the phone's entries. Half-typed words in a form there are lost in that load. An older
+  page that still writes one of those keys gets it put in `kept-aside.json` in the app's folder, not over the phone's. One file per app under the app's own
+  5 MB limit, so a page cannot fill the disk with it: per entry the first version and the newest four, and a count of what did
+  not fit (`addAside`). The person finds it under "Older entries" (its words name no culprit: it may have been the phone or a newer page here) on the app; a disk that takes nothing keeps it in memory.
+  Only the browser's own `pagehide`/`visibilitychange` (`isTrusted`) hand over, never one the page makes up.
+- **Who may save, and what is newer** (`lockPage`): each start of a page has a record of what the phone or a newer page changed since
+  it took its entries. A page that is slow to go saves when the next is there already: what is newer stays, and its own goes to
+  `kept-aside.json`. The other order too: a newer page that writes over a late entry it never saw. The start such a save causes does
+  not push the page that is still going off the list, so its second save counts.
+  The records are per app, not per view (`pagesOf`): a view that is closing (up to 3 s) still saves while the phone does or the app is open again.
+- **Ground:** the view is clear, so a page that is not made for the dark (`color-scheme`, a `prefers-color-scheme: dark` rule, also in its style files, or light words) had black words on the dark. It gets white
+  (`groundOf`; on the phone `LockedPage.setGround`). Asked in an isolated world, on `dom-ready`. **What the page says is read by main,
+  which runs every window, agent and phone link**: at most 50 addresses under 2000 characters (`styleAddresses`), each file once, and no
+  more than one look in half a second, however often a page starts itself again (`e2e/user-app-ground.spec.ts`).
+- **Text goes to the phone whole** (`wellFormed`, apps-core.ts): half an emoji, which JavaScript cuts without a word, becomes
+  U+FFFD, names that would collide get one more. Only in what is sent: a phone's change is written under the
+  name the entry has here (`joinChanges`), and nothing else is touched. Swift cannot read it otherwise. The phone compares names and values by bytes.
+- The phone looks at `apps.state` every 4 s while an app is open there; nothing is pushed.
+- Tests: `companion/apps-core.test.ts`, `apps-rpc.test.ts`, `e2e/user-app-on-phone.spec.ts` (the real handlers, store and page in
+  a small host of their own, `_apps-host.ts`: no relay, no agents; "stays up for iOS" keeps it up for iOS `AppHostTests`).

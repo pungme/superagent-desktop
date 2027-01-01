@@ -1,0 +1,37 @@
+{
+  "key": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+  "nonce": "BAQEBAQEBAQEBAQE",
+  "facts": {
+    "needsYou": 1,
+    "working": 3,
+    "ready": 4,
+    "at": 1900000000000,
+    "until": 1900000600000,
+    "since": 1899998000000,
+    "chat": "c1",
+    "request": "r1",
+    "more": {
+      "projects": 2,
+      "questions": 1,
+      "permissions": 0,
+      "asked": 1899999880000,
+      "longest": 1899998000000,
+      "last": 1899999700000,
+      "rows": [
+        {
+          "title": "Prepare the calendar",
+          "state": "ask",
+          "at": 1899999880000
+        },
+        {
+          "title": "Check every language",
+          "state": "work",
+          "at": 1899998000000,
+          "done": 3,
+          "total": 7
+        }
+      ]
+    }
+  },
+  "sealed": "BAQEBAQEBAQEBAQEnJvWHIvRGHbpMUAIJXQO4aDYEo5m7qRiTHqOx8USsy5LritTK/6dqO+2b5cZTGU5gb21KNAyZXeVRb8p5r0DHC9CTSsWUTqmwC9Va8Oh8Za07iERM8tl8eq4QgN709s5bxiKv3Qq3FryIJfURXDHebq27ytl2SP+pusuZERq56auq+NrpssMF+ucHsftkLLDhdpC+N/3yreiUy7byCJ7tds8FqpVm3ZO3dukU9o95VVlh4XBUOdXMoY0TRPqy12Ms4lkQJPpFOPTG+M2N2+AY7YxunbKrcaonuzdgKzUYFd0GaS71LkWs5eKUqMidKST45CGyA1/KbCXDLP2DzoakxN3gLpbDPfh8BiswWqUJ5xe3mfFAgItSfrApcN077tosr06IHo/2D4OSLNwqvyJEQn4GT19rF0Llsi0ngmn8YGuyvD+lPnt8g51eLQyMAsnB6Lr3D3aXVEMwCEqEhgQ9xPh8MAfYLmp0u4mCncIgwQTpn5ybtMQY7dwTRvx0BhCKMzNhTsdWI9yMwkhBGTjsvFuQQhP0KFNl8zUkROppT96w3YspjoV7uxM/FNssUKfz0OXoGxC6mAEK0d/RO2AIrQll7U3Fg7f3YGYWaILaAPEMUTx18K6Ukuyy71sDCEDy8i5fgSniA4rgt0LDz+GgCGJX77LsWx5tEYouWwRKWz9u2Xr/ZK02EgsFU/jYv6mvelgEL5grhc6WSCoUPkyH2yFOmUj3R3UqtDWD+KzdUThTDOCF9E5ITNojc1xZHReEZ4QSZtKIxoEzWOLzaUVR0Os6nQxVbGJ2AwQfeqT/Up6ZIX0ib5jKxS+FVngz3MypuGhPsReAE/IqJ7N/Djmy7p0Il1oU35WttMPV7ZWA2YKrzpv8ESBAgdCHnePsHY2Lkx7448LUNYrp7F2hK7CHW1hfEcImUpNS0PPCjCF7g9UmZGBfFOyT+mAXC7WJ98sP8PBK7zlOjK7MM0HmuOdtiU6Qj/yGZGwFKCjNtWY67B9wwycso9/QncLYqqE1LGMk3XaYp9FewBHSNnZrcH9j6DIlTxyRFhl9FfAEjhWVK+88Ct+qj7z5KUAmyvrFrtjJusjGbEmBoeKwhV3cKrXP3K5uTAZMriZ7Y6XOcP5GG+bGEmlgYjaJFT3pnQR2XAoJezbOY3MFEgxyOFlYAi9UkhWC0WAP7UrV1AnTx2JKidbh4dllR25wLQwGdy7k/YxPW7F8Hwr+aOy/jcGASFtB4PpdIQSYdiixpvJo4rT/VBylpgEC1aMUvcbYmRIxnqZ5xYrY5dXhec7HqcQmOxi1cajmMBka4BVKxxEcyfzBQIuZnZXqvozTMMIn9mwaxLT4uAh0yAYxOtv/T+QvyzBvZk61jOowia5Vsi39EtsoQ8="
+}

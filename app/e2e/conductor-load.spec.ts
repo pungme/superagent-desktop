@@ -2,6 +2,7 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { OWN_HOOK_JS } from '../src/test/own-app'
 
 /**
  * The Conductor on a busy Mac, in the real app with a stand-in `claude` and a fake load
@@ -215,7 +216,7 @@ test('conductor: a spawn on a busy Mac is queued, and starts once the load drops
  * the slot until the test writes release-<tag>, then ends its turn (which gives the slot back).
  */
 const HEAVY_FAKE = `#!${process.execPath}
-const fs = require('fs')
+${OWN_HOOK_JS}const fs = require('fs')
 const path = require('path')
 const args = process.argv.slice(2)
 const [cmd, sub] = args
@@ -231,7 +232,7 @@ const done = () => out({ type: 'result', subtype: 'success', is_error: false, re
 async function heavy(tag) {
   const id = 'tu-' + tag
   out({ type: 'assistant', message: { id: 'h' + tag, role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npx vitest run' } }] } })
-  await fetch(process.env.COVE_HOOK_URL + '/PreToolUse', {
+  await fetch(ownHook() + '/PreToolUse', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-cove-workspace': process.env.COVE_WORKSPACE_ID || '' },
     body: JSON.stringify({ session_id: sid, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npx vitest run' }, tool_use_id: id })

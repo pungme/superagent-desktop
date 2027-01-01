@@ -196,6 +196,7 @@ Its steps are registered in `main/ship-steps.ts` (`registerAppSteps`: `begin`, `
 gets its partition before the page exists and `made` last, and nothing of the shared wiring that answers for a page: not the session's downloads,
 permissions and PDF saves (`wireSession`; its download listener would run first: a row and a holding file), no pop-ups or tabs, no icon fetched outside the
 session, no hands off for a Google sign-in, no error page put in, no crashed page brought back. A new thing in `makePane` goes below that `return`.
+Nor the window for a server's password question (`watchHttpAuth`): nobody signs in on a check's page, so it is refused and the check goes on.
 `e2e/ship-check-joined.spec.ts` tests each. Words: Ship check is an agent; "app" on its page is the app it checks.
 
 ## Run again after a change to `makePane` or the start
