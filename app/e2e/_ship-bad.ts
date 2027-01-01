@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { begin, type Plan } from './_app-start'
 import { inApp, shoot, toolsOf } from './_user-apps'
+import { pressAsk } from './stand-in'
 
 /** Made-up servers on this Mac and a Ship check under way in the hidden test copy, for the specs of what it may never do. */
 export const SHOTS = process.env.SHIP_SHOTS
@@ -110,7 +111,7 @@ export async function checking(sites: Site[], words: string | null, body: (t: Ch
       answer: async (yes) => {
         const b = t.page.locator(yes ? '.perm-allow' : '.perm-deny').filter({ visible: true }).first()
         await expect(b).toBeVisible({ timeout: 20_000 })
-        await b.click()
+        await pressAsk(b)
       },
       inPage: (js) =>
         t.run.app.evaluate(async ({ webContents }, [u, js]) => webContents.getAllWebContents().find((w) => w.getURL().startsWith(u))!.executeJavaScript(js), [sites[0].url, js])
