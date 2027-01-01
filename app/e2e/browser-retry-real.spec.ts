@@ -13,10 +13,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { NO_KEYCHAIN, NO_REOPEN } from './stand-in'
 const DATA = process.env.COVE_PERF_DATA
-const SHOTS = resolve('../.superagent/brave-retry')
+const SHOTS = resolve('../.superagent/brave-retry/round4')
 test.skip(!DATA, 'needs data_copy')
-test('same selected browser retries in the original chat on a hidden real-data copy', async () => {
-  test.setTimeout(180_000)
+test('explicit consent card and owner-only Done in a hidden real-data copy', async () => {
+  test.setTimeout(240_000)
   const root = mkdtempSync(join(tmpdir(), 'brave-retry-real-'))
   const data = join(root, 'data'),
     home = join(root, 'home'),
@@ -45,6 +45,9 @@ test('same selected browser retries in the original chat on a hidden real-data c
   sql(
     `update workspaces set path='${project}'; update chats set cwd='${project}',keepUntilDone=0; delete from routines; delete from queued_sends; delete from conductor_watches; delete from kv where key='restartResume.running' or key like 'conductor.wait:%' or key='sim.line';`
   )
+  sql(
+    `insert or replace into kv(key,value) values ('browserPreference:${chatId}','refused'), ('browserClarification:${chatId}','yes');`
+  )
   const mcpFile = join(root, 'mcp-url.txt')
   const mode = join(root, 'mode'),
     launches = join(root, 'launches')
@@ -52,12 +55,14 @@ test('same selected browser retries in the original chat on a hidden real-data c
   writeFileSync(launches, '')
   const fake = `#!${process.execPath}
 const fs=require('fs'); fs.appendFileSync(${JSON.stringify(launches)}, 'start\\n');
+if(!process.argv.includes('--remote-debugging-pipe')) { setInterval(()=>{},1000); return; }
 if(fs.readFileSync(${JSON.stringify(mode)},'utf8')==='fail') process.exit(1);
 const input=fs.createReadStream(null,{fd:3});const output=fs.createWriteStream(null,{fd:4});let pending='';
 input.on('data', chunk=>{pending+=chunk;let at;while((at=pending.indexOf('\\0'))>=0){const raw=pending.slice(0,at);pending=pending.slice(at+1);if(!raw)continue;const m=JSON.parse(raw);let result={};
 if(m.method==='Target.createTarget')result={targetId:'tab'};
 if(m.method==='Target.getTargets')result={targetInfos:[{targetId:'tab',type:'page',url:'about:blank'}]};
 if(m.method==='Target.attachToTarget')result={sessionId:'session'};
+if(m.method==='Runtime.evaluate')result={result:{type:'string',value:'about:blank'}};
 output.write(JSON.stringify({id:m.id,result})+'\\0');
 if(m.method==='Target.createTarget')output.write(JSON.stringify({method:'Target.targetCreated',params:{targetInfo:{targetId:'tab',type:'page',url:'about:blank'}}})+'\\0');
 if(m.method==='Browser.close')setTimeout(()=>process.exit(0),20);
@@ -138,6 +143,66 @@ out({type:'assistant',message:{id:'retry-test-output',role:'assistant',model:'cl
     if (!(await chat.getByTestId('chat-settings-button').isVisible()))
       await chat.locator('.easy-input-agent').click()
     await expect(chat.getByTestId('chat-settings-button')).toBeVisible()
+    await expect.poll(() => existsSync(mcpFile)).toBe(true)
+    const mcp = readFileSync(mcpFile, 'utf8')
+    const tool = async (caller: string, name: string, args: object): Promise<string> => {
+      const response = await fetch(`${mcp}?ws=${workspaceId}&chat=${caller}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args }
+        })
+      })
+      const body = await response.text()
+      const json = JSON.parse(
+        body.startsWith('{')
+          ? body
+          : body
+              .split('\n')
+              .find((line) => line.startsWith('data: '))!
+              .slice(6)
+      )
+      if (json.error) throw new Error(json.error.message)
+      return json.result.content.map((item: { text?: string }) => item.text ?? '').join('\n')
+    }
+    const request = tool(chatId, 'browser_use', { which: 'yours' })
+    request.catch(() => {})
+    await expect
+      .poll(async () => (await page.evaluate(() => window.cove.guardrailPending())).length)
+      .toBeGreaterThan(0)
+    const mainChat = sql(`select conductorChatId from workspaces where id='${workspaceId}'`)
+    const openChat = async (targetChat: string) =>
+      app.evaluate(
+        ({ BrowserWindow }, target) => {
+          BrowserWindow.getAllWindows()[0].webContents.send('dot:open-chat', target)
+        },
+        { workspaceId, chatId: targetChat }
+      )
+    await openChat(mainChat)
+    const card = page.getByTestId('conductor-escalations').filter({ visible: true })
+    await expect(card).toContainText('Use Brave', { timeout: 20_000 })
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t
+      }, theme)
+      await page.waitForTimeout(1000)
+      await page.screenshot({ path: join(SHOTS, `consent-card-${theme}.png`) })
+    }
+    await card.getByTestId('approval-strip-deny').click()
+    expect(await request).toContain('Not switched')
+    expect(await tool(chatId, 'browser_use', { which: 'yours' })).toContain('Not switched')
+    await expect(card).toHaveCount(0)
+    expect(await page.evaluate(()=>window.cove.guardrailPending())).toHaveLength(0)
+    await openChat(chatId)
+    console.log(
+      'CHECK: saved refusal shows one card; Deny keeps refusal and the next call shows no card'
+    )
     const failure = await page.evaluate(
       ({ workspaceId, chatId }) => window.cove.browsersSet(`${workspaceId}::${chatId}`, 'brave'),
       { workspaceId, chatId }
@@ -161,26 +226,73 @@ out({type:'assistant',message:{id:'retry-test-output',role:'assistant',model:'cl
       await page.screenshot({ path: join(SHOTS, `settings-${theme}.png`) })
       await chat.getByTestId('chat-settings-button').click()
     }
-    await expect.poll(() => existsSync(mcpFile)).toBe(true)
-    const mcp = readFileSync(mcpFile, 'utf8')
-    const tool = async (caller: string, name: string, args: object): Promise<string> => {
-      const response = await fetch(`${mcp}?ws=${workspaceId}&chat=${caller}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
-      })
-      const body = await response.text()
-      const json = JSON.parse(body.startsWith('{') ? body : body.split('\n').find(line => line.startsWith('data: '))!.slice(6))
-      if (json.error) throw new Error(json.error.message)
-      return json.result.content.map((item: {text?: string}) => item.text ?? '').join('\n')
+    // A real sign-in lifecycle, using only our Node stand-in and temporary profile.
+    await tool(chatId, 'browser_navigate', { url: 'about:blank' })
+    const pane = page.locator('.external-pane:visible').first()
+    await expect(pane).toBeVisible({ timeout: 15_000 })
+    await page.evaluate(() => {
+      ;(window as any).__signInEvents = []
+      window.cove.onBrowsersSigningIn((s) => (window as any).__signInEvents.push(s))
+    })
+    const help = tool(chatId, 'browser_ask_user', {
+      what: 'Stand-in sign-in check; no account or credentials are used.',
+      without_agent: true
+    })
+    await expect(chat.locator('.easy-handoff:visible')).toBeVisible({ timeout: 15_000 })
+    await pane.getByRole('button', { name: 'Sign in yourself', exact: true }).click()
+    await expect(pane.getByRole('button', { name: 'I’m signed in', exact: true })).toBeVisible({
+      timeout: 15_000
+    })
+    const event = await page.evaluate(() => (window as any).__signInEvents.find((s: any) => s.on))
+    expect(event.requestedByScope).toBe(`${workspaceId}::${chatId}`)
+    expect(
+      await page.evaluate(
+        ({ event, workspaceId }) =>
+          window.cove.browsersSignInDone(
+            'brave',
+            event.windowId,
+            `${workspaceId}::other-chat::tab`
+          ),
+        { event, workspaceId }
+      )
+    ).toBe(false)
+    await expect(pane.getByRole('button', { name: 'I’m signed in', exact: true })).toBeVisible()
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t
+      }, theme)
+      await page.waitForTimeout(1000)
+      await page.screenshot({ path: join(SHOTS, `owner-done-${theme}.png`) })
     }
-    const mainChat = sql(`select conductorChatId from workspaces where id='${workspaceId}'`)
-    expect(await tool(mainChat, 'conductor_set_browser', {chatId, which:'built-in'})).toContain('built-in browser pane')
-    expect(await page.evaluate(scope=>window.cove.browsersGet(scope), `${workspaceId}::${chatId}`)).toBe('builtin')
-    expect(await tool(chatId, 'browser_use', {which:'yours'})).toContain('Browser tools now drive')
-    expect(await page.evaluate(scope=>window.cove.browsersGet(scope), `${workspaceId}::${chatId}`)).not.toBe('builtin')
+    await pane.getByRole('button', { name: 'I’m signed in', exact: true }).click()
+    await expect(pane.locator('.external-pane-signin')).toContainText('Saving your sign-in')
+    await expect(pane.getByRole('button', { name: 'I’m signed in', exact: true })).toHaveCount(0)
+    const handoff = chat.locator('.easy-handoff:visible')
+    await handoff.getByRole('button', { name: 'Done', exact: true }).click()
+    await help
+    console.log(
+      'CHECK: another chat Done refused by main; owner Done in the running hidden pane saves the sign-in'
+    )
+    await expect(pane.locator('.external-pane-signin')).toHaveCount(0, { timeout: 45_000 })
+    expect(await tool(mainChat, 'conductor_set_browser', { chatId, which: 'built-in' })).toContain(
+      'built-in browser pane'
+    )
+    expect(
+      await page.evaluate((scope) => window.cove.browsersGet(scope), `${workspaceId}::${chatId}`)
+    ).toBe('builtin')
+    expect(await tool(chatId, 'browser_use', { which: 'yours' })).toContain(
+      'Browser tools now drive'
+    )
+    expect(
+      await page.evaluate((scope) => window.cove.browsersGet(scope), `${workspaceId}::${chatId}`)
+    ).not.toBe('builtin')
     const otherChat = sql(`select id from chats where workspaceId!='${workspaceId}' limit 1`)
-    expect(await tool(mainChat, 'conductor_set_browser', {chatId:otherChat, which:'built-in'})).toContain('No session of this project')
-    console.log('CHECK: Conductor switches its agent; agent switches itself; cross-project target refused')
+    expect(
+      await tool(mainChat, 'conductor_set_browser', { chatId: otherChat, which: 'built-in' })
+    ).toContain('No session of this project')
+    console.log(
+      'CHECK: Conductor switches its agent; agent switches itself; cross-project target refused'
+    )
     // A real running stand-in agent, not a painted busy badge; the stores remain a disposable copy.
     const input = chat.locator('textarea.easy-input')
     if (process.env.BROWSER_RETRY_IMAGE) {
@@ -197,7 +309,7 @@ out({type:'assistant',message:{id:'retry-test-output',role:'assistant',model:'cl
       await page.evaluate((t) => {
         document.documentElement.dataset.theme = t
       }, theme)
-      await page.waitForTimeout(300)
+      await page.waitForTimeout(1000)
       await page.screenshot({ path: join(SHOTS, `running-${theme}.png`) })
     }
     await chat.locator('.easy-stop').click()
@@ -205,6 +317,17 @@ out({type:'assistant',message:{id:'retry-test-output',role:'assistant',model:'cl
     console.log(
       'CHECK: clicking selected Brave = exactly one retry, still selected Brave; running stand-in rendered and stopped'
     )
+  } catch (error) {
+    const page = await app.firstWindow()
+    await page.screenshot({ path: join(SHOTS, 'failure.png') }).catch(() => {})
+    writeFileSync(
+      join(SHOTS, 'failure.txt'),
+      await page
+        .locator('body')
+        .innerText()
+        .catch(() => '')
+    )
+    throw error
   } finally {
     await app.close()
   }

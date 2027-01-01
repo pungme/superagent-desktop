@@ -152,14 +152,15 @@ it.each([
   expect(a.userAskedForTheirBrowser(text)).toBe(false)
 })
 it.each(['can you use Brave now', 'use Brave'])(
-  'explicit request lifts refusal: %s',
+  'explicit text requests a card without lifting refusal: %s',
   async (text) => {
     const a = await import('./browser-ask')
     a.noteUserMessage('chat', "Don't use my browser")
     a.noteUserMessage('chat', text)
     expect(
       a.decideBrowserUse({ current: 'builtin', lastUserText: a.browserPreference('chat') })
-    ).toBe('switch')
+    ).toBe('refused')
+    expect(a.browserNeedsClarification('chat')).toBe(true)
   }
 )
 it.each(['picker', 'phone picker', 'agent', 'Conductor'])(

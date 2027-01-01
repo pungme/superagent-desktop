@@ -1,4 +1,4 @@
-import { noteUserMessage, browserInstruction } from './browser-ask'
+import { noteUserMessage, browserInstruction, browserHasRefusal } from './browser-ask'
 import {
   finishSignInForChat,
   allowBrowserReopen,
@@ -20,6 +20,7 @@ export function handleBrowserUserMessage({
     if (!workspaceId || !chatId) return
     const scope = `${workspaceId}::${chatId}`
     finishSignInForChat(scope)
+    if (browserHasRefusal(chatId)) return
     const request = browserInstruction(String(text ?? ''))
     if (!request) return
     const named = /\b(brave|chrome|edge)\b/i.exec(request)?.[1].toLowerCase()

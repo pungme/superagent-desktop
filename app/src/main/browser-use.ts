@@ -11,6 +11,7 @@ import {
 import {
   decideBrowserUse,
   browserNeedsClarification,
+  consumeBrowserClarification,
   browserPreferenceVersion,
   clearBrowserPreference,
   browserPreference,
@@ -21,6 +22,8 @@ import {
 } from './browser-ask'
 import { namesIncognito } from './incognito-ids'
 import { broadcastToWindows } from './util'
+
+const pendingClarifications = new Set<string>()
 
 /** Shared by browser_use and the Conductor; authorization is the target chat's, not Main's. */
 export async function useBrowserForChat(
@@ -44,6 +47,8 @@ export async function useBrowserForChat(
     }
     return "Browser tools now drive Superagent's built-in browser pane."
   }
+  if (pendingClarifications.has(scope))
+    return 'Not switched: waiting for your answer to the browser request already shown in this chat.'
   if (namesIncognito(scope)) return INCOGNITO_BROWSER
   const id = current !== 'builtin' ? current : yourBrowser()
   if (!id) return "Brave, Chrome and Edge aren't installed. The built-in browser is available."
@@ -52,19 +57,38 @@ export async function useBrowserForChat(
     if (!chatId) return 'Not switched: choose the browser in the Browser setting for this chat.'
     const selection = browserSelectionVersion(scope)
     const preference = browserPreferenceVersion(chatId)
-    const { requestApprovalOutcome } = await import('./hooks')
-    const answer = await requestApprovalOutcome(
-      scope.split('::')[0], chatId, `Use ${name}`,
-      `Use ${name} in this chat? Your message was unclear, so your previous browser choice is still in place.`,
-      'permission', undefined, false, undefined, undefined, undefined,
-      'This answer applies only to this browser choice.'
-    )
-    if (browserSelectionVersion(scope) !== selection || browserPreferenceVersion(chatId) !== preference)
-      return 'Not switched: your browser instruction changed while the question was open. Kept the newer choice.'
-    if (answer !== 'yes') return 'Not switched: kept your previous browser instruction. You can answer a new browser request or choose it in the Browser setting.'
-    clearBrowserPreference(chatId)
-    allowBrowserReopen(id)
-    return null
+    pendingClarifications.add(scope)
+    // Consume this request before awaiting: an unrelated message must not revive
+    // a declined/expired card, and simultaneous callers must not show duplicates.
+    consumeBrowserClarification(chatId, current)
+    try {
+      const { requestApprovalOutcome } = await import('./hooks')
+      const answer = await requestApprovalOutcome(
+        scope.split('::')[0],
+        chatId,
+        `Use ${name}`,
+        `Use ${name} in this chat? Your previous browser choice stays in place unless you approve this request.`,
+        'permission',
+        undefined,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        'This answer applies only to this browser choice.'
+      )
+      if (
+        browserSelectionVersion(scope) !== selection ||
+        browserPreferenceVersion(chatId) !== preference
+      )
+        return 'Not switched: your browser instruction changed while the question was open. Kept the newer choice.'
+      if (answer !== 'yes')
+        return 'Not switched: kept your previous browser instruction. You can answer a new browser request or choose it in the Browser setting.'
+      clearBrowserPreference(chatId)
+      allowBrowserReopen(id)
+      return null
+    } finally {
+      pendingClarifications.delete(scope)
+    }
   }
   if (browserNeedsClarification(chatId)) {
     const stopped = await clarify()

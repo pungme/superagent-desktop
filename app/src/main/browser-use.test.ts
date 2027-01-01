@@ -81,7 +81,7 @@ it.each(["Don't use my browser", 'Stay in the built-in browser'])(
     expect(browserPreference('agent')).toBe(instruction)
     expect(await useBrowserForChat('p::agent', 'agent', 'yours')).toContain('Not switched')
     expect(h.retry).not.toHaveBeenCalled()
-    noteUserMessage('agent', 'Use my browser now')
+    clearBrowserPreference('agent') // The person confirms through the picker.
     expect(await useBrowserForChat('p::agent', 'agent', 'yours')).toContain('now drive Brave')
   }
 )
@@ -115,7 +115,7 @@ it('a refusal survives a restart and mentioning Brave, until an explicit contrar
   noteUserMessage('agent', 'Why did Brave fail?')
   expect(await useBrowserForChat('p::agent', 'agent', 'yours')).toContain('Not switched')
   expect(h.retry).not.toHaveBeenCalled()
-  noteUserMessage('agent', 'Use Brave now')
+  clearBrowserPreference('agent') // Text cannot lift this saved refusal.
   expect(await useBrowserForChat('p::agent', 'agent', 'yours')).toContain('now drive Brave')
 })
 

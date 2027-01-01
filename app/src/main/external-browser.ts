@@ -453,7 +453,7 @@ export class BrowserConnection {
 const running = new Map<BrowserId, BrowserConnection>()
 /** Opened for the user to sign in, with no remote control — see signInYourself. */
 const signingIn = new Map<BrowserId, ChildProcess | null>()
-const signInWindows = new Map<BrowserId, string>()
+const signInWindows = new Map<BrowserId, { id: string; doneScope?: string }>()
 /** Only an agent-requested sign-in belongs to a chat; manual windows have no owner. */
 const signInOwners = new Map<BrowserId, { scope: string; token: symbol }>()
 
@@ -526,6 +526,8 @@ export async function signInYourself(
   url = 'https://accounts.google.com',
   opts: {
     requestedByScope?: string
+    /** Manual window origin, without allowing chat messages to finish it. */
+    openedByScope?: string
     requestToken?: symbol
     cookieHost?: string
     cookieNames?: readonly string[]
@@ -591,12 +593,14 @@ export async function signInYourself(
   }
   signingIn.set(id, proc)
   const windowId = randomUUID()
-  signInWindows.set(id, windowId)
+  const doneScope = opts.requestedByScope ?? opts.openedByScope
+  signInWindows.set(id, { id: windowId, doneScope })
   const say = (state: 'signing-in' | 'signed-in' | 'off'): void =>
     broadcastToWindows('browsers:signing-in', {
       name: browserName(id),
       windowId,
       requestedByScope: opts.requestedByScope,
+      doneScope,
       on: state !== 'off',
       signedIn: state === 'signed-in',
       byHand: !watched
@@ -1234,9 +1238,9 @@ export async function openForPerson(id: BrowserId, paneId?: string, requestedByS
   closedByUser.delete(id)
   const url = await pageForPerson(id, paneId)
   if (requestSignal?.aborted) return
-  if (!url) return signInYourself(id, undefined, { requestedByScope, requestToken })
-  if (isGoogleSignIn(url)) return signInYourself(id, signInRetryUrl(url), { requestedByScope, requestToken })
-  return signInYourself(id, url, { cookieNames: [], requestedByScope, requestToken })
+  if (!url) return signInYourself(id, undefined, { requestedByScope, requestToken, openedByScope: paneId ? scopeOfPane(paneId) : undefined })
+  if (isGoogleSignIn(url)) return signInYourself(id, signInRetryUrl(url), { requestedByScope, requestToken, openedByScope: paneId ? scopeOfPane(paneId) : undefined })
+  return signInYourself(id, url, { cookieNames: [], requestedByScope, requestToken, openedByScope: paneId ? scopeOfPane(paneId) : undefined })
 }
 
 /**
@@ -2009,7 +2013,7 @@ export function registerExternalBrowserIpc(appIcon?: string): void {
     const r = await switchBrowser(scopeOfPane(String(paneId)), id, { userInitiated: true })
     if (!r.ok) return r
     setHandsOff(String(paneId), false)
-    void signInYourself(id, signInRetryUrl(String(url))).catch(() => undefined)
+    void signInYourself(id, signInRetryUrl(String(url)), { openedByScope: scopeOfPane(String(paneId)) }).catch(() => undefined)
     return { ok: true, name: browserName(id) }
   })
   ipcMain.handle('browsers:sign-in', async (_e, id: BrowserId, paneId?: string) => {
@@ -2023,9 +2027,14 @@ export function registerExternalBrowserIpc(appIcon?: string): void {
     }
   })
   // The pane's "I'm signed in".
-  ipcMain.handle('browsers:sign-in-done', (_e, id: BrowserId, windowId: string) =>
-    typeof windowId === 'string' && signInWindows.get(id) === windowId ? finishSignIn(id) : false
-  )
+  ipcMain.handle('browsers:sign-in-done', (_e, id: BrowserId, windowId: string, paneId: string) => {
+    const window = signInWindows.get(id)
+    if (!window || typeof windowId !== 'string' || window.id !== windowId) return false
+    // Compare the calling pane's chat with ownership recorded at launch,
+    // rather than accepting a claimed owner from the sign-in event.
+    if (window.doneScope && (typeof paneId !== 'string' || scopeOfPane(paneId) !== window.doneScope)) return false
+    return finishSignIn(id)
+  })
   ipcMain.handle('browsers:get', (_e, scope: string) => browserFor(String(scope)))
   // Picked on the pill: open it now — the first time, this is where the user signs in.
   ipcMain.handle('browsers:set', (_e, scope: string, id: BrowserId) =>
