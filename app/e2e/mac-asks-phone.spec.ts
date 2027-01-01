@@ -111,7 +111,7 @@ test('close, delete and the clean-up questions, from a phone', async () => {
   ): Promise<[ElectronApplication, Page]> => {
     const app = await electron.launch({
       args: [
-        join(__dirname, '..', 'out', 'main', 'index.js'),
+        join(process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'), 'main', 'index.js'),
         '--use-mock-keychain',
         '--password-store=basic'
       ],

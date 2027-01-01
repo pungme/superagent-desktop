@@ -1126,6 +1126,15 @@ function App(): React.JSX.Element {
               <strong>Connect Apple Mail</strong> · Let your agent help with messages and drafts.
             </span>
             <button
+              aria-label="Skip Apple Mail connection"
+              onClick={() => {
+                localStorage.setItem('cove.connectionsOffered', '1')
+                setConnectionsOffered(true)
+              }}
+            >
+              Not now
+            </button>
+            <button
               onClick={() => {
                 setSettingsInitialSection('connections')
                 setSettingsOpen(true)
@@ -1134,15 +1143,6 @@ function App(): React.JSX.Element {
               }}
             >
               Open Settings → Connections
-            </button>
-            <button
-              aria-label="Skip Apple Mail connection"
-              onClick={() => {
-                localStorage.setItem('cove.connectionsOffered', '1')
-                setConnectionsOffered(true)
-              }}
-            >
-              Not now
             </button>
           </div>
         )}

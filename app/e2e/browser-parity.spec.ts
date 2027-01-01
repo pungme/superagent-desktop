@@ -83,7 +83,7 @@ test.beforeAll(async () => {
   writeFileSync(join(projectDir, 'README.md'), '# e2e\n')
   const urlFile = join(dataDir, 'mcp-url.txt')
   app = await electron.launch({
-    args: ['--use-mock-keychain', '--password-store=basic', join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: ['--use-mock-keychain', '--password-store=basic', join(process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'), 'main', 'index.js')],
     env: {
       ...process.env,
       COVE_E2E_QUIET: '1',
@@ -271,6 +271,8 @@ test('a site asks before it may show notifications, and only the person answers'
   // Computer use is refused on it (lib/agent-guard.ts).
   await expect(card()).toHaveAttribute('data-agent-off')
   await shot('permission')
+  // The plain yes on the right, the one that is kept before it (components/Answers.tsx).
+  await expect(card().locator('button')).toHaveText(['', 'Don’t Allow', 'Always Allow', 'Only This Time'])
   await window.waitForTimeout(600)
   await card().getByText('Always Allow').click()
   expect(await said).toBe('granted')

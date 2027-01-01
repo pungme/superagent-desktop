@@ -3,6 +3,7 @@ import type { GuardrailAsk } from '../../../preload'
 import type { KeyAskView, KeyCheck, KeyItemView, ShortRows } from '../../../shared/keys'
 import { CLICK_HELP, isPointerClick } from '../lib/key-use'
 import { onAnswered, onUnanswered } from '../lib/permission-answered'
+import { Answers } from './Answers'
 import './key-card.css'
 
 /**
@@ -535,48 +536,57 @@ export function KeyUseCard({
       )}
       {answered}
       <div className="easy-guard-actions" ref={bar} hidden={!!answered}>
-        <button
-          className="easy-guard-deny"
-          data-testid="key-use-deny"
-          onClick={(e) => {
-            e.stopPropagation()
-            onAnswer(false)
-          }}
-        >
-          Deny
-        </button>
-        <div className="easy-guard-spacer" />
-        {ask.card?.always && (
-          <button
-            className="easy-guard-once"
-            data-testid="key-use-always"
-            disabled={!settled || !seen}
-            title={wait}
-            onClick={(e) => yes(e, 'always')}
-          >
-            Always allow
-          </button>
-        )}
-        {ask.card?.hour && (
-          <button
-            className="easy-guard-once"
-            data-testid="key-use-hour"
-            disabled={!settled || !seen}
-            title={wait}
-            onClick={(e) => yes(e, 'hour')}
-          >
-            Allow for 1 hour
-          </button>
-        )}
-        <button
-          className="easy-guard-trust"
-          data-testid="key-use-once"
-          disabled={!settled || !seen}
-          title={wait}
-          onClick={(e) => yes(e)}
-        >
-          Allow once
-        </button>
+        <Answers
+          no={
+            <button
+              className="easy-guard-deny"
+              data-testid="key-use-deny"
+              onClick={(e) => {
+                e.stopPropagation()
+                onAnswer(false)
+              }}
+            >
+              Deny
+            </button>
+          }
+          wider={
+            <>
+              {ask.card?.always && (
+                <button
+                  className="easy-guard-once"
+                  data-testid="key-use-always"
+                  disabled={!settled || !seen}
+                  title={wait}
+                  onClick={(e) => yes(e, 'always')}
+                >
+                  Always allow
+                </button>
+              )}
+              {ask.card?.hour && (
+                <button
+                  className="easy-guard-once"
+                  data-testid="key-use-hour"
+                  disabled={!settled || !seen}
+                  title={wait}
+                  onClick={(e) => yes(e, 'hour')}
+                >
+                  Allow for 1 hour
+                </button>
+              )}
+            </>
+          }
+          yes={
+            <button
+              className="easy-guard-trust"
+              data-testid="key-use-once"
+              disabled={!settled || !seen}
+              title={wait}
+              onClick={(e) => yes(e)}
+            >
+              Allow once
+            </button>
+          }
+        />
       </div>
     </div>
   )

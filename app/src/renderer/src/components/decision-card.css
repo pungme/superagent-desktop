@@ -569,6 +569,9 @@ button.dec-n:hover,
 /* "Auto-allow all": a quiet word at the end of the row, never beside Allow. */
 .dec .aa-strip {
   font: inherit;
+  font-weight: 400;
+  /* Much wider than the Allow beside it: a gap, so that a press for one is not the other. */
+  margin-right: 10px;
   font-size: 12px;
   padding: 2px 4px;
   border: 0;

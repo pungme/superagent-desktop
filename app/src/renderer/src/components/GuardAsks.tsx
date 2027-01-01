@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { GuardrailAsk } from '../../../preload'
 import { CLICK_HELP, isPointerClick } from '../lib/key-use'
+import { Answers } from './Answers'
 
 /**
  * The small requests that are no command: use a saved login, use the person's own browser, do something by hand. The same in a
@@ -64,19 +65,27 @@ export function LoginAsk({ ask, agentName, who, tools, inside, answered, boxRef,
       )}
       {answered ?? (
         <div className="easy-guard-actions">
-          <button className="easy-guard-deny" data-testid="login-deny" onClick={() => onAnswer(false, false)}>
-            Deny
-          </button>
-          <div className="easy-guard-spacer" />
-          <button className={ask.why || ask.noAlways ? 'easy-guard-trust' : 'easy-guard-once'} data-testid="login-once" onClick={(e) => yes(e, false)}>
-            Allow once
-          </button>
-          {/* With a reason of its own it asks each time. */}
-          {!ask.why && !ask.noAlways && (
-            <button className="easy-guard-trust" data-testid="login-always" onClick={(e) => yes(e, true)}>
-              Always for this project
-            </button>
-          )}
+          <Answers
+            no={
+              <button className="easy-guard-deny" data-testid="login-deny" onClick={() => onAnswer(false, false)}>
+                Deny
+              </button>
+            }
+            wider={
+              // With a reason of its own it asks each time.
+              !ask.why &&
+              !ask.noAlways && (
+                <button className="easy-guard-once" data-testid="login-always" onClick={(e) => yes(e, true)}>
+                  Always for this project
+                </button>
+              )
+            }
+            yes={
+              <button className="easy-guard-trust" data-testid="login-once" onClick={(e) => yes(e, false)}>
+                Allow once
+              </button>
+            }
+          />
         </div>
       )}
     </div>
@@ -102,12 +111,19 @@ export function BrowserAsk({ ask, agentName, who, tools, inside, answered, boxRe
       </p>
       {answered ?? (
         <div className="easy-guard-actions">
-          <button className="easy-guard-deny" onClick={() => onAnswer(false, false)}>
-            Stay here
-          </button>
-          <button className="easy-guard-trust" onClick={() => onAnswer(true, false)}>
-            Use {ask.toolName}
-          </button>
+          <Answers
+            apart={false}
+            no={
+              <button className="easy-guard-deny" onClick={() => onAnswer(false, false)}>
+                Stay here
+              </button>
+            }
+            yes={
+              <button className="easy-guard-trust" onClick={() => onAnswer(true, false)}>
+                Use {ask.toolName}
+              </button>
+            }
+          />
         </div>
       )}
     </div>
