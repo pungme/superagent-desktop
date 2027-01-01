@@ -1,8 +1,12 @@
-import { expect, it, vi } from 'vitest'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 const kv = vi.hoisted(() => new Map<string, string>())
 vi.mock('./store', () => ({ kvGet: (k: string) => kv.get(k) ?? null, kvSet: (k: string, v: string) => void kv.set(k, v), kvDel: (k: string) => void kv.delete(k) }))
-import { dropped, forgetShip, lookForRemoved, noted, noteShip, shipRecord, sure, UNDO_MS, type ShipRecord } from './ship-record'
+import { dropped, forgetShip, lookForRemoved, lookInStore, noted, noteShip, shipRecord, sure, UNDO_MS, type ShipRecord } from './ship-record'
 import { shipResult } from './ship-result'
+import { readData, type AppPaths } from './user-app-files'
 
 const A = 'c-aaaaaaaa'
 const B = 'c-bbbbbbbb'
@@ -62,7 +66,7 @@ it('a removed check goes from the record once Undo is over, and no page brings i
   vi.useFakeTimers()
   const key = 'shipKept.r'
   let store = [A]
-  const look = (): void => lookForRemoved('r', () => store)
+  const look = (): void => lookForRemoved('r', () => ({ ids: store }))
   noteShip('r', { checks: [begin(A)] } as never, () => [])
   // Not taken in by the page yet: that is no removal.
   store = []
@@ -95,6 +99,107 @@ it('a removed check goes from the record once Undo is over, and no page brings i
   expect(Object.keys(dropped(noted(full(), { checks: [begin(B)] }, () => []), A).checks)).toEqual([B])
   forgetShip('r')
   vi.useRealTimers()
+})
+describe('a store nobody can read says nothing about what was removed', () => {
+  const dirs: string[] = []
+  afterEach(() => {
+    forgetShip('u')
+    vi.useRealTimers()
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  })
+  /** Two checks with a measured name each, both seen in a real file. */
+  const two = () => {
+    vi.useFakeTimers()
+    const dir = mkdtempSync(join(tmpdir(), 'ship-record-'))
+    dirs.push(dir)
+    const file = join(dir, 'data.json')
+    const write = (...ids: string[]): void => writeFileSync(file, JSON.stringify({ 'd:checks': JSON.stringify(ids.map(begin)) }))
+    const look = (): void => lookForRemoved('u', () => lookInStore(file))
+    for (const [id, name] of [[A, 'First page'], [B, 'Second page']]) noteShip('u', { checks: [begin(id)], screens: [{ id: `${id}-s1`, check: id, name, state: 'fine' }] } as never, () => [])
+    write(A, B)
+    look()
+    const names = (): string[] => ['First page', 'Second page'].filter((n) => kv.get('shipKept.u')!.includes(n))
+    const later = (): void => void (look(), vi.advanceTimersByTime(UNDO_MS + 1), look(), vi.advanceTimersByTime(UNDO_MS + 1))
+    /** As every other reader does: empty, and the file moved aside. */
+    const read = (): void => void expect({ ...readData({ data: file } as AppPaths) }).toEqual({})
+    return { file, dir, write, look, names, later, read }
+  }
+  const BOTH = ['First page', 'Second page']
+  const again = async (file: string): Promise<(after?: number) => void> => {
+    // Superagent opened again: nothing but what is saved is known.
+    vi.resetModules()
+    const m = await import('./ship-record')
+    return () => { m.lookForRemoved('u', () => m.lookInStore(file)); vi.advanceTimersByTime(UNDO_MS + 1) }
+  }
+
+  for (const [how, text] of Object.entries({ 'no JSON': '{"d:checks": "[{', empty: '', 'no list in it': '{"d:picked":"1"}', 'a list that is none': '{"d:checks":"{}"}', 'a broken list': '{"d:checks":"[{"}', null: 'null' }))
+    it(`not readable (${how})`, () => {
+      const t = two()
+      writeFileSync(t.file, text)
+      t.later()
+      expect(t.names()).toEqual(BOTH)
+    })
+  it('moved aside by the next reader, then not there, also after a restart', async () => {
+    const t = two()
+    writeFileSync(t.file, '{oh')
+    t.read()
+    expect(readdirSync(t.dir).join()).toMatch(/^data\.json\.unreadable-\d+$/)
+    t.later()
+    expect(t.names()).toEqual(BOTH)
+    const look = await again(t.file)
+    look()
+    look()
+    expect(t.names()).toEqual(BOTH)
+  })
+  it('not there at all', () => {
+    const t = two()
+    rmSync(t.file)
+    t.later()
+    expect(t.names()).toEqual(BOTH)
+  })
+  it('a new store in its place, with or without a look in between, also after a restart', async () => {
+    for (const between of [true, false]) {
+      const t = two()
+      writeFileSync(t.file, '{oh')
+      t.read()
+      if (between) t.look()
+      t.write()
+      t.later()
+      expect(t.names(), String(between)).toEqual(BOTH)
+      const look = await again(t.file)
+      look()
+      look()
+      expect(t.names(), String(between)).toEqual(BOTH)
+      forgetShip('u')
+    }
+  })
+  it('unreadable only when Undo is over: it stays', () => {
+    const t = two()
+    t.write(B)
+    t.look()
+    vi.advanceTimersByTime(UNDO_MS / 2)
+    writeFileSync(t.file, '{oh')
+    vi.advanceTimersByTime(UNDO_MS)
+    expect(t.names()).toEqual(BOTH)
+  })
+  it('a removal in a store that can be read still works, also long after one was lost', () => {
+    const t = two()
+    t.write(B)
+    t.later()
+    expect(t.names()).toEqual(['Second page'])
+    forgetShip('u')
+    const u = two()
+    writeFileSync(u.file, '{oh')
+    u.read()
+    u.write(A, B)
+    u.look()
+    u.write(B)
+    u.later()
+    expect(u.names()).toEqual(['Second page'])
+    u.write()
+    u.later()
+    expect(u.names()).toEqual([])
+  })
 })
 it('checks from before there was a record read as they did', () => {
   const old = { ...row, id: 'c-00000000' }

@@ -3,6 +3,8 @@
  * writes that store, and a page can be changed after the person's yes: the line above the app and the Apps page go by
  * this for all that was measured (`sure`), and by the store for the rest. No pictures, no words of the agent.
  */
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import { kvDel, kvGet, kvSet } from './store'
 import type { Put } from './user-app-hand'
 
@@ -17,6 +19,8 @@ const MOST = 20
 export interface ShipRecord {
   /** Checks from before there was a record, or too old for it: nothing is known of them here. */
   old: string[]
+  /** The newest store that was moved aside because nobody could read it (`readData`), and is known here. */
+  lost?: string
   /** The others, oldest first, by id. `seen`: the app's store had it. `gone`: removed there, and of it only the id is left here. */
   checks: Record<string, { check: Row; seen?: true; gone?: true } & Record<(typeof LISTS)[number], Record<string, Row>>>
 }
@@ -114,15 +118,57 @@ function keep(appId: string, r: ShipRecord): void {
 /** The page offers Undo for eight seconds (`toast` in catalog/shared.js), longer when it sleeps behind another; then what is still removed is removed here too. */
 export const UNDO_MS = 120_000
 const leaving = new Map<string, ReturnType<typeof setTimeout>>()
+export interface StoreLook {
+  /** The checks in it; nothing when it is not there, cannot be read or holds no list of checks: then nobody knows what was removed. */
+  ids?: string[]
+  /** The newest store that was moved aside. */
+  lost?: string
+}
+const looks = new Map<string, { at: number; size: number; ino: number; ids?: string[] }>()
+/** Which checks the app's store really has. `readData` answers with an empty store when it cannot read one; here that is no answer. It changes nothing. */
+export function lookInStore(file: string): StoreLook {
+  const out: StoreLook = {}
+  try {
+    const aside = `${basename(file)}.unreadable-`
+    out.lost = readdirSync(dirname(file)).filter((n) => n.startsWith(aside)).sort().at(-1)
+    const { mtimeMs: at, size, ino } = statSync(file)
+    let have = looks.get(file)
+    if (have?.at !== at || have.size !== size || have.ino !== ino) {
+      looks.delete(file)
+      const all = JSON.parse((JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>)['d:checks']) as unknown
+      have = { at, size, ino, ids: Array.isArray(all) ? all.map((c) => String((c as Row | null)?.id)) : undefined }
+      looks.set(file, have)
+    }
+    out.ids = have.ids
+  } catch {
+    // Not there, or nobody can read it.
+  }
+  return out
+}
+/** The store was lost: that a check is missing in the next one says nothing. Kept with the record, so also after a restart. */
+function lostStore(appId: string, r: ShipRecord, lost = r.lost): void {
+  let news = lost !== r.lost
+  r.lost = lost
+  for (const [id, x] of Object.entries(r.checks)) {
+    clearTimeout(leaving.get(`${appId} ${id}`))
+    leaving.delete(`${appId} ${id}`)
+    if (x.seen) news = delete x.seen
+  }
+  if (news) keep(appId, r)
+}
 /**
  * After "Remove this check" its names go from here as well, once Undo is over. All main sees of that is a store without the
  * check, and a changed page can write such a one itself: so the line above goes on saying that the newest was removed
- * (`dropped`), and no check comes back from it. `there`: the ids in the store and on their way to it, asked again at the end.
+ * (`dropped`), and no check comes back from it. `store` is asked again at the end, and only a store that could be read both
+ * times says that a check was removed. `coming`: the ids on their way to it.
  */
-export function lookForRemoved(appId: string, there: () => string[]): void {
+export function lookForRemoved(appId: string, store: () => StoreLook, coming: () => string[] = () => []): void {
   const r = shipRecord(appId)
   if (!r) return
-  const ids = new Set(there())
+  const { ids: there, lost } = store()
+  if (!there || (lost && lost !== r.lost)) lostStore(appId, r, lost ?? r.lost)
+  if (!there) return
+  const ids = new Set([...there, ...coming()])
   let news = false
   for (const [id, x] of Object.entries(r.checks)) {
     const key = `${appId} ${id}`
@@ -134,11 +180,10 @@ export function lookForRemoved(appId: string, there: () => string[]): void {
       const t = setTimeout(() => {
         leaving.delete(key)
         const now = shipRecord(appId)
-        try {
-          if (now && Object.hasOwn(now.checks, id) && !there().includes(id)) keep(appId, dropped(now, id))
-        } catch {
-          // The store cannot be read: looked at again with the next change.
-        }
+        if (!now || !Object.hasOwn(now.checks, id)) return
+        const s = store()
+        if (!s.ids || (s.lost && s.lost !== now.lost)) return lostStore(appId, now, s.lost ?? now.lost)
+        if (![...s.ids, ...coming()].includes(id)) keep(appId, dropped(now, id))
       }, UNDO_MS)
       t.unref?.()
       leaving.set(key, t)
