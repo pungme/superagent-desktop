@@ -23,7 +23,7 @@
   <meta name="theme-color" content="#ffffff" />
   <meta property="og:title" content="Superagent — A simpler way to control your agent." />
   <meta property="og:description" content="Say what you need. It does the work on your computer: fix a bug, test a page, review a branch, make a PDF, sort your email, fill in forms. Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. No API key." />
-  <meta property="og:image" content="https://superagent.computer/link-preview-2026-12-30.png" />
+  <meta property="og:image" content="https://superagent.computer/link-preview-2026-12-31.png" />
   <meta property="og:url" content="https://superagent.computer/" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -34,7 +34,7 @@
   <meta property="og:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents on a failing checkout test, dark mode for settings and a slow product search. One asks a question." />
   <meta name="twitter:title" content="Superagent — A simpler way to control your agent." />
   <meta name="twitter:description" content="Say what you need. It does the work on your computer: fix a bug, test a page, review a branch, make a PDF, sort your email, fill in forms. Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. No API key." />
-  <meta name="twitter:image" content="https://superagent.computer/link-preview-2026-12-30.png" />
+  <meta name="twitter:image" content="https://superagent.computer/link-preview-2026-12-31.png" />
   <meta name="twitter:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents on a failing checkout test, dark mode for settings and a slow product search. One asks a question." />
   <meta name="keywords" content="Claude Code GUI, Claude Code desktop app, Codex desktop app, Antigravity, AI coding agent, Mac app, browser automation, iOS Simulator, git worktree, parallel agents" />
   <script type="application/ld+json">
@@ -1136,26 +1136,30 @@
     /* phones: no margin to put it in */
     @media (max-width: 734px) { .rail { display: none; } }
     /* 2026-12 visual pass: real screenshots in device frames, image-led benefit cards */
-    .hero.lead { position: relative; overflow: visible; isolation: isolate; }
+    .hero.lead { position: relative; overflow: visible; overflow-x: clip; isolation: isolate; }
     .hero.lead::before { content: ""; position: absolute; inset: 0 0 auto 0; height: calc(100% + 120px); z-index: -1; pointer-events: none; mask-image: linear-gradient(#000 65%, transparent 100%);
       background: radial-gradient(60% 50% at 18% 72%, rgba(120, 140, 255, 0.20), transparent 70%), radial-gradient(50% 45% at 85% 62%, rgba(255, 150, 190, 0.20), transparent 70%), radial-gradient(45% 40% at 55% 95%, rgba(90, 210, 220, 0.20), transparent 70%); }
-    .mock { position: relative; width: min(1140px, 87.5%); margin: 64px auto 0; padding-bottom: 72px; }
+    .mock { position: relative; width: min(1140px, 87.5%); margin: 64px auto 40px; padding-bottom: 72px; }
     .mock-glow { position: absolute; inset: 8% 6% 14%; border-radius: 40px; background: linear-gradient(120deg, #c7d2fe, #fbcfe8 55%, #a5f3fc); filter: blur(60px); opacity: 0.75; z-index: 0; }
     .mock-win { position: relative; z-index: 1; aspect-ratio: 1440 / 900; }
     .mock-mac img { display: block; width: 100%; height: 100%; border-radius: 14px; box-shadow: 0 50px 100px -30px rgba(30, 30, 60, 0.45), 0 18px 40px -20px rgba(30, 30, 60, 0.30); }
-    .mock-phone { position: absolute; z-index: 2; left: -6%; bottom: -24px; height: auto; width: 18.5%; max-width: 211px; filter: drop-shadow(0 30px 40px rgba(20, 20, 40, 0.35)); }
+    .mock-phone { position: absolute; z-index: 2; left: max(-12%, calc((100% - 100vw) / 2 + 10px)); bottom: -68px; height: auto; width: 18.5%; max-width: 211px; filter: drop-shadow(0 30px 40px rgba(20, 20, 40, 0.35)); }
     .mock-bar { position: absolute; z-index: 3; left: 0; right: 0; bottom: 8px; display: flex; justify-content: center; gap: 12px; pointer-events: none; }
     .mock-ex, .mock-toggle { pointer-events: auto; display: inline-flex; padding: 3px; border-radius: 980px; background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
     .mock-ex button, .mock-toggle button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--ink-2); padding: 5px 14px; border-radius: 980px; cursor: pointer; white-space: nowrap; }
+    .mock-toggle svg { display: none; }
     .mock-toggle button[aria-pressed="true"] { background: var(--ink); color: #fff; }
     /* The examples: the one that plays fills up, then the next takes over (hero-live.js moves the fill, by transform only) */
-    .mock-ex { visibility: hidden; }
-    .mock.live .mock-ex { visibility: visible; }
+    .mock-nav { display: inline-flex; align-items: center; gap: 6px; visibility: hidden; }
+    .mock.live .mock-nav { visibility: visible; }
+    .mock-go { pointer-events: auto; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); color: var(--ink); cursor: pointer; display: grid; place-items: center; }
+    .mock-go svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .mock-ex button { position: relative; overflow: hidden; }
     .mock-ex button[aria-pressed="true"] { color: var(--ink); background: rgba(0, 0, 0, 0.06); }
     .mock-ex i { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.13); transform: scaleX(0); transform-origin: 0 50%; }
     .mock-ex span { position: relative; }
     .mock-bar button:focus-visible { outline: 2px solid #0071e3; outline-offset: 1px; }
+    @media (min-width: 735px) and (max-width: 1068px) { .mock-ex button, .mock-toggle button { font-size: 12px; padding: 5px 9px; } .mock-bar { gap: 8px; } }
     .mock[data-theme="dark"] .mock-glow { background: linear-gradient(120deg, #312e81, #701a75 55%, #0e7490); }
 
     main > section.why { padding-top: 120px; padding-bottom: 40px; }
@@ -1173,7 +1177,7 @@
     .wc-team h3 { font-size: 40px; line-height: 1.1; }
     .wc-team p { font-family: var(--display); font-size: 21px; line-height: 1.38; }
     .wc-team > img, .wc-app > .apps { flex: 1; min-width: 0; margin: 40px; border-radius: 12px; box-shadow: 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
-    /* An app just for you: three small apps in the tabs of one chat. The pictures take turns, three rounds, then rest on
+    /* An agent just for you: three a person had made (app/scripts/landing-apps). The pictures take turns, three rounds, then rest on
        the first; hovering holds them, and reduced motion shows only the first. */
     .wc-app { background: linear-gradient(135deg, #ecfeff, #f0fdf4 55%, #fff7ed); }
     .apps { position: relative; }
@@ -1231,8 +1235,33 @@
     .both { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 56px; padding-right: 56px; align-items: start; }
     .both h3 { font-family: var(--display); font-size: 21px; line-height: 1.3; font-weight: 600; }
     .both p { margin-top: 6px; font-size: 17px; line-height: 1.47; color: var(--ink-2); max-width: 440px; }
+    /* Ready-made agents: their icons, large, like a home screen */
+    .jobs { list-style: none; margin: 72px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 64px 40px; }
+    .job-icon { display: block; width: 136px; height: 136px; }
+    .job h3 { margin-top: 26px; font-family: var(--display); font-size: 24px; line-height: 1.2; font-weight: 600; }
+    .job p { margin-top: 6px; font-size: 17px; line-height: 1.47; color: var(--ink-2); max-width: 290px; }
+    .job small { display: block; margin-top: 8px; font-size: 14px; line-height: 1.43; font-weight: 600; }
+    .job-own { margin-top: 56px; font-size: 21px; line-height: 1.38; font-family: var(--display); }
+    .job-store { display: block; width: var(--wide); max-width: 87.5%; margin: 72px auto 0; }
+    .job-store img { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
+    .job-pages { width: var(--wide); max-width: 87.5%; margin: 96px auto 0; display: grid; grid-template-columns: 1fr 1fr; gap: 56px 20px; }
+    .job-pages figure { margin: 0; }
+    .job-pages img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08); }
+    .job-pages figcaption { margin-top: 14px; font-size: 14px; line-height: 1.43; color: var(--ink-2); }
+    .job-pages b { color: var(--ink); font-weight: 600; }
     @media (max-width: 734px) {
       .both { grid-template-columns: 1fr; gap: 20px; margin-top: 48px; padding-right: 0; }
+      .jobs { grid-template-columns: 1fr 1fr; margin-top: 48px; gap: 40px 20px; }
+      .job-icon { width: 104px; height: 104px; }
+      .job h3 { margin-top: 18px; font-size: 21px; }
+      .job p { font-size: 15px; line-height: 1.4; }
+      .job-pages { width: 94%; max-width: 94%; grid-template-columns: 1fr; margin-top: 64px; gap: 32px; }
+      .job-pages img { border-radius: 14px; }
+      .job-pages figcaption { padding: 0 3.25%; }
+      .job small { font-size: 13px; }
+      .job-own { font-size: 19px; margin-top: 40px; }
+      .job-store { width: 94%; max-width: 94%; margin-top: 48px; }
+      .job-store img { border-radius: 14px; }
     }
     /* The app as it looks today (sizes and colours read off the running app), for the tour's four drawings */
     .n-side { position: absolute; left: 10px; top: 0; bottom: 0; width: 224px; font-size: 13px; color: rgba(0, 0, 0, 0.85); }
@@ -1388,11 +1417,23 @@
       .why h2 { font-size: 48px; }
     }
     @media (max-width: 734px) {
-      .mock { margin-top: 40px; padding-bottom: 96px; width: 94%; }
-      .mock-bar { flex-direction: column; align-items: center; gap: 10px; }
-      /* A window this small cannot be read: the iPhone app stands in for it. */
+      /* A phone shows the iPhone alone, large, under one line: what it is about, how far it is, light or dark. */
+      .mock { margin: 44px auto 0; padding-bottom: 0; width: min(86%, 380px); display: flex; flex-direction: column; }
       .mock-win { display: none; }
-      .mock-phone { position: relative; display: block; left: auto; bottom: auto; width: min(100%, 340px); max-width: none; margin: 0 auto; }
+      .mock-phone { position: relative; display: block; left: auto; bottom: auto; width: 100%; max-width: 380px; margin: 0 auto; }
+      .mock-bar { position: relative; order: -1; bottom: auto; justify-content: space-between; align-items: center; gap: 12px; height: 44px; margin: 0 2px 14px; }
+      .mock-go { display: none; }
+      .mock-nav { flex: 1; min-width: 0; } .mock-ex, .mock-toggle { padding: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+      .mock-ex { flex: 1; align-items: center; }
+      /* The names are lines that fill; only the one that plays is written out, at the start of the line. */
+      .mock-ex button, .mock-ex button[aria-pressed="true"] { position: static; flex: none; width: 24px; height: 44px; padding: 0; background: none; display: grid; place-items: center; overflow: visible; }
+      .mock-ex button::before { content: ""; grid-area: 1 / 1; width: 18px; height: 4px; border-radius: 2px; background: rgba(0, 0, 0, 0.16); }
+      .mock-ex i { position: static; grid-area: 1 / 1; width: 18px; height: 4px; border-radius: 2px; background: var(--ink); }
+      .mock-ex button[aria-pressed="false"] span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .mock-ex button span { position: absolute; left: 0; top: 0; line-height: 44px; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
+      .mock-ex button:first-child { margin-left: auto; }
+      .mock-toggle button { width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 0; background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); color: var(--ink); } .mock-toggle button[aria-pressed="true"] { display: none; }
+      .mock-toggle svg { display: block; width: 18px; height: 18px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
       main > section.why { padding-top: 80px; }
       .why h2 { font-size: 32px; }
       .why-grid { grid-template-columns: 1fr; gap: 12px; margin-top: 32px; width: 94%; max-width: 94%; }
@@ -1467,8 +1508,8 @@
         <div class="mock-win"><picture class="mock-mac"><img src="shots/hero-conductor-light-2400.webp" srcset="shots/hero-conductor-light-1200.webp 1200w, shots/hero-conductor-light-2400.webp 2400w" sizes="1140px" width="2400" height="1500" loading="lazy" decoding="async" alt="Superagent on a Mac. The Conductor of a project called storefront gave three jobs to three agents, listed beside its chat: slow product search asks whether to add an index or cache the results, the failing checkout test and dark mode for settings are being worked on." /></picture></div>
         <img class="mock-phone" src="shots/hero-conductor-phone-light-680.webp" srcset="shots/hero-conductor-phone-light-340.webp 340w, shots/hero-conductor-phone-light-680.webp 680w" sizes="(max-width: 734px) 340px, 211px" width="680" height="1391" loading="lazy" decoding="async" alt="The same three agents on an iPhone, with the question and its two answers." />
         <div class="mock-bar">
-          <div class="mock-ex" role="group" aria-label="Example shown"><button type="button" aria-pressed="true"><i></i><span>Building software</span></button><button type="button" aria-pressed="false"><i></i><span>Everyday jobs</span></button></div>
-          <div class="mock-toggle" role="group" aria-label="Screenshot appearance"><button type="button" data-t="light" aria-pressed="true">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button></div>
+          <div class="mock-nav"><button type="button" class="mock-go" data-go="-1" aria-label="Previous example"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button><div class="mock-ex" role="group" aria-label="Example shown"><button type="button" aria-pressed="true"><i></i><span>Software</span></button><button type="button" aria-pressed="false"><i></i><span>Expenses</span></button><button type="button" aria-pressed="false"><i></i><span>App building</span></button><button type="button" aria-pressed="false"><i></i><span>Weekend trip</span></button><button type="button" aria-pressed="false"><i></i><span>Launch day</span></button></div><button type="button" class="mock-go" data-go="1" aria-label="Next example"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button></div>
+          <div class="mock-toggle" role="group" aria-label="Screenshot appearance"><button type="button" data-t="light" aria-pressed="true"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 2v1.8M10 16.2V18M2 10h1.8M16.2 10H18M4.3 4.3l1.3 1.3M14.4 14.4l1.3 1.3M4.3 15.7l1.3-1.3M14.4 5.6l1.3-1.3"/></svg>Light</button><button type="button" data-t="dark" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 12.3A7 7 0 0 1 7.7 3.5a7 7 0 1 0 8.8 8.8z"/></svg>Dark</button></div>
         </div>
         <script>
           /* The live hero (hero-live.js) replaces these pictures when motion is allowed, so they are not fetched
@@ -1543,11 +1584,11 @@
           <img src="shots/build-test-2-light-900.webp" srcset="shots/build-test-2-light-900.webp 900w, shots/build-test-2-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1223" loading="lazy" decoding="async" alt="Asked to try guest checkout on a phone size, the agent placed a test order in the page beside the chat, found the Pay button below the edge of the screen, fixed it and ran it again." />
         </article>
         <article class="wc wc-team wc-app" id="apps">
-          <div class="wc-t"><h3>Makes an app just for you.</h3><p>&ldquo;Make me a habit tracker and open it here.&rdquo; It builds a small app that works right beside the chat. A spending dashboard, a trip planner, whatever you need. To change it, just ask.</p></div>
+          <div class="wc-t"><h3>Makes an agent just for you.</h3><p>&ldquo;Make an agent that reads our rivals&rsquo; pricing pages and shows me what changed.&rdquo; Superagent builds it, and it does the work each time you ask. A lease to check, crash reports to sort: say what you need.</p></div>
           <div class="apps">
-            <img src="shots/app-spending-light-900.webp" srcset="shots/app-spending-light-900.webp 900w, shots/app-spending-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="A spending dashboard Superagent made from a bank export, open beside the chat: €7,812 spent since September, a chart by month and the biggest categories. A habit tracker and a Lisbon trip planner are open in the next tabs." />
-            <img src="shots/app-habits-light-900.webp" srcset="shots/app-habits-light-900.webp 900w, shots/app-habits-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
-            <img src="shots/app-lisbon-light-900.webp" srcset="shots/app-lisbon-light-900.webp 900w, shots/app-lisbon-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
+            <img src="shots/app-pricewatch-light-900.webp" srcset="shots/app-pricewatch-light-900.webp 900w, shots/app-pricewatch-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Price watch, an agent made in Superagent, with its chat beside it. It read three rivals’ pricing pages: Halden went from €24 to €31 a person, Tidewater from €22 to €19. Two more agents take turns with it: Lease check marks four points in a 14-page lease, and Crash reader finds the change that causes most crashes." />
+            <img src="shots/app-leasecheck-light-900.webp" srcset="shots/app-leasecheck-light-900.webp 900w, shots/app-leasecheck-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
+            <img src="shots/app-crashreader-light-900.webp" srcset="shots/app-crashreader-light-900.webp 900w, shots/app-crashreader-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
           </div>
           <script>
             (function (a) { if (!window.IntersectionObserver) return; var o = new IntersectionObserver(function (e) { if (e[0].isIntersecting) { a.classList.add('on'); o.disconnect() } }, { threshold: 0.5 }); o.observe(a) })(document.querySelector('.apps'))
@@ -1577,6 +1618,88 @@
           <div class="wc-t"><h3>The terminal is right there.</h3><p>So are your files and a to-do list for each project. One click beside the chat.</p></div>
           <svg class="wc-glyph" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="9" width="36" height="30" rx="4"/><path d="M14 19l6 5-6 5M25 30h9"/></svg>
         </article>
+      </div>
+    </section>
+
+    <!-- The agent store, as in Superagent 2.1.38 (app/src/shared/app-catalog.ts; an entry with `left` is no longer offered and does not
+         belong here). ANOTHER AGENT: copy its app-icons/<id>.svg to shots/agent-icon-<id>.svg, add one <li class="job"> (its name, line
+         and promise as in the catalog), and take the store's picture again (app/scripts/landing-apps/pictures.ts). -->
+    <section class="feature jobs-sec" id="ready-made">
+      <div class="content">
+        <div class="head">
+          <p class="eyebrow">Ready-made agents<span class="jp" lang="ja">仕事ごとに、ひとり</span></p>
+          <h2>There&rsquo;s an agent for that.</h2>
+          <p class="intro">Get one from the agent store, give it the job, and it starts. For your bug reports as much as for your invoices.</p>
+        </div>
+      </div>
+      <picture class="job-store">
+        <source media="(max-width: 734px)" srcset="shots/agents-store-phone-light-1000.webp" width="1000" height="1648" />
+        <img src="shots/agents-store-light-900.webp" srcset="shots/agents-store-light-900.webp 900w, shots/agents-store-light-1800.webp 1800w" sizes="1140px" width="1800" height="1200" loading="lazy" decoding="async" alt="The Agents page in Superagent, titled Agents that do the work. Monday report stands first with a picture of a finished report, then Inbox, Meetings, Follow-ups, Bills and Bug triage, each with its icon and a Get button." />
+      </picture>
+      <div class="content">
+        <ul class="jobs">
+          <li class="job">
+            <img class="job-icon" src="shots/agent-icon-inbox.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Inbox</h3><p>Reads your new Apple Mail and shows who needs an answer, each with a draft.</p><small>Asks you before any mail goes out. Mac only.</small>
+          </li>
+          <li class="job">
+            <img class="job-icon" src="shots/agent-icon-meetings.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Meetings</h3><p>Records a meeting, or takes a recording you have. Writes the recap, the decisions and who does what.</p><small>First version. Records only when you press Record.</small>
+          </li>
+          <li class="job">
+            <img class="job-icon" src="shots/agent-icon-monday-report.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Monday report</h3><p>Reads your projects and writes your week on one page, with the source of every number.</p><small>It writes, you send.</small>
+          </li>
+          <li class="job">
+            <img class="job-icon" src="shots/agent-icon-follow-ups.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Follow-ups</h3><p>Writes your next message to everyone who still owes you an answer.</p><small>It writes, you send.</small>
+          </li>
+          <li class="job">
+            <img class="job-icon" src="shots/agent-icon-bills.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Bills</h3><p>Reads your invoices, and tells you what is due and what looks odd.</p><small>Pays nothing.</small>
+          </li>
+          <li class="job">
+            <img class="job-icon" src="shots/agent-icon-bug-triage.svg" width="136" height="136" alt="" loading="lazy" decoding="async" />
+            <h3>Bug triage</h3><p>Reads the bug reports, puts the same ones together and says what to fix first.</p><small>Answers and closes nothing.</small>
+          </li>
+        </ul>
+      </div>
+      <div class="job-pages">
+        <figure>
+          <picture>
+            <source media="(max-width: 734px)" srcset="shots/agent-inbox-phone-light-1000.webp" width="1000" height="1063" />
+            <img src="shots/agent-inbox-light-800.webp" srcset="shots/agent-inbox-light-800.webp 800w, shots/agent-inbox-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Inbox, headed 4 people need you. The first card is from Anna Berg, who asks which weekend you want the hall for, with a finished answer below it and buttons to send it, save it to Drafts or edit it." />
+          </picture>
+          <figcaption><b>Inbox.</b> Who needs you, and an answer ready to read.</figcaption>
+        </figure>
+        <figure>
+          <picture>
+            <source media="(max-width: 734px)" srcset="shots/agent-meetings-phone-light-1000.webp" width="1000" height="1063" />
+            <img src="shots/agent-meetings-light-800.webp" srcset="shots/agent-meetings-light-800.webp 800w, shots/agent-meetings-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Minutes of a meeting called Launch of version 3.2: a short recap, two decisions, three to-dos with the names of Mara and Jonas, and one open question, each with the minute it was said. The transcript stands beside it." />
+          </picture>
+          <figcaption><b>Meetings.</b> Every point shows the minute it was said.</figcaption>
+        </figure>
+        <figure>
+          <picture>
+            <source media="(max-width: 734px)" srcset="shots/agent-bills-phone-light-1000.webp" width="1000" height="1063" />
+            <img src="shots/agent-bills-light-800.webp" srcset="shots/agent-bills-light-800.webp 800w, shots/agent-bills-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Bills shows €4,049 going out in the next 30 days. Two yellow notes say that hosting went up and that one invoice is late. Below, the bills of each month stand on a receipt." />
+          </picture>
+          <figcaption><b>Bills.</b> What is due, and what looks odd.</figcaption>
+        </figure>
+        <figure>
+          <picture>
+            <source media="(max-width: 734px)" srcset="shots/agent-bug-triage-phone-light-1000.webp" width="1000" height="1063" />
+            <img src="shots/agent-bug-triage-light-800.webp" srcset="shots/agent-bug-triage-light-800.webp 800w, shots/agent-bug-triage-light-1600.webp 1600w" sizes="(max-width: 1068px) 44vw, 620px" width="1600" height="1195" loading="lazy" decoding="async" alt="Bug triage, headed Fix this first: 14 reports, 4 bugs. The app forgets the basket when a call comes in, reported six times, with people’s own words and where in the code it may be." />
+          </picture>
+          <figcaption><b>Bug triage.</b> 14 reports turn out to be four bugs.</figcaption>
+        </figure>
+      </div>
+      <div class="content">
+        <div class="both">
+          <div><h3>Some can work by themselves</h3><p>Pick a time, and the report is there on Monday. That is off until you switch it on, takes one press to stop, and happens while Superagent is open.</p></div>
+          <div><h3>You see what it does</h3><p>You can watch an agent work, and stop it. When one works by itself, it is told to send, pay, post and delete nothing. That is an instruction, not a lock, so look over what it made.</p></div>
+        </div>
+        <p class="job-own">Need another one? Say what it should do, and Superagent builds it. <a class="link" href="#apps">See a few</a></p>
       </div>
     </section>
 

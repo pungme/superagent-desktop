@@ -1,11 +1,13 @@
 /* The hero, alive. The Mac window is the real app: its own markup and styles, taken from a hidden test copy with invented
    projects (docs/hero-app.js, made by app/scripts/landing-hero-capture.mjs) and played step by step in a shadow root, so neither
    page can touch the other's styles. The iPhone shows pictures of the real iPhone app at the same steps (shots/hero-ios-*).
-   Two examples. Building software: the Conductor hands three jobs to agents, asks one question and reports back. Everyday jobs:
-   one normal chat, no Conductor, makes an expense report and asks once before it emails it.
-   The names under the window say which one plays: the current one fills up, a click goes there. It all waits while out of sight.
+   Five use cases, as a carousel: the window that plays stands in the middle, the one before and the one after look in from the
+   sides (pictures of their first step, shots/hero-card-*), and the iPhone stays where it is, only its screen changes.
+   The first slide comes with hero-app.js; the others (docs/hero-more.js) and the pictures are fetched after it plays.
+   Names, arrows, a click on a neighbour, a swipe and the arrow keys go to another one. By itself it moves on after each story,
+   and not while the pointer, the keyboard or a finger is on it: then the same story starts again. It all waits while out of sight.
    Only the page beside the chat is drawn here (the app shows it in a native view, which has no markup).
-   Phone widths show the iPhone app instead of a window too small to read. Reduced motion holds each example still; the
+   Phone widths show the iPhone alone, large, instead of a window too small to read. Reduced motion holds each example still; the
    pictures shots/hero-conductor-* stay for no-JS. All names and numbers are made up. */
 (() => {
   const mock = document.querySelector('.mock'), win = mock && mock.querySelector('.mock-win')
@@ -17,12 +19,25 @@
   const outer = `
 .mock.live .mock-mac, .mock.live .mock-phone { display: none; }
 .hl-mac { position: absolute; inset: 0; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 50px 100px -30px rgba(30,30,60,.45), 0 18px 40px -20px rgba(30,30,60,.3); }
-.hl-phone { position: absolute; z-index: 2; left: -6%; bottom: -24px; width: 18.5%; max-width: 211px; aspect-ratio: 600 / 1227; filter: drop-shadow(0 30px 40px rgba(20,20,40,.35)); }
+.hl-phone { position: absolute; z-index: 2; left: max(-12%, calc((100% - 100vw) / 2 + 10px)); bottom: -68px; width: 18.5%; max-width: 211px; aspect-ratio: 600 / 1227; filter: drop-shadow(0 30px 40px rgba(20,20,40,.35)); }
 .hl-phone > .fr { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .hl-screen { position: absolute; left: 5.333%; top: 2.5%; width: 89.333%; height: 94.98%; border-radius: 12.4% / 5.72%; overflow: hidden; background: #fff; } .mock[data-theme="dark"] .hl-screen { background: #1e1e20; }
-.hl-screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transition: opacity .45s ease; } .hl-screen img.on { opacity: 1; } .hl-screen.apart img { transition-duration: .22s; }
-@media (max-width: 734px) { .mock.live .mock-win { display: none; } .mock.live .hl-phone { display: block; position: relative; left: auto; bottom: auto; width: min(100%, 340px); max-width: none; margin: 0 auto; } }
-@media (prefers-reduced-motion: reduce) { .hl-screen img { transition: none; } }`
+.hl-screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transition: opacity .45s ease; } .hl-screen img.on { opacity: 1; }
+/* another example: its screen pushes the old one out, the way the windows move */
+.hl-screen img.new { transform: translateX(calc(var(--way) * 100%)); } .hl-screen.push img { opacity: 1; transition: transform .6s cubic-bezier(.32,.72,.16,1); } .hl-screen.push img.on { transform: none; } .hl-screen.push img.old { transform: translateX(calc(var(--way) * -100%)); }
+/* the carousel: --d is a window's place, 0 in the middle */
+.mock.live { touch-action: pan-y; --gap: 30px; }
+.hl-card, .hl-mac { --d: 0; transform: translateX(calc(var(--d) * (93% + var(--gap)))) scale(calc(1 - .14 * max(var(--d), -1 * var(--d)))); transition: transform .8s cubic-bezier(.32,.72,.16,1), opacity .5s ease; }
+.hl-card { position: absolute; inset: 0; border-radius: 12px; overflow: hidden; background: #f3f3f5; box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 30px 60px -30px rgba(30,30,60,.4); opacity: 0; pointer-events: none; }
+.mock[data-theme="dark"] .hl-card { background: #17181c; }
+.hl-card.side { opacity: .62; pointer-events: auto; cursor: pointer; } .hl-card.mid { opacity: 1; z-index: 1; } .hl-card.off { opacity: 0; transition: none; }
+@media (hover: hover) { .hl-card.side:hover { opacity: .9; } }
+.hl-card img { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .3s; } .hl-card img.on { opacity: 1; }
+.hl-mac { z-index: 2; pointer-events: none; }
+.hl-mac.leave { opacity: 0; transition-delay: 0s, .3s; } .hl-now, .hl-now .hl-card { transition: none !important; }
+@media (max-width: 1068px) { .mock.live { --gap: 14px; } }
+@media (max-width: 734px) { .mock.live .hl-phone { position: relative; left: auto; bottom: auto; width: 100%; max-width: 380px; margin: 0 auto; } }
+@media (prefers-reduced-motion: reduce) { .hl-screen img, .hl-card, .hl-mac { transition: none; } }`
   const inner = `
 :host { all: initial; }
 .hl-clip { position: absolute; inset: 0; border-radius: 12px; overflow: hidden; }
@@ -66,24 +81,28 @@
     </div></div>`
 
   /* ---------- the iPhone ---------- */
-  const PHONE = ['jobs', 'asks', 'answered', 'all-done', 'receipts', 'send-ask', 'sent'] // the steps it has a picture of
+  const PHONE = ['jobs', 'asks', 'answered', 'all-done', 'receipts', 'send-ask', 'sent', 'build-work', 'build-asks', 'build-done', 'trip-look', 'trip-asks', 'trip-ready', 'launch-start', 'launch-asks', 'launch-done'] // the steps it has a picture of
   const phone = h('<div class="hl-phone" aria-hidden="true"><div class="hl-screen"></div><img class="fr" src="shots/iphone-frame-600.webp" alt="" width="600" height="1227"></div>')
   const screen = phone.firstElementChild
-  /** `apart`: another example, so the old picture is gone before the new one comes. Within one example they fade across. */
-  const phoneShow = (id, apart) => {
+  /** `way`: another example, whose screen pushes the old one out to that side. Within one example they fade across. */
+  const phoneShow = (id, way) => {
     const t = mock.dataset.theme || 'light', name = `shots/hero-ios-${t}-${id}.webp`
     if (screen.dataset.now === name) return
     screen.dataset.now = name
     const img = new Image(); img.alt = ''; img.src = name; screen.append(img)
-    const swap = async () => {
-      if (apart) { screen.classList.add('apart'); for (const o of screen.children) o.classList.remove('on'); await new Promise((r) => setTimeout(r, 240)); screen.classList.remove('apart') }
-      if (screen.dataset.now !== name) return img.remove(); void img.offsetWidth; img.classList.add('on'); setTimeout(() => { for (const o of [...screen.children]) if (o !== img && screen.dataset.now === name) o.remove() }, 500)
+    const swap = () => {
+      if (screen.dataset.now !== name) return img.remove()
+      const old = screen.querySelector('img.on')
+      screen.classList.remove('push')
+      if (way && old && !reduce.matches) { screen.style.setProperty('--way', way); img.classList.add('new'); void img.offsetWidth; screen.classList.add('push'); old.classList.add('old') }
+      void img.offsetWidth; img.classList.add('on')
+      setTimeout(() => { if (screen.dataset.now !== name) return; for (const o of [...screen.children]) if (o !== img) o.remove(); screen.classList.remove('push'); img.classList.remove('new') }, 640)
     }
     img.decode().then(swap, () => img.remove())
   }
 
   /* ---------- the window ---------- */
-  let app = null, root = null, tree = null, page = null, at = -1
+  let app = null, more = null, slides = [], root = null, tree = null, page = null, at = -1
   const mac = h('<div class="hl-mac" role="img"></div>')
   const shadow = mac.attachShadow({ mode: 'open' })
   const mount = () => {
@@ -100,12 +119,26 @@
   const frag = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content }
   const wide = (el) => el && el.nodeType === 1 && el.animate
   const scrollers = () => [...tree.querySelectorAll('[data-top]')]
-  /** The app's markup at step i: from the start, or one step's edits on what is there. */
+  /** What stands beside the chat, over the place the app keeps for it: a page, or the screen of the simulator. */
+  const beside = (s, move) => {
+    const was = page
+    if (was && s.hole && was.shows === s.page && move) return
+    page = null
+    if (s.hole) {
+      const [x, y, w, hh, round] = s.hole, top = round ? 0 : 39
+      const inside = s.page === 'report' ? PDF : more.pages[s.page]
+      page = h(`<div class="hl-side-page" style="left:${x}px;top:${y + top}px;width:${w}px;height:${hh - top}px;border-radius:${round || 0};--fit:${((w - 24) / 672).toFixed(4)};--k:${(w / (round ? 402 : 640)).toFixed(4)}">${inside}</div>`)
+      page.shows = s.page
+      root.append(page)
+    }
+    if (was && page && move) { page.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' }); setTimeout(() => was.remove(), 420) } else was?.remove()
+  }
+  /** The app's markup at step i of the slide that plays: from the start, or one step's edits on what is there. */
   const setStep = (i, move, quiet) => {
-    const s = app.steps[i], added = []
+    const s = slides[example].steps[i], added = []
     const old = move ? new Map([...tree.querySelectorAll('.cr[data-chat]')].map((e) => [e.dataset.chat, e.getBoundingClientRect()])) : null
     const tops = move ? scrollers().map((e) => e.scrollTop) : []
-    if (i === 0) { const b = root.querySelector('.hl-body'); b.replaceChildren(frag(app.first)); tree = b.firstChild }
+    if (i === 0) { const b = root.querySelector('.hl-body'); b.replaceChildren(frag(slides[example].first)); tree = b.firstChild }
     else for (const [kind, path, a, del, html] of s.ops) {
       const n = find(path)
       if (kind === 'a') { for (const k in a) a[k] === null ? n.removeAttribute(k) : n.setAttribute(k, a[k]) }
@@ -116,12 +149,7 @@
       }
     }
     at = i; mock.dataset.step = s.id
-    page?.remove(); page = null
-    if (s.hole) {
-      const [x, y, w, hh] = s.hole
-      page = h(`<div class="hl-side-page" style="left:${x}px;top:${y + 39}px;width:${w}px;height:${hh - 39}px;--fit:${((w - 24) / 672).toFixed(4)}">${PDF}</div>`)
-      root.append(page)
-    }
+    if (!quiet) beside(s, move)
     scrollers().forEach((e, n) => {
       const to = +e.getAttribute('data-top')
       if (move && tops[n] !== undefined && tops[n] < to) { e.scrollTop = tops[n]; e.scrollTo({ top: to, behavior: 'smooth' }) } else e.scrollTop = to
@@ -136,23 +164,24 @@
       for (const e of added) if (wide(e) && !moved.has(e) && !e.querySelector('.cr[data-chat]')) e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: 'ease-out' })
     }
     if (quiet) return
-    const k = EXAMPLES.findIndex((e) => e.steps.includes(s.id)), other = k !== example
-    if (other) { example = k; mac.setAttribute('aria-label', EXAMPLES[k].says) }
-    const p = PHONE.includes(s.id) ? s.id : phoneAt
-    if (p !== phoneAt || !screen.childElementCount) { phoneAt = p; phoneShow(p, other && !reduce.matches && screen.childElementCount > 0) }
+    if (PHONE.includes(s.id) && (s.id !== phoneAt || !screen.childElementCount)) { phoneAt = s.id; phoneShow(s.id, false) }
   }
 
   /* ---------- the story ---------- */
   // How long each step stays, in ms.
-  const STAY = { jobs: 3400, asks: 3600, 'tests-pass': 2600, answered: 3000, 'all-done': 3600, receipts: 3400, 'send-ask': 4200, sent: 4200 }
-  const PRESS = { 'tests-pass': ['.cr', 'Add an index'], 'send-ask': ['.easy-guard', 'Allow'] }, TAP = 560, FADE = 220
+  const STAY = { jobs: 3400, asks: 3600, 'tests-pass': 2600, answered: 3000, 'all-done': 3600, receipts: 3400, 'send-ask': 4200, sent: 4200,
+    'build-work': 3600, 'build-asks': 4400, 'build-done': 4400, 'trip-look': 3400, 'trip-asks': 4400, 'trip-ready': 4600, 'launch-start': 3800, 'launch-asks': 4400, 'launch-done': 4200 }
+  const PRESS = { 'tests-pass': ['.cr', 'Add an index'], 'send-ask': ['.easy-guard', 'Allow'], 'build-asks': ['.easy-choices', 'The customer'], 'trip-asks': ['.easy-choices', 'Hotel Amselhof'], 'launch-asks': ['.easy-choices', 'Your notes'] }
+  const TAP = 560, FADE = 220, GLIDE = 820
   const EXAMPLES = [
-    { steps: ['jobs', 'asks', 'tests-pass', 'answered', 'all-done'], still: 'asks', says: 'Superagent on a Mac. The Conductor hands three jobs to three agents: a failing checkout test, dark mode for settings and a slow search. It shows who is working, asks one question and reports back. The same is on the iPhone.' },
-    { steps: ['receipts', 'send-ask', 'sent'], still: 'send-ask', says: 'Superagent on a Mac: one chat. Asked to turn 14 receipts into an expense report, it opens the finished report beside the chat, €1,486.40 in total, and asks before it emails it. The same chat is on the iPhone.' }
+    { key: 'software', steps: ['jobs', 'asks', 'tests-pass', 'answered', 'all-done'], still: 'asks', says: 'Superagent on a Mac. The Conductor hands three jobs to three agents: a failing checkout test, dark mode for settings and a slow search. It shows who is working, asks one question and reports back. The same is on the iPhone.' },
+    { key: 'expenses', steps: ['receipts', 'send-ask', 'sent'], still: 'send-ask', says: 'Superagent on a Mac: one chat. Asked to turn 14 receipts into an expense report, it opens the finished report beside the chat, €1,486.40 in total, and asks before it emails it. The same chat is on the iPhone.' },
+    { key: 'building', steps: ['build-work', 'build-asks', 'build-done'], still: 'build-asks', says: 'Superagent on a Mac: the agent adds a new step to a courier app, a photo of the parcel at the door. The app runs in the iPhone simulator beside the chat. The agent asks who should get the photo, finishes it and tries it from start to end. The same chat is on the iPhone.' },
+    { key: 'trip', steps: ['trip-look', 'trip-asks', 'trip-ready'], still: 'trip-asks', says: 'Superagent on a Mac: the browser beside the chat shows hotels in Vienna. The agent marks three that fit, asks which one, fills in the booking and stops before paying. The same chat is on the iPhone.' },
+    { key: 'launch', steps: ['launch-start', 'launch-asks', 'launch-done'], still: 'launch-asks', says: 'Superagent on a Mac: three chats side by side on launch day. One writes the release notes, one drafts answers to reviews, one writes an email and asks which subject line to use. The email chat is on the iPhone.' }
   ]
   const names = [...mock.querySelectorAll('.mock-ex button')], fills = names.map((b) => b.querySelector('i'))
-  const index = (id) => app.steps.findIndex((s) => s.id === id)
-  let example = -1, run = 0, stopped = false, live = false, fill = null
+  let example = 0, run = 0, stopped = false, live = false, fill = null
   // Time that stands still while the hero is out of sight, so nothing plays to nobody and the example's bar waits with it.
   const waits = new Set()
   const sleep = (ms) => new Promise((done) => {
@@ -164,14 +193,14 @@
   const look = () => {
     const now = seen && !document.hidden
     if (now === live) return
-    live = now; for (const w of waits) live ? w.go() : w.hold()
+    live = now; if (!seen) touched = false; for (const w of waits) live ? w.go() : w.hold()
     if (fill) live ? fill.play() : fill.pause()
   }
   /** The bar under an example's name: scaled by the compositor, set right at every step. */
   const cost = (id) => STAY[id] + (PRESS[id] ? TAP : 0) + (id === 'send-ask' ? 2 * FADE : FADE / 5)
   const mark = (k) => names.forEach((b, n) => b.setAttribute('aria-pressed', String(n === k)))
   const bar = (id) => {
-    const k = EXAMPLES.findIndex((e) => e.steps.includes(id)), all = EXAMPLES[k].steps, at = all.slice(0, all.indexOf(id)).reduce((t, x) => t + cost(x), 0)
+    const k = example, all = EXAMPLES[k].steps, at = all.slice(0, all.indexOf(id)).reduce((t, x) => t + cost(x), 0)
     if (!fills[k]) return
     if (!fill || fill.k !== k) {
       fill?.cancel(); mark(k)
@@ -193,7 +222,7 @@
   const button = ([scope, word]) => [...tree.querySelectorAll(scope + ' button')].find((b) => b.textContent.trim().startsWith(word))
   /** Straight to step i, whatever is on screen: the markup is edits on edits, so it is built up out of sight. */
   const build = (i) => { for (let n = 0; n <= i; n++) setStep(n, false, n < i) }
-  /** Another example (the whole window) or a page opening beside the chat: what was there is gone before the new comes. */
+  /** The story again, or a page opening beside the chat: what was there is gone before the new comes. */
   const cross = async (whole, change, ok) => {
     const part = () => (whole ? [tree, page] : [tree.querySelector('.content'), page]).filter(Boolean)
     const out = part().map((e) => e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE, fill: 'forwards' }))
@@ -201,37 +230,107 @@
     if (ok()) { change(); part().forEach((e) => e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320 })) }
     out.forEach((a) => a.cancel())
   }
-  /** Plays from step `from` to the end, then round again, until something else is asked for. */
-  const play = async (from) => {
+
+  /* ---------- the carousel ---------- */
+  const N = EXAMPLES.length, cards = EXAMPLES.map(() => h('<div class="hl-card" aria-hidden="true"></div>'))
+  /** How far slide k is from the middle, the short way round: -2 to 2. */
+  const far = (k, mid) => ((k - mid + N + 2) % N) - 2
+  const place = (mid) => cards.forEach((c, k) => { const d = far(k, mid); c.style.setProperty('--d', d); c.classList.toggle('side', Math.abs(d) === 1); c.classList.toggle('mid', !d) })
+  /** A change that must not be seen moving. */
+  const now = (el, change) => { el.classList.add('hl-now'); change(); void el.offsetWidth; el.classList.remove('hl-now') }
+  const picture = (k) => {
+    const t = mock.dataset.theme || 'light', c = cards[k], name = `shots/hero-card-${EXAMPLES[k].key}-${t}`
+    if (c.shows === name) return c.ready
+    c.shows = name
+    const img = new Image(2400, 1500); img.alt = ''; img.decoding = 'async'; img.sizes = '(max-width: 734px) 94vw, 1140px'; img.srcset = `${name}-1200.webp 1200w, ${name}-2400.webp 2400w`; img.src = `${name}-1200.webp`
+    return (c.ready = img.decode().then(() => { if (c.shows !== name) return; const old = [...c.children]; c.append(img); void img.offsetWidth; img.classList.add('on'); setTimeout(() => old.forEach((o) => o.remove()), 320) }, () => { if (c.shows === name) c.shows = '' }))
+  }
+  let wanted = false
+  const pictures = () => { if (wanted && !narrow.matches) // a phone shows no windows, so it fetches no pictures of them
+    for (const d of [0, 1, N - 1, 2, N - 2]) picture((example + d) % N) }
+  /** The other slides, once. */
+  let loading = null
+  const load = () => (loading ??= new Promise((ok, no) => {
+    const go = () => { more = window.__heroMore; slides = [...app.slides, ...more.slides]; const st = document.createElement('style'); st.textContent = more.css; shadow.append(st); ok() }
+    window.__heroMore ? go() : document.head.append(Object.assign(document.createElement('script'), { src: base + 'hero-more.js', onload: go, onerror: () => { loading = null; no() } }))
+  }))
+  const held = () => touched || !!mock.querySelector(':focus-visible') || (matchMedia('(hover: hover)').matches && [win, mock.querySelector('.mock-bar'), phone].some((e) => e.matches(':hover')))
+  let touched = false
+  const name = (k) => { example = k; mark(k); mock.dataset.slide = EXAMPLES[k].key; mac.setAttribute('aria-label', EXAMPLES[k].says) }
+  /** To slide k: the windows move, the iPhone stays and changes its screen, then the real window takes the picture's place. */
+  const glide = async (k, way, ok) => {
+    const soon = (p) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, 1500))])
+    try { await load() } catch { return false }
+    if (!narrow.matches) await soon(picture(k)); if (!ok()) return false
+    const from = example
+    fill?.cancel(); fill = null
+    // A jump over several slides comes in from the side it lies on, and the ones between stay out of the way.
+    const jump = Math.abs(far(k, from)) > 1
+    cards.forEach((c, j) => c.classList.toggle('off', jump && j !== k && j !== from))
+    if (jump) now(win, () => { cards[k].style.setProperty('--d', way) })
+    const first = EXAMPLES[k].steps[0]
+    phoneAt = first; phoneShow(first, way)
+    name(k); place(k)
+    cards[from].style.setProperty('--d', -way)
+    mac.style.setProperty('--d', -way); mac.classList.add('leave')
+    await sleep(GLIDE); if (!ok()) return false
+    build(0); fit()
+    now(mac, () => { mac.style.setProperty('--d', 0) }); mac.classList.remove('leave')
+    place(k); cards.forEach((c) => c.classList.remove('off')); pictures()
+    return true
+  }
+  /** Plays slide k from its start, then the next, until something else is asked for. */
+  const play = async (k, way) => {
     const me = ++run, ok = () => !stopped && me === run
     for (const w of [...waits]) w.end()
-    for (let i = from; ok(); i = (i + 1) % app.steps.length) {
-      const s = app.steps[i], before = at >= 0 ? app.steps[at] : null, next = at === i - 1
-      const whole = !before || EXAMPLES.findIndex((e) => e.steps.includes(s.id)) !== example
-      if (at !== i || i !== from) {
-        bar(s.id)
-        if (whole || !next || !!s.hole !== !!before.hole) await cross(whole || !next, () => (next ? setStep(i, false) : build(i)), ok)
-        else setStep(i, true)
-      } else bar(s.id)
+    while (ok()) {
+      if (k !== example) { if (!(await glide(k, way, ok))) { if (!ok()) return; k = example } }
+      else if (at !== 0) { if (mac.classList.contains('leave')) { build(0); now(mac, () => mac.style.setProperty('--d', 0)); mac.classList.remove('leave'); place(k) } else await cross(true, () => build(0), ok) }
       if (!ok()) return
-      await sleep(STAY[s.id]); if (!ok()) return
-      if (PRESS[s.id]) await press(button(PRESS[s.id]))
+      name(k)
+      const all = slides[k].steps
+      for (let i = 0; i < all.length; i++) {
+        const s = all[i]; bar(s.id)
+        if (i) { if (!!s.hole !== !!all[i - 1].hole) await cross(false, () => setStep(i, false), ok); else setStep(i, true) }
+        if (!ok()) return
+        await sleep(STAY[s.id]); if (!ok()) return
+        if (PRESS[s.id]) { await press(button(PRESS[s.id])); if (!ok()) return }
+      }
+      if (!held()) { k = (k + 1) % N; way = 1 }
     }
   }
+  /** Asked for by a name, an arrow, a neighbour, a swipe or a key. */
+  const go = (k, way) => (reduce.matches ? still(k) : play(k, way || Math.sign(far(k, example)) || 1))
+  const turn = (way) => go((example + way + N) % N, way)
 
   /* ---------- start ---------- */
-  /** Reduced motion: one still per example; only the current name is marked. */
-  const still = (k) => { stopped = true; run++; for (const w of [...waits]) w.end(); fill?.cancel(); fill = null; build(index(EXAMPLES[k].still)); mark(k); fit() }
+  /** Reduced motion: one still per slide; only the current name is marked. */
+  const still = async (k) => {
+    stopped = true; const me = ++run; for (const w of [...waits]) w.end(); fill?.cancel(); fill = null
+    if (k) { try { await load() } catch { return } if (me !== run) return }
+    name(k); cards.forEach((c) => c.classList.remove('off')); mac.classList.remove('leave'); mac.style.setProperty('--d', 0); place(k)
+    build(slides[k].steps.findIndex((s) => s.id === EXAMPLES[k].still)); fit(); pictures()
+  }
   const start = () => {
     document.head.append(Object.assign(document.createElement('style'), { textContent: outer }))
-    mount(); win.append(mac); win.after(phone); mock.classList.add('live')
+    mount(); slides = app.slides; win.append(...cards, mac); win.after(phone); place(0); name(0); mock.classList.add('live')
     setStep(0, false); theme(); fit()
+    // Nothing of the other slides before the page has loaded and the first one plays.
+    const rest = () => setTimeout(() => { wanted = true; pictures(); load().catch(() => {}) }, 600)
+    document.readyState === 'complete' ? rest() : addEventListener('load', rest)
     new ResizeObserver(fit).observe(mock)
-    new MutationObserver(theme).observe(mock, { attributes: true, attributeFilter: ['data-theme'] })
+    narrow.addEventListener('change', () => { fit(); pictures() })
+    new MutationObserver(() => { theme(); pictures() }).observe(mock, { attributes: true, attributeFilter: ['data-theme'] })
     new IntersectionObserver((es) => { seen = es[es.length - 1].isIntersecting; look() }, { threshold: 0.15 }).observe(mock)
     document.addEventListener('visibilitychange', look)
-    names.forEach((b, k) => b.addEventListener('click', () => (reduce.matches ? still(k) : play(index(EXAMPLES[k].steps[0])))))
-    reduce.addEventListener('change', () => { if (reduce.matches) still(Math.max(0, example)); else { stopped = false; play(index(EXAMPLES[Math.max(0, example)].steps[0])) } })
+    names.forEach((b, k) => b.addEventListener('click', () => go(k)))
+    cards.forEach((c, k) => c.addEventListener('click', () => go(k)))
+    for (const b of mock.querySelectorAll('.mock-go')) b.addEventListener('click', () => turn(+b.dataset.go))
+    mock.addEventListener('keydown', (e) => { if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); turn(e.key === 'ArrowRight' ? 1 : -1) } })
+    let down = null
+    mock.addEventListener('touchstart', (e) => { touched = true; down = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null }, { passive: true })
+    mock.addEventListener('touchend', (e) => { if (!down) return; const x = e.changedTouches[0].clientX - down[0], y = e.changedTouches[0].clientY - down[1]; down = null; if (Math.abs(x) > 40 && Math.abs(x) > 1.5 * Math.abs(y)) turn(x < 0 ? 1 : -1) }, { passive: true })
+    reduce.addEventListener('change', () => { if (reduce.matches) still(example); else { stopped = false; at = -1; play(example) } })
     if (reduce.matches) still(0); else play(0)
   }
   if (window.__heroApp) start()

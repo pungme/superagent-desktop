@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Meetings">
+<defs><clipPath id="sa-meetings-clip"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z"/></clipPath><linearGradient id="sa-meetings-bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFE6CF"/><stop offset="1" stop-color="#FFBE8F"/></linearGradient><filter id="sa-meetings-sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#8A2A12" flood-opacity=".38"/></filter><linearGradient id="sa-meetings-a" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FF7A55"/><stop offset="1" stop-color="#E8492F"/></linearGradient><linearGradient id="sa-meetings-b" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#6A2C5B"/><stop offset="1" stop-color="#3C1535"/></linearGradient></defs>
+<g clip-path="url(#sa-meetings-clip)"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="url(#sa-meetings-bg)"/>
+<g filter="url(#sa-meetings-sh)"><path d="M36 19H68A21 21 0 0 1 89 40V48A21 21 0 0 1 68 69H41L25 82C23 83.500 20.500 82 21 79.500L23 64A21 21 0 0 1 15 48V40A21 21 0 0 1 36 19Z" fill="url(#sa-meetings-a)"/></g>
+<path d="M33 36H66M33 50H46" stroke="#FFE6CF" stroke-width="7" stroke-linecap="round" fill="none"/>
+<g filter="url(#sa-meetings-sh)"><path d="M64 46H86A20 20 0 0 1 106 66V72A20 20 0 0 1 99 87L101 101C101.300 103.500 99 105 97 103.500L83 92H64A20 20 0 0 1 44 72V66A20 20 0 0 1 64 46Z" fill="url(#sa-meetings-b)"/></g>
+<path d="M62 70L71.500 79L89 60" stroke="#FFD9A8" stroke-width="8.500" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="none" stroke="#000" stroke-opacity="0.1" stroke-width="1.6"/></g>
+</svg>
