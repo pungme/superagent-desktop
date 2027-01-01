@@ -21,6 +21,8 @@ vi.mock('../repo-set', () => ({ describeRepoSet: () => '' }))
 vi.mock('../mcp', () => ({ workspaceMcpUrl: () => '' }))
 vi.mock('../hooks', () => ({ requestApproval: vi.fn(), reportAgentLifecycle: vi.fn() }))
 vi.mock('../computer-guard', () => ({ computerShellVerdict: () => null }))
+const watch = vi.hoisted(() => ({ on: false }))
+vi.mock('../watch-turn', async (real) => ({ ...(await real<object>()), isWatchTurn: () => watch.on }))
 vi.mock('./exec', () => ({ codexExec: vi.fn() }))
 vi.mock('./model-cache', () => ({ rememberCodexModels: vi.fn() }))
 vi.mock('./client', () => ({
@@ -227,6 +229,72 @@ it('a long command is on the card whole, and a very long one says how much is no
   const long = `echo ${'a'.repeat(900)}; rm -rf /tmp/x`
   expect(await ask(long)).toBe(long)
   expect(await ask('b'.repeat(20_010))).toMatch(/10 more characters are not shown here/)
+})
+
+it('a turn from the Watch asks in full access too, only for what it may not do, and only that turn', async () => {
+  const { client, backend } = run('m')
+  await settle()
+  const ask = async (command: string): Promise<unknown> => {
+    vi.mocked(requestApproval).mockReset().mockResolvedValue(false)
+    const respond = vi.fn()
+    client.emit('request', { method: 'item/commandExecution/requestApproval', params: { command, cwd: '/nowhere' }, respond, respondError: vi.fn() })
+    await vi.waitFor(() => expect(respond).toHaveBeenCalled())
+    return respond.mock.calls[0][0]
+  }
+  const over = (): void => void client.emit('notification', 'turn/completed', { turn: { id: 'turn-1' } })
+  over()
+  watch.on = true
+  try {
+    backend.send('carry on', [], [])
+    await settle()
+    expect(client.turnStart).toHaveBeenLastCalledWith('original-thread', expect.any(Array), 'untrusted')
+    expect(await ask('npx vitest run')).toEqual({ decision: 'accept' })
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(await ask('git push origin main')).toEqual({ decision: 'decline' })
+    expect(vi.mocked(requestApproval).mock.calls[0][4]).toBe('guardrail')
+    // What takes the screen is declined outright there too: no card, no free pass.
+    vi.mocked(requestApproval).mockReset().mockResolvedValue(true)
+    expect(await ask('open build/Notes.app && git push origin main')).toEqual({ decision: 'decline' })
+    expect(requestApproval).not.toHaveBeenCalled()
+  } finally {
+    watch.on = false
+  }
+  over()
+  backend.send('mine', [], [])
+  await settle()
+  expect(client.turnStart).toHaveBeenLastCalledWith('original-thread', expect.any(Array), 'never')
+  // Asked although it should not: a card, as always.
+  await ask('npm test')
+  expect(requestApproval).toHaveBeenCalled()
+})
+
+it('a file change of a turn from the Watch asks when it deletes, or when it was not seen (W7)', async () => {
+  const { client, backend } = run('m')
+  await settle()
+  client.emit('notification', 'turn/completed', { turn: { id: 'turn-1' } })
+  const ask = async (itemId: string): Promise<unknown> => {
+    const respond = vi.fn()
+    client.emit('request', { method: 'item/fileChange/requestApproval', params: { itemId }, respond, respondError: vi.fn() })
+    await vi.waitFor(() => expect(respond).toHaveBeenCalled())
+    return respond.mock.calls[0][0]
+  }
+  const seen = (id: string, type: string): void =>
+    void client.emit('notification', 'item/started', { item: { type: 'fileChange', id, changes: [{ path: '/p/a.ts', kind: { type }, diff: '' }] } })
+  vi.mocked(requestApproval).mockReset().mockResolvedValue(false)
+  watch.on = true
+  try {
+    backend.send('carry on', [], [])
+    await settle()
+    seen('edit', 'update')
+    seen('gone', 'delete')
+    expect(await ask('edit')).toEqual({ decision: 'accept' })
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(await ask('gone')).toEqual({ decision: 'decline' })
+    expect(await ask('never-seen')).toEqual({ decision: 'decline' })
+    expect(requestApproval).toHaveBeenCalledTimes(2)
+  } finally {
+    watch.on = false
+  }
 })
 
 it('declines a command that takes the screen without a card, and tells the running turn why', async () => {

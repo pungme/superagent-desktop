@@ -1,7 +1,7 @@
 import { app, clipboard, ipcMain, shell } from 'electron'
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -11,10 +11,12 @@ import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
+import { replaceable } from './key-place'
 import { sameStamp, stampOf, standingFor, wideHash, type Stamp } from './key-always'
 import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
+import { isWatchTurn } from './watch-turn'
 import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
 import { callerAllowed, npmCodexChild } from './peer-pid'
 import { joinPath } from './platform-shell'
@@ -38,6 +40,7 @@ import {
   templateProblem,
   tidyValue,
   useNote,
+  shortUse,
   usePreview,
   valueProblem,
   visible,
@@ -50,6 +53,7 @@ import {
   type KeyItemView,
   type KeyUse
 } from '../shared/keys'
+import { watchSecretWhy } from '../shared/watch-message'
 
 /**
  * Keys an agent needs and never sees. ask_for_key puts a box in the chat; the person pastes there;
@@ -179,7 +183,11 @@ function announce(a: KeyAsk, again = false): void {
 }
 
 function close(a: KeyAsk, outcome: Outcome | null): void {
-  broadcastToWindows('guardrail:resolved', { requestId: a.id })
+  broadcastToWindows('guardrail:resolved', {
+    requestId: a.id,
+    // Taken away with its chat: nobody answered.
+    ...(outcome ? { outcome: outcome.saved.length ? 'approved' : 'denied', by: 'desktop' } : {})
+  })
   hookBus.emit('approval-end', {
     requestId: a.id,
     outcome: outcome?.saved.length ? 'approved' : 'denied',
@@ -663,18 +671,31 @@ export function registerKeyTools(
         const now = standsFor()
         return 'no' in standing || (!('no' in now) && now.hash === standing.hash)
       }
+      const loose = found.some((c) => replaceable(c.path))
       // The kind this card offers: pinned wherever that can be told, and never both.
       const wide = 'no' in standing
       const mark = wide ? wideHash(found, uses, cwd) : standing.hash
+      const kind = wide ? 'wide' : standing.script ? 'script' : 'program'
+      // Work an Apple Watch message started: a kept yes does not count, and this one is not kept.
+      const watch = isWatchTurn(ctx.chatId)
+      const offered = !watch && vault().guarded()
       const card = {
-        note: useNote(uses, script || !!cwd || files),
+        note: useNote(uses, script || !!cwd || files, loose),
         says,
-        ...(vault().guarded()
-          ? { always: alwaysNote(wide ? 'wide' : standing.script ? 'script' : 'program') }
+        ...(offered
+          ? { always: alwaysNote(kind) }
           : {
-              noAlways:
-                'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
-            })
+              noAlways: watch
+                ? 'Always allow is off here: a message from your Apple Watch started this work, so each use asks.'
+                : 'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
+            }),
+        short: shortUse(uses, found, cwd, {
+          home: homedir(),
+          project: getWorkspacePath(ctx.workspaceId) ?? '',
+          code: script || !!cwd || files,
+          loose,
+          ...(offered ? { always: kind } : {})
+        })
       }
       const always = (): boolean => {
         const what = createHash('sha256').update(preview).digest('hex')
@@ -707,28 +728,33 @@ export function registerKeyTools(
       }
       // A wide yes still counts once the command can be pinned. A pinned one never stands in for a wide one.
       const widely = vault().isAllowed(ids, wideHash(found, uses, cwd), true)
-      const before = widely || (!wide && vault().isAllowed(ids, mark))
-      const answer = before
+      const before = !watch && (widely || (!wide && vault().isAllowed(ids, mark)))
+      const said = before
         ? ('always' as const)
         : await askSecure(
             {
               chatId: ctx.chatId,
               workspaceId: ctx.workspaceId,
               // The card's own words too, but not what the agent says it is for: that is no part of what runs.
+              // An unused yes from other work is not one for the Watch's either.
               // The code beside a script counts: changed while the card is up, it is another question.
-              mark: `key ${'no' in standing ? hash : standing.hash} ${ids.join(',')} ${preview}`,
+              mark: `${watch ? 'watch ' : ''}key ${'no' in standing ? hash : standing.hash} ${ids.join(',')} ${preview}`,
               refs: ids,
               open: (signal, life) =>
-                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, life),
+                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, {
+                  ...life,
+                  ...(watch ? { why: watchSecretWhy('key') } : {})
+                }),
               about: `the use of ${names} in ${short}`,
               thenCall: 'Call run_with_key again with exactly the same keys and commands.',
               signed: true,
-              onAlways: always,
+              ...(watch ? {} : { onAlways: always }),
               still: same
             },
             extra.signal,
             USE_WAIT_MS
           )
+      const answer = watch && said === 'always' ? 'once' : said
       if (answer === 'cancelled') return text('Not run: the call was cancelled.')
       if (answer === 'full')
         return text('Not run: this chat already has several such questions open. Wait for those.')

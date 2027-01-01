@@ -71,4 +71,12 @@ describe('an answer given on a card', () => {
     const a = { key: requestKey(asking)!, text: 'Yes, run it', at: T, failed: 'not a session' }
     expect(withAnswer(asking, a, T + 10)).toEqual({ s: asking, failed: 'not a session' })
   })
+
+  it('never says "Allowed" beside a new permission of the same agent', () => {
+    const asks = (requestId: string): Parameters<typeof withAnswer>[0] =>
+      ({ approval: { requestId } }) as Parameters<typeof withAnswer>[0]
+    const a = { key: requestKey(asks('one'))!, text: 'Allowed', at: 1000 }
+    expect(withAnswer(asks('one'), a, 1100).sent).toBe('Allowed')
+    expect(withAnswer(asks('two'), a, 1100)).toEqual({ s: asks('two') })
+  })
 })

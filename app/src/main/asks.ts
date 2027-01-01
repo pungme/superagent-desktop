@@ -7,6 +7,7 @@
 import { ipcMain } from 'electron'
 import { type ChoiceSpec } from '../shared/ask-block'
 import { askThread, type AskVia, type ThreadRow } from '../shared/ask-link'
+import { answerLine } from '../shared/decisions'
 import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
 import { conductorOfMain, conductorOfWorker, listSessions } from './conductor-store'
 import { getDb, kvGet, kvSet, glanceChatTexts, lastChatEventSeq, onChatsCleared } from './store'
@@ -22,9 +23,11 @@ export function setOpenAskProbe(fn: (chatId: string) => ChoiceSpec | undefined):
   openAskProbe = fn
 }
 let changedProbe: (workspaceId: string) => void = () => undefined
-/** conductor-tools hands in its `changed` so cards look again too. */
-export function setAskChangedProbe(fn: (workspaceId: string) => void): void {
+let forgetProbe: (chatId: string) => void = () => undefined
+/** conductor-tools hands in its `changed` so cards look again too, and drops what it kept of a chat's open question. */
+export function setAskChangedProbe(fn: (workspaceId: string) => void, forget: (chatId: string) => void): void {
   changedProbe = fn
+  forgetProbe = forget
 }
 
 /** What a chat's messages say about its asks, good until its next event (its highest seq). */
@@ -108,12 +111,16 @@ export const ledger = createAskLedger({
   },
   asksIn: asksInChat,
   openAsk: (chatId) => openAskProbe(chatId),
+  asSent: (s) => spec(s) ?? s,
   deliver: async (chatId, text) => {
     const { askFromDot } = await import('./companion/rpc')
     return askFromDot(chatId, text.slice(0, 20_000))
   },
   changed: (chatIds) => {
-    for (const id of chatIds) asksCache.delete(id)
+    for (const id of chatIds) {
+      asksCache.delete(id)
+      forgetProbe(id)
+    }
     broadcastToWindows('asks:changed', { chatIds })
     const seen = new Set<string>()
     for (const id of chatIds) {
@@ -122,6 +129,27 @@ export const ledger = createAskLedger({
         seen.add(ws)
         changedProbe(ws)
       }
+    }
+  },
+  answered: ({ chatId, text, via, copied }) => {
+    if (copied || via === 'auto') return
+    try {
+      const w = conductorOfWorker(getDb(), chatId)
+      if (!w) return
+      const r = listSessions(getDb(), w.workspaceId).find((x) => x.chatId === chatId)
+      const short = text.replace(/\s+/g, ' ')
+      const line = answerLine({
+        text: short.length > 160 ? short.slice(0, 157) + '…' : short,
+        phone: via === 'phone',
+        ticket: r?.ticket,
+        title: r?.title
+      })
+      broadcastToWindows('chat:notice', { chatId: w.chatId, text: line })
+      void import('./companion/log')
+        .then(({ record }) => record(w.chatId, { kind: 'notice', text: line }))
+        .catch(() => undefined)
+    } catch {
+      // the store is gone (quitting)
     }
   },
   now: () => Date.now()
@@ -145,7 +173,7 @@ function spec(v: unknown): ChoiceSpec | null {
   const options = o.options
     .filter(
       (x): x is { label: string; hint?: string } =>
-        !!x && typeof (x as { label?: unknown }).label === 'string'
+        !!x && typeof (x as { label?: unknown }).label === 'string' && !!(x as { label: string }).label.trim()
     )
     .slice(0, 12)
     .map((x) => ({

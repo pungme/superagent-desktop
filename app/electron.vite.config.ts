@@ -36,6 +36,7 @@ export default defineConfig({
           // login-offer: the saved-login offer above a page (main/login-hand.ts).
           pane: resolve('src/preload/pane.ts'),
           'login-offer': resolve('src/preload/login-offer.ts'),
+          'http-auth': resolve('src/preload/http-auth.ts'),
           'user-app': resolve('src/preload/user-app.ts')
         }
       }

@@ -159,7 +159,7 @@ for (const count of [3, 17]) {
         await expect(compact.getByTestId('conductor-session')).toHaveCount(live)
         await order(sel)
         await expectConductorStyled(page, `compact beside ${name}`, { mini: true })
-        await expect(compact.getByTestId('conductor-approve')).toHaveCount(1)
+        await expect(compact.getByTestId('conductor-decide')).toHaveCount(1)
         for (const t of ['light', 'dark']) {
           await theme(t)
           await page.setViewportSize({ width: 1440, height: 900 })

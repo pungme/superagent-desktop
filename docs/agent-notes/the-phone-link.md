@@ -201,6 +201,13 @@ update, statistics, skills, connections (status only: no address, token or error
   writes `fake-install.txt` in the data folder).
 - Tests: `companion/mac-settings-rpc.test.ts`; iOS `MacSettingsTests`, and `MacSettingsWalkUITests` (opt-in, against a paired test Mac).
 
+**Looking for an update from the phone** (2026-12-30, `mac.updateCheck`, `macSettings` level 2; main/updater.ts).
+One check at a time. electron-updater never gives up on a silent server under Electron (its time limit waits for a
+`socket` event), so ours does: 60 s for a check, 5 min without progress for a download, then the requests are ended
+(`RecoveringUpdateExecutor.abortAll`, which keeps a request past its early `close`), the download cancelled and the
+library's own promise dropped. On a Mac "ready" (phone, window, forced exit) means Squirrel's native
+`update-downloaded`, not electron-updater's event, which only says the file is there. One install however many confirm.
+
 ## Running a Conductor from the phone (2026-12-28, "ios should be able to do everything the desktop can do")
 `companion/agents-rpc.ts`, `packages.agents` 1: `agents.details` (last report whole up to 400 KB, else `reportCut`; steps;
 commits not on main), `agents.moveAccount` (one agent, or all on a used-up account; one that is working or was moved a moment ago is not stuck, so its message is
@@ -238,3 +245,21 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
 - Tests: `history-rpc.test.ts`, `history-gate.test.ts`, `transcript-marks.test.ts`, `chat-marks.test.ts`;
   `e2e/phone-history-window.spec.ts` (an open window, both sides sending at once; `HISTORY_ROUNDS`), `e2e/phone-frame-sizes-real.spec.ts` with
   `SIZES_ONLY=history`; iOS `HistoryPackageTests`, `HistoryUITests`, `GlideUITests`.
+
+## The Live Activity's summary (`companion/work-activity.ts`)
+
+- `WorkFacts.more` is for the taller card: projects, questions and permissions, since when, who finished last. Only counts and
+  times. `more.rows` (three at most, with agent titles) goes ONLY to a phone that registered with `titles: true`, and
+  `activity.facts` says them only for the same flag. Turned off, the card is told at once. `forPhone` is the one gate.
+- `WorkSpans` keeps "since" from look to look; a pause under `settleMs` is no end. It dates only what it saw: after
+  `blindMs` without a look (no card up, the Mac slept, a restart) it forgets everything, and a time nobody knows is left out.
+- "Finished last" is an agent that is ready or done, or an ordinary chat whose turn ended by itself (`finishedAt` in
+  conductor-tools), asked `settleMs` after it left the list. Waiting for CI, put off, stopped, closed, an error or a limit is not.
+- `projects` counts only where somebody works now; who waits elsewhere is not "at work" there.
+- `rest` goes along only when nothing runs and nobody asks: how many agents wait, `checks` when every one of them waits for CI or a
+  review (`waitsForChecks`; the reason itself never leaves the Mac), and `finished` (ms) only when the last work was seen to finish.
+  The phone says "Finished" for that alone, else "Nothing running". The Conductor's own turn does not count over an agent's end.
+  `finishedAt` is unchanged: it is what an older phone reads.
+- With `more` a blob is padded to 1 KB, so its length does not tell one agent from forty. Apple allows 4 KB in all.
+- An older phone ignores `more`; an older Mac never sends it. Both then show the small card. `workActivity` stays 1.
+- Shared fixture: `work-activity-more.json` (superagent-ios has a copy).

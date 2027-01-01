@@ -170,7 +170,7 @@ function excerpt(reply: string, max: number): string {
     .replace(/\n{3,}/g, '\n\n')
     .trim()
   if (t.length <= max) return t
-  // An ask block at the end must reach Main whole: it relays it word for word.
+  // An ask block at the end must reach Main whole: it says what is asked and which options there are.
   const ask = /```ask\b[\s\S]*?```/.exec(t)?.[0] ?? ''
   const room = Math.max(200, max - ask.length)
   const head = t.replace(ask, '').trim()
@@ -196,8 +196,8 @@ export function finishReportText(items: FinishItem[], known = false): string {
     'Tell the person now, on your own, in one short message (they did not ask and should not have to): ' +
     'per agent one or two plain sentences with what it delivered, or exactly what it needs from them. ' +
     'Show its screenshots inline by copying the image lines below as they are. If its report ends with an ' +
-    'ask block AND nothing after it in the report settles it, relay that block word for word as your own ask block; ' +
-    'a question the report or the state block shows as answered, withdrawn or no longer mattering is never relayed: say where the agent stands in one line. Before you say done or on main, ' +
+    'ask block AND nothing after it in the report settles it, the person already has that question in their decision card: do not repeat it, add at most one line with what you checked or would take; ' +
+    'a question the report or the state block shows as answered, withdrawn or no longer mattering is not open: say where the agent stands in one line. Before you say done or on main, ' +
     'call conductor_verify for it. Leave out Superagent internals and anything the person already knows. ' +
     CHECK_BEFORE_REPORTING
   const blocks = items.map((i) => {

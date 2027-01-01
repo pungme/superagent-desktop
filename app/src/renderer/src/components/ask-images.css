@@ -112,20 +112,6 @@
     display: inline-block;
   }
 }
-/* On an agent's card the question's collapse ^ sits in its top corner, over the first picture:
-   it gets an opaque chip of its own so it reads on any picture. */
-.cr-question:has(.ask-imgs) .cr-qhide {
-  z-index: 1;
-  top: 8px;
-  right: 8px;
-  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
-  background: var(--bg-content, #fff);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-}
-.cr-question:has(.ask-imgs) .cr-qhide:hover {
-  background: var(--bg-content, #fff);
-  color: var(--text-primary);
-}
 /* While a card's question is open, the agent's general picture strip (#225) is hidden: older
    pictures above a question read as part of it (2026-12-01, #233: perf shots above "Restart into
    beta.88?"). The question shows only its own. Folded, set aside or answered, the strip is back. */

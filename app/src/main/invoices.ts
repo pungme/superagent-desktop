@@ -14,6 +14,7 @@ import { ensureBackgroundPane, getPaneWebContents } from './browser'
 import { askLeanClaude } from './claude/session'
 import { isGenerating, logBus } from './companion/log'
 import { externalBrowserForPane } from './external-browser'
+import { authHeld } from './http-auth-guard'
 import { csv, kindOf, markOf, nameIt, partName, putFile, savedFiles } from './invoice-files'
 import { beginMail, goOnMail, type MailDeps, type MailPass } from './invoice-mail'
 import { MAX_FILE } from './invoice-mime'
@@ -76,9 +77,29 @@ async function settled(wc: Electron.WebContents): Promise<void> {
   for (let i = 0; i < 30 && !wc.isDestroyed() && wc.isLoading(); i++) await pause(250)
 }
 
+/**
+ * The browser's own username and password window (http-auth-guard.ts) shuts agents out of this chat's pages, and so
+ * this one too, whose tools do not go through that gate by themselves. Asked before and after each look and file.
+ */
+function shutOut(g: Grip, j: Job, row: string): Result | undefined {
+  const { id, chatId } = g.run
+  if (!authHeld(paneOf(chatId))) return undefined
+  const mine = visits.get(g.run)?.row === row
+  // Away from there: the question goes with the page, and the next company can be opened.
+  if (mine) {
+    visits.delete(g.run)
+    const wc = getPaneWebContents(paneOf(chatId))
+    if (wc) void letGo(wc)
+  }
+  setWhy(id, j, row, mine ? 'sign_in' : 'later')
+  return no(mine ? 'That site wants the person to sign in, in the browser’s own window. It is marked for them. Go on with the next company.' : 'The person is signed in to a page of this browser, so nothing can be opened in it now. It is marked for them.')
+}
+
 /** The page as the agent sees it. A site that keeps programs out is left at once, and stays left. */
 async function look(g: Grip, j: Job, v: Visit, from = 0): Promise<Result> {
   const { id, chatId } = g.run
+  const shut = shutOut(g, j, v.row)
+  if (shut) return shut
   const wc = pageOf(chatId)
   const at = wc.getURL()
   const host = URL.canParse(at) ? new URL(at).hostname : ''
@@ -90,6 +111,8 @@ async function look(g: Grip, j: Job, v: Visit, from = 0): Promise<Result> {
     return no(`${host} does not allow programs to use it. It is marked for the person. Go on with the next company.`)
   }
   const found = (await g.wait(ask<{ links: { to: string; says: string }[]; presses: number }>(wc, LINKS))) ?? { links: [], presses: 0 }
+  const since = shutOut(g, j, v.row)
+  if (since) return since
   const shown = [...new Map(found.links.filter((l) => typeof l.to === 'string' && !followRefusal(l.to, v.site)).map((l) => [l.to, l])).values()].slice(0, 120)
   v.links = shown.map((l) => l.to)
   const off = v.hold.off && `The page wanted to lead on to ${v.hold.off}, which is not opened here. That is often a sign-in: then mark the company with invoices_mark, why sign_in.`
@@ -374,6 +397,8 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (a.link !== undefined && v?.row !== a.id) return no('Open that company’s site first, with its id alone.')
     const url = a.link === undefined ? siteUrl(r.site) : v!.links[a.link]
     if (!url) return no('There is no link with that number on the page. Call invoices_look.')
+    const shut = shutOut(g, j, a.id)
+    if (shut) return shut
     const wc = pageOf(chatId)
     // The one before was left without a word: said to the person as it is.
     if (v && v.row !== a.id && rowOf(j, v.row)?.state === 'fetching') setWhy(id, j, v.row, 'yours')
@@ -391,6 +416,8 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
       await g.wait(auto.navigate(paneOf(chatId), url, { quiet: true }))
     } catch (e) {
       if (endsWork(e)) throw e
+      const asks = shutOut(g, j, a.id)
+      if (asks) return asks
       return no(v!.hold.off ? `The page leads on to ${v!.hold.off}, which is not opened here. That is often a sign-in: mark the company with invoices_mark, why sign_in, or yours.` : 'That page did not open. Try another link, or mark it with invoices_mark, why unreachable.')
     }
     await g.wait(settled(wc))
@@ -410,9 +437,13 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (other) return other
     const url = v.links[a.link]
     if (!url) return no('There is no link with that number on the page. Call invoices_look.')
+    const shut = shutOut(g, j, a.id)
+    if (shut) return shut
     const wc = pageOf(chatId)
     sayDoing(id, `Downloading from ${r.name}`)
     const got = await g.wait(fetchFile(wc.session, url, { site: v.site, from: wc.getURL(), signal: g.signal }))
+    const since = shutOut(g, j, a.id)
+    if (since) return since
     if ('why' in got) return no(`${got.why} Try another link, or mark the company with invoices_mark, why yours.`)
     const kind = kindOf(got.data)
     if (!kind) return no('What came is not a PDF, a picture, an XML or a CSV, so it was thrown away. If it is a page, open that link with invoices_open.')

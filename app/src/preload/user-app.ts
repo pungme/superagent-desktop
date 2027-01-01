@@ -14,10 +14,13 @@ function bridge(): void {
   let timer: ReturnType<typeof setTimeout> | null = null
   /** The page is going: what it still saves has no later. */
   let leaving = false
+  /** The person's phone is saving into this app: what changes here meanwhile waits for main's word. */
+  let held = false
 
   function flush(): void {
     if (timer) clearTimeout(timer)
     timer = null
+    held = false
     const changes = store.changes()
     if (changes.length) ipcRenderer.send('sa-app:save', changes)
   }
@@ -29,16 +32,27 @@ function bridge(): void {
   const soon = (changed: boolean): void => {
     if (!changed) return
     if (leaving) flush()
-    else timer ??= setTimeout(flush, 200)
+    else if (!held) timer ??= setTimeout(flush, 200)
   }
   const put = (key: string, text: string): void => soon(store.put(key, text))
   const drop = (key: string): void => soon(store.drop(key))
+  // Everything so far goes first, so main compares the phone's changes with the newest there is.
+  ipcRenderer.on('sa-app:hold', () => {
+    flush()
+    held = true
+    ipcRenderer.send('sa-app:held')
+  })
+  ipcRenderer.on('sa-app:go-on', flush)
+  // Only the browser's own: a page can send itself any event, and would end the hold with it.
   window.addEventListener('pagehide', (e) => {
-    leaving ||= e.isTrusted
+    if (!e.isTrusted) return
+    leaving = true
     flush()
   })
-  window.addEventListener('pageshow', () => (leaving = false))
-  document.addEventListener('visibilitychange', () => document.hidden && flush())
+  window.addEventListener('pageshow', (e) => {
+    if (e.isTrusted) leaving = false
+  })
+  document.addEventListener('visibilitychange', (e) => e.isTrusted && document.hidden && flush())
 
   // The app's own keys and what it puts in localStorage share one store, told apart by a prefix.
   const OWN = 'd:'

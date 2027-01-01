@@ -1,6 +1,7 @@
 import { net, type Session, type WebContents } from 'electron'
 import { openRefusal, requestRefusal } from '../shared/invoices'
 import { MAX_FILE } from './invoice-mime'
+import { onPageRequest } from './page-requests'
 
 /**
  * A pane while "Get my invoices" looks at one company's site in it. Superagent only loads addresses there and
@@ -21,7 +22,7 @@ export interface Hold {
 }
 const held = new Map<number, Hold>()
 const leaving = new Map<number, Promise<void>>()
-const watched = new Map<Session, number>()
+const watched = new Map<Session, { n: number; off: () => void }>()
 
 export const isHeld = (wc: WebContents | null | undefined): boolean => !!wc && held.has(wc.id)
 
@@ -32,17 +33,17 @@ export async function holdPage(wc: WebContents, site: string): Promise<Hold> {
   held.set(wc.id, h)
   if (had) return h
   const ses = wc.session
-  const n = watched.get(ses) ?? 0
-  watched.set(ses, n + 1)
-  if (!n) {
-    ses.webRequest.onBeforeRequest(ask)
+  const w = watched.get(ses)
+  if (w) w.n++
+  else {
+    watched.set(ses, { n: 1, off: onPageRequest(ses, stops, true) })
     ses.webRequest.onHeadersReceived(noWorkers)
   }
   const id = wc.id
   wc.once('destroyed', () => drop(id, ses))
   return h
 }
-function ask(d: Electron.OnBeforeRequestListenerDetails, answer: (r: Electron.CallbackResponse) => void): void {
+function stops(d: Electron.OnBeforeRequestListenerDetails): boolean {
   // A page's worker has no page of its own: then every site that is being looked at counts.
   const mine = d.webContentsId === undefined ? [...held.values()] : [held.get(d.webContentsId)].filter((h) => !!h)
   for (const h of mine) {
@@ -50,9 +51,9 @@ function ask(d: Electron.OnBeforeRequestListenerDetails, answer: (r: Electron.Ca
     if (!no) continue
     if (no === 'sends') h.kept++
     else h.off = URL.canParse(d.url) ? new URL(d.url).hostname : d.url.slice(0, 80)
-    return answer({ cancel: true })
+    return true
   }
-  answer({})
+  return false
 }
 /** One more policy beside the page's own: both hold. On every answer, since a page also comes by <object>, <embed> or under another type. */
 function noWorkers(d: Electron.OnHeadersReceivedListenerDetails, answer: (r: Electron.HeadersReceivedResponse) => void): void {
@@ -64,10 +65,10 @@ function noWorkers(d: Electron.OnHeadersReceivedListenerDetails, answer: (r: Ele
 }
 function drop(id: number, ses: Session): void {
   if (!held.delete(id)) return
-  const n = (watched.get(ses) ?? 1) - 1
-  if (n > 0) return void watched.set(ses, n)
+  const w = watched.get(ses)
+  if (!w || --w.n > 0) return
   watched.delete(ses)
-  ses.webRequest.onBeforeRequest(null)
+  w.off()
   ses.webRequest.onHeadersReceived(null)
 }
 /** The site's page goes first, then the hold: no page of it is left running without it, and it could start no worker. */

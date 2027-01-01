@@ -163,6 +163,15 @@ export function AppActions({
           Not saved yet
         </span>
       )}
+      {app.aside && (
+        <button
+          className="uapp-act"
+          title="The same entries were changed somewhere else since, and those were kept. See or copy what a page on this Mac had."
+          onClick={() => void window.cove.userApps.aside(app.id)}
+        >
+          Older entries
+        </button>
+      )}
       {page && <button
         className="uapp-act"
         disabled={app.undo === 0 || working}

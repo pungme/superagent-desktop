@@ -175,7 +175,9 @@ describe('Auto-allow from a phone', () => {
     expect(sets()).toEqual([])
   })
   it('is for the whole app only, never the share sheet', () => {
-    for (const m of ['agents.autoAllowRule', 'agents.moveAccount', 'conductor.autoAllow']) expect(forFullPhone(m)).toBe(true)
+    for (const m of ['agents.autoAllowRule', 'agents.moveAccount', 'conductor.autoAllow', 'apps.list', 'apps.open', 'apps.state', 'apps.piece', 'apps.save'])
+      expect(forFullPhone(m)).toBe(true)
+    for (const m of ['activity.facts', 'activity.register']) expect(forFullPhone(m)).toBe(true)
     for (const m of ['chat.send', 'chat.upload', 'device.presence', 'conductor.get']) expect(forFullPhone(m)).toBe(false)
   })
 })

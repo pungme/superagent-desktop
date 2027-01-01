@@ -199,19 +199,19 @@ export async function pressToPage(app: ElectronApplication, page: Page, id: stri
   await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 30_000, message: `${id}: one press opens its page` }).toBe('complete')
 }
 
-/** Runs a script in an app's own page (its main world, as its own code would run). */
-export const inApp = (app: ElectronApplication, id: string, code: string): Promise<unknown> =>
+/** Runs a script in an app's own page (its main world, as its own code would run). `limit`: how long it may take, for one that waits longer by itself. */
+export const inApp = (app: ElectronApplication, id: string, code: string, limit = 4000): Promise<unknown> =>
   app.evaluate(
-    async ({ webContents }, { id, code }) => {
+    async ({ webContents }, { id, code, limit }) => {
       const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(`sa-app://${id}/`))
       if (!wc) return '(not open)'
       // Asked just as the page loads, it never answers: then the next look does.
       return Promise.race([
         wc.executeJavaScript(code, true).catch((e: Error) => `threw: ${e.message}`),
-        new Promise((r) => setTimeout(r, 4000, '(no answer)'))
+        new Promise((r) => setTimeout(r, limit, '(no answer)'))
       ])
     },
-    { id, code }
+    { id, code, limit }
   )
 
 /**

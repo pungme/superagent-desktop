@@ -11,6 +11,8 @@ import { inWorktree } from '../shared/worktree-path'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
 import { requestApproval, requestApprovalOutcome } from './hooks'
+import { watchYes } from './watch-ask'
+import { WATCH_DENY_REASON } from './watch-turn'
 import {
   addCalendarEvent,
   addCard,
@@ -739,6 +741,11 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!r) return said(`There is no routine with the id "${id}".`, true)
       // Off is always allowed; on and now are the person's.
       if (r.appId && action !== 'pause') return said(OWN_TIME_WORDS, true)
+      if (
+        action !== 'pause' &&
+        !(await watchYes([ctx.chatId], ctx.workspaceId, 'app_routine', `${action === 'run' ? 'Run now' : 'Turn on'}: ${r.prompt}`, 'sets up work for later'))
+      )
+        return said(WATCH_DENY_REASON, true)
       if (action === 'run') {
         void runRoutine(r)
         return said('The routine is running now; app_routines says how it went.')

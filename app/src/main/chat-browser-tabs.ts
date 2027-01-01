@@ -1,3 +1,5 @@
+import { cancelHttpAuth } from './browser-http-auth'
+import { authHeld, publicAddress } from './http-auth-guard'
 import { ipcMain } from 'electron'
 import { chatTab, isTabOf } from '../shared/chat-tabs'
 
@@ -92,8 +94,15 @@ export function setAgentChatTab(basePaneId: string, tabId: string): void {
 
 export function registerChatBrowserTabsIpc(): void {
   ipcMain.on('browser:tabs-report', (_e, basePaneId: string, tabs: ChatTabInfo[]) => {
+    for (const old of tabsByChat.get(basePaneId) ?? [])
+      if (!tabs.some(t => t.id === old.id)) cancelHttpAuth(old.id)
     // Numbered as they arrive, so the first numbers follow the order on screen.
     for (const t of tabs) tabNumber(basePaneId, t.id)
+    // A tab names its address before its page is there.
+    tabs = tabs.map((t) => {
+      const url = publicAddress(basePaneId, t.url)
+      return url === t.url ? t : { ...t, url, title: url }
+    })
     if (tabs.length) {
       tabsByChat.set(basePaneId, tabs)
       lastTabs.set(basePaneId, tabs)
@@ -109,6 +118,8 @@ export function registerChatBrowserTabsIpc(): void {
 
 /** The page the built-in pane shows for a chat (the agent's tab, else the one in front), if any. */
 export function paneOpenPage(basePaneId: string): { url: string; title: string } | undefined {
+  // Told to the agent with its message: nothing of a page it is shut out of.
+  if (authHeld(basePaneId)) return undefined
   const tabs = chatTabs(basePaneId)
   const tab = tabs.find((t) => t.id === agentChatTab(basePaneId)) ?? tabs.find((t) => t.active)
   const url = tab?.url ?? ''

@@ -468,6 +468,8 @@ setTimeout(() => {
   win = await app.firstWindow()
   await win.waitForLoadState('domcontentloaded')
   await win.evaluate(() => {
+    // The strip's tools, as an existing install has them (a new one starts with none).
+    localStorage.setItem('cove.stripApps.v1', JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] }))
     for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e'])
       localStorage.setItem(k, '1')
     // A new install has no tools in the strip: this spec needs the Browser.

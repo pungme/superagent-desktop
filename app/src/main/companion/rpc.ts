@@ -1,3 +1,6 @@
+import { workActivityRpc } from './work-activity-live'
+import { WATCH_MESSAGE_PREFIX, watchMessageAllowed } from '../watch-message'
+import { bareAddress, bareText } from '../../shared/bare-address'
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
 import { noteConductorSend } from '../browser-ask'
 import { conductorMarks, conductorOfMain } from '../conductor-store'
@@ -166,6 +169,7 @@ import { loopCommand, loopFor, setUnattendedSend } from '../loops'
 import { pushChats } from './index'
 import { SPACES_METHODS, handleSpacesRpc } from './spaces-rpc'
 import { agentsRpc } from './agents-rpc'
+import { appsRpc } from './apps-rpc'
 import { buildsRpc } from './builds-rpc'
 import { historyRpc } from './history-rpc'
 import { listsRpc } from './lists-rpc'
@@ -211,7 +215,9 @@ const PACKAGES: ((
   listsRpc,
   panelsRpc,
   macSettingsRpc,
-  buildsRpc
+  buildsRpc,
+  workActivityRpc,
+  appsRpc
 ]
 
 const fail = (code: RpcErrorCode, message: string): RpcResult => ({
@@ -292,7 +298,8 @@ const skillsList = z.object({
   provider: z.enum(['claude', 'codex', 'antigravity']).optional(),
   workspaceId: z.string().min(1).optional()
 })
-const conductorGet = z.object({ workspaceId: z.string().min(1) })
+// `decisions`: the feed version the phone reads (WireMachine.conductor 18); an older phone sends none.
+const conductorGet = z.object({ workspaceId: z.string().min(1), decisions: z.number().optional() })
 const projectLook = z.object({
   id: z.string().min(1),
   // A PNG data URI (the phone draws emoji/letters badges itself), or null = back to the folder's own.
@@ -542,6 +549,18 @@ export async function handleRpc(
         return { ok: true, result: listChats() }
       case 'splits.list':
         return { ok: true, result: { splits: listSplits() } }
+      case 'watch.status': {
+        const p = z.object({ chatId: z.string().min(1), projectId: z.string().min(1) }).safeParse(params)
+        if (!p.success) return fail('bad-params', 'Open on iPhone')
+        return { ok: true, result: { version: 1, allowed: watchMessageAllowed(p.data.chatId, p.data.projectId) } }
+      }
+      case 'watch.message': {
+        const p = z.object({ chatId: z.string().min(1), projectId: z.string().min(1),
+          text: z.string().min(1).max(4000), localId: z.string().min(1).max(80) }).safeParse(params)
+        if (!p.success || !watchMessageAllowed(p.data.chatId, p.data.projectId)) return fail('unavailable', 'Open on iPhone')
+        return sendToChat({ chatId: p.data.chatId, text: WATCH_MESSAGE_PREFIX + p.data.text,
+          localId: p.data.localId, source: 'superagent' })
+      }
       case 'chat.send': {
         const p = chatSend.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
@@ -736,10 +755,11 @@ export async function handleRpc(
       case 'conductor.get': {
         const p = conductorGet.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
-        const { conductorStateFor } = await import('../conductor-tools')
+        const { conductorStateFor, phoneDecisionsFor } = await import('../conductor-tools')
         const state = conductorStateFor(p.data.workspaceId)
+        const decisions = state && p.data.decisions ? phoneDecisionsFor(p.data.workspaceId, state) : null
         return state
-          ? { ok: true, result: state }
+          ? { ok: true, result: decisions ? { ...state, decisions } : state }
           : fail('not-found', 'no Conductor in this project')
       }
       case 'conductor.routing': {
@@ -1708,8 +1728,8 @@ function shrinkShot(
   }
   const out = img.getSize()
   return {
-    url: wc.getURL(),
-    title: wc.getTitle(),
+    url: bareAddress(wc.getURL()),
+    title: bareText(wc.getTitle()),
     canGoBack: wc.navigationHistory.canGoBack(),
     canGoForward: wc.navigationHistory.canGoForward(),
     width: out.width,

@@ -35,6 +35,10 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
   the company's site, also at each redirect. A held page can start no worker (`worker-src 'none'`, on every answer: also a frame, `<object>` or `<embed>`). A service worker the site left in this browser on an
   earlier ordinary visit is the person's: it is not removed, and may send by itself, also after Stop. `followRefusal` picks the links. The word lists there only narrow
   it; they are not what protects. The rest is the person's ("Get it yourself"): saved into the month's folder, "Look again" takes it in.
+- **The browser's own sign-in window** (`http-auth-guard.ts`) shuts agents out of a chat's pages, and these tools do not pass its gate in mcp.ts:
+  `shutOut` asks before and after every look and file. A site that asks is marked for the person and left. A held page is never
+  swapped for a new one (`pageFor`), which would not be held. Electron has one `onBeforeRequest` listener per session, so that guard and
+  the hold both go through `page-requests.ts`: **never call `onBeforeRequest` on the browser's session yourself**.
 - **Downloads:** `fetchFile` is our own GET with the browser's sign-ins, each hop on the company's site; the paper has to name
   the company. It is no page download, so `page-downloads.ts` never sees it. What a held page pushes is refused
   (`refuseDownload`, first in `wirePdfSaveBack`; `wireDownloads` skips a prevented event). A pane let go is ordinary again.

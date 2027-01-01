@@ -8,9 +8,9 @@ import { execFileSync } from 'child_process'
  * The agents search stays reachable at every width (the person, 2026-12-15: "why is the search gone
  * when its narrow like this?", the wepush Conductor's 35 agents in the narrow list with no box).
  * Real data on a CLONE (COVE_PERF_DATA, cloned with cp -c): the compact column at 240–420px and the
- * narrow full list (a small window), light and dark: a magnifier opens the box in place, focused;
- * typing narrows the cards; Esc folds it back with every card; ⌘F opens it too. The wide list keeps
- * its box. Opt-in. NSEARCH_SHOTS=<dir>, NSEARCH_PROJECT (default wepush), NSEARCH_TAG,
+ * narrow full list (a small window), light and dark: the magnifier opens the quick search, as ⌘K does
+ * (the person, 2026-12-31); ⌘F opens the list's own box in place, focused; typing narrows the cards;
+ * Esc folds it back with every card. The wide list keeps its box. Opt-in. NSEARCH_SHOTS=<dir>, NSEARCH_PROJECT (default wepush), NSEARCH_TAG,
  * COVE_APP_OUT (an old build inside app/ for "before" pictures: checks are skipped).
  */
 const DATA = process.env.COVE_PERF_DATA
@@ -40,7 +40,47 @@ async function theme(page: Page, t: string): Promise<void> {
   await page.waitForTimeout(250)
 }
 
-/** Open the search in `root`, type a word, Esc it away; checks the cards narrow and come back. */
+/**
+ * The header's filter, search icon and status dot are whole: inside the list and not cut off by a box
+ * around them. The filter and the icon share a line, the heading's own when `oneLine`.
+ */
+async function headerWhole(root: Locator, label: string, oneLine?: boolean): Promise<void> {
+  const seen = await root.evaluate((el) => {
+    const list = el.matches('.cd-list') ? el : el.querySelector('.cd-list')!
+    const cut = (sel: string): number => {
+      const e = list.querySelector(sel)
+      if (!e) return -1
+      const r = e.getBoundingClientRect()
+      let over = 0
+      for (let p = e.parentElement; p; p = p === list ? null : p.parentElement) {
+        if (p !== list && getComputedStyle(p).overflowX === 'visible') continue
+        const b = p.getBoundingClientRect()
+        const left = b.left + p.clientLeft
+        over = Math.max(over, left - r.left, r.right - (left + p.clientWidth))
+      }
+      return over
+    }
+    const mid = (sel: string): number => {
+      const r = list.querySelector(sel)!.getBoundingClientRect()
+      return r.top + r.height / 2
+    }
+    return {
+      filter: cut('.af-menu-face'),
+      icon: cut('.cd-search-open'),
+      dot: cut('.mac-status > i'),
+      apart: Math.abs(mid('.af-menu-face') - mid('.cd-search-open')),
+      under: mid('.cd-search-open') - mid('.cd-h2')
+    }
+  })
+  for (const part of ['filter', 'icon', 'dot'] as const) {
+    expect(seen[part], `${part} drawn at ${label}`).toBeGreaterThanOrEqual(0)
+    expect(seen[part], `${part} cut off at ${label}`).toBeLessThanOrEqual(0.5)
+  }
+  expect(seen.apart, `filter and icon on one line at ${label}`).toBeLessThan(4)
+  if (oneLine) expect(seen.under, `no extra line at ${label}`).toBeLessThan(4)
+}
+
+/** The icon in `root` opens the quick search; ⌘F the list's own box: type a word, Esc it away; checks the cards narrow and come back. */
 async function trySearch(page: Page, root: Locator, word: string, label: string): Promise<void> {
   const cards = root.locator('.cr-card, .cr-compact')
   const all = await cards.count()
@@ -49,8 +89,18 @@ async function trySearch(page: Page, root: Locator, word: string, label: string)
   const ib = (await icon.boundingBox())!
   const rb = (await root.boundingBox())!
   expect(ib.x + ib.width, `icon inside the list at ${label}`).toBeLessThanOrEqual(rb.x + rb.width + 0.5)
-  await icon.click()
   const box = root.getByTestId('agents-search')
+  // The icon opens the quick search, as ⌘K does, and leaves the list as it was.
+  await expect(icon).toHaveAttribute('title', 'Search (⌘K)')
+  await icon.click()
+  const quick = page.locator('.cmdk-input')
+  await expect(quick, `quick search at ${label}`).toBeFocused()
+  await expect(box).toHaveCount(0)
+  await quick.press('Escape')
+  await expect(quick).toHaveCount(0)
+  await expect(cards).toHaveCount(all)
+  // ⌘F (Edit → Find…, a menu accelerator) opens the list's own box in place.
+  await findMenu()
   await expect(box).toBeVisible()
   await expect(box).toBeFocused()
   await box.pressSequentially(word)
@@ -64,11 +114,6 @@ async function trySearch(page: Page, root: Locator, word: string, label: string)
   await expect(box).toHaveCount(0)
   await expect(icon).toBeVisible()
   await expect(cards).toHaveCount(all)
-  // ⌘F (Edit → Find…, a menu accelerator) opens it as well.
-  await findMenu()
-  await expect(box).toBeFocused()
-  await box.press('Escape')
-  await expect(box).toHaveCount(0)
 }
 
 test('agents search: reachable at every width of the narrow list', async () => {
@@ -76,6 +121,15 @@ test('agents search: reachable at every width of the narrow list', async () => {
   const copy = mkdtempSync(join(tmpdir(), 'cove-nsearch-data-'))
   for (const f of ['cove.db', 'cove.db-wal', 'cove.db-shm', 'transcripts.sqlite', 'transcripts.sqlite-wal', 'transcripts.sqlite-shm'])
     if (existsSync(join(DATA!, f))) execFileSync('cp', ['-c', join(DATA!, f), join(copy, f)])
+  // One agent of the project asks, whoever waits today: "needs you" is never empty.
+  const sql = (q: string): string => execFileSync('/usr/bin/sqlite3', [join(copy, 'cove.db'), q], { encoding: 'utf8' }).trim()
+  const asker = sql(`SELECT c.id FROM chats c JOIN workspaces w ON c.conductorParentId = w.conductorChatId
+    WHERE w.name = '${PROJECT.replace(/'/g, "''")}' AND c.conductorClosedAt IS NULL ORDER BY c.updatedAt DESC LIMIT 1`)
+  expect(asker).not.toBe('')
+  const words = 'Two headers are ready.\n\n```ask\n{"question":"Which header should the pricing page get?","options":[{"label":"The short one"},{"label":"The tall one"}]}\n```'
+  sql(`UPDATE chats SET conductorState = NULL, conductorStateBy = NULL WHERE id = '${asker}';
+    INSERT INTO chat_events (chatId, seq, ts, kind, data) SELECT '${asker}', COALESCE(MAX(seq), 0) + 1, ${Date.now()}, 'assistant',
+    '${JSON.stringify({ kind: 'assistant', text: words })}' FROM chat_events WHERE chatId = '${asker}'`)
   const fake = mkdtempSync(join(tmpdir(), 'cove-nsearch-fake-'))
   writeFileSync(join(fake, 'claude'), FAKE)
   chmodSync(join(fake, 'claude'), 0o755)
@@ -170,11 +224,13 @@ test('agents search: reachable at every width of the narrow list', async () => {
     await page.waitForTimeout(800)
 
     // The compact column beside a page, 240–420px.
-    const compact = page.getByTestId('conductor-compact')
+    // Other projects' columns stay mounted, hidden.
+    const compact = page.locator('[data-testid="conductor-compact"]:visible')
     // The person's Conductor may already have its page open (then the column is up).
     if (!(await compact.isVisible())) await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
     await expect(compact).toBeVisible({ timeout: 15_000 })
-    for (const w of [240, 260, 300, 360, 420]) {
+    // 300 is the column's own width (COMPACT_DEFAULT).
+    for (const w of [240, 260, 300, 322, 360, 420]) {
       await compact.evaluate((el, px) => {
         const e = el as HTMLElement
         e.style.width = `${px}px`
@@ -189,9 +245,35 @@ test('agents search: reachable at every width of the narrow list', async () => {
       }
       await theme(page, 'light')
       if (BEFORE) continue
+      await headerWhole(compact, `col${w}`, w >= 360)
+      // Every filter's name, the longest too.
+      const menu = compact.getByTestId('conductor-filter-menu')
+      for (const f of ['needs', 'working', 'waiting', 'later', 'ready', 'done', 'stopped', 'closed']) {
+        await menu.selectOption(f)
+        await expect(menu).toHaveValue(f)
+        await headerWhole(compact, `col${w} ${f}`)
+        if (f !== 'needs') continue
+        // The question and its Decide stand inside the card, in line with its text.
+        const rooms = await compact.locator('.cr-decide:visible').evaluateAll((els) =>
+          els.map((el) => {
+            const [r, c] = [el, el.closest('.cr')!].map((x) => x.getBoundingClientRect())
+            return Math.min(r.left - c.left, c.right - r.right, c.bottom - r.bottom)
+          })
+        )
+        expect(rooms.length).toBeGreaterThan(0)
+        expect(Math.min(...rooms), `room around Decide at col${w}`).toBeGreaterThanOrEqual(6)
+        for (const t of ['light', 'dark']) {
+          await theme(page, t)
+          await compact.screenshot({ path: join(OUT!, `${TAG}-col${w}-needs-${t}.png`) })
+        }
+        await theme(page, 'light')
+      }
+      await menu.selectOption('active')
+      await page.waitForTimeout(300)
       await trySearch(page, compact, word, `col${w}`)
       // The open box, as the person sees it, light and dark.
-      await compact.getByTestId('agents-search-open').click()
+      await findMenu()
+      await expect(compact.getByTestId('agents-search')).toBeFocused()
       for (const t of ['light', 'dark']) {
         await theme(page, t)
         await compact.screenshot({ path: join(OUT!, `${TAG}-col${w}-open-${t}.png`) })

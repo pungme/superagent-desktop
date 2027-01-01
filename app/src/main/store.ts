@@ -1,3 +1,5 @@
+import { bareAddress, bareText } from '../shared/bare-address'
+import { stripStoredPasswords } from './bare-store'
 import { stripAppsStartup } from './strip-apps-startup'
 import {
   ensureChatSpaceColumn,
@@ -518,6 +520,14 @@ export function initStore(): void {
   // Apps made in Superagent (user-apps.ts).
   ensureUserApps(db)
 
+  try {
+    const n = stripStoredPasswords(db)
+    if (n) healthLog(`took the name and password out of ${n} saved addresses`)
+  } catch (e) {
+    // Tried again at the next start.
+    healthLog(`saved addresses not cleaned: ${(e as { code?: string }).code ?? 'error'}`)
+  }
+
   // E2E test hook: seed a deterministic workspace so tests don't need the native dialog.
   if (process.env.COVE_E2E_PROJECT) {
     const path = process.env.COVE_E2E_PROJECT
@@ -709,7 +719,7 @@ export function createBrowserWorkspace(groupId: string, name: string, url?: stri
     name,
     path,
     nextPosition('workspaces', ['groupId', groupId]),
-    url ?? null,
+    url ? bareAddress(url) : null,
     activeSpaceId()
   )
   return id
@@ -2963,7 +2973,7 @@ function registerStoreIpcTail(): void {
          visitCount = visitCount + 1,
          lastVisit = excluded.lastVisit,
          title = COALESCE(NULLIF(excluded.title, ''), title)`
-    ).run(url, title || '', at)
+    ).run(bareAddress(url), bareText(title || ''), at)
   })
   ipcMain.handle('history:search', (_e, query: string, limit = 6) => {
     const q = `%${query.trim()}%`
@@ -2985,7 +2995,9 @@ function registerStoreIpcTail(): void {
       db.prepare(
         'UPDATE workspaces SET browserUrl = ?, lastSessionId = ?, name = ? WHERE id = ?'
       ).run(
-        patch.browserUrl !== undefined ? patch.browserUrl : cur.browserUrl,
+        patch.browserUrl !== undefined
+          ? patch.browserUrl && bareAddress(patch.browserUrl)
+          : cur.browserUrl,
         patch.lastSessionId !== undefined ? patch.lastSessionId : cur.lastSessionId,
         patch.name ?? cur.name,
         id

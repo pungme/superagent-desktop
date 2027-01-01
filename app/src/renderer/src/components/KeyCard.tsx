@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { GuardrailAsk } from '../../../preload'
-import type { KeyAskView, KeyCheck, KeyItemView } from '../../../shared/keys'
+import type { KeyAskView, KeyCheck, KeyItemView, ShortRows } from '../../../shared/keys'
+import { CLICK_HELP, isPointerClick } from '../lib/key-use'
+import { onAnswered, onUnanswered } from '../lib/permission-answered'
 import './key-card.css'
 
 /**
@@ -17,10 +19,13 @@ export function KeyCard({
   ask,
   agentName,
   more,
+  inside = false,
   boxRef
 }: {
   ask: GuardrailAsk
   agentName: string
+  /** Drawn inside the card of decisions. */
+  inside?: boolean
   /** Boxes that wait behind this one. */
   more: number
   boxRef?: React.Ref<HTMLDivElement>
@@ -116,7 +121,7 @@ export function KeyCard({
   return (
     <div
       ref={boxRef}
-      className="easy-guard key-card"
+      className={`easy-guard key-card${inside ? ' inside' : ''}`}
       role="dialog"
       aria-modal="false"
       aria-label="Paste a key"
@@ -343,24 +348,111 @@ function KeyRow({
   )
 }
 
-/** "Claude wants to use the key …": one command, or a few, shown in full before the yes. */
+/** A card that just came up takes no yes yet: the click may have been meant for what was there before. */
+const SETTLE_MS = 500
+
+/**
+ * "Claude wants to use the key …", the same card wherever it shows: the agent's chat, its Conductor card
+ * and the strip above Main's message box. A few lines (shared/keys.ts `shortUse`), with the exact command
+ * and the whole note under "Details". The warning for this command always shows. A yes is a press of the
+ * mouse on a button here (isPointerClick): no key and no script gives it. It counts once the end of the
+ * command was in view, and only on buttons that kept their place for a moment, counted anew after any answer.
+ */
 export function KeyUseCard({
   ask,
   agentName,
+  who,
+  tools,
+  inside = false,
+  answered,
   onAnswer,
   boxRef
 }: {
   ask: GuardrailAsk
   agentName: string
+  /** Who asks, when the card is not in that agent's own chat. */
+  who?: React.ReactNode
+  /** More at the end of the title's line ("+2 more", "Open"). */
+  tools?: React.ReactNode
+  /** Drawn inside another card: no box of its own. */
+  inside?: boolean
+  /** It was answered: this in place of the buttons. */
+  answered?: React.ReactNode
   /** `always`: from now on, for exactly this command. */
   onAnswer: (yes: boolean, always: boolean) => void
   boxRef?: React.Ref<HTMLDivElement>
 }): React.JSX.Element {
   const [first, ...rest] = ask.preview.split('\n')
+  const short = ask.card?.short
+  const [open, setOpen] = useState(!short)
+  // The end of the command was in view. Folding it again takes nothing back.
+  const [seen, setSeen] = useState(false)
+  const [below, setBelow] = useState(false)
+  const [settled, setSettled] = useState(false)
+  const [help, setHelp] = useState(false)
+  const body = useRef<HTMLDivElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
+  const place = useRef<{ x: number; y: number; since: number } | null>(null)
+  const steady = useCallback((): boolean => {
+    const r = bar.current?.getBoundingClientRect()
+    if (!r) return false
+    const p = place.current
+    const now = performance.now()
+    if (!p || Math.abs(p.x - r.x) > 2 || Math.abs(p.y - r.y) > 2)
+      place.current = { x: r.x, y: r.y, since: now }
+    return now - place.current!.since >= SETTLE_MS
+  }, [])
+  useEffect(() => {
+    const again = (): void => {
+      place.current = null
+      setSettled(false)
+    }
+    const t = setInterval(() => setSettled(steady()), 100)
+    const off = [onAnswered(again), onUnanswered(again)]
+    return () => {
+      clearInterval(t)
+      off.forEach((f) => f())
+    }
+  }, [steady])
+  const whole = open || !short?.cut
+  // Text around the key: where it runs stands on a line of its own, under the command.
+  const apart = !open && !!short && !short.rows
+  useEffect(() => {
+    if (seen || !whole) return
+    const look = (): void => {
+      const pre = body.current?.querySelector('[data-key-end]')?.getBoundingClientRect()
+      if (!pre?.height) return
+      const [out, box] = [
+        body.current!,
+        body.current!.querySelector('.key-scroll') ?? body.current!
+      ].map((x) => x.getBoundingClientRect())
+      const there = pre.bottom <= Math.min(out.bottom, box.bottom, window.innerHeight) + 2
+      setBelow(!there)
+      if (there) setSeen(true)
+    }
+    look()
+    const t = setInterval(look, 100)
+    return () => clearInterval(t)
+  }, [seen, whole])
+  const yes = (e: React.MouseEvent, always: boolean): void => {
+    e.stopPropagation()
+    if (!isPointerClick({ isTrusted: e.nativeEvent.isTrusted, detail: e.detail })) {
+      if (e.nativeEvent.isTrusted) setHelp(true)
+      return
+    }
+    // Measured once more: the card may have moved under the pointer since the last look.
+    if (settled && seen && steady() && !answered) onAnswer(true, always)
+  }
+  const locked = !seen && (!whole || below)
+  const wait = !locked
+    ? undefined
+    : whole
+      ? 'Scroll to the end of the command first'
+      : 'Show all of the command first'
   return (
     <div
       ref={boxRef}
-      className="easy-guard key-card key-use"
+      className={`easy-guard key-card key-use${inside ? ' inside' : ''}${locked ? '' : ' seen'}`}
       role="alertdialog"
       aria-modal="false"
       aria-label="Use a key?"
@@ -371,29 +463,79 @@ export function KeyUseCard({
       <div className="easy-guard-head">
         <KeyGlyph />
         <strong>
-          {agentName} wants to {first.replace(/^Use/, 'use').replace(/ in:$/, '')}
+          {who ?? agentName} wants to {first.replace(/^Use/, 'use').replace(/ in:$/, '')}
         </strong>
+        {tools}
       </div>
-      <div className="key-use-body">
+      <div className="key-use-body" ref={body}>
         {/* The agent's claim, quoted as its own words: plain text, and never Superagent speaking. */}
         <p className="key-says" data-testid="key-use-says">
           <span>{agentName} says:</span> <q>{ask.card?.says}</q>
         </p>
-        {/* All of it, never folded: this is what the yes is for. */}
-        <pre className="easy-guard-preview" data-testid="key-use-what">
-          {rest.join('\n')}
-        </pre>
-        <p className="easy-guard-why">{ask.card?.note}</p>
+        {/* The end that must be seen before a yes: with "Runs in …" under the command, that line. */}
+        <div className="key-what" data-key-end={apart ? '' : undefined}>
+          {/* Opened, everything scrolls in this one box, a whole number of lines tall. */}
+          <div className={open ? 'key-scroll' : undefined} data-testid="key-use-scroll">
+            {!open && short?.rows ? (
+              <UseRows rows={short.rows} />
+            ) : (
+              <pre data-testid="key-use-what" data-key-end={apart ? undefined : ''}>
+                {open || !short ? rest.join('\n') : short.what}
+              </pre>
+            )}
+            {open && (
+              <div className="key-more-text" data-testid="key-use-details">
+                <p>{ask.card?.note}</p>
+                <p data-testid="key-use-always-note">{ask.card?.always ?? ask.card?.noAlways}</p>
+              </div>
+            )}
+          </div>
+          {apart && (
+            <p className="key-place" data-testid="key-use-where">
+              {short?.where}
+            </p>
+          )}
+        </div>
       </div>
-      {/* Not part of what scrolls: how far an Always goes is read before it is pressed. */}
-      <p className="easy-guard-why key-always" data-testid="key-use-always-note">
-        {ask.card?.always ?? ask.card?.noAlways}
-      </p>
-      <div className="easy-guard-actions">
+      {short && (
+        <div className="key-warns">
+          <p className={short.code ? 'code' : ''} data-testid="key-use-warn">
+            {short.warn}{' '}
+            <button
+              type="button"
+              className="key-details"
+              aria-expanded={open}
+              data-testid="key-use-more"
+              onClick={(e) => {
+                e.stopPropagation()
+                setOpen(!open)
+              }}
+            >
+              {open ? 'Less' : whole || seen ? 'Details' : 'Show all of the command'}
+            </button>
+            {below && !seen && (
+              <span data-testid="key-use-scroll-hint"> · Scroll to its end to allow.</span>
+            )}
+          </p>
+          {ask.why && <p data-testid="key-use-why">{ask.why}</p>}
+          {/* How far an Always goes is read before it is pressed. */}
+          {short.always && <p data-testid="key-use-always-short">{short.always}</p>}
+        </div>
+      )}
+      {help && (
+        <p className="key-help" role="status" data-testid="key-use-help">
+          {CLICK_HELP}
+        </p>
+      )}
+      {answered}
+      <div className="easy-guard-actions" ref={bar} hidden={!!answered}>
         <button
           className="easy-guard-deny"
           data-testid="key-use-deny"
-          onClick={() => onAnswer(false, false)}
+          onClick={(e) => {
+            e.stopPropagation()
+            onAnswer(false, false)
+          }}
         >
           Deny
         </button>
@@ -402,7 +544,9 @@ export function KeyUseCard({
           <button
             className="easy-guard-once"
             data-testid="key-use-always"
-            onClick={() => onAnswer(true, true)}
+            disabled={!settled || !seen}
+            title={wait}
+            onClick={(e) => yes(e, true)}
           >
             Always allow
           </button>
@@ -410,7 +554,9 @@ export function KeyUseCard({
         <button
           className="easy-guard-trust"
           data-testid="key-use-once"
-          onClick={() => onAnswer(true, false)}
+          disabled={!settled || !seen}
+          title={wait}
+          onClick={(e) => yes(e, false)}
         >
           Allow once
         </button>
@@ -419,7 +565,42 @@ export function KeyUseCard({
   )
 }
 
-function KeyGlyph(): React.JSX.Element {
+/** Which program, what it runs, where, and how it gets the key: a line each, nothing left out. */
+function UseRows({ rows }: { rows: ShortRows }): React.JSX.Element {
+  return (
+    <dl className="key-rows" data-testid="key-use-what" data-key-end="">
+      {rows.commands.map((c, i) => (
+        <Fragment key={i}>
+          <dt>Program</dt>
+          <dd data-testid="key-use-program">
+            <code>{c.program}</code>
+            {c.home && (
+              <span className="key-home" data-testid="key-use-home">
+                In your home folder: an agent could have put it there.
+              </span>
+            )}
+          </dd>
+          {c.runs && (
+            <>
+              <dt>Runs</dt>
+              <dd>
+                <code>{c.runs}</code>
+              </dd>
+            </>
+          )}
+        </Fragment>
+      ))}
+      <dt>In</dt>
+      <dd data-testid="key-use-where">
+        {rows.folder === 'an empty folder' ? rows.folder : <code>{rows.folder}</code>}
+      </dd>
+      <dt>Key as</dt>
+      <dd>{rows.as.join(', ')}</dd>
+    </dl>
+  )
+}
+
+export function KeyGlyph(): React.JSX.Element {
   return (
     <svg className="key-glyph" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
       <circle cx="5.5" cy="10.5" r="3" stroke="currentColor" strokeWidth="1.5" />

@@ -21,7 +21,7 @@ export const AGENTS_LEVEL: number = 1
 
 /** Only for a phone that said hello as the whole app (session.ts): never the share sheet's link. */
 export const forFullPhone = (method: string): boolean =>
-  method.startsWith('agents.') || method === 'conductor.autoAllow'
+  method.startsWith('agents.') || method.startsWith('apps.') || method.startsWith('activity.') || method === 'conductor.autoAllow'
 
 const id = z.string().min(1).max(200)
 const chatParam = z.object({ chatId: id })
