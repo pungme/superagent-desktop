@@ -283,6 +283,12 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
   reported not to wake the app, so such a card is never followed: it says "Last seen" after ten minutes, and `mac` is left out so that it
   does not say "Mac offline".
 - `hold` is the `since` of work whose card was swiped away: no push for it. The Mac does not hear of a swipe while the app is closed.
+  After a restart `since` is new, so a hold from before it counts by time: `holdMs` (two hours) from when the Mac first heard of it, for any work.
+- A phone that has not spoken for `standbyMs` (three days; a card it takes over counts as speaking) is dropped, token and key: it may have
+  removed this Mac while the Mac was off. The price: no card by push for somebody who did not open the app for three days.
+- `revokePhone` drops token and keys at once (`workActivityRevoked`); a phone that is not paired gets no place.
+- A start that left up to `lostMs` before a new relay link is sent once more, after the usual gap. Never a third time.
+- Times in the future (the clock was ahead and set back) are cut to now (`tidy`); a `quiet` beyond the gap is dropped.
 - An end after eight hours with work still running takes the card off at once and the next start follows `againMs` later.
 - Starts are `startGapMs` apart: iOS has an undocumented budget for them. The relay does not say what Apple answered, so a start is not repeated.
 - `activity.forget` {all: true} (the switch is off, the Mac was removed) drops the token and the key too. Without `all` only the card.

@@ -245,6 +245,11 @@ export function workActivityCards(): number {
   return work?.active ? 1 : 0
 }
 
+/** This phone was removed on the Mac: its tokens and keys go now. */
+export function workActivityRevoked(device: string): void {
+  work?.forget(device, undefined, true)
+}
+
 /** Superagent quits: said while the relay link is still up. */
 export function workActivityLeaving(): void {
   try {

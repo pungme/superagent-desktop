@@ -50,7 +50,7 @@ import {
 } from './pairing'
 import { watchStatuses, effectiveStatus } from './status'
 import { startReaper } from './reaper'
-import { startWorkActivity, workActivityCards, workActivityLeaving } from './work-activity-live'
+import { startWorkActivity, workActivityCards, workActivityLeaving, workActivityRevoked } from './work-activity-live'
 import {
   composePush,
   macOnlyPushDue,
@@ -612,6 +612,7 @@ function syncRelay(): void {
 /** Remove a paired phone: its connections end now, by whichever way it came, and it cannot come back. */
 export function revokePhone(id: string): void {
   removeDevice(id)
+  workActivityRevoked(id)
   for (const c of [...conns.values()]) if (c.deviceId === id) c.close()
   direct.recheck()
   syncRelay()

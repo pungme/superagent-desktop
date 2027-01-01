@@ -64,7 +64,7 @@ import {
   type WorkRegistration,
   type WorkStandby
 } from './work-activity'
-import { countWork, startWorkActivity, workActivityCards, workActivityRpc } from './work-activity-live'
+import { countWork, startWorkActivity, workActivityCards, workActivityRevoked, workActivityRpc } from './work-activity-live'
 import { isMainOwnedKey } from '../../shared/kv-owned'
 
 const key = Buffer.alloc(32, 7)
@@ -1151,9 +1151,10 @@ describe('a card that starts while the app is closed', () => {
       Number(aps.timestamp) - 978_307_200,
       -1
     )
-    const text = JSON.stringify(p)
+    // Without the sealed part: it is random, and any two letters turn up in it now and then.
+    const text = JSON.stringify(p).replace((aps['content-state'] as { sealed: string }).sealed, '')
     for (const no of [standby.key, startKey.toString('hex'), 'secret', 'working', 'p1']) expect(text).not.toContain(no)
-    expect(text.length).toBeLessThan(4096)
+    expect(JSON.stringify(p).length).toBeLessThan(4096)
     const facts = openWork(startKey, (aps['content-state'] as { sealed: string }).sealed)!
     expect(facts).toMatchObject({ working: 2, chat: 'secret-chat' })
     // Perhaps nobody can follow it: then it must not turn into "Mac offline".
@@ -1273,6 +1274,125 @@ describe('a card that starts while the app is closed', () => {
       c.pass(MIN)
     }
     expect(c.starts().length).toBeLessThanOrEqual(2)
+  })
+
+  describe('after the review (#906)', () => {
+    const DAY = 24 * 60 * MIN
+
+    it('2: a phone that says nothing for days (removed while the Mac was off) is forgotten, working or idle', () => {
+      const busy = closed()
+      busy.work(1)
+      busy.pass(7 * DAY)
+      expect(busy.starts().length).toBeLessThanOrEqual(7) // not two a day for ever
+      const sent = busy.s.sent.length
+      busy.pass(DAY)
+      expect(busy.s.sent).toHaveLength(sent)
+      expect(busy.s.kept).toEqual([])
+      const idle = closed()
+      idle.pass(WORK.standbyMs - MIN)
+      expect(idle.s.kept).toHaveLength(1)
+      idle.pass(2 * MIN)
+      expect(idle.s.kept).toEqual([])
+    })
+    it('2: it counts from the last word of the phone, also over a restart', () => {
+      const c = closed()
+      c.pass(2 * DAY)
+      c.box.w.standby(standby)
+      c.pass(2 * DAY)
+      c.restart()
+      c.pass(MIN)
+      expect(c.s.kept).toHaveLength(1)
+      c.card() // woken by a start, the app hands over an address: it is there
+      c.box.w.forget('p1')
+      c.pass(2 * DAY)
+      expect(c.s.kept).toHaveLength(1)
+      c.pass(2 * DAY)
+      expect(c.s.kept).toEqual([])
+    })
+    it('4: a phone that is not paired gets no place, and keeps none over a restart', () => {
+      const c = closed()
+      c.s.paired = false
+      c.restart()
+      expect(c.s.kept).toEqual([])
+      c.box.w.standby(standby) // its last request was still being answered
+      expect(c.s.kept).toEqual([])
+    })
+    it('5: a start that went into a dead link is sent once more over the new one, and only once', () => {
+      const c = closed()
+      c.work(1)
+      c.pass(MIN)
+      expect(c.starts()).toHaveLength(1)
+      c.box.w.linked()
+      c.pass(WORK.startGapMs)
+      expect(c.starts()).toHaveLength(2)
+      for (let i = 0; i < 20; i++) {
+        c.box.w.linked()
+        c.pass(MIN)
+      }
+      c.pass(5 * 60 * MIN)
+      expect(c.starts()).toHaveLength(2)
+      // Long before the new link: it did arrive.
+      const old = closed()
+      old.work(1)
+      old.pass(10 * MIN)
+      old.box.w.linked()
+      old.pass(5 * 60 * MIN)
+      expect(old.starts()).toHaveLength(1)
+      // The card the app started itself is not a start of ours.
+      const own = closed({ card: 1_900_000_000_000 })
+      own.work(1)
+      own.box.w.linked()
+      own.pass(60 * MIN)
+      expect(own.starts()).toHaveLength(0)
+    })
+    it.each([true, false])('6: a clock set a year ahead and back holds nothing up (address heard: %s)', (heard) => {
+      const c = closed()
+      c.s.now += 365 * DAY
+      c.box.w.jumped()
+      c.box.w.standby(standby)
+      c.work(1)
+      c.pass(5 * MIN)
+      expect(c.starts()).toHaveLength(1)
+      if (heard) {
+        c.card()
+        c.box.w.forget('p1')
+      }
+      c.s.now -= 365 * DAY
+      c.box.w.note(true)
+      // Unheard: the twelve hours count from now, as the age of that card is not known.
+      c.pass(heard ? 11 * MIN : WORK.unheardMs + MIN)
+      expect(c.starts()).toHaveLength(2)
+    })
+    it('7: a swipe outlives a restart of the Mac for its two hours, then the work has a card again', () => {
+      const c = closed()
+      c.work(1)
+      const since = c.s.now
+      c.pass(MIN)
+      c.box.w.standby({ ...standby, hold: since })
+      c.pass(30 * MIN)
+      c.restart()
+      c.work(1)
+      c.pass(60 * MIN)
+      c.box.w.standby({ ...standby, hold: since }) // said again: not two hours more
+      c.pass(28 * MIN)
+      expect(c.starts()).toHaveLength(1)
+      c.pass(5 * MIN)
+      expect(c.starts()).toHaveLength(2)
+    })
+    it('7: also when the phone tells of the swipe only after the restart', () => {
+      const c = closed()
+      c.work(1)
+      const since = c.s.now
+      c.pass(MIN)
+      c.restart()
+      c.work(1)
+      c.pass(2 * MIN)
+      c.box.w.standby({ ...standby, hold: since })
+      c.pass(119 * MIN)
+      expect(c.starts()).toHaveLength(1)
+      c.pass(3 * MIN)
+      expect(c.starts()).toHaveLength(2)
+    })
   })
 
   it('the phone repeats itself at every sync: nothing is written for it', () => {
@@ -1441,5 +1561,10 @@ describe('on this Mac', () => {
     expect(workActivityCards()).toBe(0) // no card is up: the battery is left alone
     await ask('activity.forget', { all: true })
     expect(h.kv.get(NAME)).toBe('')
+    // Removed on the Mac: both keys go at once, not when the next start would be due.
+    await ask('activity.standby', ready)
+    await ask('activity.register', { token: phone.token, env: phone.env, key: phone.key })
+    workActivityRevoked('p1')
+    expect([h.kv.get(NAME), h.kv.get('companion.workActivity')]).toEqual(['', ''])
   })
 })

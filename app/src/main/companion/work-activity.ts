@@ -273,8 +273,20 @@ export interface WorkStandby {
   card?: number
   /** The person swiped the card of this run of work away (its `since`): no push brings it back. */
   hold?: number
+  /** When the Mac first heard of that swipe (ms). */
+  heldAt?: number
   /** No start before this (ms). */
   quiet?: number
+  /** When the phone last spoke of it (ms). */
+  heard?: number
+}
+
+/** The same, and what only counts while Superagent runs. */
+type Waiting = WorkStandby & {
+  /** When the app was last on that phone's screen. */
+  seen?: number
+  /** A start of ours nobody answered yet; `again`: it was the second try. */
+  sent?: { at: number; again: boolean }
 }
 
 const AAD = Buffer.from('sa-activity', 'utf8')
@@ -342,6 +354,10 @@ export const WORK = {
    * After a force quit the app is not woken, so nobody could take the old one away.
    */
   unheardMs: 12 * 3600_000,
+  /** A phone that has not spoken for this long was perhaps removed while this Mac was off: no more starts for it. */
+  standbyMs: 3 * 24 * 3600_000,
+  /** How long a swipe counts when the work it was about has lost its name: `since` is new after a restart. */
+  holdMs: 2 * 3600_000,
   /** Between the last word on a card after eight hours and the start of the next: pushes may overtake each other. */
   againMs: 30_000,
   /** What left this shortly before a new relay link may have gone into the dead one. */
@@ -452,8 +468,9 @@ export class WorkActivity {
     string,
     WorkRegistration & { sent?: WorkFacts; sentAt?: number; unsure?: boolean }
   >()
-  /** `seen`: when the app was last on that phone's screen. */
-  private waitingPhones = new Map<string, WorkStandby & { seen?: number }>()
+  private waitingPhones = new Map<string, Waiting>()
+  /** When this run of Superagent began: a `since` from before it means nothing any more. */
+  private born: number
   private spans = new WorkSpans()
   private since: number | undefined
   private idleSince: number | undefined
@@ -475,7 +492,9 @@ export class WorkActivity {
   ) {
     this.now = d.now ?? Date.now
     for (const r of saved) this.regs.set(r.device, { ...r })
-    for (const r of standby) this.waitingPhones.set(r.device, { ...r })
+    this.born = this.now()
+    for (const r of standby) if (d.paired(r.device)) this.waitingPhones.set(r.device, { ...r })
+    if (standby.length) this.saveStandby()
     // Just started: the agents that were cut off are only now being sent on.
     if (saved.length || standby.length) this.jumped()
   }
@@ -493,6 +512,8 @@ export class WorkActivity {
   /** Something runs (or stopped): keeps "since when", card or not. */
   note(running: boolean): void {
     const now = this.now()
+    // The clock was set back: a beginning in the future is none.
+    if (this.since !== undefined && this.since > now) this.since = now
     if (running) {
       if (this.idleSince !== undefined && now - this.idleSince >= WORK.settleMs)
         this.since = undefined
@@ -542,8 +563,10 @@ export class WorkActivity {
   register(r: Omit<WorkRegistration, 'at'>): void {
     // The card is heard of: the next start is free once this one is over.
     const waits = this.waitingPhones.get(r.device)
-    if (waits?.card !== undefined) {
+    if (waits) {
       delete waits.card
+      delete waits.sent
+      waits.heard = this.now()
       this.saveStandby()
     }
     const old = this.regs.get(r.device)
@@ -566,15 +589,22 @@ export class WorkActivity {
 
   /** The phone wants a card when work begins. It says this at every sync, and whether a card is there now. */
   standby(r: WorkStandby): void {
+    if (!this.d.paired(r.device)) return
+    const now = this.now()
     const old = this.waitingPhones.get(r.device)
     this.waitingPhones.set(r.device, {
       ...r,
       // One that is followed already is not missing: its end is known here.
       card:
-        r.card === undefined || this.regs.has(r.device) ? undefined : Math.min(r.card, this.now()),
+        r.card === undefined || this.regs.has(r.device) ? undefined : Math.min(r.card, now),
       ...(old?.quiet !== undefined ? { quiet: old.quiet } : {}),
+      // The same swipe told again is not a new one.
+      ...(r.hold !== undefined
+        ? { heldAt: old?.hold === r.hold ? (old.heldAt ?? now) : now }
+        : {}),
+      heard: now,
       // It speaks, so its app runs: a card it just started may not have its address yet.
-      seen: this.now()
+      seen: now
     })
     this.saveStandby()
   }
@@ -584,8 +614,40 @@ export class WorkActivity {
     return this.toStart().length > 0
   }
 
-  private toStart(): WorkStandby[] {
+  /** The card of the work that runs now was swiped away. */
+  private held(r: WorkStandby, since = this.since): boolean {
+    if (r.hold === undefined) return false
+    if (r.hold === since) return true
+    // Swiped before a restart: it may well be the same work, so time decides.
+    return r.hold < this.born && this.now() - (r.heldAt ?? 0) < WORK.holdMs
+  }
+
+  /** Forgets phones that fell silent, and times that a clock set back has left in the future. */
+  private tidy(now: number): void {
+    if (this.awakeFrom > now + WORK.awakeMs) this.awakeFrom = 0
+    let changed = false
+    for (const r of [...this.waitingPhones.values()]) {
+      if (now - (r.heard ?? 0) >= WORK.standbyMs) {
+        this.waitingPhones.delete(r.device)
+        changed = true
+        continue
+      }
+      for (const k of ['heard', 'heldAt', 'card', 'seen'] as const) {
+        if (r[k] === undefined || r[k] <= now) continue
+        r[k] = now
+        changed = true
+      }
+      if (r.quiet !== undefined && r.quiet > now + WORK.startGapMs) {
+        delete r.quiet
+        changed = true
+      }
+    }
+    if (changed) this.saveStandby()
+  }
+
+  private toStart(): Waiting[] {
     const now = this.now()
+    this.tidy(now)
     const open = new Set<string>()
     for (const r of this.waitingPhones.values()) {
       if (!this.d.open?.(r.device)) continue
@@ -596,9 +658,9 @@ export class WorkActivity {
     // Something runs, for longer than a short turn.
     if (this.since === undefined || this.idleSince !== undefined) return []
     if (now - this.since < WORK.settleMs) return []
-    const due: WorkStandby[] = []
+    const due: Waiting[] = []
     for (const r of [...this.waitingPhones.values()]) {
-      if (this.regs.has(r.device) || open.has(r.device) || r.hold === this.since) continue
+      if (this.regs.has(r.device) || open.has(r.device) || this.held(r)) continue
       if (r.card !== undefined && now - r.card < WORK.unheardMs) continue
       if (now - (r.seen ?? 0) < WORK.settleMs || now < (r.quiet ?? 0)) continue
       if (this.d.paired(r.device)) due.push(r)
@@ -613,12 +675,13 @@ export class WorkActivity {
     for (const r of this.toStart()) {
       const facts = (known ??= this.facts())
       // The count has the last word: what runs may only wait for the person.
-      if (!facts.working || r.hold === facts.since) continue
+      if (!facts.working || this.held(r, facts.since)) continue
       if (!this.d.push(startPush(r, facts))) {
         again = true
         continue
       }
       r.card = facts.at
+      r.sent = { at: facts.at, again: r.sent !== undefined }
       r.quiet = facts.at + WORK.startGapMs
       this.saveStandby()
     }
@@ -656,7 +719,7 @@ export class WorkActivity {
         const done = phase === 'finished' && idleFor >= WORK.settleMs
         const waits = this.waitingPhones.get(r.device)
         // Work goes on and the next card can be started from here: the two do not lie there together.
-        const next = !!waits && facts.working > 0 && waits.hold !== facts.since
+        const next = !!waits && facts.working > 0 && !this.held(waits, facts.since)
         // `until: 0`: over on any clock, so the card reads "Last seen" from the start.
         if (this.d.push(workPush(r, done ? facts : { ...facts, until: 0 }, 'end', 10, next))) {
           if (next) waits.quiet = now + WORK.againMs
@@ -746,6 +809,15 @@ export class WorkActivity {
   /** The relay link is new. After a sleep the first words went into the old, dead one: say them again. */
   linked(): void {
     const now = this.now()
+    // A start may have gone there too: free for one more, after the usual gap. If the first did arrive, the
+    // phone has answered by then.
+    let freed = false
+    for (const r of this.waitingPhones.values()) {
+      if (!r.sent || r.sent.again || r.card !== r.sent.at || now - r.sent.at >= WORK.lostMs) continue
+      delete r.card
+      freed = true
+    }
+    if (freed) this.saveStandby()
     if (now - this.linkedAt < WORK.relinkGapMs) return
     this.linkedAt = now
     for (const r of this.regs.values())
@@ -771,22 +843,24 @@ export class WorkActivity {
     )
   }
 
-  /** The phone repeats itself at every sync: only what changed is written. */
+  /** The phone repeats itself at every sync: only what changed is written, and that it spoke once an hour. */
   private savedStandby = ''
   private saveStandby(): void {
     const all: WorkStandby[] = [...this.waitingPhones.values()].map(
-      ({ device, token, env, id, key, card, hold, quiet }) => ({
+      ({ device, token, env, id, key, card, hold, heldAt, quiet, heard }) => ({
         device,
         token,
         env,
         id,
         key,
         ...(card !== undefined ? { card } : {}),
-        ...(hold !== undefined ? { hold } : {}),
-        ...(quiet !== undefined ? { quiet } : {})
+        ...(hold !== undefined ? { hold, heldAt } : {}),
+        ...(quiet !== undefined ? { quiet } : {}),
+        heard
       })
     )
-    const text = JSON.stringify(all)
+    const hour = (ms = 0): number => Math.floor(ms / 3600_000)
+    const text = JSON.stringify(all.map((r) => ({ ...r, heard: hour(r.heard) })))
     if (text === this.savedStandby) return
     this.savedStandby = text
     this.d.saveStandby?.(all)

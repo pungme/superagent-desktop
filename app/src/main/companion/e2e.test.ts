@@ -1858,7 +1858,13 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await near.until((f) => f.t === 'draft')
     near.inbox.length = 0
     const kept = h.devices.get('iphone-1')!
+    const start = { token: 'ef'.repeat(40), env: 'production', id: 'k1', key: Buffer.alloc(32, 9).toString('base64') }
+    near.send({ t: 'req', id: 'wait', method: 'activity.standby', params: start })
+    expect(await near.until((f) => f.t === 'res' && f.id === 'wait')).toMatchObject({ ok: true })
+    expect(h.kv.get('companion.workActivityStart')).toBeTruthy()
+    near.inbox.length = 0
     revokePhone('iphone-1')
+    expect(h.kv.get('companion.workActivityStart')).toBe('') // the key of its next card, too
     // What happens on the Mac from now on is not told to it, and what it says is not heard.
     const before = h.sent.length
     h.agentBus.emit('user', {
