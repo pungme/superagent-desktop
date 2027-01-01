@@ -24,12 +24,19 @@ export function ExternalBrowserPane({
   const [url, setUrl] = useState('')
   const [signingIn, setSigningIn] = useState<'no' | 'signing-in' | 'signed-in'>('no')
   const [byHand, setByHand] = useState(false)
+  const [signInWindow, setSignInWindow] = useState<string | null>(null)
+  const [requestedSignIn, setRequestedSignIn] = useState(false)
+  const [doneScope, setDoneScope] = useState<string | undefined>()
+  const ownsSignIn = !doneScope || doneScope === paneId.split('::').slice(0, 2).join('::')
   useEffect(
     () =>
       window.cove.onBrowsersSigningIn((s) => {
         if (s.name !== browserName) return
         setSigningIn(!s.on ? 'no' : s.signedIn ? 'signed-in' : 'signing-in')
         setByHand(s.byHand === true)
+        setSignInWindow(s.on ? s.windowId : null)
+        setRequestedSignIn(!!s.requestedByScope)
+        setDoneScope(s.doneScope ?? s.requestedByScope)
       }),
     [browserName]
   )
@@ -82,16 +89,25 @@ export function ExternalBrowserPane({
       {signingIn !== 'no' && (
         <div className="external-pane-signin">
           <span>
-            {signingIn === 'signed-in'
-              ? `Saving your sign-in. ${browserName} closes in a moment and the agent carries on.`
-              : byHand
-                ? `${browserName} is open without the agent. Sign in there, then press I’m signed in or send a message. The agent waits until then.`
-                : `Sign in in the ${browserName} window. The agent carries on by itself once you have, or as soon as you send it a message.`}
+            {!ownsSignIn
+              ? `${browserName} is being used for a sign-in in another chat. The agent waits until it finishes.`
+              : signingIn === 'signed-in'
+                ? `Saving your sign-in. ${browserName} closes in a moment and the agent carries on.`
+                : byHand
+                  ? `${browserName} is open without the agent. Sign in there, then press I’m signed in. The agent waits until then.`
+                  : `Sign in in the ${browserName} window. The agent carries on once you have, or when you press I’m signed in.`}
+            {signingIn === 'signing-in' &&
+              ownsSignIn &&
+              requestedSignIn &&
+              ' You can also reply in the chat that requested this sign-in.'}
           </span>
-          {signingIn === 'signing-in' && (
+          {signingIn === 'signing-in' && ownsSignIn && (
             <button
               className="external-pane-btn"
-              onClick={() => void window.cove.browsersSignInDone()}
+              onClick={() => {
+                if (signInWindow)
+                  void window.cove.browsersSignInDone(browserId, signInWindow, paneId)
+              }}
             >
               I’m signed in
             </button>
