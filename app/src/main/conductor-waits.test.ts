@@ -6,6 +6,7 @@ import {
   noteWait,
   readWait,
   staleWaitLines,
+  waitOverOf,
   type WaitDeps
 } from './conductor-waits'
 
@@ -43,9 +44,9 @@ function harness(opts: Omit<Partial<WaitDeps>, 'facts'> & { facts?: Partial<Wait
 }
 
 describe('Superagent re-checks open waits', () => {
-  it('#233: a wait on beta.89 reaching the Mac, once the Mac runs beta.90: card flagged, agent told once', async () => {
+  it('#233: a wait on exact beta.90 reaching the Mac, once the Mac runs beta.90: card flagged, agent told once', async () => {
     const h = harness({ facts: { installed: '2.1.3-beta.90' } })
-    noteWait(h.deps, 'c233', { text: 'beta.89 (being prepared by #238) to reach your Mac' })
+    noteWait(h.deps, 'c233', { text: '2.1.3-beta.90 (being prepared by #238) to reach your Mac' })
     expect(await checkWaits(h.deps)).toEqual([
       { chatId: 'c233', did: 'met' },
       { chatId: 'c233', did: 'wake' }
@@ -58,7 +59,7 @@ describe('Superagent re-checks open waits', () => {
     expect(await checkWaits(h.deps)).toEqual([])
     expect(h.sent).toHaveLength(1)
     expect(staleWaitLines(h.deps, () => '#233 "Cut CPU"')[0]).toMatch(
-      /^- #233 "Cut CPU" waits on "beta\.89.*it already happened: this Mac runs 2\.1\.3-beta\.90.*Superagent told it\./
+      /^- #233 "Cut CPU" waits on "2\.1\.3-beta\.90.*it already happened: this Mac runs 2\.1\.3-beta\.90.*Superagent told it\./
     )
   })
 
@@ -83,7 +84,7 @@ describe('Superagent re-checks open waits', () => {
   it('no note while the agent works, has a hand mark or asks the person: it waits for the next look', async () => {
     let may = false
     const h = harness({ facts: { installed: '2.1.3-beta.90' }, mayTell: () => may })
-    noteWait(h.deps, 'a', { text: 'beta.89 to reach your Mac' })
+    noteWait(h.deps, 'a', { text: '2.1.3-beta.90 to reach your Mac' })
     await checkWaits(h.deps)
     expect(h.sent).toEqual([])
     expect(readWait(h.deps, 'a')?.over).toBeTruthy()
@@ -205,5 +206,59 @@ describe('a wait replaced while its facts are read is not written back', () => {
     swap = () => noteWait(h.deps, 'a', { text: 'Prod digest runs 15 Dec 07:09 + 08:09 UTC' })
     await checkWaits(h.deps)
     expect(readWait(h.deps, 'a')?.text).toBe('Prod digest runs 15 Dec 07:09 + 08:09 UTC')
+  })
+})
+
+describe('exact desktop evidence replaces old inferred facts', () => {
+  it('retracts a saved false release label offline without waking an agent', async () => {
+    const h = harness()
+    h.kv.set(
+      WAIT_KEY + 'a',
+      JSON.stringify({
+        spec: { kind: 'release', product: 'desktop', version: '2.1.39-beta.1' },
+        text: '2.1.39-beta.1 to be published',
+        since: 1_000,
+        over: { what: '2.1.39-beta.1 is out (this Mac runs 2.1.38)', stale: false, at: 1_000 },
+        wokeAt: 1_000
+      })
+    )
+    expect(waitOverOf(h.deps, 'a')).toBeUndefined()
+    expect(staleWaitLines(h.deps, () => 'agent')).toEqual([])
+    await checkWaits(h.deps)
+    expect(readWait(h.deps, 'a')?.over).toBeUndefined()
+    expect(staleWaitLines(h.deps, () => 'agent')).toEqual([])
+    expect(h.sent).toEqual([])
+  })
+  it('a draft does not wake; publication wakes once, never while the agent is working', async () => {
+    const publication = {
+      repository: 'owner/desktop',
+      version: '2.1.39-beta.1',
+      state: 'draft' as 'draft' | 'published',
+      checkedAt: 1_000,
+      publishedAt: '2027-01-01T10:00:00Z',
+      artifact: 'https://github.com/owner/desktop/releases/download/v2.1.39-beta.1/app.dmg'
+    }
+    let mayTell = false
+    const h = harness({
+      mayTell: () => mayTell,
+      facts: { desktopRepository: 'owner/desktop', desktopRelease: publication }
+    })
+    noteWait(h.deps, 'a', { text: '2.1.39-beta.1 to be published' })
+    await checkWaits(h.deps)
+    expect(readWait(h.deps, 'a')?.over).toBeUndefined()
+    publication.state = 'published'
+    await checkWaits(h.deps)
+    expect(readWait(h.deps, 'a')?.over?.what).toContain('was published in owner/desktop')
+    expect(h.sent).toEqual([])
+    mayTell = true
+    const facts = h.deps.facts
+    h.deps.facts = async (id) => {
+      const current = await facts(id)
+      return current ? { ...current, desktopRelease: null } : null
+    }
+    await checkWaits(h.deps)
+    await checkWaits(h.deps)
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0].text).not.toContain('this Mac runs')
   })
 })

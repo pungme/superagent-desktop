@@ -15,6 +15,7 @@
 import { execGit } from './git-read'
 import { buildHolding, readTestflightBuilds } from './testflight-builds'
 import { buildWordExact } from '../shared/testflight-build'
+import { desktopRepository, publicationReader } from './wait-publication'
 import {
   checkWait,
   inferWait,
@@ -84,12 +85,21 @@ export function readWait(d: Pick<WaitDeps, 'kvGet'>, chatId: string): OpenWait |
   }
 }
 
+/** Legacy version-order claims must not leak to a card before the first async recheck. */
+function trustedOver(w: OpenWait): boolean {
+  const desktop =
+    (w.spec.kind === 'release' && w.spec.product === 'desktop') ||
+    (w.spec.kind === 'person_action' && !!w.spec.version)
+  return !!w.over && (!desktop || !!w.over.exactEvidence)
+}
+
 /** The happened / stale note for a card, when its wait is over. */
 export function waitOverOf(
   d: Pick<WaitDeps, 'kvGet'>,
   chatId: string
 ): OpenWait['over'] | undefined {
-  return readWait(d, chatId)?.over
+  const w = readWait(d, chatId)
+  return w && trustedOver(w) ? w.over : undefined
 }
 
 /** One look at every open wait. Returns what it did, for tests and the log. */
@@ -131,15 +141,35 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
         d.kvSet(row.key, JSON.stringify(w))
       }
     }
+    // Old records inferred publication/installation from tags or a higher version. Retract
+    // those labels even when offline; never keep presenting the old unsupported claim.
+    const desktopWait =
+      (w.spec.kind === 'release' && w.spec.product === 'desktop') ||
+      (w.spec.kind === 'person_action' && !!w.spec.version)
+    if (desktopWait && w.over && !w.over.exactEvidence) {
+      delete w.over
+      delete w.wokeAt
+      d.kvSet(row.key, JSON.stringify(w))
+      d.changed(chatId)
+    }
     const c = checkWait(w.spec, facts)
     if ((c.status === 'met' || c.status === 'stale') && !w.over) {
-      w.over = { what: c.what, stale: c.status === 'stale', at: now }
+      w.over = {
+        what: c.what,
+        stale: c.status === 'stale',
+        at: now,
+        ...(desktopWait ? { exactEvidence: true as const } : {})
+      }
       d.kvSet(row.key, JSON.stringify(w))
       d.changed(chatId)
       d.log?.(chatId, `wait over (${c.status}): ${c.what}`)
       out.push({ chatId, did: c.status })
     }
-    const act = waitAction(w, c, now)
+    // A verified event remains fulfilled if the next network check is offline. The stored
+    // wording names when it was verified, rather than claiming current availability.
+    const confirmed =
+      desktopWait && w.over?.exactEvidence ? { status: 'met' as const, what: w.over.what } : c
+    const act = waitAction(w, confirmed, now)
     if (act === 'none' || !d.mayTell(chatId)) continue
     const text = act === 'wake' ? wakeText(w) : stillWaitingText(w)
     const sent = await d.send(chatId, text).catch(() => ({ ok: false }))
@@ -165,7 +195,7 @@ export function staleWaitLines(
   for (const row of d.kvByPrefix(WAIT_KEY)) {
     try {
       const w = JSON.parse(row.value) as OpenWait
-      if (!w.over) continue
+      if (!w.over || !trustedOver(w)) continue
       const name = nameOf(row.key.slice(WAIT_KEY.length))
       if (!name) continue
       lines.push(
@@ -192,32 +222,28 @@ function run(cmd: string, args: string[], cwd?: string): Promise<string | null> 
   })
 }
 
+export const desktopPublication = publicationReader(run)
+
 const releaseCache = new Map<
   string,
-  { at: number; tags: string[] | null; testflight: number | null; unnumbered: boolean }
+  { at: number; repository: string | null; testflight: number | null; unnumbered: boolean }
 >()
 
 /**
- * The project's release tags and newest numbered TestFlight build, from its repositories (cached
- * 3 min). `unnumbered`: a newer build is out whose number nothing here knows.
+ * The project's publication destination and newest numbered TestFlight build, from its repositories
+ * (cached 3 min). `unnumbered`: a newer build is out whose number nothing here knows.
  */
 export async function releaseFacts(
   repos: string[],
   now = Date.now()
-): Promise<{ tags: string[] | null; testflight: number | null; unnumbered: boolean }> {
+): Promise<{ repository: string | null; testflight: number | null; unnumbered: boolean }> {
   const key = repos.join('|')
   const hit = releaseCache.get(key)
   if (hit && now - hit.at < WAIT_TICK_MS) return hit
-  const tags: string[] = []
-  let any = false
+  const repository = await desktopRepository(repos, run)
   let testflight: number | null = null
   let unnumbered = false
   for (const repo of repos) {
-    const t = await run('git', ['-C', repo, 'tag', '--list', 'v*'])
-    if (t != null) {
-      any = true
-      tags.push(...t.split('\n').filter(Boolean))
-    }
     for (const base of ['origin/main', 'main']) {
       if ((await run('git', ['-C', repo, 'rev-parse', '--verify', '-q', base])) == null) continue
       const { shipped } = await readTestflightBuilds(repo, base, now)
@@ -227,7 +253,7 @@ export async function releaseFacts(
       break
     }
   }
-  const entry = { at: now, tags: any ? tags : null, testflight, unnumbered }
+  const entry = { at: now, repository, testflight, unnumbered }
   releaseCache.set(key, entry)
   return entry
 }

@@ -5,10 +5,9 @@ import {
   SOFT_RECHECK_MS,
   buildCommitIn,
   checkWait,
-  desktopReleased,
   inferWait,
   resolveUntil,
-  installedAtLeast,
+  installedExactly,
   parseWait,
   waitAction,
   wakeText,
@@ -38,14 +37,14 @@ describe('#233: "WAITING ON beta.89 (being prepared by #238) to reach your Mac",
     expect(inferWait(why)).toEqual({ kind: 'person_action', what: why, version: 'beta.89' })
   })
 
-  it('is over: this Mac runs beta.90', () => {
+  it('a newer install does not establish an ambiguous older install', () => {
     const c = checkWait(inferWait(why), facts())
-    expect(c).toEqual({ status: 'met', what: 'this Mac runs 2.1.3-beta.90 (beta.89 or newer)' })
+    expect(c).toEqual({ status: 'unknown' })
   })
 
-  it('still holds while the Mac runs beta.88', () => {
+  it('a bare beta remains unknown while the Mac runs beta.88', () => {
     expect(checkWait(inferWait(why), facts({ installed: '2.1.3-beta.88' }))).toEqual({
-      status: 'open'
+      status: 'unknown'
     })
   })
 
@@ -72,7 +71,10 @@ describe('#233: "WAITING ON beta.89 (being prepared by #238) to reach your Mac",
       since: 0,
       over: { what: 'beta.90 is out', stale: false, at: 1 }
     }
-    const met = checkWait(w.spec, facts())
+    const met = checkWait(
+      { kind: 'person_action', what: 'install', version: REAL.installed },
+      facts()
+    )
     expect(waitAction(w, met, 10)).toBe('wake')
     expect(waitAction({ ...w, wokeAt: 5 }, met, 10)).toBe('none')
     expect(wakeText(w)).toMatch(/^\[Conductor\] What you waited for happened: beta.90 is out/)
@@ -105,18 +107,13 @@ describe('waits Superagent can check', () => {
     })
   })
 
-  it('a desktop release, by full version or "beta.N" against the newest base', () => {
-    expect(desktopReleased('2.1.3-beta.89', REAL.tags)).toBe(true)
-    expect(desktopReleased('beta.90', REAL.tags)).toBe(true)
-    expect(desktopReleased('beta.91', REAL.tags)).toBe(false)
-    // A stable is newer than its betas.
-    expect(desktopReleased('2.1.3-beta.95', ['v2.1.3'])).toBe(true)
+  it('local release tags alone cannot establish publication', () => {
     expect(
       checkWait(
-        { kind: 'release', product: 'desktop', version: 'beta.91' },
+        { kind: 'release', product: 'desktop', version: '2.1.3-beta.89' },
         facts({ installed: null })
       )
-    ).toEqual({ status: 'open' })
+    ).toEqual({ status: 'unknown' })
   })
 
   it('a TestFlight build, from the newest "build N for TestFlight"', () => {
@@ -134,8 +131,8 @@ describe('waits Superagent can check', () => {
   })
 
   it('the installed version, a CI run, a time', () => {
-    expect(installedAtLeast('beta.90', '2.1.3-beta.90')).toBe(true)
-    expect(installedAtLeast('beta.91', '2.1.3-beta.90')).toBe(false)
+    expect(installedExactly('2.1.3-beta.90', '2.1.3-beta.90')).toBe(true)
+    expect(installedExactly('2.1.3-beta.91', '2.1.3-beta.90')).toBe(false)
     expect(
       checkWait(
         { kind: 'external', what: 'CI', ci_run: '123456789' },
