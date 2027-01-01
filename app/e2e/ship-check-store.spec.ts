@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { begin, panel } from './_app-start'
 import { inApp } from './_user-apps'
 import { checking, html, plain, serve, SHOTS, wait, type Check, type Reply, type Site } from './_ship-bad'
+import { pressAsk } from './stand-in'
 
 /** The seventh review: whatever the agent hands in, what was measured and what another check found stay as they are. */
 const THEMES = SHOTS ? (['light', 'dark'] as const) : (['light'] as const)
@@ -297,7 +298,7 @@ for (const theme of THEMES)
         await expect(card).not.toContainText(/this turn|This turn|index\.html|\/private/)
         expect(await fits()).toBe(true)
         await shoot('page-question')
-        await card.locator(button).click()
+        await pressAsk(card.locator(button))
         expect(await held).toMatch(says)
       }
       // A yes was for that one change. And a long path of any question stays in the card.
@@ -305,11 +306,11 @@ for (const theme of THEMES)
       await expect(card.getByTestId('guard-line')).toContainText('sometool --in=/', { timeout: 15_000 })
       expect(await fits()).toBe(true)
       await shoot('long-path')
-      await card.getByTestId('guard-allow-turn').click()
+      await pressAsk(card.getByTestId('guard-allow-turn'))
       await held
       const again = edit('index.html')
       await expect(card.getByTestId('guard-line')).toHaveText('Change the page of Ship check?', { timeout: 15_000 })
-      await card.locator('.perm-deny').click()
+      await pressAsk(card.locator('.perm-deny'))
       expect(await again).toContain('deny')
     } finally {
       await t.close()
