@@ -114,7 +114,6 @@ import {
   tabByNumber
 } from './chat-browser-tabs'
 import {
-  browserFor,
   browserName,
   closeExternalTab,
   externalBrowserForPane,
@@ -123,10 +122,7 @@ import {
   offerWithoutAgent,
   openExternalTab,
   switchExternalTab,
-  switchBrowser,
-  INCOGNITO_BROWSER,
-  scopeOfPane,
-  yourBrowser
+  scopeOfPane
 } from './external-browser'
 import { gitBranch } from './files'
 import { cutRepo } from './chat-copy'
@@ -134,14 +130,7 @@ import { isRepoSet, linkedRepos, setMembers } from './repo-set'
 import { pushOpenFile } from './companion'
 import { inToolCall } from './tool-call'
 import { requestApproval, requestApprovalOutcome } from './hooks'
-import {
-  decideBrowserUse,
-  lastUserMessage,
-  paneText,
-  refusedText,
-  switchLine,
-  switchedText
-} from './browser-ask'
+
 import { toolPreview } from './guardrail'
 import { UPLOAD_TOOL, approvedUpload, setUploadLook, uploadCard } from './upload-approval'
 import { readJsonBody, workspaceIdFromPane, broadcastToWindows } from './util'
@@ -1288,42 +1277,8 @@ function buildServer(
         const text = (t: string): { content: { type: 'text'; text: string }[] } => ({
           content: [{ type: 'text', text: t }]
         })
-        // One quiet line in this chat (window and phone), so the person sees the move.
-        const say = (line: string): void => {
-          if (!CHAT_ID) return
-          broadcastToWindows('chat:notice', { chatId: CHAT_ID, text: line })
-          void import('./companion/log')
-            .then(({ record }) => record(CHAT_ID, { kind: 'notice', text: line }))
-            .catch(() => {})
-        }
-        // This conversation only (its pane), never the whole project.
-        const scope = scopeOfPane(PANE_ID)
-        const current = browserFor(scope)
-        if (which === 'built-in') {
-          if (current !== 'builtin') {
-            await switchBrowser(scope, 'builtin')
-            say(switchLine(null, site))
-          }
-          return text("Browser tools now drive Superagent's built-in browser pane.")
-        }
-        if (namesIncognito(scope)) return text(INCOGNITO_BROWSER)
-        const id = current !== 'builtin' ? current : yourBrowser()
-        if (!id)
-          return text(
-            "Brave, Chrome and Edge aren't installed on this Mac, so the built-in browser is the " +
-              "only one available (Safari can't be driven). Tell the user one of those would let you " +
-              'use their logins.'
-          )
-        const name = browserName(id)
-        const decision = decideBrowserUse({ current, lastUserText: lastUserMessage(CHAT_ID) })
-        if (decision === 'pane') return text(paneText())
-        if (decision === 'refused') return text(refusedText(name))
-        if (id !== current) {
-          const r = await switchBrowser(scope, id)
-          if (!r.ok) return text(`Couldn't switch to ${name}: ${r.error}`)
-          say(switchLine(name, site))
-        }
-        return text(switchedText(name))
+        const { useBrowserForChat } = await import('./browser-use')
+        return text(await useBrowserForChat(scopeOfPane(PANE_ID), CHAT_ID, which, site))
       }
     )
   }

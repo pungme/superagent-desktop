@@ -28,20 +28,42 @@ export type BrowserUseDecision =
   /** Switch now. */
   | 'switch'
 
+const browserPreferences = new Map<string, string>()
+let preferenceStore: { get: (key: string) => string | null | undefined; set: (key: string, value: string) => void } | undefined
+/** Wired to the store at startup; restrictions survive a Superagent restart too. */
+export function setBrowserPreferenceStore(store: typeof preferenceStore): void { preferenceStore = store }
+const preferenceKey = (chatId: string): string => `browserPreference:${chatId}`
+function savedPreference(chatId: string): string | undefined {
+  const saved = preferenceStore?.get(preferenceKey(chatId))
+  return saved === 'refused' ? "Don't use my browser" : saved === 'pane' ? 'Stay in the built-in browser' : saved === 'yours' ? 'Use my browser' : undefined
+}
+/** A standing refusal/pane request survives unrelated messages, until an explicit contrary choice. */
+export function browserPreference(chatId: string | null): string | undefined {
+  return chatId ? browserPreferences.get(chatId) ?? savedPreference(chatId) ?? lastUserMessage(chatId) : undefined
+}
+export function clearBrowserPreference(chatId: string): void {
+  browserPreferences.set(chatId, 'Use my browser')
+  preferenceStore?.set(preferenceKey(chatId), 'yours')
+}
+
+export function noteBuiltinBrowserChoice(chatId: string): void {
+  browserPreferences.set(chatId, 'Stay in the built-in browser')
+  preferenceStore?.set(preferenceKey(chatId), 'pane')
+}
+
 export function decideBrowserUse(o: {
   /** This conversation's browser now: 'builtin' or the user's. */
   current: string
   /** The user's last message in this conversation, if one is known. */
   lastUserText: string | undefined
 }): BrowserUseDecision {
-  if (o.current !== 'builtin') return 'already'
   const t = o.lastUserText
   // Asking outright beats everything below.
   if (t && userAskedForTheirBrowser(t)) return 'switch'
   // "It's open in the superagent browser", "you are logged in here": the pane has it.
   if (t && userPointedAtPane(t)) return 'pane'
   if (t && userRefusedTheirBrowser(t)) return 'refused'
-  return 'switch'
+  return o.current !== 'builtin' ? 'already' : 'switch'
 }
 
 /** A browser named, or "my browser" and its kin. Edge only where it is the
@@ -69,7 +91,7 @@ export function userRefusedTheirBrowser(text: string): boolean {
 }
 
 const POINTS_AT_PANE =
-  /\bsuper\s?agent\s+browser\b|\bbuilt-?in\s+browser\b|\b(open|logged\s+in|signed\s+in)\b[^.!?\n]{0,20}\b(here|in\s+the\s+(pane|app))\b|\b(here|in\s+the\s+pane)\b[^.!?\n]{0,20}\b(open|logged\s+in|signed\s+in)\b/i
+  /\bsuper\s?agent\s+browser\b|\bbuilt[- ]?in\s+(browser|pane)\b|\bstay\b[^.!?\n]{0,20}\b(pane|here)\b|\b(open|logged\s+in|signed\s+in)\b[^.!?\n]{0,20}\b(here|in\s+the\s+(pane|app))\b|\b(here|in\s+the\s+pane)\b[^.!?\n]{0,20}\b(open|logged\s+in|signed\s+in)\b/i
 
 /**
  * Whether the user's message says the page is in Superagent's own pane: "in superagent browser",
@@ -124,6 +146,12 @@ export function noteUserMessage(
   if (!chatId) return false
   const t = String(text ?? '')
   if (isSystemNotice({ text: t, source }) || !!source || fromConductor(chatId, t)) return false
+  // Mentioning Brave in a question ("why did Brave fail?") is not a contrary choice.
+  if (userAskedForTheirBrowser(t) && /\b(use|open|switch|try|retry)\b[^.!?\n]{0,80}\b(brave|chrome|edge|browser)\b/i.test(t)) clearBrowserPreference(chatId)
+  else if (userPointedAtPane(t) || userRefusedTheirBrowser(t)) {
+    browserPreferences.set(chatId, t)
+    preferenceStore?.set(preferenceKey(chatId), userRefusedTheirBrowser(t) ? 'refused' : 'pane')
+  }
   lastUserText.set(chatId, t)
   return true
 }
@@ -135,6 +163,8 @@ export function lastUserMessage(chatId: string | null | undefined): string | und
 /** For tests. */
 export function resetBrowserAsk(): void {
   lastUserText.clear()
+  browserPreferences.clear()
+  preferenceStore = undefined
   conductorSends.clear()
 }
 

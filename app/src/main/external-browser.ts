@@ -1,3 +1,5 @@
+import { clearBrowserPreference, noteBuiltinBrowserChoice } from './browser-ask'
+import { browserProfileOwner, browserProfileOwnerGone } from './browser-profile-owner'
 import { bareAddress, bareText, hasLogin } from '../shared/bare-address'
 import {
   CLOUDFLARE_COOKIE,
@@ -265,7 +267,12 @@ export async function switchBrowser(
   if (id !== 'builtin' && namesIncognito(scope)) return { ok: false, error: INCOGNITO_BROWSER }
   if (!installedBrowsers().some((b) => b.id === id)) return { ok: false, error: 'Not installed' }
   setBrowserFor(scope, id)
-  if (opts.userInitiated) allowBrowserReopen(id)
+  if (opts.userInitiated) {
+    allowBrowserReopen(id)
+    const chatId = scope.split('::')[1] ?? scope
+    if (id === 'builtin') noteBuiltinBrowserChoice(chatId)
+    else clearBrowserPreference(chatId)
+  }
   forgetExternalPages(scope)
   broadcastToWindows('browsers:changed', { scope, id })
   if (id === 'builtin' || !opts.open) return { ok: true }
@@ -282,7 +289,10 @@ export async function switchBrowser(
   }
 }
 
+const selectionVersions = new Map<string, number>()
+export function browserSelectionVersion(scope: string): number { return selectionVersions.get(scope) ?? 0 }
 export function setBrowserFor(scope: string, id: BrowserId): void {
+  selectionVersions.set(scope, browserSelectionVersion(scope) + 1)
   kvSet(kvKey(scope), id)
 }
 
@@ -690,6 +700,10 @@ export async function stopBrowser(id: BrowserId): Promise<boolean> {
 const closedByUser = new Map<BrowserId, number>()
 const starting = new Map<BrowserId, Promise<BrowserConnection>>()
 const startupFailures = new Map<BrowserId, Error>()
+const failedOwners = new Map<BrowserId, string>()
+// Shared across chats and both agent/Conductor entry points. Two retries, then a person must act.
+const retryBudget = new Map<BrowserId, { used: number; failedAt: number }>()
+const RETRY_PAUSES = [5_000, 30_000]
 const readyConnections = new WeakSet<BrowserConnection>()
 const watchedConnections = new WeakSet<BrowserConnection>()
 /** Connections intentionally stopped to give the profile to the person. */
@@ -701,7 +715,41 @@ export function allowBrowserReopen(id?: BrowserId): void {
     closedByUser.delete(id)
     // An explicit browser choice can retry; an unrelated user message cannot.
     startupFailures.delete(id)
+    failedOwners.delete(id)
+    retryBudget.delete(id)
   } else closedByUser.clear()
+}
+
+/** An explicit agent switch gets a bounded retry; ordinary browser steps never clear failures. */
+export async function retryBrowserForAgent(id: BrowserId): Promise<boolean> {
+  if (closedByUser.has(id)) throw userClosedError(id)
+  if (signingIn.has(id)) throw new Error(`${browserName(id)} is open for sign-in. Wait for the person to finish.`)
+  const pending = starting.get(id)
+  if (pending) { await pending; return true }
+  if (!startupFailures.has(id)) return false
+  if (startupFailures.has(id)) {
+    const budget = retryBudget.get(id) ?? { used: 0, failedAt: Date.now() }
+    if (budget.used >= RETRY_PAUSES.length)
+      throw new Error(`${browserName(id)} still cannot start after two retries. Retries are stopped. Ask the person to resolve any browser dialog or quit the earlier Superagent browser window, then reply here.`)
+    const remaining = RETRY_PAUSES[budget.used] - (Date.now() - budget.failedAt)
+    if (remaining > 0)
+      throw new Error(`${browserName(id)} is paused after a failed start. Wait ${Math.ceil(remaining / 1000)} seconds before calling browser_use again.`)
+    // Reserve synchronously before awaiting: 20 chats cannot each buy a launch.
+    budget.used++
+    retryBudget.set(id, budget)
+    startupFailures.delete(id)
+    failedOwners.delete(id)
+  }
+  await ensureRunning(id)
+  return true
+}
+
+function rememberStartupFailure(id: BrowserId, error: Error, owner?: string | null): void {
+  startupFailures.set(id, error)
+  const budget = retryBudget.get(id) ?? { used: 0, failedAt: 0 }
+  budget.failedAt = Date.now()
+  retryBudget.set(id, budget)
+  if (owner) failedOwners.set(id, owner)
 }
 
 function userClosedError(id: BrowserId): Error {
@@ -716,7 +764,14 @@ export async function ensureRunning(id: BrowserId): Promise<BrowserConnection> {
   const pending = starting.get(id)
   if (pending) return pending
   const failure = startupFailures.get(id)
-  if (failure) throw failure
+  if (failure) {
+    // One automatic recovery only when a positively identified earlier holder has gone.
+    // An ambiguous/missing lock never grants repeated attempts after a generic failure.
+    const owner = failedOwners.get(id)
+    if (!owner || !browserProfileOwnerGone(owner)) throw failure
+    failedOwners.delete(id)
+    startupFailures.delete(id)
+  }
   const attempt = startBrowser(id)
   starting.set(id, attempt)
   try {
@@ -758,6 +813,12 @@ async function startBrowser(id: BrowserId): Promise<BrowserConnection> {
   const bin = executablePath(id)
   if (!bin) throw new Error(`${browserName(id)} isn't installed.`)
   const profile = profileDir(id)
+  const owner = browserProfileOwner(profile)
+  if (owner) {
+    const error = new Error(`${browserName(id)} is already running with Superagent's browser profile, but this session cannot connect to it. Quit that earlier browser window when you are ready; Superagent will try once after it closes. Your everyday browser is separate.`)
+    rememberStartupFailure(id, error, owner)
+    throw error
+  }
   mkdirSync(profile, { recursive: true })
   const proc = spawn(
     bin,
@@ -830,13 +891,15 @@ async function waitForBrowser(id: BrowserId, conn: BrowserConnection): Promise<B
     // alone, and don't let tool retries launch it repeatedly if it exits.
     const error = new Error(
       `${browserName(id)} didn't answer during startup. Automatic retries are paused. ` +
-        'Ask the user to resolve any browser dialog, then explicitly choose this browser again. ' +
-        'Do not retry or switch browsers on their behalf without their go.'
+        'Resolve any browser dialog or quit an earlier Superagent browser window, then reply in this chat. ' +
+        'An explicit browser_use can retry twice, with a pause; ordinary browser steps stay paused.'
     )
-    startupFailures.set(id, error)
+    rememberStartupFailure(id, error, conn.closed ? browserProfileOwner(profileDir(id)) : undefined)
     throw error
   }
   readyConnections.add(conn)
+  retryBudget.delete(id)
+  failedOwners.delete(id)
   return conn
 }
 

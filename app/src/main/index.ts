@@ -170,7 +170,7 @@ import {
   agentPidsOf,
   listSessions as listAgentSessions
 } from './agent'
-import { noteUserMessage } from './browser-ask'
+import { setBrowserPreferenceStore, noteUserMessage } from './browser-ask'
 import { loopFor, registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
 import { startGitReads } from './git-read'
@@ -251,7 +251,8 @@ import {
   registerExternalBrowserIpc,
   closeExternalBrowsers,
   finishSignIn,
-  allowBrowserReopen
+  allowBrowserReopen,
+  browserFor
 } from './external-browser'
 import { registerSignInsIpc } from './sign-ins'
 import { registerResetIpc } from './reset'
@@ -983,20 +984,20 @@ app.whenReady().then(async () => {
   // a login shell), so the first open and the phone's sessions have it.
   ipcMain.handle('agy:models', () => agyModels())
   setTimeout(() => void agyModels(), 8_000)
+  setBrowserPreferenceStore({ get: kvGet, set: kvSet })
   registerExternalBrowserIpc(icon)
-  agentBus.on('user', () => {
-    // A browser the user closed may be opened again once they speak: they are back.
-    allowBrowserReopen()
-  })
   // What the user last said in each chat: their own "use my Brave" lets the
   // agent's browser_use switch without asking first (browser-ask.ts).
   agentBus.on(
     'user',
-    ({ chatId, text, source }: { chatId?: string; text?: string; source?: string }) => {
+    ({ chatId, workspaceId, text, source }: { chatId?: string; workspaceId?: string; text?: string; source?: string }) => {
       // A message from the user, on the Mac or the phone, means they're back from any sign-in
       // window: hand the browser back to the agent without being asked. Only their own: with agents
       // running, a notice or a Conductor's send closed the window while they were still typing in it.
-      if (noteUserMessage(chatId, text, source)) finishSignIn()
+      if (noteUserMessage(chatId, text, source)) {
+        finishSignIn()
+        if (workspaceId && chatId) allowBrowserReopen(browserFor(`${workspaceId}::${chatId}`))
+      }
       // The person's own words (not a Conductor send or a [Superagent] notice): their click on "Stop".
       if (chatId) notePersonMessage(chatId, String(text ?? ''), source)
     }
