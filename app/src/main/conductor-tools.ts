@@ -313,6 +313,7 @@ import {
   noteWait,
   readWait,
   releaseFacts,
+  desktopPublication,
   staleWaitLines,
   waitOverOf,
   type WaitDeps
@@ -3628,12 +3629,16 @@ async function waitFactsFor(chatId: string): Promise<WaitFacts | null> {
   const sha =
     w && (w.spec.kind === 'external' || w.spec.kind === 'other') ? buildCommitIn(w.spec.what) : null
   const built = sha ? await buildOfCommit(projectRepos(ws?.path ?? null), sha) : null
+  const publication = w?.spec.kind === 'release' && w.spec.product === 'desktop'
+    ? await desktopPublication(w.spec.repository ?? rel.repository, w.spec.version) : null
   return {
     now: Date.now(),
     builtIn: () => built,
     agent: (ref) => agentWhere(info.workspaceId, ref),
-    desktopTags: rel.tags,
+    desktopRepository: w?.spec.kind === 'release' ? w.spec.repository ?? rel.repository : rel.repository,
+    desktopRelease: publication,
     testflight: rel.testflight,
+    testflightBuilt: rel.built,
     testflightUnnumbered: rel.unnumbered,
     installed: installedVersion(),
     ciRun: () => ci

@@ -13,12 +13,15 @@
  * No Electron and no conductor-tools import: the store, the facts and the send are handed in.
  */
 import { execGit } from './git-read'
+import { GH_CANDIDATES } from './pr-autofix'
 import { buildHolding, readTestflightBuilds } from './testflight-builds'
 import { buildWordExact } from '../shared/testflight-build'
+import { desktopRepository, publicationReader } from './wait-publication'
 import {
   checkWait,
   inferWait,
   resolveUntil,
+  settleWait,
   stillWaitingText,
   waitAction,
   wakeText,
@@ -58,12 +61,14 @@ export function noteWait(
     d.kvDel(WAIT_KEY + chatId)
     return
   }
-  const spec = timed(w.spec ?? inferWait(w.text), w.text, d.now())
+  const spec = timed(w.spec ? settleWait(w.spec, w.text) : inferWait(w.text), w.text, d.now())
   const prev = readWait(d, chatId)
   // The same wait said again keeps its age (the 2 h soft re-check counts from the first time) and
   // its marks, so a wake or a "still waiting?" is not sent twice for one wait.
   const same = prev && JSON.stringify(prev.spec) === JSON.stringify(spec)
-  const next: OpenWait = same ? { ...prev!, text: w.text } : { spec, text: w.text, since: d.now() }
+  const next: OpenWait = same
+    ? { ...prev!, text: w.text }
+    : { spec, text: w.text, since: d.now(), settled: true }
   d.kvSet(WAIT_KEY + chatId, JSON.stringify(next))
 }
 
@@ -75,13 +80,43 @@ function timed(spec: WaitSpec, text: string, since: number): WaitSpec {
   return at == null ? spec : { ...spec, at }
 }
 
+const isIos = (s: WaitSpec): boolean => s.kind === 'release' && s.product === 'ios'
+
+/**
+ * A row from a version that did not tell iPhone versions apart ("TestFlight 1.0.5" stood as the desktop's
+ * 1.0.5) is read from its words once more. What was said of the wrong product goes with it. One kept since
+ * is `settled`: what the agent gave is never overruled.
+ */
+function readAgain(w: OpenWait): OpenWait {
+  if (w.settled) return w
+  const now = inferWait(w.text)
+  const other =
+    needsProof(w.spec) &&
+    needsProof(now) &&
+    now.version === w.spec.version?.replace(/^v/i, '') &&
+    isIos(now) !== isIos(w.spec)
+  if (!other) return { ...w, settled: true }
+  const { over: _, wokeAt: __, ...rest } = w
+  return { ...rest, spec: now, settled: true }
+}
+
+/** A wait on a version or a build: over only with evidence for exactly that one. */
+function needsProof(s: WaitSpec): s is Extract<WaitSpec, { kind: 'release' | 'person_action' }> {
+  return s.kind === 'release' || (s.kind === 'person_action' && !!s.version)
+}
+
 export function readWait(d: Pick<WaitDeps, 'kvGet'>, chatId: string): OpenWait | null {
   try {
     const raw = d.kvGet(WAIT_KEY + chatId)
-    return raw ? (JSON.parse(raw) as OpenWait) : null
+    return raw ? readAgain(JSON.parse(raw) as OpenWait) : null
   } catch {
     return null
   }
+}
+
+/** Legacy version-order claims must not leak to a card before the first async recheck. */
+function trustedOver(w: OpenWait): boolean {
+  return !!w.over && (!needsProof(w.spec) || !!w.over.exactEvidence)
 }
 
 /** The happened / stale note for a card, when its wait is over. */
@@ -89,7 +124,8 @@ export function waitOverOf(
   d: Pick<WaitDeps, 'kvGet'>,
   chatId: string
 ): OpenWait['over'] | undefined {
-  return readWait(d, chatId)?.over
+  const w = readWait(d, chatId)
+  return w && trustedOver(w) ? w.over : undefined
 }
 
 /** One look at every open wait. Returns what it did, for tests and the log. */
@@ -98,8 +134,10 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
   for (const row of d.kvByPrefix(WAIT_KEY)) {
     const chatId = row.key.slice(WAIT_KEY.length)
     let w: OpenWait
+    let old: OpenWait
     try {
-      w = JSON.parse(row.value) as OpenWait
+      old = JSON.parse(row.value) as OpenWait
+      w = readAgain(old)
     } catch {
       d.kvDel(row.key)
       continue
@@ -115,6 +153,10 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
     // look takes the new one; writing this copy back would undo it.
     if (d.kvGet(row.key) !== row.value) continue
     const now = d.now()
+    if (w !== old) {
+      d.kvSet(row.key, JSON.stringify(w))
+      if (old.over && !w.over) d.changed(chatId)
+    }
     // A time wait kept before its exact moment was worked out (it was read as "today"): work it
     // out now from its words and when it was said, and take back an "already happened" that was
     // given before that moment (WD-374, 2026-12-14).
@@ -131,15 +173,34 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
         d.kvSet(row.key, JSON.stringify(w))
       }
     }
+    // Old records inferred publication/installation from tags or a higher version. Retract
+    // those labels even when offline; never keep presenting the old unsupported claim.
+    const proven = needsProof(w.spec)
     const c = checkWait(w.spec, facts)
+    if (proven && w.over && !w.over.exactEvidence) {
+      delete w.over
+      // Told, and true by today's proof too: not told a second time.
+      if (c.status !== 'met') delete w.wokeAt
+      d.kvSet(row.key, JSON.stringify(w))
+      d.changed(chatId)
+    }
     if ((c.status === 'met' || c.status === 'stale') && !w.over) {
-      w.over = { what: c.what, stale: c.status === 'stale', at: now }
+      w.over = {
+        what: c.what,
+        stale: c.status === 'stale',
+        at: now,
+        ...(proven ? { exactEvidence: true as const } : {})
+      }
       d.kvSet(row.key, JSON.stringify(w))
       d.changed(chatId)
       d.log?.(chatId, `wait over (${c.status}): ${c.what}`)
       out.push({ chatId, did: c.status })
     }
-    const act = waitAction(w, c, now)
+    // A verified event remains fulfilled if the next network check is offline. The stored
+    // wording names when it was verified, rather than claiming current availability.
+    const confirmed =
+      proven && w.over?.exactEvidence ? { status: 'met' as const, what: w.over.what } : c
+    const act = waitAction(w, confirmed, now)
     if (act === 'none' || !d.mayTell(chatId)) continue
     const text = act === 'wake' ? wakeText(w) : stillWaitingText(w)
     const sent = await d.send(chatId, text).catch(() => ({ ok: false }))
@@ -164,8 +225,8 @@ export function staleWaitLines(
   const lines: string[] = []
   for (const row of d.kvByPrefix(WAIT_KEY)) {
     try {
-      const w = JSON.parse(row.value) as OpenWait
-      if (!w.over) continue
+      const w = readAgain(JSON.parse(row.value) as OpenWait)
+      if (!w.over || !trustedOver(w)) continue
       const name = nameOf(row.key.slice(WAIT_KEY.length))
       if (!name) continue
       lines.push(
@@ -180,54 +241,62 @@ export function staleWaitLines(
 
 // ---- facts from git and gh, cached (cheap: at most one look per project every few minutes) ----
 
-const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
-function run(cmd: string, args: string[], cwd?: string): Promise<string | null> {
+function start(cmd: string, args: string[], cwd?: string): Promise<{ out: string | null; missing: boolean }> {
+  // Read at each call: an app started from Finder gets its PATH after this file is loaded.
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' }
   return new Promise((resolve) => {
-    execGit(
-      cmd,
-      args,
-      { cwd, timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV },
-      (err, out) => resolve(err ? null : out)
+    execGit(cmd, args, { cwd, timeout: 8000, maxBuffer: 2 << 20, env }, (err, out) =>
+      resolve({ out: err ? null : out, missing: err?.code === 'ENOENT' })
     )
   })
 }
+/** A read with git or gh; null when it failed. `gh` is looked for where it is installed, not only on PATH. */
+async function run(cmd: string, args: string[], cwd?: string): Promise<string | null> {
+  for (const bin of cmd === 'gh' ? GH_CANDIDATES : [cmd]) {
+    const r = await start(bin, args, cwd)
+    if (!r.missing) return r.out
+  }
+  return null
+}
 
-const releaseCache = new Map<
-  string,
-  { at: number; tags: string[] | null; testflight: number | null; unnumbered: boolean }
->()
+export const desktopPublication = publicationReader(run)
+
+interface ReleaseFacts {
+  repository: string | null
+  testflight: number | null
+  /** Numbers Xcode Cloud's own success stands behind. */
+  built: number[]
+  unnumbered: boolean
+}
+const releaseCache = new Map<string, ReleaseFacts & { at: number }>()
 
 /**
- * The project's release tags and newest numbered TestFlight build, from its repositories (cached
- * 3 min). `unnumbered`: a newer build is out whose number nothing here knows.
+ * The project's publication destination and newest numbered TestFlight build, from its repositories
+ * (cached 3 min). `unnumbered`: a newer build is out whose number nothing here knows.
  */
 export async function releaseFacts(
   repos: string[],
   now = Date.now()
-): Promise<{ tags: string[] | null; testflight: number | null; unnumbered: boolean }> {
+): Promise<ReleaseFacts> {
   const key = repos.join('|')
   const hit = releaseCache.get(key)
   if (hit && now - hit.at < WAIT_TICK_MS) return hit
-  const tags: string[] = []
-  let any = false
+  const repository = await desktopRepository(repos, run)
   let testflight: number | null = null
+  const built: number[] = []
   let unnumbered = false
   for (const repo of repos) {
-    const t = await run('git', ['-C', repo, 'tag', '--list', 'v*'])
-    if (t != null) {
-      any = true
-      tags.push(...t.split('\n').filter(Boolean))
-    }
     for (const base of ['origin/main', 'main']) {
       if ((await run('git', ['-C', repo, 'rev-parse', '--verify', '-q', base])) == null) continue
       const { shipped } = await readTestflightBuilds(repo, base, now)
       const numbered = shipped.find((b) => b.number != null)
       if (numbered) testflight = Math.max(testflight ?? 0, numbered.number!)
+      for (const b of shipped) if (b.archived && b.number != null) built.push(b.number)
       if (shipped.length && shipped[0].number == null) unnumbered = true
       break
     }
   }
-  const entry = { at: now, tags: any ? tags : null, testflight, unnumbered }
+  const entry = { at: now, repository, testflight, built, unnumbered }
   releaseCache.set(key, entry)
   return entry
 }
@@ -274,9 +343,8 @@ export async function ciRunState(
   const hit = ciCache.get(id)
   if (hit && now - hit.at < WAIT_TICK_MS) return hit.state
   let state: 'running' | 'success' | 'failure' | null = null
-  for (const gh of ['gh', `${process.env.HOME}/.local/bin/gh`, '/opt/homebrew/bin/gh']) {
-    const out = await run(gh, ['run', 'view', id, '--json', 'status,conclusion'], cwd)
-    if (out == null) continue
+  const out = await run('gh', ['run', 'view', id, '--json', 'status,conclusion'], cwd)
+  if (out != null) {
     try {
       const j = JSON.parse(out) as { status?: string; conclusion?: string }
       state =
@@ -284,7 +352,6 @@ export async function ciRunState(
     } catch {
       state = null
     }
-    break
   }
   ciCache.set(id, { at: now, state })
   return state

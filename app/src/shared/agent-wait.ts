@@ -12,8 +12,16 @@
 export type WaitSpec =
   /** Another agent of the project finishing: "#238", "WD-299". */
   | { kind: 'agent'; agent: string }
-  /** A release being published: desktop "2.1.3-beta.90" / "beta.90", iOS TestFlight build "233". */
-  | { kind: 'release'; product: 'desktop' | 'ios'; version: string }
+  /** A release being published: desktop "2.1.3-beta.90" / "beta.90", iOS TestFlight build "233" or
+   *  app version "1.0.5". */
+  | {
+      kind: 'release'
+      product: 'desktop' | 'ios'
+      version: string
+      repository?: string
+      /** The tool named no product: the wait's own words decide it (`productSaid`). */
+      guessed?: true
+    }
   /** Something the person does; checkable when it names a desktop version ("restart into beta.90"). */
   | { kind: 'person_action'; what: string; version?: string }
   /** Outside the Mac: Apple review, a CI run (checkable by its run id), a deploy. */
@@ -27,6 +35,53 @@ export type WaitSpec =
 const clip = (s: unknown, n: number): string =>
   typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : ''
 
+/** A store, a review or a build service: a version in the same clause is theirs, the Mac app's too. */
+const CHANNEL =
+  /\b(?:test ?flight|(?:mac )?app ?stores?|play ?store|google play|review(?:s|ed|ers?|ing)?|apple|google|xcode|testers?)\b/gi
+/** Another app than the desktop's. */
+const DEVICE =
+  /\b(?:(?:i|ipad|watch|tv|vision)os|i?phones?|ipads?|watch(?:es)?|android|mobile|companion)\b/gi
+const DESKTOP = /\b(?:desktop|mac(?:s|os|book)?)\b/gi
+/** Where one thing ends and the next begins; a bracket only after the version ("2.1.39 (the iPhone is done)"). */
+const CLAUSE =
+  /[,;]|[.!?]\s|\b(?:then|so|before|after|and|while|because|but|once|when|until)\b|\b(?:is|are|was|were) (?:out|done|ready|finished|over|live|through)\b/gi
+
+const found = (re: RegExp, text: string): { from: number; to: number }[] =>
+  [...text.matchAll(re)].map((m) => ({ from: m.index, to: m.index + m[0].length }))
+
+/**
+ * Whose version the words speak of. Only a desktop one can be proven out here, so in doubt it is not
+ * the desktop's: a wrong "ios" means one question to the agent, a wrong "desktop" a false "it is out".
+ */
+function productSaid(text: string, version: string): 'desktop' | 'ios' {
+  // Apple takes no "-beta.N" version.
+  if (/\bbeta[. ]?\d/i.test(version)) return 'desktop'
+  // "Mac App Store" is the store, not a Mac.
+  const channels = found(CHANNEL, text)
+  const others = [...channels, ...found(DEVICE, text)]
+  if (!others.length) return 'desktop'
+  const macs = found(DESKTOP, text).filter(
+    (m) => !channels.some((c) => m.from >= c.from && m.to <= c.to)
+  )
+  const at = text.indexOf(version)
+  if (!macs.length || at < 0) return 'ios'
+  const end = at + version.length
+  const left = Math.max(0, ...found(CLAUSE, text.slice(0, at)).map((c) => c.to))
+  const after = text.slice(end)
+  const right =
+    end + Math.min(after.length, ...[CLAUSE, /\(/g].flatMap((re) => found(re, after).map((c) => c.from)))
+  if (channels.some((c) => c.from >= left && c.to <= right)) return 'ios'
+  const near = (all: { from: number; to: number }[]): number =>
+    Math.min(...all.map((w) => (w.to <= at ? at - w.to : w.from - end)))
+  return near(macs) < near(others) ? 'desktop' : 'ios'
+}
+
+/** The build number an iOS wait names ("233", "build 233"); null for an app version like "1.0.5". */
+function iosBuild(version: string): number | null {
+  const m = /^(?:test ?flight\s+)?(?:build\s*)?#?(\d+)$/i.exec(version.trim())
+  return m ? Number(m[1]) || null : null
+}
+
 /** A `wait` input from the tool, checked; null when it is not one. */
 export function parseWait(input: unknown): WaitSpec | null {
   if (!input || typeof input !== 'object') return null
@@ -38,15 +93,26 @@ export function parseWait(input: unknown): WaitSpec | null {
     }
     case 'release': {
       const version = clip(o.version, 40)
-      const product =
-        o.product === 'ios' || /testflight|ios|build/i.test(String(o.product ?? ''))
-          ? 'ios'
-          : 'desktop'
-      return version ? { kind: 'release', product, version } : null
+      const said = clip(o.product, 40)
+      const product = /build/i.test(said)
+        ? 'ios'
+        : productSaid(`${said} ${said ? '' : clip(o.what, 200)} ${version}`, version)
+      const repository = clip(o.repository, 200)
+      return version
+        ? {
+            kind: 'release',
+            product,
+            version,
+            ...(repository ? { repository } : {}),
+            ...(said || product === 'ios' ? {} : { guessed: true as const })
+          }
+        : null
     }
     case 'person_action': {
       const what = clip(o.what, 200)
-      const version = clip(o.version, 40)
+      // The version of an iPhone app says nothing about the app on this Mac.
+      const given = clip(o.version, 40)
+      const version = productSaid(what, given) === 'desktop' ? given : ''
       return what || version
         ? {
             kind: 'person_action',
@@ -81,8 +147,10 @@ export function describeWait(w: WaitSpec): string {
       return `${/^\d+$/.test(w.agent) ? '#' + w.agent : w.agent} to finish`
     case 'release':
       return w.product === 'ios'
-        ? `TestFlight build ${w.version}`
-        : `desktop ${w.version} to be published`
+        ? iosBuild(w.version) != null
+          ? `TestFlight build ${w.version}`
+          : `iOS ${w.version} to be published`
+        : `${w.guessed ? '' : 'desktop '}${w.version} to be published`
     case 'person_action':
       return w.what
     case 'external':
@@ -94,45 +162,40 @@ export function describeWait(w: WaitSpec): string {
   }
 }
 
-/** A desktop version as numbers: "2.1.3-beta.90" → [2,1,3,90]; a stable sorts after its betas. */
-export function versionKey(v: string, base?: number[]): number[] | null {
-  const t = v.trim().replace(/^v/i, '')
-  const full = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/i.exec(t)
-  if (full) {
-    const [, a, b, c, beta] = full
-    return [Number(a), Number(b), Number(c), beta != null ? Number(beta) : Number.MAX_SAFE_INTEGER]
+/** Full desktop versions only; a bare beta does not identify a unique deliverable. */
+export function desktopVersion(value: string): string | null {
+  const version = value.trim().replace(/^v/i, '').toLowerCase()
+  return /^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version) ? version : null
+}
+
+/** Exact installed version; a newer build does not prove the requested install happened. */
+export function installedExactly(version: string, installed: string | null): boolean | null {
+  const have = installed && desktopVersion(installed)
+  const want = desktopVersion(version)
+  return have && want ? have === want : null
+}
+
+/** Whether the installed app is past `version`: the person skipped it, so it may never be installed. */
+function installedPast(version: string, installed: string | null): boolean {
+  const key = (v: string | null): number[] | null => {
+    const m = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec((v && desktopVersion(v)) || '')
+    // A stable sorts after its betas.
+    return m && [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? Number(m[4]) : Infinity]
   }
-  // "beta.90" alone: the newest base this project releases.
-  const bare = /^beta\.?\s*(\d+)$/i.exec(t)
-  if (bare && base) return [base[0], base[1], base[2], Number(bare[1])]
-  return null
+  const want = key(version)
+  const have = key(installed)
+  if (!want || !have) return false
+  const at = want.findIndex((n, i) => n !== have[i])
+  return at >= 0 && have[at] > want[at]
 }
 
-function cmp(a: number[], b: number[]): number {
-  for (let n = 0; n < Math.max(a.length, b.length); n++) {
-    const d = (a[n] ?? 0) - (b[n] ?? 0)
-    if (d) return d
-  }
-  return 0
-}
-
-/** Whether `version` is out, given the project's release tags (newest first or in any order). */
-export function desktopReleased(version: string, tags: string[]): boolean | null {
-  const keys = tags.map((t) => versionKey(t)).filter((k): k is number[] => !!k)
-  if (!keys.length) return null
-  const newest = keys.reduce((a, b) => (cmp(a, b) >= 0 ? a : b))
-  const want = versionKey(version, newest)
-  if (!want) return null
-  return keys.some((k) => cmp(k, want) >= 0)
-}
-
-/** Whether the installed desktop app is at least `version`. */
-export function installedAtLeast(version: string, installed: string | null): boolean | null {
-  if (!installed) return null
-  const have = versionKey(installed)
-  if (!have) return null
-  const want = versionKey(version, have)
-  return want ? cmp(have, want) >= 0 : null
+export interface DesktopPublication {
+  repository: string
+  version: string
+  checkedAt: number
+  state: 'draft' | 'published' | 'unavailable'
+  publishedAt?: string
+  artifact?: string
 }
 
 /** A desktop version named in prose: "2.1.3-beta.90", "v2.1.3", "beta.89", "beta 89". */
@@ -153,12 +216,13 @@ export function inferWait(text: string): WaitSpec {
   const timed = /^\s*time\s*:\s*(?:[^,;]*?\b)?(\d{1,2}:\d{2})\b/i.exec(t)
   if (timed) return { kind: 'time', until: timed[1] }
   const tf =
-    /\btestflight\b[^.]{0,30}?\b(?:build\s*)?(\d{2,5})\b|\bbuild\s*(\d{2,5})\b[^.]{0,30}\btestflight\b/i.exec(
+    /\btestflight\b[^.]{0,30}?\b(?:build\s*)?(\d{2,5})\b(?!\.\d)|\bbuild\s*(\d{2,5})\b[^.]{0,30}\btestflight\b/i.exec(
       t
     )
   if (tf) return { kind: 'release', product: 'ios', version: tf[1] ?? tf[2] }
   const version = versionIn(t)
   if (version) {
+    if (productSaid(t, version) === 'ios') return { kind: 'release', product: 'ios', version }
     if (
       /\b(?:reach(?:es)? (?:your|the) mac|restart|relaunch|install|update|on your mac|you (?:run|are on)|your mac (?:is|runs))\b/i.test(
         t
@@ -178,14 +242,26 @@ export function inferWait(text: string): WaitSpec {
   return { kind: 'other', what: t }
 }
 
+/** A wait as it is kept: a product the tool left open is settled by the wait's words. */
+export function settleWait(w: WaitSpec, text: string): WaitSpec {
+  if (w.kind !== 'release' || !w.guessed) return w
+  const { guessed: _, ...rest } = w
+  return { ...rest, product: productSaid(text, w.version) }
+}
+
 export interface WaitFacts {
   now: number
   /** Where another agent of the project stands; 'gone' when no agent has that number or key. */
   agent: (ref: string) => 'working' | 'waiting' | 'done' | 'closed' | 'gone' | 'unknown'
-  /** The project's desktop release tags ("v2.1.3-beta.90"); null when unknown. */
-  desktopTags: string[] | null
+  /** Legacy tags accepted as input but never treated as publication evidence. */
+  desktopTags?: string[] | null
+  /** Exact publication in the selected repository; absent/offline means unknown. */
+  desktopRelease?: DesktopPublication | null
+  desktopRepository?: string | null
   /** The newest TestFlight build number published (a number its repo's titles name). */
   testflight: number | null
+  /** Numbers of builds Xcode Cloud finished: the title named the number, its archive succeeded. */
+  testflightBuilt?: number[]
   /** A newer build is out whose number is not known: a higher number may be out already. */
   testflightUnnumbered?: boolean
   /** The desktop app the person runs now. */
@@ -246,28 +322,45 @@ export function checkWait(w: WaitSpec, f: WaitFacts): WaitCheck {
     }
     case 'release': {
       if (w.product === 'ios') {
-        const n = Number(w.version.replace(/\D/g, ''))
-        if (!n || f.testflight == null) return { status: 'unknown' }
-        return f.testflight >= n
-          ? { status: 'met', what: `TestFlight build ${f.testflight} is out` }
-          : { status: f.testflightUnnumbered ? 'unknown' : 'open' }
+        // An app version ("1.0.5") is not a build number, and nothing here can prove it is out.
+        const n = iosBuild(w.version)
+        if (!n) return { status: 'unknown' }
+        if (f.testflightBuilt?.includes(n))
+          return { status: 'met', what: `Xcode Cloud finished TestFlight build ${n}` }
+        // This number or a higher one in a commit's title proves no publication.
+        if (f.testflight == null || f.testflight >= n || f.testflightUnnumbered)
+          return { status: 'unknown' }
+        return { status: 'open' }
       }
-      const out = f.desktopTags ? desktopReleased(w.version, f.desktopTags) : null
-      // The person already runs it (or newer): it is out, whatever the tags here say.
-      const have = installedAtLeast(w.version, f.installed)
-      if (out || have)
+      const release = f.desktopRelease
+      const repository = w.repository ?? f.desktopRepository
+      const version = desktopVersion(w.version)
+      if (
+        !repository ||
+        !release ||
+        release.repository.toLowerCase() !== repository.toLowerCase() ||
+        release.version !== version ||
+        !version ||
+        !Number.isFinite(release.checkedAt) ||
+        release.checkedAt > f.now ||
+        f.now - release.checkedAt >= 3 * 60_000
+      )
+        return { status: 'unknown' }
+      if (release.state === 'published' && release.artifact && release.publishedAt)
         return {
           status: 'met',
-          what: `${w.version} is out${f.installed ? ` (this Mac runs ${f.installed})` : ''}`
+          what: `${release.version} was published in ${release.repository} (verified ${new Date(release.checkedAt).toISOString()}; ${release.artifact})`
         }
-      return out === false ? { status: 'open' } : { status: 'unknown' }
+      return { status: 'open' }
     }
     case 'person_action': {
       if (!w.version) return { status: 'unknown' }
-      const have = installedAtLeast(w.version, f.installed)
-      if (have)
-        return { status: 'met', what: `this Mac runs ${f.installed} (${w.version} or newer)` }
-      return have === false ? { status: 'open' } : { status: 'unknown' }
+      const have = installedExactly(w.version, f.installed)
+      if (have) return { status: 'met', what: `this Mac runs ${f.installed}` }
+      // Past it is no proof it was installed, nor that it still will be: the agent is asked once.
+      return have === false && !installedPast(w.version, f.installed)
+        ? { status: 'open' }
+        : { status: 'unknown' }
     }
     case 'external': {
       const built = buildWait(w.what, f)
@@ -374,8 +467,10 @@ export interface OpenWait {
   /** The agent's own words for it. */
   text: string
   since: number
+  /** Its product was told apart when it was kept; a row without it is from an older version. */
+  settled?: true
   /** Set once it happened (met) or can no longer happen (stale). */
-  over?: { what: string; stale: boolean; at: number }
+  over?: { what: string; stale: boolean; at: number; exactEvidence?: true }
   /** When the agent was told it happened (once). */
   wokeAt?: number
   /** When it was asked "still waiting?" (free text, once). */

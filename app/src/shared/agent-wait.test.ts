@@ -5,10 +5,9 @@ import {
   SOFT_RECHECK_MS,
   buildCommitIn,
   checkWait,
-  desktopReleased,
   inferWait,
   resolveUntil,
-  installedAtLeast,
+  installedExactly,
   parseWait,
   waitAction,
   wakeText,
@@ -38,14 +37,14 @@ describe('#233: "WAITING ON beta.89 (being prepared by #238) to reach your Mac",
     expect(inferWait(why)).toEqual({ kind: 'person_action', what: why, version: 'beta.89' })
   })
 
-  it('is over: this Mac runs beta.90', () => {
+  it('a newer install does not establish an ambiguous older install', () => {
     const c = checkWait(inferWait(why), facts())
-    expect(c).toEqual({ status: 'met', what: 'this Mac runs 2.1.3-beta.90 (beta.89 or newer)' })
+    expect(c).toEqual({ status: 'unknown' })
   })
 
-  it('still holds while the Mac runs beta.88', () => {
+  it('a bare beta remains unknown while the Mac runs beta.88', () => {
     expect(checkWait(inferWait(why), facts({ installed: '2.1.3-beta.88' }))).toEqual({
-      status: 'open'
+      status: 'unknown'
     })
   })
 
@@ -72,7 +71,10 @@ describe('#233: "WAITING ON beta.89 (being prepared by #238) to reach your Mac",
       since: 0,
       over: { what: 'beta.90 is out', stale: false, at: 1 }
     }
-    const met = checkWait(w.spec, facts())
+    const met = checkWait(
+      { kind: 'person_action', what: 'install', version: REAL.installed },
+      facts()
+    )
     expect(waitAction(w, met, 10)).toBe('wake')
     expect(waitAction({ ...w, wokeAt: 5 }, met, 10)).toBe('none')
     expect(wakeText(w)).toMatch(/^\[Conductor\] What you waited for happened: beta.90 is out/)
@@ -105,24 +107,23 @@ describe('waits Superagent can check', () => {
     })
   })
 
-  it('a desktop release, by full version or "beta.N" against the newest base', () => {
-    expect(desktopReleased('2.1.3-beta.89', REAL.tags)).toBe(true)
-    expect(desktopReleased('beta.90', REAL.tags)).toBe(true)
-    expect(desktopReleased('beta.91', REAL.tags)).toBe(false)
-    // A stable is newer than its betas.
-    expect(desktopReleased('2.1.3-beta.95', ['v2.1.3'])).toBe(true)
+  it('local release tags alone cannot establish publication', () => {
     expect(
       checkWait(
-        { kind: 'release', product: 'desktop', version: 'beta.91' },
+        { kind: 'release', product: 'desktop', version: '2.1.3-beta.89' },
         facts({ installed: null })
       )
-    ).toEqual({ status: 'open' })
+    ).toEqual({ status: 'unknown' })
   })
 
-  it('a TestFlight build, from the newest "build N for TestFlight"', () => {
-    expect(checkWait({ kind: 'release', product: 'ios', version: '233' }, facts())).toMatchObject({
-      status: 'met'
+  it('a TestFlight build: only Xcode Cloud finishing that number, never a number in a title', () => {
+    const wait = { kind: 'release', product: 'ios', version: '233' } as const
+    expect(checkWait(wait, facts({ testflightBuilt: [233] }))).toEqual({
+      status: 'met',
+      what: 'Xcode Cloud finished TestFlight build 233'
     })
+    for (const f of [{}, { testflight: 233 }, { testflightBuilt: [240] }, { testflight: null }])
+      expect(checkWait(wait, facts(f))).toEqual({ status: 'unknown' })
     expect(checkWait({ kind: 'release', product: 'ios', version: '241' }, facts())).toEqual({
       status: 'open'
     })
@@ -134,8 +135,8 @@ describe('waits Superagent can check', () => {
   })
 
   it('the installed version, a CI run, a time', () => {
-    expect(installedAtLeast('beta.90', '2.1.3-beta.90')).toBe(true)
-    expect(installedAtLeast('beta.91', '2.1.3-beta.90')).toBe(false)
+    expect(installedExactly('2.1.3-beta.90', '2.1.3-beta.90')).toBe(true)
+    expect(installedExactly('2.1.3-beta.91', '2.1.3-beta.90')).toBe(false)
     expect(
       checkWait(
         { kind: 'external', what: 'CI', ci_run: '123456789' },
@@ -173,6 +174,90 @@ describe('waits Superagent can check', () => {
     })
     expect(inferWait("Apple's review")).toMatchObject({ kind: 'external' })
     expect(inferWait('a reply from Zoltan')).toMatchObject({ kind: 'other' })
+  })
+
+  it.each([
+    ['TestFlight 1.0.5 to be published', '1.0.5'],
+    ['iOS 1.0.5 on the App Store', '1.0.5'],
+    ['App Store release of v1.1.0', '1.1.0'],
+    ['iOS 1.0.20 to go out on TestFlight', '1.0.20'],
+    ['TestFlight 10.2.0 to process', '10.2.0'],
+    ['the person to install TestFlight 1.0.5 on the iPhone', '1.0.5']
+  ])('"%s" is an iOS wait, never met by the desktop app of that number', (text, version) => {
+    const spec = inferWait(text)
+    expect(spec).toEqual({ kind: 'release', product: 'ios', version })
+    const release = {
+      repository: 'owner/desktop',
+      version,
+      state: 'published' as const,
+      checkedAt: facts().now,
+      publishedAt: '2026-01-01T10:00:00Z',
+      artifact: 'https://github.com/owner/desktop/releases/download/x/app.dmg'
+    }
+    const all = facts({
+      installed: version,
+      testflight: 999,
+      testflightBuilt: [105, 110, 1020],
+      desktopRepository: 'owner/desktop',
+      desktopRelease: release
+    })
+    expect(checkWait(spec, all)).toEqual({ status: 'unknown' })
+  })
+
+  it.each([
+    "Apple's review of 1.1.0",
+    'App Review to pass 1.1.0',
+    '1.1.0 to come out of review',
+    'Xcode Cloud to archive 1.1.0',
+    'the phone app 1.1.0 to go live',
+    '1.1.0 to reach the iPhones',
+    'the Watch app 1.1.0',
+    'Android 1.1.0 on Google Play',
+    'external testers to get 1.1.0',
+    // A Mac app at Apple is not the download on GitHub.
+    "Apple's review of the Mac app 1.1.0",
+    'the Mac App Store to show 1.1.0',
+    '1.1.0 to reach your Mac from TestFlight',
+    'the Mac to install the iPhone app 1.1.0'
+  ])('"%s" is not the desktop release', (text) => {
+    expect(inferWait(text)).toEqual({ kind: 'release', product: 'ios', version: '1.1.0' })
+  })
+
+  it.each([
+    ['desktop 2.1.39 to be published, then the iPhone build', '2.1.39'],
+    ['the iPhone fix needs desktop 2.1.39 to be published', '2.1.39'],
+    ["after Apple's review, desktop 2.1.39 to be published", '2.1.39'],
+    ['once TestFlight is out the Mac app 2.1.39 to be published', '2.1.39'],
+    ['Mac 2.1.39 to be published (TestFlight has it)', '2.1.39'],
+    ['the iPhone fix needs 2.1.39-beta.1 to be published', '2.1.39-beta.1'],
+    ['2.1.39 to be published', '2.1.39']
+  ])('"%s" is the desktop release, the iPhone beside it or not', (text, version) => {
+    expect(inferWait(text)).toEqual({ kind: 'release', product: 'desktop', version })
+  })
+
+  it('an install on this Mac that mentions the iPhone keeps its version', () => {
+    const what = 'restart the Mac into 2.1.39 so the iPhone reconnects'
+    const spec = { kind: 'person_action', what, version: '2.1.39' }
+    expect(inferWait(what)).toEqual(spec)
+    expect(parseWait(spec)).toEqual(spec)
+  })
+
+  it('the same from the tool, and a desktop beta beside the iPhone stays a desktop wait', () => {
+    for (const product of ['TestFlight', 'App Store', 'iPhone'])
+      expect(parseWait({ kind: 'release', product, version: '1.0.5' })).toMatchObject({
+        product: 'ios'
+      })
+    expect(parseWait({ kind: 'release', version: 'TestFlight 1.0.5' })).toMatchObject({
+      product: 'ios'
+    })
+    expect(
+      parseWait({ kind: 'person_action', what: 'install TestFlight 1.0.5', version: '1.0.5' })
+    ).toEqual({ kind: 'person_action', what: 'install TestFlight 1.0.5' })
+    expect(inferWait('2.1.39-beta.1 to be published, then the iPhone build')).toEqual({
+      kind: 'release',
+      product: 'desktop',
+      version: '2.1.39-beta.1'
+    })
   })
 
   it('parses the tool’s wait', () => {

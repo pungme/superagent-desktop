@@ -31,6 +31,8 @@ export interface TestflightBuild {
   number?: number
   /** Only beside `number`: the app's version, when the title names that too. */
   version?: string
+  /** Xcode Cloud's archive of this very commit succeeded; absent when only a title names the build. */
+  archived?: true
   /** False: only a title says so (GitHub could not be asked), nobody saw the build succeed. */
   sure: boolean
 }
@@ -117,6 +119,7 @@ export function testflightBuilds(i: {
         at: c.at,
         number,
         ...(version ? { version } : {}),
+        ...(state === 'success' ? { archived: true as const } : {}),
         sure: true
       })
     } else if (!state && !i.asked && isReleaseTitle(c)) {
