@@ -163,6 +163,27 @@ try {
     assert.equal(await page.locator('.mock').getAttribute('data-step'), 'launch-start', 'it moved on under the pointer')
     await context.close(); results.push('Carousel: arrows both ways, a click on a neighbour, three clicks in a hurry, stays under the pointer; later slides are fetched after the first plays')
   })(),
+  ...[390, 320].map(async width => {
+    // Further down: no whole Mac window on a phone. Each picture has its own small one, and the drawings show a part at a time.
+    const context = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2 }), page = await context.newPage(), errors = []
+    page.on('pageerror', e => errors.push(e.message)); await page.goto(url)
+    for (const img of await page.locator('.why-grid picture img, .shot-frame img').all()) {
+      await img.evaluate(e => { e.loading = 'eager'; return e.decode() })
+      const [src, w] = await img.evaluate(e => [e.currentSrc, e.getBoundingClientRect().width])
+      assert.match(src, /-phone-light-/); assert.ok(w >= width * .93, `${src} is ${w}px wide at ${width}`)
+    }
+    for (const name of ['conductor', 'worktrees', 'simulator', 'agents']) {
+      const scales = await page.evaluate(name => { const g = window.__gfx[name], s = document.querySelector(`[data-g="${name}"] .gfx-stage`), all = []
+        for (let t = 0; t <= g.end; t += 100) { g.seek(t); all.push(new DOMMatrix(getComputedStyle(s).transform).a) } return all }, name)
+      assert.ok(Math.min(...scales) >= (width / 390) * .8, `${name} too small to read at ${width}: ${Math.min(...scales)}`)
+    }
+    // Turned on its side and back: the whole window, then a part again.
+    const scale = () => page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('[data-g="conductor"] .gfx-stage')).transform))
+    await page.setViewportSize({ width: 844, height: 390 }); await page.waitForTimeout(300); assert.equal((await scale()).e, 0)
+    await page.setViewportSize({ width, height: 844 }); await page.waitForTimeout(300); assert.ok((await scale()).e < 0)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.deepEqual(errors, [])
+    await context.close(); results.push(`${width}px: every picture further down is its phone one, the drawings can be read, turning the phone works`)
+  }),
   // One whole loop in real time, every frame, all sizes and themes side by side.
   ...[1440, 1024, 390, 360].flatMap(width => ['light', 'dark'].map(async theme => {
     const context = await browser.newContext({ viewport: { width, height: 1700 }, colorScheme: theme }), page = await context.newPage(), errors = []
