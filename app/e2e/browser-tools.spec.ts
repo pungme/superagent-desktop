@@ -113,6 +113,13 @@ const pay = `<!doctype html><title>Pay</title><body style="margin:4px;font:13px 
 const leave = `<!doctype html><title>Leaving</title><input aria-label="Draft"><a href="/">Home</a>
 <script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'unsaved' })</script>`
 
+/** An ordinary page: a form, a text of several lines, a button and a link, and what the page heard. */
+const keys = `<!doctype html><title>Keys</title><form id="s" action="/found"><input name="q" aria-label="Search"><button>Go</button></form>
+<form onsubmit="event.preventDefault()"><textarea id="t"></textarea></form>
+<button id="b" type="button" onclick="this.textContent='pressed ' + (window.n = (window.n || 0) + 1)">Press me</button>
+<input id="k" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.value = 'own' }">
+<a id="a" href="/leave">On</a>`
+
 /** Call one of the agent's tools, the way Claude Code does over HTTP. */
 async function tool(name: string, args: Record<string, unknown> = {}): Promise<string> {
   const res = await fetch(
@@ -198,7 +205,7 @@ test.beforeAll(async () => {
   otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}/`
   site = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' })
-    res.end(req.url === '/inner' ? inner : req.url === '/leave' ? leave : page())
+    res.end(req.url === '/inner' ? inner : req.url === '/leave' ? leave : /^\/(keys|found)/.test(req.url!) ? keys : page())
   })
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
   siteUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
@@ -447,6 +454,33 @@ test('hover opens a menu, and a drag moves a slider and a card', async () => {
   await tool('browser_drag', { fromText: 'Card to move', toText: 'Done column' })
   expect(await text('dnd')).toBe('dropped in done')
   expect(await js("document.getElementById('card').parentElement.id")).toBe('done')
+})
+
+test('Return does what it does for a person: sends the form, presses the button, starts a line', async () => {
+  const focus = (id: string): Promise<unknown> => js(`(document.querySelector('${id}').focus(), 1)`)
+  await tool('browser_navigate', { url: `${siteUrl}keys` })
+  await focus('#b')
+  await tool('browser_press_key', { key: 'Enter' })
+  expect(await text('b')).toBe('pressed 1')
+  await tool('browser_press_key', { key: 'Space' })
+  expect(await text('b')).toBe('pressed 2')
+  await focus('#t')
+  await tool('browser_type', { text: 'one' })
+  await tool('browser_press_key', { key: 'Enter' })
+  await tool('browser_type', { text: 'two' })
+  expect(await js("document.querySelector('#t').value")).toBe('one\ntwo')
+  // A page that takes the key for itself still can.
+  await focus('#k')
+  await tool('browser_press_key', { key: 'Enter' })
+  expect(await js("document.querySelector('#k').value + location.pathname")).toBe('own/keys')
+  await focus('[name=q]')
+  await tool('browser_type', { text: 'tea' })
+  await tool('browser_press_key', { key: 'Enter' })
+  await expect.poll(() => js('location.pathname + location.search')).toBe('/found?q=tea')
+  await focus('#a')
+  await tool('browser_press_key', { key: 'Enter' })
+  await expect.poll(() => js('location.pathname')).toBe('/leave')
+  await tool('browser_navigate', { url: siteUrl })
 })
 
 test('back, forward and reload, and a page that asks before it lets go', async () => {

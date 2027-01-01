@@ -92,6 +92,12 @@ person's click only. A line drawn by us names the site; Esc always leaves; a que
 
 Test trap: `BrowserWindow.getAllWindows()[0]` is the newest window, so an open pop-up takes the main window's place.
 
+**Return in the agent's browser** (`pressKeyInner` in `main/automation.ts`, 2026-12-31). `browser_press_key Enter` sent the key without its
+character, and a page acts on the character: Return in a field sent no form and Return on a button pressed nothing. It carries it now, as
+Space did. So for every agent Return can send a form, order or delete, just as `browser_click` on the button can; nothing new asks first.
+On a page with a guard (`guardReturn`, Ship check) key and character stay apart: `rawKeyDown`, then
+the guard looks at what has the focus, then the character only if it says yes. Never one `keyDown` with text there: it sends before the guard looks. Test: "Return does what it does for a person" in `e2e/browser-tools.spec.ts`.
+
 ## An address typed with a name and password (2026-12-31)
 
 `http://name:password@site/` signs in and is kept without them. `main/typed-login.ts` (`loadAddress`) loads the bare

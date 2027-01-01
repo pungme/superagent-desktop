@@ -2021,27 +2021,30 @@ async function pressKeyInner(paneId: string, key: string): Promise<string> {
   }
   const k = codes[key]
   if (!k) throw new Error(`Unsupported key "${key}" (supported: ${Object.keys(codes).join(', ')})`)
-  // Space is the one key here that also writes a character.
+  // These two carry a character. A page acts on it, not on the key alone: without it Return in a field never sent the
+  // form, and Return on a button never pressed it.
+  const char = key === 'Space' ? ' ' : key === 'Enter' ? '\r' : ''
   const name = key === 'Space' ? ' ' : key
-  const guard = key === 'Enter' || key === 'Space' ? returnGuards.get(paneId) : undefined
+  const guard = char ? returnGuards.get(paneId) : undefined
   // Those two press the button in focus.
-  if (key === 'Enter' || key === 'Space') await holdFileWindows(paneId, page)
+  if (char) await holdFileWindows(paneId, page)
   await asAgent(
     paneId,
     () =>
       page.sendCommand('Input.dispatchKeyEvent', {
-        type: key === 'Space' && !guard ? 'keyDown' : 'rawKeyDown',
+        // With a guard the key goes alone, and its character only after the guard looked.
+        type: char && !guard ? 'keyDown' : 'rawKeyDown',
         windowsVirtualKeyCode: k.keyCode,
         code: k.code,
         key: name,
-        ...(key === 'Space' && !guard ? { text: ' ' } : {})
+        ...(char && !guard ? { text: char, unmodifiedText: char } : {})
       }),
     'keydown'
   )
   try {
     // Its character, which presses what is in focus, only once that was looked at after the key went down.
     if (guard && (await guard.before(key)))
-      await page.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: key === 'Space' ? ' ' : '\r' })
+      await page.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: char })
   } finally {
     await asAgent(
       paneId,

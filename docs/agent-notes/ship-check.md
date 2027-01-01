@@ -192,11 +192,11 @@ with two planted bugs. The store pictures: `SHIP=<SHIP_SHOTS>/entries.json CATAL
 No test shows what a real agent does. **Run hidden specs one after another, not side by side**: side by side a copy sometimes never starts.
 `toolsOf` starts the agent as a window's own, which writes no chat: to test what stands in the chat, start with the field.
 
-## Joining with Return for all agents (37c2acfa, branch `return-key-sends-forms`)
+## Joined with Return for all agents (branch `return-key-join`, from 37c2acfa)
 
-It conflicts with this in `pressKeyInner` (`automation.ts`). For a guarded pane the key and its character must stay apart: `rawKeyDown`, then the
-guard, then the character. "keyDown with text" there sends the form before the guard looks. So `type: char && !guard ? 'keyDown' : 'rawKeyDown'`, and
-`text` only without a guard. Run `ship-check-return.spec.ts` again on the joined code.
+Every agent's Return now carries its character in one `keyDown` (`pressKeyInner`, `automation.ts`). For a guarded pane key and character stay
+apart: `rawKeyDown`, then the guard, then the character. "keyDown with text" there sends the form before the guard looks. Run
+`ship-check-return.spec.ts` after any change there.
 
 ## Joined with the agent store (3ec001fc)
 
