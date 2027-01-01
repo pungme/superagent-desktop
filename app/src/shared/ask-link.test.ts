@@ -399,3 +399,16 @@ describe('#109 → #293: any message the person types after it takes the questio
     expect(v.state).toBe('gone')
   })
 })
+
+describe('a Conductor’s fact never takes a question away', () => {
+  // A rule that read "settles your question" closed the person's own release question (review of 09c32170).
+  it('"settles your question", then "Done.": the release question still stands', () => {
+    const asks = askThread([
+      { kind: 'assistant', text: 'Ready.\n\n```ask\n{"question":"Release beta.18 now?","options":[{"label":"Release it"},{"label":"Not yet"}]}\n```', at: 1 },
+      { kind: 'user', conductor: true, text: 'A fact that settles your question about the build number: beta.17 is taken. The release itself needs pung’s go.', at: 2 },
+      { kind: 'assistant', text: 'Done.', at: 3 }
+    ])
+    expect(asks).toHaveLength(1)
+    expect(asks[0].closed).toBeUndefined()
+  })
+})

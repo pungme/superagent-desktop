@@ -582,6 +582,21 @@ test('real data: an agent marked by hand keeps its question in the card; Decide 
       await shoot(`marked-${m}`)
       expect((await seen(i))?.state).toBe(shown[m])
     }
+    // A permission an agent marked Later holds: in the card, once, first in line; the question's place is kept.
+    const push = tool(agents[0], 'permission_prompt', { tool_name: 'Bash', input: { command: 'git push origin marked-later' } })
+    await waiting(page, 1)
+    await expect.poll(async () => (await page.evaluate(async (w) => (await window.cove.conductorDecisions(w))!.open.filter((s) => s.approval).map((s) => s.chatId), d.ws)), { timeout: 15_000 }).toEqual([agents[0]])
+    await page.locator(`[data-testid="conductor-session"][data-chat="${agents[0]}"]:visible`).getByTestId('conductor-decide').first().click()
+    await expect(card).toHaveAttribute('data-decision', 'permission')
+    await expect(card).toContainText('marked-later')
+    await page.waitForTimeout(900)
+    await shoot('marked-later-permission')
+    await card.getByTestId('approval-strip-deny').click()
+    expect(await push).toContain('deny')
+    await expect.poll(waits, { timeout: 15_000 }).toEqual(marks.map(question).sort())
+    await page.locator(`[data-testid="conductor-session"][data-chat="${agents[3]}"]:visible`).getByTestId('conductor-decide').first().click()
+    await expect(card).toContainText(question('waiting'))
+    await page.waitForTimeout(900)
     // Answered in the card, and withdrawn by the agent: neither comes back, the others stay.
     await card.getByRole('button', { name: /The short one/ }).click()
     await expect.poll(waits, { timeout: 15_000 }).toEqual(marks.slice(0, 3).map(question).sort())

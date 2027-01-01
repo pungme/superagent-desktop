@@ -186,6 +186,28 @@ export function phoneFeed(feed: DecisionFeed): PhoneDecisions {
   return { v: 1, open: inOrder(open).map(({ kind: _kind, ...rest }) => rest) }
 }
 
+/**
+ * What the phone's Live Activity counts as "needs you": what stands in the phone's list, in its order, so it never says
+ * "finished" while a question is there. Left out on purpose: the question of an agent the PERSON put on Later (`later`):
+ * they said "not now", and the Lock Screen keeps to it; the list still has it. A Later, Waiting or Not finished that the
+ * Conductor or Superagent set is not theirs, and counts. An agent that needs the person for something the list does not
+ * hold (an expired sign-in) counts too.
+ */
+export function needsPerson(
+  feed: DecisionFeed,
+  sessions: readonly Pick<ConductorSession, 'chatId' | 'state'>[],
+  later: (chatId: string) => boolean
+): { chatId: string; request?: string }[] {
+  const listed = phoneFeed(feed).open
+  const rest = sessions.filter((s) => s.state === 'needs-you' && !listed.some((d) => d.chatId === s.chatId))
+  return [
+    ...listed
+      .filter((d) => !later(d.chatId))
+      .map((d) => ({ chatId: d.chatId, ...(d.approval ? { request: d.approval.requestId } : {}) })),
+    ...rest.map((s) => ({ chatId: s.chatId }))
+  ]
+}
+
 /** How a decision ended. `by`: here (this window), a phone, or nobody (it went away). */
 export interface Settled {
   text: string
