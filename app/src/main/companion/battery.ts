@@ -42,24 +42,40 @@ const same = (a: WireBattery | null, b: WireBattery | null): boolean =>
   a === b || (!!a && !!b && a.percent === b.percent && a.pluggedIn === b.pluggedIn)
 
 let last: WireBattery | null = null
+let lastAt = -Infinity
 let timer: ReturnType<typeof setInterval> | null = null
+let tell: (b: WireBattery | null) => void = () => undefined
 
 /** A reading taken elsewhere (a phone just connected), so the watcher only tells of changes. */
 export function noteBattery(b: WireBattery | null): void {
   last = b
+  lastAt = Date.now()
+}
+
+/** The last reading, while it can be called current; undefined: not read lately (the Mac slept, nobody looked). */
+export function latestBattery(): WireBattery | null | undefined {
+  const age = Date.now() - lastAt
+  return age >= 0 && age <= 2.5 * EVERY_MS ? last : undefined
+}
+
+/** For the Live Activity, which has no phone connected: a reading of this minute. `now`: whatever its age. */
+export async function freshBattery(now = false): Promise<void> {
+  const age = Date.now() - lastAt
+  if (now || age < 0 || age >= EVERY_MS) await checkBattery(tell)
 }
 
 /** Look now; `push` is called when the level or the plug changed. */
 export async function checkBattery(push: (b: WireBattery | null) => void): Promise<void> {
   const b = await readWireBattery()
-  if (same(b, last)) return
-  last = b
-  push(b)
+  const was = last
+  noteBattery(b)
+  if (!same(b, was)) push(b)
 }
 
-/** Keep looking, but only while a phone is there to see it. */
+/** Keep looking, but only while a phone is there to see it (connected, or showing a Live Activity). */
 export function watchBattery(phones: () => number, push: (b: WireBattery | null) => void): void {
   if (timer) return
+  tell = push
   timer = setInterval(() => {
     if (phones() > 0) void checkBattery(push)
   }, EVERY_MS)

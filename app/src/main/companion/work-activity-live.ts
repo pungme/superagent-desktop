@@ -5,6 +5,7 @@ import { hasPendingGate, hookBus } from '../hooks'
 import { conductorOfMain, conductorOfWorker } from '../conductor-store'
 import { getChat, getDb, isIncognitoChat, kvDel, kvGet, kvSet } from '../store'
 import { conductorChangedStamp } from '../util'
+import { freshBattery, latestBattery } from './battery'
 import { connLog } from './conn-log'
 import { listDevices } from './devices'
 import { protect, unprotect } from './identity'
@@ -154,6 +155,7 @@ export function startWorkActivity(
       items: () => items,
       finished: (chat, at) => tools!.finishedAt(chat, at),
       push,
+      battery: latestBattery,
       paired: (id) => listDevices().some((d) => d.id === id),
       save: (regs) =>
         kvSet(
@@ -189,18 +191,35 @@ export function startWorkActivity(
   setInterval(look, LOOK_MS).unref?.()
   powerMonitor.on('suspend', () => workActivityLeaving())
   powerMonitor.on('resume', () => {
-    dirty = true
-    try {
-      dirty = w.back()
-    } catch {
-      // the next look says it
-    }
+    // The battery from before the sleep is not today's: read it, then speak.
+    void freshBattery(true)
+      .catch(() => undefined)
+      .then(() => {
+        dirty = true
+        dirty = w.back()
+      })
+      .catch(() => undefined) // the next look says it
   })
+  // The charger went in or out: known now, not at the next minute.
+  const plug = (): void => {
+    if (w.active)
+      void freshBattery(true).then(
+        () => (dirty = true),
+        () => undefined
+      )
+  }
+  powerMonitor.on('on-ac', plug)
+  powerMonitor.on('on-battery', plug)
   onLink(() => {
     w.linked()
     dirty = true
   })
   watchForSuspend(() => w.jumped())
+}
+
+/** Is there a phone that shows a card? Then the battery is looked at, connected or not. */
+export function workActivityCards(): number {
+  return work?.active ? 1 : 0
 }
 
 /** Superagent quits: said while the relay link is still up. */
@@ -230,6 +249,7 @@ export async function workActivityRpc(
   await conductor?.catch(() => undefined)
   if (!work || !tools)
     return { ok: false, error: { code: 'unavailable', message: 'not ready yet' } }
+  if (method !== 'activity.forget') await freshBattery().catch(() => undefined)
   switch (method) {
     case 'activity.facts':
       return {

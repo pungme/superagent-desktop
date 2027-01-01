@@ -1,0 +1,23 @@
+{
+  "key": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws=",
+  "nonce": "BQUFBQUFBQUFBQUF",
+  "facts": {
+    "needsYou": 0,
+    "working": 3,
+    "ready": 2,
+    "at": 1900000000000,
+    "until": 1900000600000,
+    "since": 1899999000000,
+    "more": {
+      "projects": 2,
+      "longest": 1899999000000
+    },
+    "mac": {
+      "battery": {
+        "percent": 64,
+        "pluggedIn": false
+      }
+    }
+  },
+  "sealed": "BQUFBQUFBQUFBQUFxEYXF+SWfuJIT67NqTvbECa3IeHZ1JqpcS+FK7Ec/wXaI8t1vfYnpU6TPEoup38nzgA8ZuhDlSeo7rWBz2DnpyZG7mcgI7GKJWCQeFkk+3VoU2/IfHaOsPezMZzFn91mlwfot5Zti4TFgFTVBzD9cYBM6D9ifkJ3JVFLAMRBD8EE6x36TJh0RGBQ89DBYd9YWBuGEyGeq15saOlTEZ8xDy/BqW2Hhfw2zrErh3MEmAgEukwPfcF/Oo5/0JbQHV/EonmP8b6uoomghyaR1Mi8grgfL3BT1IWRxcmhhlyDPFaIXea4V7AzL6II0JhtLZmIwM7S1EN7rbNoKMZIXBeQVGvsLXbsSwHsgqNFC6xk6dIwoezmoh8MCxsmXnpNInhSBnvREIezpwNdRhEQ9RXHHUQGdmt0+fOw+oCFcSYN6cIBLaRdt9+HduEgVCUr//zCqEECS6/TNmpETnT2OdRM3/6JssroZikYGiXkDaKGfyH1L2u1hbvT6N1yxvJMCyK5BobivzdoShKkYaHqrX3whC1jNDOBeSUyMeKkRbcSMGxKKJw0mZleX/Hl6EgP6ol4/NVnuqb17TLZr4pOL3EWWNeKp/gNesHDGnL7GreH6jcuy4tuntPy3r8r8FJhOn+cTr06FEEHZlFajKZrjj0es97a6yPfwWUQK18Vj8BQkwDbBF3jyTu4c9JnrSYan5cvaW7DdpLZzqnSEfqTwOZMq2ufLfIkb9ItZsPU0L/gTxlld8X9kYTPXT81VUdHrm+v3kObZ/CFC/MQUwsX7Me0qRQ5dBkobdGYOdTQH6bYR0MUkkWHVQmnJDr8t5ZmJx6VpX6yv4/TwtUr/Fc7tYXbkyublw/nFqt+rhtaSSk8gUd/eTN8WuK85CU1fY/8Bes/aq+nHNlxuXMoNdCQMnGgL7gOqO1XkOuis1K+MzcSo9HoJsvoxuC50D4/nsf7W4JGCUXscKbaiPr4/R5aGm266sHOL4e7HzGKds7tcA3TYhxO//+6y/Mhmb6TCXLXl0VQ3SxmRZtzmQGHdcAbezRa0VuVgk6qUxu8m3sxsS9r+FupU4j1lKJZfoaT8yaNUnCROteS21qIhToILsJ6u+1PqE7JMBvbvOJhArTZaPWg9yB759xZwtuzzGcPi5157LVlBxHdsIZNyPZE8M/BRLkcnLI2/BQXHY0redqbSuOJdF+63ubP6Q3Z6tw9PflXJYA6BZLLefzsSvoOpmT3zXClkfsnonz7t8X7ZxY9TEAdvU2WiZRK8nwh4IDXN8l/6ck14WlieuPRhUxm8osOg8Qt9acuhdSwz/o0ncmK+N4WDr08wX9q8/DMG8k5pwsVzbXBBrAFKJbhGeZpDSaV0vnA/EubUHwRDI02oO3JepkBKPI="
+}

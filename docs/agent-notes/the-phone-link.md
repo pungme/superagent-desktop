@@ -260,6 +260,13 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
   review (`waitsForChecks`; the reason itself never leaves the Mac), and `finished` (ms) only when the last work was seen to finish.
   The phone says "Finished" for that alone, else "Nothing running". The Conductor's own turn does not count over an agent's end.
   `finishedAt` is unchanged: it is what an older phone reads.
+- `mac` is the computer itself as of `at`: `{ battery?: { percent, pluggedIn } }`, `{}` for a Mac with none. Its presence lets the card say
+  "Mac online" until `until`, so the last word on a card (`end`) leaves it out: nobody corrects that card any more. One reader:
+  `battery.ts`, looked at every minute while a phone is connected or shows a card; a reading older than 2.5 minutes is not sent.
+- A percent never causes a push. The charger in or out, and 20 % without it (`LOW_BATTERY`, the same number as on the phone), cause one each, at
+  most one a minute, at priority 5 (no budget at Apple). The level goes along with the 4-minute heartbeat anyway.
+- How late a dead Mac is noticed: `freshMs`, ten minutes after its last news, when iOS turns the card to "Last seen" by itself. Sleep and quit are said at once.
+  Two heartbeats fit into that, so one lost push does not turn it. Sooner would need the relay to push when the Mac's link drops.
 - With `more` a blob is padded to 1 KB, so its length does not tell one agent from forty. Apple allows 4 KB in all.
 - An older phone ignores `more`; an older Mac never sends it. Both then show the small card. `workActivity` stays 1.
 - Shared fixture: `work-activity-more.json` (superagent-ios has a copy).
