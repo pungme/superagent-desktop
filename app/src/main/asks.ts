@@ -61,6 +61,27 @@ export function threadRows(rows: { ts: number; kind: string; data: string }[]): 
   return out
 }
 
+/**
+ * Whether the person or the Conductor wrote to a chat since `since`, beyond the one message that is `answer`.
+ * Yes too when the answer itself is not there to be seen (cleared, scrolled out): then nobody can tell.
+ */
+export function heardSince(rows: { ts: number; kind: string; data: string }[], since: number, answer: string): boolean {
+  let arrived = false
+  for (const row of rows) {
+    if (row.kind !== 'user' || row.ts < since) continue
+    let d: { text?: string; source?: string }
+    try {
+      d = JSON.parse(row.data)
+    } catch {
+      return true
+    }
+    if (d.source === 'superagent') continue
+    if (arrived || (d.text ?? '').trim() !== answer) return true
+    arrived = true
+  }
+  return !arrived
+}
+
 /** The ask blocks in a chat's last messages and what became of each. */
 export function asksInChat(chatId: string): AskInChat[] {
   let seq = -1
@@ -159,6 +180,13 @@ export const ledger = createAskLedger({
     }
   },
   handsBack: (chatId) => !!conductorOfWorker(getDb(), chatId),
+  heardSince: (chatId, since, answer) => {
+    try {
+      return heardSince(glanceChatTexts(chatId, TAIL), since, answer)
+    } catch {
+      return true // the store is gone (quitting)
+    }
+  },
   now: () => Date.now()
 })
 

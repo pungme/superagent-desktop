@@ -426,7 +426,8 @@ export function createWatcher(deps: WatchDeps): Watcher {
             const sent = await deps.send(c.chatId, watchMessage(w, facts)).catch(() => ({ ok: false }))
             if (!sent.ok) continue
             const kept = r.keep.find((k) => k.id === w.id)
-            if (kept) saveWatch(db, c.workspaceId, kept)
+            // Cancelled while its message went out: it stays cancelled.
+            if (kept) listWatches(db, c.workspaceId).some((x) => x.id === w.id) && saveWatch(db, c.workspaceId, kept)
             else dropWatch(db, c.workspaceId, w.id)
           }
           if (r.expired.length) {
@@ -534,7 +535,7 @@ export function createWatcher(deps: WatchDeps): Watcher {
         if (!shouldTell(s, told.get(a.chatId) ?? 0) || !s) continue
         const waitsOn = a.stateWhy && a.state === 'waiting' ? a.stateWhy : undefined
         // Still waiting on the same person, hour or Apple review: Main knows. Anything else is told as often as before.
-        const fact = silentFacts([{ ticket: a.ticket, title: a.title, waitsOn, endedAt: endedAt ?? 0, failed: !!end?.failed, level: s.level }], now)
+        const fact = silentFacts([{ chatId: a.chatId, ticket: a.ticket, title: a.title, waitsOn, endedAt: endedAt ?? 0, failed: !!end?.failed, level: s.level }], now)
         if (!newFacts(fact, known, now).length) continue
         facts.push(...fact)
         const said = (lastText.get(a.chatId) ?? '').replace(/\s+/g, ' ').trim()

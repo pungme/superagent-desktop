@@ -119,9 +119,15 @@ export interface FinishItem {
   promises?: string[]
   /** Its picture files as read from disk (size), so a missing or blank one is found without opening it. */
   imageFacts?: ImageFact[]
+  /** It asked again what the person had answered, and was given this answer: nothing is left to ask. */
+  answered?: string
   /** Names of the tools the agent called in its turn (for the hand-off check); absent = unknown. */
   tools?: string[]
 }
+
+const ASK_BLOCK = /```ask\b[\s\S]*?```/g
+/** Whether a reply says anything beside its ask block. */
+export const saysMoreThanAsk = (reply: string): boolean => /\w/.test(reply.replace(ASK_BLOCK, ''))
 
 /** One finish, as a key: a second turn_end of the same words is the same finish. */
 export function finishSig(chatId: string, reply: string): string {
@@ -204,8 +210,10 @@ export function finishReportText(items: FinishItem[], known = false): string {
     // Its ask block carries the hidden reference Main copies into its relay (shared/ask-link.ts).
     const lines = [
       `${label(i)} — ${KIND_WORDS[i.kind]}. Its report:`,
-      excerpt(withAskRef(i.reply, i.ticket), per)
+      i.answered != null ? excerpt(i.reply.replace(ASK_BLOCK, ''), per) : excerpt(withAskRef(i.reply, i.ticket), per)
     ]
+    if (i.answered != null)
+      lines.push(`(It also asked again what the person had answered: "${i.answered}". Superagent gave it that answer; it is no open question.)`)
     const imgs = i.images.slice(0, pics)
     if (imgs.length) {
       lines.push('Screenshots:')

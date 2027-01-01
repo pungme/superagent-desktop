@@ -630,11 +630,12 @@ export function outsideWait(why: string, now: number): boolean {
 
 /** An agent gone quiet: on an outside wait it is that wait; else this stop, at this level of silence, as before. */
 export function silentFacts(
-  list: (Named & { waitsOn?: string; endedAt: number; failed: boolean; level: number })[],
+  list: (Named & { chatId?: string; waitsOn?: string; endedAt: number; failed: boolean; level: number })[],
   now: number
 ): WakeFact[] {
-  return list.map((a) => ({
-    key: `quiet:${nameOf(a)}`,
+  // By its number or its chat, never its title: two agents may share one ("New chat").
+  return list.map((a, i) => ({
+    key: `quiet:${a.ticket != null ? nameOf(a) : (a.chatId ?? `${a.title}~${i}`)}`,
     sig: a.waitsOn && !a.failed && outsideWait(a.waitsOn, now) ? steadyWhy(a.waitsOn) : `${a.endedAt}:${a.level}`
   }))
 }

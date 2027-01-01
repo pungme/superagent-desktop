@@ -663,3 +663,34 @@ describe('agents that changed the same files', () => {
     expect(newFacts(facts, told, at + 1)).toHaveLength(1)
   })
 })
+
+it('a repeating watch cancelled while its message goes out stays cancelled', async () => {
+  addWatch(db, WS, { kind: 'load-below', n: 30 }, 'RRR', { now, repeat: true } as never)
+  load = 10
+  const w = make({
+    send: async (chatId, text) => {
+      sent.push({ chatId, text })
+      cancelWatch(db, WS, 'load < 30')
+      return { ok: true }
+    }
+  })
+  await w.tick()
+  expect(sent.length).toBeGreaterThan(0)
+  expect(listWatches(db, WS)).toHaveLength(0)
+})
+
+it('two agents without a number and with the same title are told apart', async () => {
+  const one = (chatId: string): WatchAgent => ({ chatId, title: 'New chat', ticket: null, working: false, idleSince: now, state: 'waiting', stateWhy: "personaction: the person's go to merge it", tracked: true })
+  agents = [one('a1')]
+  const w = make()
+  now += 3600_000
+  await w.tick()
+  const before = sent.length
+  expect(before).toBeGreaterThan(0)
+  agents = [one('a1'), one('a2')]
+  now += 3600_000
+  await w.tick()
+  now += 3600_000
+  await w.tick()
+  expect(sent.length).toBeGreaterThan(before)
+})

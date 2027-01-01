@@ -23,6 +23,7 @@ function world(opts: { failDeliver?: boolean } = {}) {
   const sent: { chatId: string; text: string }[] = []
   const changed: string[][] = []
   let now = 5000
+  let heard = false
   const make = () =>
     createAskLedger({
       load: () => JSON.parse(JSON.stringify(saved)),
@@ -43,10 +44,12 @@ function world(opts: { failDeliver?: boolean } = {}) {
       },
       changed: (ids) => changed.push(ids),
       handsBack: () => true,
+      heardSince: () => heard,
       now: () => now++
     })
   return {
     make,
+    write: () => (heard = true),
     sent,
     changed,
     chats,
@@ -474,79 +477,127 @@ describe('one answer counts once, for its exact scope', () => {
   }
   const on = (spec: ChoiceSpec): AskRequest => ({ chatId: 'w', at: null, spec, open: true })
 
-  it('asked again after a restart: the person is not asked, the agent is given the answer', async () => {
+  const give = async (): Promise<boolean> => true
+
+  it('asked again after a restart: the agent is given the answer, and only then is the person not asked', async () => {
     const w = world()
     asks(w, ASK, 3000)
     await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
-    asks(w, ASK, 90 * 24 * H)
+    asks(w, ASK, 90_000)
     const l = w.make()
-    expect(l.viewOf(on(ASK)).state).toBe('answered')
+    expect(l.viewOf(on(ASK)).state).toBe('open')
+    expect((await l.handBack('w', ASK, give))?.choice).toEqual(['Blue'])
+    for (const x of [l, w.make()]) expect(x.viewOf(on(ASK)).state).toBe('answered')
     expect((await l.answer(on(ASK), 'Green', { via: 'phone', deliver: true })).ok).toBe(false)
-    expect(l.handBack('w', ASK)?.choice).toEqual(['Blue'])
     expect(w.sent).toHaveLength(1)
+  })
+  it.each([
+    ['says no', async () => false],
+    ['throws', async () => Promise.reject(new Error('gone'))]
+  ])('an answer that could not be handed over (it %s) leaves the question open', async (_n, fail) => {
+    const w = world()
+    asks(w, ASK, 3000)
+    await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
+    asks(w, ASK, 90_000)
+    expect(await w.make().handBack('w', ASK, fail)).toBeUndefined()
+    expect(w.make().viewOf(on(ASK)).state).toBe('open')
   })
   it('a third time something else is the matter: the person gets it', async () => {
     const w = world()
     asks(w, ASK, 3000)
     await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
-    asks(w, ASK, 90_000)
-    expect(w.make().handBack('w', ASK)).toBeDefined()
-    expect(w.make().handBack('w', ASK)).toBeDefined()
-    expect(w.make().handBack('w', ASK)).toBeUndefined()
+    for (const [at, given] of [[90_000, true], [180_000, true], [270_000, false]] as const) {
+      asks(w, ASK, at)
+      expect(!!(await w.make().handBack('w', ASK, give))).toBe(given)
+    }
     expect(w.make().viewOf(on(ASK)).state).toBe('open')
   })
   it('an answer just given is not handed back a second time', async () => {
     const w = world()
     asks(w, ASK, 3000)
     await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
-    expect(w.make().handBack('w', ASK)).toBeUndefined()
+    expect(await w.make().handBack('w', ASK, give)).toBeUndefined()
+  })
+  it('an answer holds two hours, never for good', async () => {
+    const w = world()
+    asks(w, ASK, 3000)
+    await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
+    asks(w, ASK, 3 * H)
+    expect(await w.make().handBack('w', ASK, give)).toBeUndefined()
+    expect(w.make().viewOf(on(ASK)).state).toBe('open')
+  })
+  it('once anything was written to the agent, the older answer is not given again', async () => {
+    const w = world()
+    asks(w, ASK, 3000)
+    await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
+    w.write()
+    asks(w, ASK, 90_000)
+    expect(await w.make().handBack('w', ASK, give)).toBeUndefined()
+  })
+  it.each([
+    ['answer', 'Green'],
+    ['Not now', { aside: true }]
+  ])('a newer %s to a reworded question ends the older one', async (_n, newer) => {
+    const w = world()
+    asks(w, ASK, 3000)
+    await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
+    const reworded = { ...ASK, question: 'Which colour after all?' }
+    asks(w, reworded, 90_000)
+    expect((await w.make().answer(on(reworded), newer as string, { via: 'card', deliver: true })).ok).toBe(true)
+    asks(w, ASK, 180_000)
+    expect(await w.make().handBack('w', ASK, give)).toBeUndefined()
+  })
+  it("the Conductor's own answer is never kept as the person's", async () => {
+    const w = world()
+    asks(w, ASK, 3000)
+    await w.make().answer(on(ASK), 'Blue', { via: 'auto', why: 'a saved rule', deliver: true })
+    asks(w, ASK, 90_000)
+    expect(await w.make().handBack('w', ASK, give)).toBeUndefined()
   })
   it('an answer that did not arrive holds for nothing', async () => {
     const w = world({ failDeliver: true })
     asks(w, ASK, 3000)
     await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
     asks(w, ASK, 90_000)
+    expect(await w.make().handBack('w', ASK, give)).toBeUndefined()
     expect(w.make().viewOf(on(ASK)).state).toBe('open')
   })
   it.each([
-    ['another commit', { scope: 'commit def5678, staging' }],
-    ['another target', { scope: 'commit abc1234, production' }],
-    ['another next step', { next: 'Then merge it into main' }],
-    ['another hint', { options: [{ label: 'Deploy', hint: 'and the database' }, { label: 'Not yet' }] }],
+    ['another commit', { scope: 'chart legend, commit def5678' }],
+    ['another target', { scope: 'chart title, commit abc1234' }],
+    ['another next step', { next: 'Then draw the title too' }],
+    ['another hint', { options: [{ label: 'Blue', hint: 'the dark one' }, { label: 'Green' }] }],
     ['no scope said', { scope: undefined }]
   ])('%s is a new question', async (_n, change) => {
     const w = world()
-    asks(w, GO, 3000)
-    await w.make().answer(on(GO), 'Deploy', { via: 'card', deliver: true })
-    const next = { ...GO, ...change } as ChoiceSpec
+    asks(w, ASK, 3000)
+    await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
+    const next = { ...ASK, ...change } as ChoiceSpec
     asks(w, next, 90_000)
     const l = w.make()
     expect(l.viewOf({ ...on(next), at: 90_000 }).state).toBe('open')
-    expect(l.handBack('w', next)).toBeUndefined()
+    expect(await l.handBack('w', next, give)).toBeUndefined()
+    asks(w, ASK, 91_000)
+    expect(await l.handBack('w', ASK, give)).toBeDefined()
   })
-  it('a go holds a short while only, and never when its scope names no commit or version', async () => {
-    const w = world()
-    asks(w, GO, 3000)
-    await w.make().answer(on(GO), 'Deploy', { via: 'card', deliver: true })
-    asks(w, GO, 90_000)
-    expect(w.make().viewOf(on(GO)).state).toBe('answered')
-    asks(w, GO, 3 * H)
-    expect(w.make().viewOf(on(GO)).state).toBe('open')
-    for (const scope of ['the landing', 'PR #132 on staging']) {
+  it('a go is used once: asked again it is the person\'s, whatever its scope names', async () => {
+    for (const scope of ['commit abc1234, staging', 'version 2.1.3', 'the landing', 'PR #132 on staging']) {
       const v = world()
-      const vague = { ...GO, scope }
-      asks(v, vague, 3000)
-      await v.make().answer(on(vague), 'Deploy', { via: 'card', deliver: true })
-      asks(v, vague, 90_000)
-      expect(v.make().viewOf(on(vague)).state).toBe('open')
+      const go = { ...GO, scope }
+      asks(v, go, 3000)
+      await v.make().answer(on(go), 'Deploy', { via: 'card', deliver: true })
+      asks(v, go, 90_000)
+      expect(await v.make().handBack('w', go, give)).toBeUndefined()
+      expect(v.make().viewOf(on(go)).state).toBe('open')
     }
   })
-  it('"Not yet" is not for ever', async () => {
+  it('"Not yet" answers nothing later', async () => {
     const w = world()
     const later = { ...ASK, options: [{ label: 'Blue' }, { label: 'Not yet' }] }
     asks(w, later, 3000)
     await w.make().answer(on(later), 'Not yet', { via: 'card', deliver: true })
-    asks(w, later, 3 * H)
+    asks(w, later, 90_000)
+    expect(await w.make().handBack('w', later, give)).toBeUndefined()
     expect(w.make().viewOf(on(later)).state).toBe('open')
   })
   it('no other agent has it', async () => {
@@ -554,7 +605,8 @@ describe('one answer counts once, for its exact scope', () => {
     asks(w, ASK, 3000)
     await w.make().answer(on(ASK), 'Blue', { via: 'card', deliver: true })
     expect(w.make().answeredRecord('another', ASK, 0)).toBeUndefined()
-    expect(w.make().handBack('another', ASK)).toBeUndefined()
+    w.chats.another = [{ spec: ASK, at: 90_000 }]
+    expect(await w.make().handBack('another', ASK, give)).toBeUndefined()
   })
   it('a phone that drops the scope still answers it, but not when two scopes share the words', async () => {
     const w = world()

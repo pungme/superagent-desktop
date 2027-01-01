@@ -484,12 +484,12 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
 
 /** What happened to a question. `set aside` is "Not now": nothing was sent, it may still be answered. */
 export interface AskRecord {
-  /** The answer reached its agent and the question said its exact scope: asked again, it is answered. */
-  durable?: true
-  /** The last moment the same question may be asked and still be covered by this answer. */
+  /** Until when this answer may be given to its agent again (`receiptFor`); absent = never. */
   until?: number
   /** How often the agent asked it again and was given this answer. */
   handed?: number
+  /** When the agent asked the question this answer was last given to: that asking is settled, no later one is. */
+  handedFor?: number
   /** The labels picked, or the person's own words. */
   choice?: string[]
   /** Put aside with "Not now". */
@@ -533,33 +533,34 @@ export interface SourceNow {
   closed?: boolean
 }
 
-/** Whether a record answers a question asked at `from`: given after it, or still holding for its exact scope. */
+/** Whether a record answers a question asked at `from`: given after it, or already handed to the agent for that asking. */
 export function recordCovers(r: AskRecord, from: number | null): boolean {
   if (from == null || r.at >= from - 2_000) return true
-  return r.durable === true && !r.aside && (r.until == null || from <= r.until)
+  return !r.aside && r.handedFor != null && from <= r.handedFor
 }
 
-/** An answer that only puts it off: it does not hold for ever. */
+/** An answer that only puts it off is no answer to the question asked again. */
 const PUTS_OFF = /\b(?:not (?:yet|now)|later|wait|hold|postpone|tomorrow|skip for now)\b/i
-/** A commit or a version: what a go must name before it can hold. A PR's number is not enough, its commits change. */
-const EXACT = /\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b|\bv?\d+\.\d+/i
-/** A go, or a "not yet", covers the same question this long and no longer. */
-export const GO_HOLDS_MS = 2 * 3600_000
+/** Asks what the person prefers. Anything else ("Go ahead?", "Turn it on?", "Should I …?") is a go. */
+const PREFERENCE = /^\s*(?:which|what|how|where)\b/i
+/** Something is done to the world, in words `askRisk` has no class for. */
+const ACTS =
+  /\b(?:go ahead|proceed|run(?:s|ning)?|execut\w*|script\w*|start\w*|stop\w*|cancel\w*|abort\w*|restart\w*|rest(?:ore|oring)\w*|turn\w*|switch\w*|enabl\w*|disabl\w*|activat\w*|transfer\w*|sent|order\w*|book\w*|sign\w*|shar(?:e|es|ed|ing)|invit\w*|upload\w*|replac\w*|renam\w*|mov(?:e|es|ed|ing)|rm|bank|money|eur|usd|live|everyone|all users)\b|[€$£]/i
+/** An answer is given to its agent again this long after it was made, and no longer. */
+export const ANSWER_HOLDS_MS = 2 * 3600_000
 
 /**
- * How long a delivered answer covers the very same scoped question asked again: null not at all,
- * `{}` for good, `{until}` up to then. `risk`: the question touches a release, deploy, merge, deletion,
- * mail, ticket, payment, login or permission (shared/ask-answer.ts `askRisk`).
+ * Whether an answer may be given to its agent again when it asks the very same scoped question, and until
+ * when: null never. Only a preference the person picked from the options. A go is used once (`risk`, or any
+ * word that may mean one): asked again, the person is asked again. When unsure it is a go: one question too
+ * many is better than one go too many.
  */
-export function receiptFor(
-  spec: ChoiceSpec,
-  choice: string[],
-  risk: boolean,
-  now: number
-): { until?: number } | null {
-  if (!spec.scope) return null
-  if (risk && !EXACT.test(spec.scope)) return null
-  return risk || choice.some((c) => PUTS_OFF.test(c)) ? { until: now + GO_HOLDS_MS } : {}
+export function receiptFor(spec: ChoiceSpec, choice: string[], risk: boolean, now: number): { until: number } | null {
+  if (!spec.scope || risk || !PREFERENCE.test(spec.question ?? '')) return null
+  const labels = spec.options.map((o) => o.label)
+  if (!choice.length || !choice.every((c) => labels.includes(c) && !PUTS_OFF.test(c))) return null
+  const words = [spec.question, spec.scope, spec.next, ...spec.options.flatMap((o) => [o.label, o.hint])].join('\n')
+  return ACTS.test(words) ? null : { until: now + ANSWER_HOLDS_MS }
 }
 
 /**
@@ -660,7 +661,7 @@ export function answeredBeforeText(spec: ChoiceSpec, r: AskRecord): string {
   const said = (r.choice ?? []).map((c) => `"${c}"`).join(', ')
   return (
     `[Superagent] You asked this before and the person answered it: "${(spec.question ?? '').trim()}" → ${said} ` +
-    `(${new Date(r.at).toISOString()}). It covers what that question said, for the same commit or version and target, and nothing else. Act on it if that is not done yet, ` +
-    'and do not ask it again. If you already did it and want it once more, or if anything in the scope changed, ask with a new scope that says so.'
+    `(${new Date(r.at).toISOString()}). It answers that question and nothing else: it is no go for a release, a deploy, a merge, a deletion or anything else that needs one. ` +
+    'Do not ask it again. If anything in the scope changed, ask with a new scope that says so.'
   )
 }

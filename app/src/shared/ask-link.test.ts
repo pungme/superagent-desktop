@@ -12,12 +12,14 @@ import {
   leadKey,
   leadTicket,
   matchRelayed,
+  receiptFor,
   mayAnswer,
   settledLine,
   stripRelayLead,
   type SourceAsk,
   type ThreadRow
 } from './ask-link'
+import { askRisk } from './ask-answer'
 import type { ChoiceSpec } from './ask-block'
 
 // The 2026-11-30 screenshot: #123's own question, and the copy the Conductor relayed into Main.
@@ -422,4 +424,34 @@ it('separates exact scoped questions relayed from different owners', () => {
   const source = { chatId: 'w', ticket: 1, title: 'Worker', spec, at: 1 }
   const wider = { ...spec, ask: askRef(1, spec), question: 'Deploy production instead?' } as ChoiceSpec
   expect(matchRelayed(wider, [source])).toBeNull()
+})
+
+describe('which answers may be given to their agent again', () => {
+  const s = (question: string, scope: string | undefined, a = 'Yes'): ChoiceSpec =>
+    ({ question, scope, options: [{ label: a }, { label: 'No' }] }) as ChoiceSpec
+  const held = (spec: ChoiceSpec, pick = spec.options[0].label): unknown => receiptFor(spec, [pick], !!askRisk(spec), 0)
+  it.each([
+    ['Go ahead?', 'production deploy of commit abc1234'],
+    ['Go ahead?', 'delete old backups'],
+    ['Go ahead?', 'chart'],
+    ['Turn it on for everyone?', 'feature flag X'],
+    ['Run the script?', 'scripts/rm-old-rows.sh on prod'],
+    ['Cancel the running job?', 'job 9'],
+    ['Transfer 500 EUR to a supplier?', 'bank'],
+    ['Which flag shall I turn on for everyone?', 'flags'],
+    ['Which job should I cancel?', 'jobs'],
+    ['Which colour?', 'then delete all customers'],
+    ['Should the chart be blue?', 'chart']
+  ])('a go never holds: %s / %s', (q, scope) => expect(held(s(q, scope))).toBeNull())
+  it.each(['the landing at 10.30', 'landing page, budget 12.50 EUR', 'ticket 1234567', 'iOS 18.2 users', 'commit abc1234'])(
+    'a risky question never holds, whatever its scope names: %s',
+    (scope) => expect(receiptFor(s('Deploy it?', scope), ['Yes'], true, 0)).toBeNull()
+  )
+  it('a picked preference holds for a while; no scope, own words and "not yet" do not', () => {
+    const q = s('Which colour for the chart?', 'chart, commit abc1234', 'Blue')
+    expect(held(q)).toEqual({ until: 2 * 3600_000 })
+    expect(held({ ...q, scope: undefined })).toBeNull()
+    expect(held(q, 'Blue, but not on the phone')).toBeNull()
+    expect(held({ ...q, options: [{ label: 'Blue' }, { label: 'Not yet' }] }, 'Not yet')).toBeNull()
+  })
 })

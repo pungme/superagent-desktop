@@ -292,7 +292,7 @@ import { costAskNotice, saysMoreToDo, UNTIL_DONE_OFF, type UntilDoneState } from
 import { keepRunCost, watchRunCosts } from './keep-run-cost'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
-import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
+import { finishKind, finishSig, reportableNow, saysMoreThanAsk, type FinishItem, type FinishJudgement } from '../shared/conductor-finish'
 import { PendingApprovals, type PendingApproval } from './pending-approvals'
 import { accountForChat, isLimitReply, listAccounts, pickedByHand, accountSets, setFollowProbe } from './accounts'
 import { saidOfAnother, tookBack } from '../shared/person-intent'
@@ -2240,20 +2240,18 @@ export async function remindOfPromises(
 }
 
 /**
- * An agent asked the very question the person answered before (its memory was compacted, it restarted):
- * it gets that answer again and nobody else is asked. When it cannot be given, the question is open.
+ * An agent asked the very question the person answered before (its memory was compacted, it restarted): it
+ * gets that answer again. What was told, or null: then the question is the person's, as any other.
  */
 async function answeredBefore(
   chatId: string,
   reply: string,
   send: (chatId: string, text: string) => Promise<{ ok: boolean }>
-): Promise<boolean> {
+): Promise<string | null> {
   const ask = pendingAsk(reply)
-  const rec = ask?.scope ? askLedger.handBack(chatId, ask) : undefined
-  if (!ask || !rec) return false
-  const sent = await send(chatId, answeredBeforeText(ask, rec)).catch(() => ({ ok: false }))
-  if (!sent.ok) askLedger.reopen(chatId, ask)
-  return sent.ok
+  if (!ask?.scope) return null
+  const rec = await askLedger.handBack(chatId, ask, async (r) => (await send(chatId, answeredBeforeText(ask, r))).ok)
+  return rec ? (rec.choice ?? []).join(', ') : null
 }
 
 /**
@@ -2265,12 +2263,14 @@ async function reportFinish(
   chatId: string,
   reply: string,
   turnTexts: string[],
-  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>,
+  answered: string | null = null
 ): Promise<void> {
-  const j = finishKind(reply, {
-    ok: true,
-    hasOpenApproval: approvals.has(chatId)
-  })
+  // Its question is settled, whatever else it said is not: Main still reads that.
+  const j: FinishJudgement =
+    answered == null
+      ? finishKind(reply, { ok: true, hasOpenApproval: approvals.has(chatId) })
+      : { report: saysMoreThanAsk(reply), kind: 'result', why: 'asked again what was answered' }
   void import('./agent-log')
     .then(({ agentLog }) =>
       agentLog('conductor-finish', chatId.slice(0, 8), `${j.report ? j.kind : 'no report'}: ${j.why}`)
@@ -2282,9 +2282,10 @@ async function reportFinish(
   const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find(
     (r) => r.chatId === chatId
   )
-  finisher.add(
-    finishItemOf(chatId, row?.title || 'A session', row?.ticket ?? null, j.kind, reply, turnTexts, Date.now())
-  )
+  finisher.add({
+    ...finishItemOf(chatId, row?.title || 'A session', row?.ticket ?? null, j.kind, reply, turnTexts, Date.now()),
+    ...(answered != null ? { answered } : {})
+  })
 }
 
 /** A finished agent as the reporter wants it: its report, its pictures as absolute paths, its promises. */
@@ -4342,8 +4343,7 @@ export function watchConductor(
             const wasReviewer = await handleReviewTurn(chatId, text, send)
             // A reviewer's verdict is routed to Main already; any other finish is reported.
             if (wasReviewer) await remindOfPromises(chatId, send, text)
-            else if (pendingAsk(text)?.scope && (await answeredBefore(chatId, text, send))) return
-            else await reportFinish(chatId, text, turnTexts, send)
+            else await reportFinish(chatId, text, turnTexts, send, await answeredBefore(chatId, text, send))
             if (!wasReviewer) {
               setTimeout(() => void considerLanding(chatId, text, send), 3000)
               setTimeout(() => void considerCombined(chatId, send), 6000)
