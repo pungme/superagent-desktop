@@ -293,7 +293,7 @@ import { keepRunCost, watchRunCosts } from './keep-run-cost'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
-import { PendingApprovals, type PendingApproval } from './pending-approvals'
+import { approvals, type PendingApproval } from './pending-approvals'
 import { accountForChat, isLimitReply, listAccounts, pickedByHand, accountSets, setFollowProbe } from './accounts'
 import { saidOfAnother, tookBack } from '../shared/person-intent'
 import { countSet } from './session-fields'
@@ -3017,9 +3017,6 @@ export async function considerCombined(
     // a check that cannot be asked for is asked at the next finish
   }
 }
-
-/** The permission prompts really waiting for the person (pending-approvals.ts). */
-const approvals = new PendingApprovals()
 
 /** The first sentence of a reply, without Markdown, as the one-line summary. */
 export function summaryOf(text: string): string {

@@ -76,6 +76,7 @@ import {
   type WorkStandby
 } from './work-activity'
 import { countWork, startWorkActivity, workActivityCards, workActivityRevoked, workActivityRpc } from './work-activity-live'
+import { approvals } from '../pending-approvals'
 import { isMainOwnedKey } from '../../shared/kv-owned'
 
 const key = Buffer.alloc(32, 7)
@@ -1735,5 +1736,38 @@ describe('on this Mac', () => {
       { chat: 'solo', request: 'r2', plain: true }
     ])
     expect(facts).toMatchObject({ ok: true, result: { needsYou: 2, more: { permissions: 2, asked: 5 } } })
+  })
+  it('a key’s or a login’s request outlives its turn and still needs you, never an incognito chat’s', async () => {
+    startWorkActivity(() => true)
+    h.busy = []
+    h.gates.clear()
+    h.secret.add('hidden')
+    h.workers.add('agent')
+    for (const [id, chat, o] of [
+      ['gate-1', 'solo', { outlives: true }],
+      ['key-1', 'boxed', {}],
+      ['gate-2', 'hidden', { outlives: true }],
+      ['gate-3', 'agent', { outlives: true }], // its project's list has it
+      ['gate-4', 'ended', {}] // an ordinary permission goes with its turn
+    ] as const)
+      approvals.open(id, chat, 'x', 5, o)
+    const needs = async (): Promise<string[]> =>
+      ((await workActivityRpc('activity.needs', {}, 'p1')) as unknown as { result: { needs: WorkNeed[] } }).result.needs.map((n) => n.chat)
+    try {
+      expect([...new Set(await needs())]).toEqual(['solo', 'boxed'])
+      expect((await facts()).needsYou).toBe((await needs()).length)
+      // The turn runs on beside the key box: the same once, not at work as well.
+      h.busy = [['boxed', 'x']]
+      expect([...new Set(await needs())].sort()).toEqual(['boxed', 'solo'])
+      expect((await facts()).working).toBe(0)
+      h.busy = []
+      approvals.end('gate-1')
+      approvals.end('key-1')
+      expect(await facts()).toMatchObject({ needsYou: 0 })
+    } finally {
+      for (const id of ['gate-1', 'key-1', 'gate-2', 'gate-3', 'gate-4']) approvals.end(id)
+      h.workers.delete('agent')
+      h.secret.delete('hidden')
+    }
   })
 })

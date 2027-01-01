@@ -32,6 +32,12 @@ export interface PendingApproval {
   at: number
 }
 
+/**
+ * A key box, and the use of a key or a login, stay open past the turn that asked (keys.ts,
+ * secure-ask.ts): they end when they are answered or run out.
+ */
+const staysOpen = (a: PendingApproval): boolean => a.requestId.startsWith('key-') || !!a.outlives
+
 export class PendingApprovals {
   private byId = new Map<string, PendingApproval>()
 
@@ -58,9 +64,7 @@ export class PendingApprovals {
   turnEnded(chatId: string): boolean {
     let dropped = false
     for (const [id, a] of this.byId)
-      // A key box, and the use of a key or a login, stay open past the turn that asked (keys.ts,
-      // secure-ask.ts): they end when they are answered or run out.
-      if (a.chatId === chatId && !id.startsWith('key-') && !a.outlives) {
+      if (a.chatId === chatId && !staysOpen(a)) {
         this.byId.delete(id)
         dropped = true
       }
@@ -84,7 +88,15 @@ export class PendingApprovals {
     return [...this.byId.values()].filter((a) => a.chatId === chatId)
   }
 
+  /** Chats with a prompt that stays open whether their turn runs or not. */
+  staying(): string[] {
+    return [...new Set([...this.byId.values()].filter(staysOpen).map((a) => a.chatId))]
+  }
+
   get(requestId: string): PendingApproval | undefined {
     return this.byId.get(requestId)
   }
 }
+
+/** The one list of this Mac: conductor-tools.ts fills it. */
+export const approvals = new PendingApprovals()

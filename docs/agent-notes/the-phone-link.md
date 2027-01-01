@@ -264,7 +264,7 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
   "Mac online" until `until`, so the last word on a card (`end`) leaves it out: nobody corrects that card any more. One reader:
   `battery.ts`, looked at every minute while a phone is connected or shows a card; a reading older than 2.5 minutes is not sent.
 - ONE list for "needs you" (2027-01-01: a card said "10 agents need you" and "5 questions"). `needsPerson` gives every open decision with its kind and
-  time, `countWork` adds the prompts of ordinary chats, and `needsYou`, `questions`, `permissions`, `signIns` and `asked` all come from that list
+  time, `countWork` adds the prompts of ordinary chats (a key's or a login's also when its turn is over: `approvals.staying()`; never an incognito chat's), and `needsYou`, `questions`, `permissions`, `signIns` and `asked` all come from that list
   (`WorkNeed[]`). The smaller number had been only agents whose state is "needs you"; the Conductor's own questions, a second request of one agent
   and questions of agents marked Waiting or Done were in the larger one only. `questions` and `permissions` are left out when a sign-in is among them.
   `activity.needs` gives the phone the list itself when the person taps the card. `working` leaves the Conductors out, as the app's counts do,

@@ -4,6 +4,7 @@ import type { RpcResult } from './rpc'
 import { hasPendingGate, hookBus } from '../hooks'
 import { conductorOfMain, conductorOfWorker } from '../conductor-store'
 import { getChat, getDb, isIncognitoChat, kvDel, kvGet, kvSet } from '../store'
+import { approvals } from '../pending-approvals'
 import { conductorChangedStamp } from '../util'
 import { freshBattery, latestBattery } from './battery'
 import { connLog } from './conn-log'
@@ -63,7 +64,8 @@ function noteStarted(now: number): void {
 
 /**
  * What the phone's list of decisions holds, the Conductors' agents at work, and every other chat with a
- * turn running (a project's own chat, the Conductor itself). An incognito chat is never spoken of.
+ * turn running (a project's own chat, the Conductor itself) or with a key's or a login's request still open
+ * after it. An incognito chat is never spoken of.
  */
 export function countWork(
   tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork' | 'needsThePerson'> &
@@ -108,7 +110,10 @@ export function countWork(
     }
   }
   let conductors = 0
-  for (const [chat, workspace] of generatingChats()) {
+  const running = generatingChats()
+  const staying = new Set(approvals.staying())
+  const quiet = [...staying].filter((c) => !running.some(([r]) => r === c))
+  for (const [chat, workspace] of [...running, ...quiet.map((c) => [c, getChat(c)?.workspaceId] as const)]) {
     // What the list holds of it is there already: the Conductor's own request is held inside its running turn.
     if (listed.has(chat) || isIncognitoChat(chat) || conductorOfWorker(getDb(), chat)) continue
     const main = !!conductorOfMain(getDb(), chat)
@@ -118,7 +123,7 @@ export function countWork(
       title: main ? 'Conductor' : getChat(chat)?.title || 'Chat',
       ...(main ? { main: true as const } : {})
     }
-    if (hasPendingGate(chat)) {
+    if (staying.has(chat) || hasPendingGate(chat)) {
       const open = tools.promptsOf?.(chat) ?? []
       for (const p of open.length ? open : [{ at: tools.promptSince?.(chat) }])
         needs.push({ ...who, kind: 'permission', plain: true, ...p })
@@ -237,6 +242,8 @@ export function startWorkActivity(
     dirty = true
   })
   hookBus.on('approval', () => (dirty = true))
+  // An answer moves nothing else when no turn runs in that chat.
+  hookBus.on('approval-end', () => (dirty = true))
   setInterval(look, LOOK_MS).unref?.()
   powerMonitor.on('suspend', () => workActivityLeaving())
   powerMonitor.on('resume', () => {
