@@ -14,7 +14,8 @@
  * themselves, and the version bump is what releases.
  */
 
-import { agentsIn, agentsOf, goOf, type Answered } from './answered-by'
+import { wordsLeaveOut } from './close-picks'
+import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -239,6 +240,8 @@ const QUOTE_HEAD = /^\s*>\s*Replying to (?:my|your) earlier message[^\n]*\n((?:>
 
 export interface PersonMessage {
   text: string
+  /** When it was written (`mergeGoAt`). */
+  at?: number
   source?: string
   /** The message this one answers (a quoted reply, or the question of the ask tapped). */
   replyTo?: { role?: string; text?: string }
@@ -435,4 +438,50 @@ export function guardSend(
     })
     .join('; ')
   return { verdict: { ...verdict, why: refusalText(verdict.match, all, `and the person has given no go for that here: ${whose}`) }, counted }
+}
+
+/** "merge it", "merge #102 into main", "push that to main", "land it": an order, not the noun ("the merge", "a merge conflict"). */
+const MERGE_ORDER =
+  /(?<!\b(?:a|an|the|this|that|no|any|each|every|last|next|before|after|until|when|auto)[\s-])\bmerge\b(?![\s-]+(?:conflicts?|requests?|commits?|base|button|tool|queue|rules?|words?)\b)|\bpush\b[^.\n]{0,30}\b(?:main|master)\b|\bland\s+(?:it|this|that|them|these|both|all|#\d+)\b/i
+const NO_MERGE =
+  /\b(?:do not|don'?t|dont|never|without|must not|no need to|not|no|stop)\b[^.,;\n]*?\b(?:merg\w*|land\w*|push\w*)\b[^.,;\n]*/gi
+/** "why did it merge?", "is #5 merged?": asking about one is no order. "can you merge it?" is. */
+const ASKS_ABOUT = /^\s*(?:why|how|what|who|when|where|which|did|does|do|is|are|was|were|has|have|should)\b[^\n]*\?/i
+
+/**
+ * When the person gave the go to merge THIS agent's work (`ref`: "#796 WD-231"), or null. Read from their last
+ * messages in the Conductor: an order to merge, or a pick or a yes to a question that offered it. Stricter
+ * than `guardSend`, since here it happens at once: a go for another agent, one that names only others, and a
+ * question about a merge are none, "don't merge" takes an earlier one back, and a go merges once
+ * (`usedAt`: the one the last merge of this agent stood on).
+ */
+export function mergeGoAt(events: PersonMessage[], ref: string, usedAt = 0): number | null {
+  const last = events
+    .flatMap((e) => {
+      const words = personWordsOf(e)
+      return words ? [{ words, e }] : []
+    })
+    .slice(-6)
+    .reverse()
+  for (const { words, e } of last) {
+    const at = e.at ?? 0
+    const whose = e.answers ? goOf(e.answers, ref) : 'unsure'
+    if (at <= usedAt) return null
+    if (whose === 'nobody' || whose === 'another') continue
+    const named = agentsIn(words).filter((x) => x.startsWith('#'))
+    const mine = named.some((x) => isAgent(x, ref))
+    if (whose !== 'theirs' && named.length && !mine) continue
+    const own = e.text ?? ''
+    const against = own.match(NO_MERGE) ?? []
+    // "Merge #102, not #103": taken back only for those it names, for all when it names none.
+    if (against.some((s) => !agentsIn(s).length || agentsIn(s).some((x) => isAgent(x, ref)))) return null
+    // "Merge #103, not #102".
+    if (mine && agentsIn(own).length && wordsLeaveOut(own, Number(/#(\d+)/.exec(ref)?.[1] ?? NaN))) return null
+    if (ASKS_ABOUT.test(own)) continue
+    const said = words.replace(NO_MERGE, ' . ')
+    if (MERGE_ORDER.test(said)) return at
+    // "Release #102" lands it first; a release that names nobody is not about this agent.
+    if (mine && personAsked(said).has(RELEASE)) return at
+  }
+  return null
 }

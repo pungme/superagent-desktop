@@ -101,6 +101,53 @@ export function readSetMembers(setPath: string): SetMember[] | null {
 }
 
 /**
+ * A repository's folder that git cannot answer for, by its layout alone: its `.git` is gone although the
+ * project has a repository of that name, or it points at a record that is not there (the project's own
+ * repository was moved, renamed or deleted, or the record was). Nobody can say what it holds, so the whole
+ * copy around it stays: never closed as clean, never cleaned up, discarded, merged or deleted.
+ */
+function isLost(setPath: string, name: string): boolean {
+  const dir = join(setPath, name)
+  try {
+    const at = join(dir, '.git')
+    if (lstatSync(at).isDirectory()) return false
+    const to = /^gitdir:\s*(.+)$/m.exec(readFileSync(at, 'utf8'))?.[1].trim()
+    return !to || !existsSync(join(isAbsolute(to) ? to : resolve(dir, to), 'HEAD'))
+  } catch (e) {
+    const none = ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')
+    return !none || existsSync(join(repoSetRoot(setPath), name, '.git'))
+  }
+}
+
+/** The repositories of a copy that are lost in that way; null when the copy itself could not be listed. */
+export function lostRepos(setPath: string): string[] | null {
+  try {
+    return readdirSync(setPath, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !IGNORED.has(e.name) && e.name !== '.superagent')
+      .map((e) => e.name)
+      .filter((name) => isLost(setPath, name))
+      .sort()
+  } catch {
+    return null
+  }
+}
+
+/** Is there anything in this copy that cannot be read? A copy that is not there holds nothing. */
+export const hasLostRepos = (setPath: string): boolean =>
+  existsSync(setPath) && lostRepos(setPath)?.length !== 0
+
+/**
+ * Repositories at the top of a copy that are none of its worktrees: a clone or a worktree the agent made,
+ * or one that is lost (`isLost`).
+ */
+export function reposBeside(setPath: string): { name: string; path: string }[] {
+  const lost = lostRepos(setPath) ?? []
+  return looseEntries(setPath)
+    .filter((n) => n !== '.superagent' && (lost.includes(n) || lexists(join(setPath, n, '.git'))))
+    .map((name) => ({ name, path: join(setPath, name) }))
+}
+
+/**
  * The repos a copy still only links to — the ones this chat has not changed,
  * so reading them reads the project's own checkout.
  */

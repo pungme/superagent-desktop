@@ -38,7 +38,10 @@ export interface CloseSettle {
   acted: boolean
   /** Set with verdict 'ask': why it could not tell. */
   why?: AskWhy
-  /** It closed although its folder could not be read: folder and branch stay (`UNREAD_KEPT`). */
+  /**
+   * A part of its folder could not be read. With 'close' it closed all the same; with 'keep' another part
+   * holds work. Either way folder and branch stay (`UNREAD_KEPT`), whoever asks to throw them away.
+   */
   unread?: boolean
 }
 

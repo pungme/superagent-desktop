@@ -1,5 +1,7 @@
 import { existsSync } from 'fs'
-import { isRepoSet, readSetMembers } from './repo-set'
+import { join } from 'path'
+import { recordedBase } from './conductor-cleanup-core'
+import { isRepoSet, lostRepos, readSetMembers } from './repo-set'
 import { freshGit, headOnBase, type GitFacts } from './session-git'
 
 /**
@@ -32,6 +34,9 @@ export async function folderGit(cwd: string): Promise<FolderGit> {
   const repos = await Promise.all(
     members.map(async (m) => ({ name: m.name, path: m.path, facts: await freshGit(m.path) }))
   )
+  // Its project's repository was moved or its `.git` is gone: a repository of it all the same, without an answer.
+  for (const name of lostRepos(cwd) ?? [])
+    if (!repos.some((r) => r.name === name)) repos.push({ name, path: join(cwd, name), facts: {} })
   const known = repos.reduce((n, r) => n + (r.facts.unmerged ?? 0), 0)
   const all = repos.every((r) => r.facts.unmerged !== undefined)
   return {
@@ -57,8 +62,22 @@ async function repoLine({ name, path, facts: g }: RepoGit): Promise<string> {
   const head = await headOnBase(path, base)
   const latest = head ? `latest ${head.sha} "${head.subject.slice(0, 80)}"` : 'no commit read'
   const at = name ? `${name} ` : ''
-  if (g.unmerged == null) return `${at}could not read (${latest})`
+  if (g.unmerged == null)
+    return g.branch && !g.base
+      ? `${at}has no main branch to compare with (branch ${g.branch})`
+      : `${at}could not read (${latest})`
   return head?.onBase || g.unmerged === 0
     ? `${at}on ${base} (${latest}${g.files?.length ? `; ${g.files.length} file(s) still differ or are uncommitted` : ''})`
     : `${at}${g.unmerged} commit${g.unmerged === 1 ? '' : 's'} NOT on ${base}${g.approx ? ' (~, base may be stale)' : ''} (${latest}, branch ${g.branch ?? '?'})`
+}
+
+/**
+ * The branches a merge of this folder lands on (files.ts mergeWorktree): the one each worktree was cut from,
+ * else the one the project's own checkout stands on. That is not always main, so the person is told.
+ */
+export async function landsOn(projectPath: string, cwd: string): Promise<string> {
+  const members = isRepoSet(cwd) ? (readSetMembers(cwd) ?? []) : [{ path: cwd, repo: projectPath }]
+  const names = await Promise.all(members.map(async (m) => (await recordedBase(m.path)) ?? (await freshGit(m.repo)).branch))
+  const other = [...new Set(names.filter((b): b is string => !!b && b !== 'main' && b !== 'master'))]
+  return other.length ? `the branch ${other.join(' and ')}` : 'the main branch'
 }

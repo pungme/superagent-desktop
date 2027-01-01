@@ -703,6 +703,14 @@ test('conductor: each session gets its own worktree, and closing one with unmerg
         .not.toContain('is still working')
       return answer
     }
+    // Main cannot merge on its own say: the person says so in the Conductor.
+    expect(await mergeWhenDone(101)).toContain("needs the person's own go")
+    expect(git(proj, 'log', '--oneline', 'main')).not.toContain('Fix the header')
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
+    const say = page.locator('textarea.easy-input:visible').first()
+    await say.fill('Merge #101 and #102 into main.')
+    await say.press('Enter')
+    await expect.poll(() => readFileSync(log, 'utf8'), { timeout: 20_000 }).toContain('Merge #101 and #102')
     expect(await mergeWhenDone(101)).toContain('stays open')
     expect(git(proj, 'log', '--oneline', 'main')).toContain('Fix the header')
     expect(await tool('conductor_list_sessions')).toContain('#101')

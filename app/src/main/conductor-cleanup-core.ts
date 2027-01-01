@@ -12,7 +12,7 @@ import {
   writeFileSync
 } from 'fs'
 import { basename, dirname, join, relative, resolve, sep, isAbsolute } from 'path'
-import { isRepoSet, looseEntries, readSetMembers, setMembers } from './repo-set'
+import { hasLostRepos, isRepoSet, looseEntries, readSetMembers, reposBeside, setMembers } from './repo-set'
 import { unreadKey } from '../shared/close-guard'
 import { checkoutDirt, claudeEditedPaths } from './shared-folder'
 import { trackChild } from './cleanup-children'
@@ -336,20 +336,43 @@ export async function undocumented(wt: string, paths: string[]): Promise<string[
   return out
 }
 
+// origin/development: work of a project whose main is the prod snapshot is cut from it (wepush).
+const BASES = ['main', 'master', 'origin/main', 'origin/master', 'origin/development']
+
 /**
- * Whether every commit of HEAD is already in main (or the base the worktree was cut from).
- * true / false, null when there is no base to compare to or git failed.
+ * The main lines to compare this worktree with: the base it was cut from, and the usual names. None of those
+ * (a repository whose main line is called `trunk`, in a worktree the agent cut itself): the remote's default
+ * branch, else the branch the project's own checkout stands on. Empty: there is none. null: git failed.
+ */
+export async function basesOf(wt: string): Promise<string[] | null> {
+  const rec = await recordedBase(wt)
+  const out: string[] = []
+  const add = async (b: string): Promise<boolean> => {
+    const r = await git(wt, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])
+    if (r.code === 0) out.push(b)
+    return r.code !== null
+  }
+  for (const b of new Set([...(rec ? [rec] : []), ...BASES]))
+    if (!(await add(b))) return null
+  if (out.length) return out
+  const head = await git(wt, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
+  const list = await git(wt, ['worktree', 'list', '--porcelain'])
+  const own = await git(wt, ['symbolic-ref', '--quiet', 'HEAD'])
+  if (head.code === null || list.code !== 0 || own.code === null) return null
+  const checkout = /^branch (.+)$/m.exec(list.out.split('\n\n')[0])?.[1]
+  for (const b of [head.out.trim(), checkout])
+    if (b && b !== own.out.trim() && !(await add(b))) return null
+  return out
+}
+
+/**
+ * Whether every commit of HEAD is already in main (or the base the worktree was cut from). false too when
+ * there is no main line at all: nobody can say its commits landed. null only when git failed.
  */
 export async function isMerged(wt: string): Promise<boolean | null> {
-  const bases = new Set<string>()
-  const rec = await recordedBase(wt)
-  if (rec) bases.add(rec)
-  for (const b of ['main', 'master', 'origin/main', 'origin/master', 'origin/development'])
-    bases.add(b)
-  let known = false
+  const bases = await basesOf(wt)
+  if (!bases || (await git(wt, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).code !== 0) return null
   for (const b of bases) {
-    if ((await git(wt, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code !== 0) continue
-    known = true
     // 0 = HEAD is an ancestor of the base: all of its work is in it. 1 = it is not.
     const r = await git(wt, ['merge-base', '--is-ancestor', 'HEAD', b])
     if (r.code === 0) return true
@@ -358,7 +381,7 @@ export async function isMerged(wt: string): Promise<boolean | null> {
     const lines = ch.out.split('\n').filter(Boolean)
     if (ch.code === 0 && lines.length > 0 && lines.every((l) => l.startsWith('-'))) return true
   }
-  return known ? false : null
+  return false
 }
 
 /**
@@ -467,8 +490,11 @@ export async function readFacts(
   } else base.running = inUse(resolved ?? path, ctx.cwds)
   if (isRepoSet(path)) {
     const members = readSetMembers(path)
-    // Not listed is not empty: dirty and merged stay unknown.
-    if (!members) return base
+    // Not listed is not empty, and a repository nobody can read is not loose files: dirty and merged stay
+    // unknown, so the folder stays whatever else is in it.
+    if (!members || hasLostRepos(path)) return base
+    const beside = await Promise.all(reposBeside(path).map((r) => unsavedFiles(r.path)))
+    if (beside.includes(null)) return base
     const unsaved = await Promise.all(members.map((m) => unsavedFiles(m.path)))
     const merged = await Promise.all(members.map((m) => isMerged(m.path)))
     // Only what would really be lost: not a .superagent (moved to the project), build output or an
@@ -581,6 +607,15 @@ function forgetUnread(db: Db, chatId: string): void {
   } catch {
     // no kv table (a bare test database)
   }
+}
+
+/**
+ * Before the folder of an agent that closed unread goes on the person's word: what it turned out to hold is
+ * saved, as for every other closed agent. false: it could not be, so the folder stays.
+ */
+async function savedFirst(db: Db, c: Candidate, f: WorktreeFacts | null, deps: Deps): Promise<boolean> {
+  if (!closedUnread(db, c.chatId) || (f?.dirty === false && f.merged === true)) return true
+  return (await deps.rescue?.(c)) === true
 }
 
 /** Asked again right before a folder is touched. */
@@ -779,7 +814,9 @@ export async function discardAgent(
       : judged
   if (!v.safe) return { ok: false, reason: v.reason }
   const now = deps.now()
-  if (v.remove && c.cwd && stillFree(db, c)) {
+  // It closed unread, so nobody was told what it holds: that is saved first, or the folder stays.
+  const saved = !v.remove || (await savedFirst(db, c, facts, deps))
+  if (v.remove && saved && c.cwd && stillFree(db, c)) {
     if (!rescueSuperagent(c.cwd, c.projectPath).ok) return { ok: false, reason: 'failed' }
     writeHistory(db, c, facts.merged, now)
     const ok = await deps.removeCopy(c.projectPath, c.cwd, { leaving: [c.chatId] })
@@ -787,6 +824,7 @@ export async function discardAgent(
     deps.forgetGit?.(c.cwd)
   } else writeHistory(db, c, null, now)
   deps.deleteChat(c.chatId)
+  forgetUnread(db, c.chatId)
   return { ok: true }
 }
 
@@ -985,7 +1023,7 @@ function projectEditsOf(db: Db, picked: BulkCandidate[], ctx: BulkCtx): BulkPlan
 }
 
 /** Git could not say what is in the folder, or whether it is on main (null facts: nothing was read). */
-const unread = (f: WorktreeFacts | null): boolean =>
+export const unread = (f: WorktreeFacts | null): boolean =>
   !!f && f.running === false && !f.sharedWithOther && (f.dirty === null || f.merged === null)
 
 /** Deleting such an agent never takes a folder, ticked or not. */
@@ -1136,6 +1174,7 @@ export async function applyBulk(
       }
       folder = false
     }
+    if (folder && !verdict.safe && !(await savedFirst(db, c, facts, deps))) folder = false
     let refused = false
     const repos = (): string[] => (c.cwd && isRepoSet(c.cwd) ? setMembers(c.cwd).map((m) => m.name) : [])
     const had = folder ? repos() : []

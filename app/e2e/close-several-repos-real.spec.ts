@@ -10,8 +10,8 @@ import { join } from 'node:path'
  *
  * The project is pointed at a sandbox of several repositories, and three of its real agents at copies in it:
  *  - #894 its folder holds only links, as the real one did: closes by itself, nothing asked;
- *  - #888 a folder git cannot read: closes with one quiet line, folder and branch stay, and "Delete all
- *    closed" says so;
+ *  - #888 a folder git cannot read, because the project's own repository was moved away (review #912): closes
+ *    with one quiet line, folder and branch stay, and "Delete all closed" says so and keeps it;
  *  - #896 an edit nobody saved: stays open.
  * Every other chat's folder is taken out of the clone, and no real agent can start.
  */
@@ -61,17 +61,16 @@ test('real data: finished agents of a project of several repositories close with
       else symlinkSync(join(proj, r), join(c, r))
     return c
   }
-  const edit = (c: string): void => writeFileSync(join(c, 'superagent-desktop', 'a.txt'), 'edited\n')
+  const edit = (c: string, r = 'superagent-desktop'): void => writeFileSync(join(c, r, 'a.txt'), 'edited\n')
   const folders = {
     894: copy('links', []),
     896: copy('edits', ['superagent-desktop']),
-    888: copy('unread', ['superagent-desktop'])
+    888: copy('unread', ['superagent-ios'])
   }
   edit(folders[896])
-  edit(folders[888])
-  const admin = join(proj, 'superagent-desktop', '.git', 'worktrees')
-  const mine = readFileSync(join(folders[888], 'superagent-desktop', '.git'), 'utf8').trim().split('/').pop()!
-  renameSync(join(admin, mine), join(root, 'record-away'))
+  edit(folders[888], 'superagent-ios')
+  const moved = join(root, 'superagent-ios-moved')
+  renameSync(join(proj, 'superagent-ios'), moved)
 
   const db = join(data, 'cove.db')
   const sql = (q: string): string => execFileSync('sqlite3', [db, q], { encoding: 'utf8' }).trim()
@@ -127,7 +126,7 @@ test('real data: finished agents of a project of several repositories close with
     await expect(line).toBeVisible({ timeout: 20_000 })
     await page.waitForTimeout(3000)
     expect(closed(896)).toBe(false)
-    expect(readFileSync(join(folders[888], 'superagent-desktop', 'a.txt'), 'utf8')).toBe('edited\n')
+    expect(readFileSync(join(folders[888], 'superagent-ios', 'a.txt'), 'utf8')).toBe('edited\n')
     expect(sql("SELECT count(*) FROM kv WHERE key LIKE 'closeGuard.asked:%' AND value = 'unreadable'")).toBe(
       execFileSync('sqlite3', ['-readonly', join(DATA!, 'cove.db'), "SELECT count(*) FROM kv WHERE key LIKE 'closeGuard.asked:%' AND value = 'unreadable'"], { encoding: 'utf8' }).trim()
     )
@@ -153,8 +152,8 @@ test('real data: finished agents of a project of several repositories close with
     await expect
       .poll(() => sql(`SELECT count(*) FROM chats WHERE workspaceId = '${ws}' AND ticketNumber = 888`), { timeout: 30_000, intervals: [1000] })
       .toBe('0')
-    expect(readFileSync(join(folders[888], 'superagent-desktop', 'a.txt'), 'utf8')).toBe('edited\n')
-    expect(git(join(proj, 'superagent-desktop'), 'branch', '--list', 'unread')).toContain('unread')
+    expect(readFileSync(join(folders[888], 'superagent-ios', 'a.txt'), 'utf8')).toBe('edited\n')
+    expect(git(moved, 'branch', '--list', 'unread')).toContain('unread')
   } finally {
     await app.close()
   }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { h, tools, git, commit, db, closed, said } from '../test/close-paths-project'
 
@@ -12,6 +12,11 @@ const sessionGit = await import('./session-git')
 const real = await vi.importActual<typeof import('./session-git')>('./session-git')
 const { connectChat } = await import('./conductor-store')
 const { STATE_RULES_VERSION } = await import('../shared/conductor-state')
+const core = await import('./conductor-cleanup-core')
+const { triageAgents } = await import('./conductor-triage-core')
+const { removeAndSay, removeCopy, shrinkCopy, unkeptWork } = await import('./chat-copy')
+const { settleForClose } = await import('./close-guard-core')
+const { sweepProject, pruneRepos } = await import('./folder-sweep-core')
 
 const REPOS = ['api', 'web', 'relay']
 let proj = ''
@@ -215,5 +220,263 @@ describe('a folder that cannot be read', () => {
     await close(id, { how: 'discard', unsaved_ok: true })
     expect(closed(id)).toBe(true)
     untouched(id)
+  })
+})
+
+/**
+ * Review #912 (review-912.test.ts has its own cases, as it wrote them): a repository nobody can read was taken
+ * for loose files once the project's own one had moved, and its folder deleted with the only copy of an edit.
+ */
+describe('a repository that cannot be read is never removed, by any way there is', () => {
+  const ONLY = 'the only copy\n'
+  const kinds: Record<string, (c: string) => void> = {
+    "git's record of it is gone": () => breakRepo('api'),
+    "the project's own repository was moved": () => renameSync(join(proj, 'api'), join(proj, '..', 'api-moved')),
+    'its .git file is gone': (c) => rmSync(join(c, 'api', '.git'))
+  }
+  let n = 0
+  /** Unread `api` with an edit, `web` clean and on main: everything else about it says it may go. */
+  const lost = async (kind: string, webToo = false): Promise<string> => {
+    const id = agent(`lost-${n++}`, ['api', 'web'], (c) => {
+      writeFileSync(join(c, 'api', 'a.txt'), ONLY)
+      if (webToo) writeFileSync(join(c, 'web', 'a.txt'), ONLY)
+      kinds[kind](c)
+    })
+    return id
+  }
+  const deps = (rescue = true): never =>
+    ({
+      now: () => Date.now() + 400 * 86_400_000,
+      isRunning: () => false,
+      cwdsInUse: async () => [],
+      sizeOf: async () => 1,
+      removeCopy,
+      deleteChat: (id: string) => void db().prepare('DELETE FROM chats WHERE id = ?').run(id),
+      rescue: async (c: { cwd: string; projectPath: string; title: string; ticket: number }) =>
+        rescue && (await settleForClose({ ...c, reviewer: false }, { write: true })).verdict === 'close'
+    }) as never
+  const flags = (): void => {
+    db().exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)')
+    for (const [k, v] of h.kv) db().prepare('INSERT OR REPLACE INTO kv VALUES (?, ?)').run(k, v)
+  }
+  const there = (id: string, repo = 'api'): void =>
+    expect(readFileSync(join(folder(id), repo, 'a.txt'), 'utf8')).toBe(ONLY)
+  const gone = (id: string): boolean => !db().prepare('SELECT 1 FROM chats WHERE id = ?').get(id)
+
+  beforeEach(() => {
+    db().exec("ALTER TABLE chats ADD COLUMN claudeSessionId TEXT; ALTER TABLE workspaces ADD COLUMN name TEXT DEFAULT 'several'")
+    said('main', 'close the finished ones', Date.now() - 60_000, 'user')
+  })
+
+  describe.each(Object.keys(kinds))('%s', (kind) => {
+    it('closes with the quiet line; then the schedule, "delete all" with and without a tick, Discard and the sweep keep it', async () => {
+      const id = await lost(kind)
+      expect(await close(id)).toMatch(/^Closed .*Its folder could not be read, so the folder and its branch stay as they are\./)
+      flags()
+      await core.applyCleanup(db() as never, 7, deps(), null)
+      await core.applyFolderCleanup(db() as never, 0, deps(), null)
+      there(id)
+      expect(gone(id)).toBe(false)
+
+      const plan = await core.planBulk(db() as never, 'w1', { kind: 'closed' } as never, deps())
+      const item = plan.items.find((i) => i.chatId === id)!
+      // What the dialog says: only the chat goes.
+      expect(item).toMatchObject({ hasFolder: false, folderStays: 'unknown' })
+      expect(item.flag).toContain('(only the chat goes)')
+      const [save] = await triageAgents(db() as never, 'w1', [id], deps(), { write: true } as never)
+      expect(save).toMatchObject({ folderStays: 'unknown' })
+      expect(save.words).toContain('so it stays on disk')
+      // The delete itself, as if nobody had passed on that it stays.
+      const r = await core.applyBulk(db() as never, 'w1', [id], new Set([id]), deps())
+      expect(r.removed.map((x) => x.chatId)).toEqual([id])
+      there(id)
+
+      // No chat knows it any more: the sweep of what was left behind.
+      await sweepProject('w1', proj, { used: [], cwds: [] }, { ...(deps() as object), free: () => true, projects: () => [], chatCwds: () => [], worktrees: true } as never)
+      there(id)
+      // And whoever asks for the removal itself.
+      expect(await removeCopy(proj, folder(id))).toBe(false)
+      expect((await removeAndSay(proj, folder(id))).stays).toContain('could not be read')
+      there(id)
+    })
+
+    it('the clean-up\'s Discard takes the agent and leaves the folder', async () => {
+      const id = await lost(kind)
+      await close(id)
+      flags()
+      expect(await core.discardAgent(db() as never, id, deps())).toEqual({ ok: true })
+      expect(gone(id)).toBe(true)
+      there(id)
+    })
+
+    it('"discard its changes": nothing of it goes, also not the edits beside it', async () => {
+      const id = await lost(kind, true)
+      const now = Date.now()
+      said('main', `close #${num(id)} and discard its changes`, now - 8_000, 'user')
+      expect(await close(id, { how: 'discard', unsaved_ok: true })).toMatch(/^Closed .*could not be read, so the folder and its branch stay as they are/)
+      there(id)
+      there(id, 'web')
+      expect(h.kv.has(`closeGuard.unread:${id}`)).toBe(true)
+    })
+
+    it('with work beside it: it stays open, and "Close anyway" keeps and flags it', async () => {
+      const id = await lost(kind, true)
+      const asked = await close(id)
+      expect(asked).toMatch(/^Not closed: .*unsaved work.*web/)
+      said('main', `\`\`\`ask\n${/\{"question".*\}/.exec(asked)![0]}\n\`\`\``, Date.now())
+      said('main', 'Close anyway', Date.now() + 1, 'user')
+      expect(await close(id)).toMatch(/^Closed .*could not be read/)
+      expect(h.kv.has(`closeGuard.unread:${id}`)).toBe(true)
+      there(id)
+    })
+
+    it('a merge, with the go: refused, and nothing is moved into the project', async () => {
+      const id = agent(`merge-${n++}`, ['api', 'web'], (c) => {
+        writeFileSync(join(c, 'api', 'a.txt'), ONLY)
+        writeFileSync(join(c, 'web', 'b.txt'), 'new\n')
+        commit(join(c, 'web'), 'work')
+        kinds[kind](c)
+      })
+      said('main', `merge #${num(id)}`, Date.now() - 5_000, 'user')
+      const text = (await server.get('conductor_merge_session')!({ ticket: num(id) })).content[0].text
+      expect(text).toContain('api: its copy could not be read, so nothing was merged.')
+      expect(await tools.conductorMergeFor('w1', id)).toMatchObject({ ok: false })
+      there(id)
+      expect(git(join(proj, 'web'), 'log', '--format=%s', 'main').trim()).toBe('start of web')
+      expect(await unkeptWork(proj, folder(id))).toMatchObject({ state: 'unknown' })
+      expect((await shrinkCopy(folder(id), { inUse: async () => [], stop: () => false, leaving: [id] } as never)).linked).toEqual([])
+    })
+  })
+
+  it('a clone whose git is damaged counts as unread too', async () => {
+    const id = agent('clone-broken', ['web'], (c) => {
+      git(c, 'clone', '-q', join(proj, 'api'), join(c, 'mine'))
+      writeFileSync(join(c, 'mine', 'a.txt'), ONLY)
+      rmSync(join(c, 'mine', '.git', 'HEAD'))
+    })
+    expect(await close(id)).toMatch(/^Closed .*could not be read/)
+    flags()
+    await core.applyBulk(db() as never, 'w1', [id], new Set([id]), deps())
+    there(id, 'mine')
+  })
+
+  it('a stale record is pruned, but never the one of a folder that only lost its .git file', async () => {
+    const id = agent('prune', ['api', 'web'], (c) => writeFileSync(join(c, 'api', 'a.txt'), ONLY))
+    rmSync(join(folder(id), 'api', '.git'))
+    rmSync(join(folder(id), 'web'), { recursive: true })
+    expect(await pruneRepos(proj)).toBe(1)
+    expect(existsSync(join(proj, 'api', '.git', 'worktrees', 'api', 'index'))).toBe(true)
+    expect(existsSync(join(proj, 'web', '.git', 'worktrees', 'web'))).toBe(false)
+  })
+
+  describe('closed unread, readable again later, and it holds an edit', () => {
+    const back = async (): Promise<string> => {
+      const id = agent(`back-${n++}`, ['api'], (c) => writeFileSync(join(c, 'api', 'a.txt'), ONLY))
+      renameSync(join(proj, 'api'), join(proj, 'away'))
+      expect(await close(id)).toMatch(/could not be read/)
+      renameSync(join(proj, 'away'), join(proj, 'api'))
+      flags()
+      return id
+    }
+    const saved = (): string => git(join(proj, 'api'), 'grep', '-l', 'the only copy', ...git(join(proj, 'api'), 'branch', '--list', 'rescue/*', '--format=%(refname:short)').split('\n').filter(Boolean))
+
+    it('stays at its countdown; ticked or discarded, the edit is saved before the folder goes', async () => {
+      const a = await back()
+      await core.applyCleanup(db() as never, 7, deps(), null)
+      there(a)
+      await core.applyBulk(db() as never, 'w1', [a], new Set([a]), deps())
+      expect(existsSync(folder(a))).toBe(false)
+      expect(saved()).toContain('a.txt')
+      const b = await back()
+      await core.discardAgent(db() as never, b, deps())
+      expect(existsSync(folder(b))).toBe(false)
+      expect(saved()).toContain(b)
+    })
+
+    it('when it cannot be saved the folder stays', async () => {
+      const [a, b] = [await back(), await back()]
+      await core.applyBulk(db() as never, 'w1', [a], new Set([a]), deps(false))
+      await core.discardAgent(db() as never, b, deps(false))
+      expect([gone(a), gone(b)]).toEqual([true, true])
+      there(a)
+      there(b)
+    })
+  })
+})
+
+describe('a main line with another name', () => {
+  const trunk = (id: string, work: boolean): string => {
+    git(join(proj, 'relay'), 'branch', '-m', 'main', 'trunk')
+    return agent(id, ['relay'], (c) => {
+      if (!work) return
+      writeFileSync(join(c, 'relay', 'b.txt'), 'new\n')
+      commit(join(c, 'relay'), 'not on trunk')
+    })
+  }
+  it('closes when all is on it, and asks as before when it is not', async () => {
+    said('main', 'close the finished ones', Date.now() - 60_000, 'user')
+    expect(await close(trunk('on-trunk', false))).not.toContain('could not be read')
+    expect(closed('on-trunk')).toBe(true)
+    git(join(proj, 'relay'), 'branch', '-m', 'trunk', 'main')
+    expect(await close(trunk('off-trunk', true))).toMatch(/^Not closed: .*unmerged work.*relay/)
+  })
+  it('with none at all, commits still hold it open', async () => {
+    said('main', 'close the finished ones', Date.now() - 60_000, 'user')
+    const id = trunk('no-line', true)
+    git(join(proj, 'relay'), 'checkout', '-q', '--detach')
+    git(join(proj, 'relay'), 'branch', '-q', '-D', 'trunk')
+    expect(await close(id)).toMatch(/^Not closed: .*unmerged work.*relay/)
+  })
+})
+
+describe('merging needs the person\'s go', () => {
+  const ready = (id: string): string =>
+    agent(id, ['web'], (c) => {
+      writeFileSync(join(c, 'web', `${id}.txt`), 'new\n')
+      commit(join(c, 'web'), `work of ${id}`)
+      writeFileSync(join(readFileSync(join(c, 'web', '.git'), 'utf8').trim().slice(8), 'superagent-base'), 'main')
+    })
+  const merge = async (id: string): Promise<string> =>
+    (await server.get('conductor_merge_session')!({ ticket: num(id) })).content[0].text
+  const onMain = (id: string): boolean => git(join(proj, 'web'), 'ls-tree', '--name-only', 'main').includes(`${id}.txt`)
+
+  it.each(['conductor_merge_session', 'conductor_close_session'])('%s: refused with the question to ask, and goes after the tap', async (tool) => {
+    const id = ready('asks')
+    said('main', 'close the finished ones', Date.now() - 60_000, 'user')
+    const call = async (): Promise<string> =>
+      tool === 'conductor_merge_session' ? merge(id) : close(id, { how: 'merge' })
+    const no = await call()
+    expect(no).toContain(`Merge #${num(id)}`)
+    expect([onMain(id), closed(id)]).toEqual([false, false])
+    const ask = JSON.parse(/\{"question".*\}/.exec(no)![0]) as { question: string; options: { label: string }[] }
+    expect(ask.question).toMatch(/into the main branch \(1 commit\)\?$/)
+    said('main', `\`\`\`ask\n${JSON.stringify(ask)}\n\`\`\``, Date.now() - 9_000)
+    said('main', ask.options[1].label, Date.now() - 8_000, 'user')
+    expect(await call()).toContain('own go')
+    said('main', ask.options[0].label, Date.now() - 7_000, 'user')
+    expect(await call()).toMatch(tool === 'conductor_merge_session' ? /^Merged .* into the main branch/ : /^Closed/)
+    expect(onMain(id)).toBe(true)
+  })
+
+  it('a go is for that agent, and for one merge', async () => {
+    const [a, b] = [ready('first'), ready('second')]
+    said('main', `merge #${num(a)}`, Date.now() - 8_000, 'user')
+    expect(await merge(b)).toMatch(/^Not merged/)
+    expect(await merge(a)).toMatch(/^Merged/)
+    // The folder went with the merge; the agent works on and makes more.
+    db().prepare('UPDATE chats SET cwd = (SELECT cwd FROM chats WHERE id = ?) WHERE id = ?').run(b, a)
+    expect(await merge(a)).toMatch(/^Not merged/)
+    expect(onMain(b)).toBe(false)
+  })
+
+  it('says where it lands when that is not main', async () => {
+    const id = agent('feature', ['web'], (c) => {
+      writeFileSync(join(c, 'web', 'feature.txt'), 'new\n')
+      commit(join(c, 'web'), 'work')
+    })
+    git(join(proj, 'web'), 'checkout', '-q', '-b', 'persons-feature')
+    expect(await merge(id)).toContain('into the branch persons-feature (1 commit)?')
+    said('main', 'merge it', Date.now() - 1_000, 'user')
+    expect(await merge(id)).toMatch(/^Merged .* into the branch persons-feature\./)
   })
 })

@@ -67,7 +67,7 @@ import {
   type RefuseReason
 } from '../shared/conductor-cleanup'
 import { worktreeRest } from '../shared/worktree-path'
-import { keepErrorText } from '../shared/keep-words'
+import { UNREAD_REPO, keepErrorText } from '../shared/keep-words'
 import { reapOrphanStubs } from './stub-reaper'
 
 /**
@@ -1229,7 +1229,7 @@ function bulkFlow(): BulkFlow {
         logLine(`card delete: merged ${chat.title} (${chatId})`)
         return { ok: true }
       }
-      if (r.reason === 'late' || r.reason === 'nested')
+      if (r.reason === 'late' || r.reason === 'nested' || r.detail === UNREAD_REPO)
         return { ok: false, why: keepErrorText(r.reason, r.detail, r) }
       const why =
         r.reason === 'conflict'

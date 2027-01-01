@@ -3,11 +3,13 @@ import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import {
   guardBrief,
+  mergeGoAt,
   personAsked,
   personMessages,
   personWordsOf,
   stateChangeIn,
-  stateChangeMatch
+  stateChangeMatch,
+  type PersonMessage
 } from './conductor-guard'
 
 /**
@@ -193,5 +195,38 @@ describe('a go given as an answer (2026-12-04: "Yes, build and submit 1.0.6" was
       expect(r.why).toContain('do not ask them to rewrite')
       expect(r.why).toContain('offer the change as an ask option')
     }
+  })
+})
+
+describe('the go to merge one agent (mergeGoAt)', () => {
+  const REF = '#102 WD-231'
+  const at = (...texts: (string | Omit<PersonMessage, 'at'>)[]): number | null =>
+    mergeGoAt(texts.map((t, i) => ({ ...(typeof t === 'string' ? { text: t } : t), at: i + 1 })), REF)
+  it.each([
+    'merge it', 'merge #102', 'Merge #102 into main', 'yes, merge WD-231', 'push #102 to main', 'can you merge it?', 'merge everything that is done',
+    'merge #102, not #103', 'land it', 'release #102', 'Merge and close #102', "don't wait, merge it"
+  ])('yes: %s', (t) => expect(at(t)).toBe(1))
+  it.each([
+    'close #102', 'merge #103', 'merge #1021', "don't merge #102", 'do not merge yet', 'merge #103, not #102', 'why did you merge it?', 'is #102 merged?',
+    'look at the merge conflict in #102', 'after the merge, check #102', '#101 is merged, now look at #102', 'release a beta', 'ok', 'never push to main',
+    '[Superagent] merge #102'
+  ])('no: %s', (t) => expect(at(t)).toBeNull())
+  it('a later no takes it back, a later yes gives it again', () => {
+    expect(at('merge #102', "don't merge it")).toBeNull()
+    expect(at('merge #102', "don't merge #103")).toBe(1)
+    expect(at("don't merge it", 'ok merge it now')).toBe(2)
+  })
+  it('a pick belongs to the agent whose question it answered', () => {
+    const pick = (agent: string): PersonMessage => ({ text: 'Merge into main', answers: { agent, question: 'Merge it?', binds: true } })
+    expect(at(pick('#102'))).toBe(1)
+    expect(at(pick('#720'))).toBeNull()
+    expect(at({ text: 'merge it', answers: { agent: null, question: '', unclear: true } })).toBeNull()
+    expect(at({ text: 'Yes', replyTo: { role: 'assistant', text: 'Merge #102 into main?' } })).toBe(1)
+    expect(at({ text: 'Yes', replyTo: { role: 'assistant', text: 'Merge #103 into main?' } })).toBeNull()
+  })
+  it('is used up by the merge it was given for', () => {
+    const said = [{ text: 'merge #102', at: 5 }]
+    expect(mergeGoAt(said, REF, 5)).toBeNull()
+    expect(mergeGoAt([...said, { text: 'merge #102 again', at: 9 }], REF, 5)).toBe(9)
   })
 })

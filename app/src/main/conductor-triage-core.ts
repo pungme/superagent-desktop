@@ -6,6 +6,7 @@ import { basename, dirname, join, relative, resolve, isAbsolute } from 'path'
 import { isRepoSet, readSetMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
+  basesOf,
   bulkCandidates,
   bulkContext,
   isMerged,
@@ -14,8 +15,8 @@ import {
   lookBulk,
   looseUnsaved,
   real,
-  recordedBase,
   undocumented,
+  unread,
   type BulkCandidate,
   type Deps
 } from './conductor-cleanup-core'
@@ -90,20 +91,6 @@ function git(
   )
 }
 
-// origin/development: work of a project whose main is the prod snapshot is cut from it (wepush).
-const BASES = ['main', 'master', 'origin/main', 'origin/master', 'origin/development']
-
-export async function basesOf(path: string): Promise<string[]> {
-  const out: string[] = []
-  const rec = await recordedBase(path)
-  for (const b of [...(rec ? [rec] : []), ...BASES]) {
-    if (out.includes(b)) continue
-    if ((await git(path, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code === 0)
-      out.push(b)
-  }
-  return out
-}
-
 /** Pictures and notes agents keep beside their work; never product work (2026-12-15). */
 export const BOOKKEEPING_PATHS = /^(?:\.preview|\.superagent)\//
 
@@ -114,7 +101,7 @@ export const BOOKKEEPING_PATHS = /^(?:\.preview|\.superagent)\//
  * what sat off main was their preview pictures.
  */
 export async function bookkeepingOnly(path: string): Promise<boolean> {
-  for (const b of await basesOf(path)) {
+  for (const b of (await basesOf(path)) ?? []) {
     const mb = (await git(path, ['merge-base', b, 'HEAD'])).out.trim()
     if (!mb) continue
     const d = await git(path, ['diff', '--name-only', '-z', mb, 'HEAD'])
@@ -131,7 +118,7 @@ export async function bookkeepingOnly(path: string): Promise<boolean> {
  */
 export async function contentOnMain(path: string): Promise<boolean> {
   if (await bookkeepingOnly(path)) return true
-  for (const b of await basesOf(path)) {
+  for (const b of (await basesOf(path)) ?? []) {
     const want = await git(path, ['rev-parse', `${b}^{tree}`])
     const got = await git(path, ['merge-tree', '--write-tree', '--no-messages', b, 'HEAD'])
     if (want.code === 0 && got.code === 0 && got.out.split('\n')[0].trim() === want.out.trim())
@@ -339,16 +326,17 @@ async function saveMember(
 
   // 1. Commits: on main already (also squash-merged), or saved on a branch of their own.
   const merged = await isMerged(path)
-  if (merged === null) throw new CannotSave('no main to compare with')
+  if (merged === null) throw new CannotSave('could not be read')
   if (merged || (await contentOnMain(path))) {
     found.onMain = true
     found.details.push(`${label ? `${label}: ` : ''}its commits are already in main`)
   } else {
-    const bases = await basesOf(path)
-    const base = bases[0]
-    const count = (await git(path, ['rev-list', '--count', `${base}..HEAD`])).out.trim()
-    const subj = await git(path, ['log', '--format=%s', '-n', '5', `${base}..HEAD`])
-    const names = await git(path, ['diff', '--name-only', `${base}...HEAD`])
+    // No main line at all: everything on it counts, and all of it goes to the rescue branch.
+    const base = (await basesOf(path))?.[0]
+    const range = base ? `${base}..HEAD` : 'HEAD'
+    const count = (await git(path, ['rev-list', '--count', range])).out.trim()
+    const subj = await git(path, ['log', '--format=%s', '-n', '5', range])
+    const names = await git(path, base ? ['diff', '--name-only', `${base}...HEAD`] : ['show', '--name-only', '--format=', 'HEAD'])
     const n = Number(count) || 1
     found.changes += n
     found.files += names.out.split('\n').filter(Boolean).length
@@ -536,7 +524,8 @@ async function triageOne(
       ),
       'unknown'
     )
-  if (v.reason !== 'dirty' && v.reason !== 'unmerged')
+  // Whatever else is known of it: a folder with a part nobody can read is never the one that goes.
+  if ((v.reason !== 'dirty' && v.reason !== 'unmerged') || unread(look.facts))
     return staying(
       item(c, 'clear', lostWords(['its folder: could not be read, so it stays on disk']), [
         `Folder: ${c.cwd ?? 'none'}`

@@ -65,6 +65,7 @@ import {
 import {
   guardBrief,
   guardSend,
+  mergeGoAt,
   personAsked,
   type PersonMessage
 } from '../shared/conductor-guard'
@@ -351,7 +352,7 @@ import {
   unreadKeptCount
 } from '../shared/close-guard'
 import { settleForClose, uncommittedWork } from './close-guard-core'
-import { folderGit, folderGitLine, type FolderGit } from './folder-git'
+import { folderGit, folderGitLine, landsOn, type FolderGit } from './folder-git'
 import { finishLineLine, finishLineMessage, shouldTellFinishLine } from '../shared/finish-line'
 import {
   agentStatus,
@@ -6842,6 +6843,9 @@ export function noteRelayed(mainChatId: string, words: RelayedWords): void {
   relayedWords.set(mainChatId, [...(relayedWords.get(mainChatId) ?? []), words].slice(-20))
 }
 
+/** kv: the time of the person's message the last merge of this agent stood on (`mergeGoAt`). */
+const MERGE_GO_USED = 'conductor.mergeGoUsed:'
+
 /** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
 const VERIFY_GIVEN = 'conductor.verifyGiven:'
 /** kv: protocol for this agent's next message, kept until a message reaches it (held sends too). */
@@ -7626,6 +7630,39 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       how === 'merge' ? `Merge ${label} into the main branch${what}` : `Throw away the changes of ${label}${what}`,
       how === 'merge' ? 'merges' : 'deletes'
     )
+  }
+  /**
+   * The person's own go to merge this agent's work, asked in code (2027-01-01, review #912: the tool merged
+   * whatever it was called for). Their words or tap in Main, for this agent and for one merge; in a turn from
+   * the Watch the card asks. The phone's Merge button is the person's own tap and does not come here.
+   * null: go on, and call `used` once it landed. Else what Main gets instead.
+   */
+  const mergeGo = async (
+    s: SessionRow,
+    label: string,
+    cwd: string,
+    commits?: number
+  ): Promise<{ refused: string; where: string } | { refused: null; where: string; used: () => void }> => {
+    const where = await landsOn(getWorkspace(ws)?.path ?? '', cwd)
+    if ([ctx.chatId, s.chatId].some((c) => isWatchTurn(c)))
+      return (await settleYes('merge', s.chatId, label, commits))
+        ? { refused: null, where, used: () => undefined }
+        : { refused: WATCH_DENY_REASON, where }
+    const key = MERGE_GO_USED + s.chatId
+    const mainId = getConductor(getDb(), ws)?.chatId
+    const ref = `#${s.ticket ?? ''} ${nameOf(s) ?? ''} ${s.title ?? ''}`
+    const at = mainId ? mergeGoAt(personMessagesOf(mainId), ref, Number(kvGet(key) ?? 0)) : null
+    if (at !== null) return { refused: null, where, used: () => kvSet(key, String(at)) }
+    const what = commits ? ` (${commits} commit${commits === 1 ? '' : 's'})` : ''
+    const ask = {
+      question: `Merge ${label} into ${where}${what}?`,
+      multiple: false,
+      options: [{ label: `Merge ${s.ticket != null ? `#${s.ticket}` : 'it'}` }, { label: 'Not yet' }]
+    }
+    return {
+      refused: `Merging needs the person's own go for this agent, and their messages here hold none (a go covers one agent and one merge). Next: ask them exactly this, as an ask block, and only after their yes call this again:\n${JSON.stringify(ask)}`,
+      where
+    }
   }
   const sendRouted = async (
     s: NonNullable<ReturnType<typeof find>>,
@@ -8608,6 +8645,9 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           true,
           s.chatId
         )
+      // Nothing to land: no go to ask for, it just closes.
+      if (how === 'merge' && git.unmerged === 0 && chat?.cwd && existsSync(chat.cwd) && !(await heldWork(s.chatId)))
+        how = 'keep'
       if (how !== 'merge' && !personsGo && chat?.cwd && existsSync(chat.cwd)) {
         const held = await heldWork(s.chatId)
         if (held) {
@@ -8621,9 +8661,11 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         }
       }
       let stays: string | undefined
-      if ((how === 'merge' || how === 'discard') && chat?.cwd && !(await settleYes(how, s.chatId, label, git.unmerged)))
+      if (how === 'discard' && chat?.cwd && !(await settleYes(how, s.chatId, label, git.unmerged)))
         return said(`Nothing was closed. ${WATCH_DENY_REASON}`, true, s.chatId)
       if (how === 'merge' && chat?.cwd) {
+        const go = await mergeGo(s, label, chat.cwd, git.unmerged)
+        if (go.refused !== null) return said(`Nothing was closed. ${go.refused}`, true, s.chatId)
         const wsRow = getWorkspace(ws)
         if (!wsRow) return said('That project is gone.', true)
         const { mergeCopy } = await import('./chat-copy')
@@ -8631,6 +8673,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
         )
         if (r.ok && r.stays) stays = staysAfterMerge(r.stays)
+        if (r.ok) go.used()
         forgetGit(chat.cwd)
         if (!r.ok && r.reason !== 'nothing')
           return said(
@@ -8646,7 +8689,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         const wsRow = getWorkspace(ws)
         const now = existsSync(chat.cwd) ? await lookAtFolder(s.chatId) : null
         // Nothing is thrown away from a folder that could not be read, whoever asked.
-        if (now?.why === 'unreadable') stays = UNREAD_KEPT
+        if (now?.why === 'unreadable' || now?.unread) stays = UNREAD_KEPT
         else if (wsRow) {
           const { removeAndSay } = await import('./chat-copy')
           stays = (await removeAndSay(wsRow.path, chat.cwd, [s.chatId])).stays
@@ -8663,7 +8706,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         )
       if (how === 'discard' || override) {
         const now = how !== 'discard' && chat?.cwd ? await lookAtFolder(s.chatId) : null
-        if (now?.why === 'unreadable') stays = UNREAD_KEPT
+        if (now?.why === 'unreadable' || now?.unread) stays = UNREAD_KEPT
         markUnread(s.chatId, stays === UNREAD_KEPT)
         closeSession(getDb(), s.chatId)
       } else {
@@ -9153,15 +9196,17 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       const chat = getChat(s.chatId)
       const git = chat?.cwd ? await folderGit(chat.cwd) : null
       if (!chat?.cwd || git?.unmerged === 0) return said(`${label} has nothing to merge.`)
-      if (!git?.unmerged) return said(`${label} was not merged: its folder could not be read.`, true)
+      if (!git?.unmerged) return said(`${label} was not merged: git could not say what it would add.`, true)
       const wsRow = getWorkspace(ws)
       if (!wsRow) return said('That project is gone.', true)
-      if (!(await settleYes('merge', s.chatId, label))) return said(WATCH_DENY_REASON, true, s.chatId)
+      const go = await mergeGo(s, label, chat.cwd, git.unmerged)
+      if (go.refused !== null) return said(go.refused === WATCH_DENY_REASON ? go.refused : `Not merged: ${go.refused}`, true, s.chatId)
       const { mergeCopy } = await import('./chat-copy')
       const r = await whileMerging(ws, () =>
         mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
       )
       if (r.ok || r.reason === 'nothing' || r.reason === 'late') refresh()
+      if (r.ok) go.used()
       if (!r.ok && r.reason !== 'nothing') {
         const words = mergeWords(r)
         return said(
@@ -9171,7 +9216,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       }
       const also = r.ok && r.stays ? ` ${staysAfterMerge(r.stays)}` : ''
       return said(
-        `Merged ${label} into the main branch. The session stays open.${also}`,
+        `Merged ${label} into ${go.where}. The session stays open.${also}`,
         false,
         s.chatId
       )
@@ -10369,7 +10414,7 @@ export async function conductorMergeFor(
   const wsRow = getWorkspace(workspaceId)
   if (!chat?.cwd || !wsRow) return { ok: false, error: 'no folder to merge' }
   const git = await folderGit(chat.cwd)
-  if (git.unmerged === undefined) return { ok: false, error: 'its folder could not be read' }
+  if (git.unmerged === undefined) return { ok: false, error: 'git could not say what it would add' }
   if (!git.unmerged) return { ok: false, error: 'nothing to merge' }
   const { mergeCopy } = await import('./chat-copy')
   const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor session', {

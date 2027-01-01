@@ -305,7 +305,7 @@ describe('a close that takes the folder, with another chat in it', () => {
           .prepare("INSERT INTO chats (id, workspaceId, title, updatedAt, cwd) VALUES (?, 'w1', 'Neighbour', 1, ?)")
           .run(`beside-${name}`, join(h.proj, '.worktrees', name))
       const t = (db().prepare('SELECT ticketNumber AS t FROM chats WHERE id = ?').get(id) as { t: number }).t
-      said('main', `close #${t}`, Date.now(), 'user')
+      said('main', how === 'merge' ? `merge and close #${t}` : `close #${t}`, Date.now(), 'user')
       if (how === 'merge') {
         writeFileSync(join(h.proj, '.worktrees', name, `${name}.txt`), 'work')
         commit(join(h.proj, '.worktrees', name), 'work')
@@ -346,6 +346,7 @@ describe('a close that takes the folder, with another chat in it', () => {
         return r.stays ?? ''
       }
       const t = (db().prepare('SELECT ticketNumber AS t FROM chats WHERE id = ?').get(id) as { t: number }).t
+      said('main', `merge #${t}`, Date.now(), 'user')
       return (await server.get('conductor_merge_session')!({ ticket: t })).content[0].text
     }
     const tag = by === 'the phone' ? 'p' : 'm'

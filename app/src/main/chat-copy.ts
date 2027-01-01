@@ -14,6 +14,8 @@ import {
   unlinkSync
 } from 'fs'
 import { basename, dirname, extname, join, sep } from 'path'
+import { UNREAD_KEPT } from '../shared/close-guard'
+import { UNREAD_REPO } from '../shared/keep-words'
 import {
   branchSlugFromMessage,
   changedSince,
@@ -33,9 +35,11 @@ import {
 } from './files'
 import {
   entriesToLink,
+  hasLostRepos,
   isRepoSet,
   linkedRepos,
   looseEntries,
+  lostRepos,
   readSetMeta,
   repoSetRoot,
   setMembers,
@@ -455,7 +459,7 @@ async function shrinkCopyNow(setPath: string, deps: ShrinkDeps): Promise<Shrunk>
     out.kept.push(m.name)
     out.why[m.name] = why
   }
-  if (!isRepoSet(setPath)) return out
+  if (!isRepoSet(setPath) || hasLostRepos(setPath)) return out
   const clean: [SetMember, AsCut][] = []
   for (const m of setMembers(setPath)) {
     const found = await touched(m).catch(() => 'could not be read')
@@ -662,12 +666,20 @@ export async function removeCopy(
   return (await takeCopy(projectPath, wtPath, opts)).removed
 }
 
+interface Taken {
+  removed: boolean
+  held?: FolderUse
+  gone?: string[]
+  /** A repository in it cannot be read: nothing of the copy was touched. */
+  unread?: true
+}
+
 /** removeCopy, with why it stopped (`held`) and the repos that had gone by then. */
 async function takeCopy(
   projectPath: string,
   wtPath: string,
   opts: RemoveCopyOptions
-): Promise<{ removed: boolean; held?: FolderUse; gone?: string[] }> {
+): Promise<Taken> {
   // Not while a repo of it is being cut or linked back: either would put a part of it back.
   return isRepoSet(wtPath)
     ? inTurn(wtPath, () => takeCopyNow(projectPath, wtPath, opts))
@@ -678,7 +690,7 @@ async function takeCopyNow(
   projectPath: string,
   wtPath: string,
   opts: RemoveCopyOptions
-): Promise<{ removed: boolean; held?: FolderUse; gone?: string[] }> {
+): Promise<Taken> {
   // Once held, held: a copy is never taken on where a chat came and went.
   let held: FolderUse | undefined
   const mayGo = (): boolean => {
@@ -698,6 +710,9 @@ async function takeCopyNow(
     removeMetaOf(wtPath)
     return { removed: ok || shell }
   }
+  // The last lock, whoever asked and whatever was read before: what nobody can read is never deleted, and
+  // neither is anything beside it.
+  if (hasLostRepos(wtPath)) return { removed: false, unread: true }
   const members = setMembers(wtPath)
   // Read while its repos are there: what the next one cut in it is called, should it stay.
   const meta = readSetMeta(wtPath) ?? setBranch(wtPath)
@@ -770,6 +785,7 @@ export async function unkeptWork(
     return { state: 'unknown', repos: [] }
   }
   const members = setMembers(wtPath)
+  if (hasLostRepos(wtPath)) return { state: 'unknown', repos: [] }
   const each = await Promise.all(members.map((m) => worktreeUnkept(m.repo, m.path)))
   const repos = members.filter((_, i) => each[i] === 'changes').map((m) => m.name)
   if (each.includes('unknown')) return { state: 'unknown', repos }
@@ -859,6 +875,9 @@ export async function mergeCopy(
   }
   // No worktree is a chat that changed no repo. What it wrote beside them, if
   // anything, is still its work and still goes home below.
+  // One that cannot be read is no file of the chat's to move into the project: nothing is merged.
+  const lost = lostRepos(wtPath)
+  if (lost?.length !== 0) return { ok: false, reason: 'error', detail: UNREAD_REPO, repo: lost?.[0] }
   const members = setMembers(wtPath)
 
   const refusal = (
@@ -931,11 +950,13 @@ export async function removeAndSay(
   wtPath: string,
   leaving: readonly string[] = []
 ): Promise<RemoveResult> {
-  const { removed, held, gone } = await takeCopy(projectPath, wtPath, { leaving })
+  const { removed, held, gone, unread } = await takeCopy(projectPath, wtPath, { leaving })
   const stays =
     !existsSync(wtPath)
       ? undefined
-      : !held
+      : unread
+        ? UNREAD_KEPT
+        : !held
         ? gitRefusedWords(gone)
         : gone?.length
           ? partlyGoneWords(held, gone)

@@ -28,7 +28,8 @@ vi.mock('./store', () => ({
   listChatEvents: () => [],
   lastChatPreview: () => null,
   recentChatTexts: () => [],
-  tailChatEvents: () => [],
+  // The person's own go, which a merge needs (the cases below are about what comes after it).
+  tailChatEvents: () => [{ kind: 'user', ts: Date.now(), data: JSON.stringify({ kind: 'user', text: 'merge #101' }) }],
   tailChatTexts: () => [],
   openCards: () => [],
   kvGet: () => undefined,

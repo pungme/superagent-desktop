@@ -4,9 +4,10 @@ import { existsSync, lstatSync, readdirSync } from 'fs'
 import { setTimeout as sleep } from 'timers/promises'
 import { copyFile, mkdir, readlink, rename, rm, writeFile, readFile } from 'fs/promises'
 import { basename, dirname, join, resolve, sep, isAbsolute } from 'path'
-import { isRepoSet, readSetMembers, setMembers } from './repo-set'
+import { isRepoSet, lostRepos, readSetMembers, reposBeside, setMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
+  basesOf,
   isMerged,
   isPushed,
   ignoreFromAgents,
@@ -19,7 +20,7 @@ import {
   writeSavedMarker,
   fingerprint
 } from './conductor-cleanup-core'
-import { basesOf, contentOnMain, mainCheckoutOf, rescueBranch } from './conductor-triage-core'
+import { contentOnMain, mainCheckoutOf, rescueBranch } from './conductor-triage-core'
 import { hasOwnCommits } from './own-commits'
 import { unsavedIgnored } from '../shared/conductor-cleanup'
 import { rescueName } from '../shared/conductor-triage'
@@ -192,7 +193,7 @@ async function look(path: string, reviewer = false): Promise<Look> {
   const m = await isMerged(path)
   if (m === null) throw new CannotTell('unreadable')
   const merged =
-    m || (reviewer && !(await hasOwnCommits(path, await basesOf(path)))) || (await contentOnMain(path))
+    m || (reviewer && !(await hasOwnCommits(path, (await basesOf(path)) ?? []))) || (await contentOnMain(path))
   return { tracked, untracked, ignored, merged }
 }
 
@@ -550,23 +551,6 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
 }
 
 /**
- * Repositories at the top of a copy that are none of its worktrees: a clone the agent made, or a worktree
- * whose own repository is gone.
- */
-function looseRepos(setPath: string): { name: string; path: string }[] {
-  return looseUnsaved(setPath)
-    .map((name) => ({ name, path: join(setPath, name) }))
-    .filter(({ path }) => {
-      try {
-        return !!lstatSync(join(path, '.git'))
-      } catch (e) {
-        // Anything but "there is none": something is there that cannot be read.
-        return !['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')
-      }
-    })
-}
-
-/**
  * Settles one agent's folder before an automatic close. 'close' when nothing would be lost now (also
  * after saving), 'ask' when it could not tell, 'keep' when this instance may not write and something
  * needs saving.
@@ -609,8 +593,8 @@ async function settleOnce(t: CloseTarget, opts: CloseOptions): Promise<CloseSett
     const set = isRepoSet(cwd)
     // None: it holds only links, so it changed nothing (worktrees it never touched become links again).
     const members = set ? readSetMembers(cwd) : [{ name: '', path: cwd }]
-    if (!members) throw new CannotTell('unreadable')
-    const beside = set ? looseRepos(cwd) : []
+    if (!members || (set && lostRepos(cwd) === null)) throw new CannotTell('unreadable')
+    const beside = set ? reposBeside(cwd) : []
     if (opts.strict) {
       const kept = await keptWork(members, beside, t.reviewer)
       if (kept) return kept
@@ -733,6 +717,7 @@ async function keptWork(
     kinds: [...(unsaved.length ? (['unsaved'] as const) : []), ...(unmerged.length ? (['unmerged'] as const) : [])],
     words: notFinishedWords(kind, keptReason(kind, repos)),
     details: repos.map((r) => `${kind}: ${r.name || 'folder'}${r.n ? ` (${r.n} files)` : ''}`),
-    acted: false
+    acted: false,
+    ...(unread ? { unread: true } : {})
   }
 }
