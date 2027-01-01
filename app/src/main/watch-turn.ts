@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'path'
 import { conductorOfWorker } from './conductor-store'
 export { WATCH_CARD_LINE } from '../shared/watch-message'
 import { getDb, kvGet, kvSet } from './store'
-import { UNREAD, watchActIn, type ActEnv, type WatchAct } from './watch-acts'
+import { UNREAD, slashed, watchActIn, type ActEnv, type WatchAct } from './watch-acts'
 
 /**
  * Which chats work on an Apple Watch message. Such a message is never the person's go, so until they
@@ -135,11 +135,11 @@ const readScript = (since: number) => (path: string): ReturnType<ActEnv['read']>
 export function watchActOf(chatId: string, command: string, cwd: string | undefined): WatchAct | null {
   const since = state().turns[chatId] ?? 0
   try {
-    return watchActIn(command.replace(/(^|[\s=:'"])~(?=\/)/g, `$1${homedir()}`), {
+    return watchActIn(command.replace(/(^|[\s=:'"])~(?=\/)/g, `$1${slashed(homedir())}`), {
       dir: cwd && isAbsolute(cwd) ? cwd : homedir(),
       branch: branchIn,
       read: readScript(since)
-    }, { HOME: homedir() })
+    }, { HOME: slashed(homedir()) })
   } catch {
     // Never read as harmless because reading it failed.
     return UNREAD
