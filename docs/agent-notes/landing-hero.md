@@ -5,6 +5,16 @@
 - Order when something changes: `landing-hero-capture.mjs` (Mac), `landing-hero-ios.mjs` (iPhone, needs a simulator with the app), `landing-hero-stills.mjs` (side windows, no-JS pictures), `link-preview.mjs`, then `check-landing-hero.mjs`.
 - Every chat starts with an earlier question and answer, so neither window nor phone opens half empty.
 
+## The files
+
+- `docs/hero-live.js`: plays the hero, written by hand. The carousel, the steps of each story, the iPhone's screens, and the page beside the chat.
+- `docs/hero-app.js`: the app's own markup and styles for the first slide. Made by `landing-hero-capture.mjs`; do not edit by hand.
+- `docs/hero-more.js`: the same for the other four slides, fetched after the first one plays. Made by the same script; do not edit by hand.
+- `scripts/landing-hero-*.mjs` (in `app/`): retake the hero: the stories, the Mac window, the iPhone screens, the side windows.
+- `scripts/check-landing-hero.mjs` (in `app/`): plays the whole loop headless at several widths, light and dark, and fails on overlaps, sideways scroll or console errors. Run from `app/`: `node scripts/check-landing-hero.mjs <folder for pictures> ../docs`.
+
+**Not on main yet (2027-01-01).** The published page was made with newer scripts than main has. They are on the branch `landing-hero-carousel` (`daa72f89`): newer versions of `check-landing-hero.mjs`, `landing-hero-app.mjs`, `-capture`, `-ios`, `-scenes`, `-stills` and `link-preview.mjs`, and two that main does not have at all, `landing-hero-pages.mjs` and `landing-hero-pictures.mjs`. Main's older ones make the previous hero, so take the branch's before you retake or check this one. The pictures of the agents section are made by `app/scripts/landing-apps/pictures.ts`, only on the branch `landing-agent-for-that` (`840e5398`).
+
 ## Photos
 
 All six are from Unsplash, "Free to use under the Unsplash License" on each photo's own page (read 2026-12-31): free for commercial use, no credit needed. We serve our own small copies. The hotels are invented: the photos show other places.
