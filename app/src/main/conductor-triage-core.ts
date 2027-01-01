@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3'
 import { execGit } from './git-read'
 import { copyFile, lstat, mkdir, readdir, readFile, readlink, rm, writeFile } from 'fs/promises'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'path'
-import { isRepoSet, setMembers } from './repo-set'
+import { isRepoSet, readSetMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
   bulkCandidates,
@@ -438,7 +438,9 @@ async function saveAgent(c: BulkCandidate, opts: TriageOptions): Promise<{ found
     }
   }
   const set = isRepoSet(wt)
-  const members = set ? setMembers(wt) : [{ name: '', path: wt }]
+  const listed = set ? readSetMembers(wt) : [{ name: '', path: wt }]
+  if (!listed) found.lost.push('its folder: could not be read')
+  const members = listed ?? []
   if (!members.length && !set) found.lost.push('its folder: no repo in it')
   for (const m of members)
     await part(m.name || 'its folder', () => saveMember(c, m.name, m.path, rescueDir, opts, found))

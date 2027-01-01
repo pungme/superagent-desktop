@@ -36,6 +36,10 @@ export interface CloseSettle {
   details: string[]
   /** Something had to be saved, committed, moved or removed first. */
   acted: boolean
+  /** Set with verdict 'ask': why it could not tell. */
+  why?: AskWhy
+  /** It closed although its folder could not be read: folder and branch stay (`UNREAD_KEPT`). */
+  unread?: boolean
 }
 
 /** Where a path the agent left (untracked, not ignored) goes. */
@@ -111,6 +115,18 @@ export function askWords(why: AskWhy): string {
   if (why === 'left-dirty') return 'some of its files would not save'
   return 'I could not read its folder'
 }
+
+/**
+ * 2027-01-01, "Why u always asking me this?": a finished agent whose folder cannot be read, also not on a
+ * second and third look, closes without a question, because closing leaves folder and branch where they
+ * are. Unreadable is never clean: the chat is flagged (`unreadKey`), and while it is, nothing automatic
+ * removes the folder unless it can be read by then and holds nothing (conductor-cleanup-core.ts).
+ * Any other doubt (a half-done merge, files that would not save) is asked about as before.
+ */
+export const UNREAD_KEPT = 'Its folder could not be read, so the folder and its branch stay as they are.'
+export const unreadKey = (chatId: string): string => `closeGuard.unread:${chatId}`
+export const unreadKeptCount = (n: number): string =>
+  n === 1 ? UNREAD_KEPT : `${n} folders could not be read, so they and their branches stay as they are.`
 
 /**
  * The one question Main relays when an agent cannot be settled: plain yes/no, a recommended answer

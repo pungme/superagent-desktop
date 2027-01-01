@@ -103,7 +103,6 @@ import { createProgress } from './agent-progress'
 import {
   cachedGit,
   unmergedCommits,
-  headOnBase,
   forgetGit,
   touchGit,
   freshGit,
@@ -346,9 +345,13 @@ import {
   reviewerHeldNext,
   type KeptKind,
   type AskWhy,
-  type CloseSettle
+  type CloseSettle,
+  UNREAD_KEPT,
+  unreadKey,
+  unreadKeptCount
 } from '../shared/close-guard'
 import { settleForClose, uncommittedWork } from './close-guard-core'
+import { folderGit, folderGitLine, type FolderGit } from './folder-git'
 import { finishLineLine, finishLineMessage, shouldTellFinishLine } from '../shared/finish-line'
 import {
   agentStatus,
@@ -1031,7 +1034,8 @@ async function holdsOf(chatId: string, fresh = false): Promise<{ holds: HeldKind
   const holds: HeldKind[] = !s
     ? ['unreadable']
     : s.verdict === 'ask'
-      ? [whyOf(s)]
+      ? // Nothing to ask about: closing leaves a folder that cannot be read as it is (closeIfSafe).
+        whyOf(s) === 'unreadable' ? [] : [whyOf(s)]
       : (s.kinds ?? (s.kept ? [s.kept] : []))
   const out = { at: Date.now(), holds, words: s?.words ?? 'Its folder could not be read' }
   holdsLooked.set(chatId, out)
@@ -1659,6 +1663,12 @@ export async function tellFinishLine(
   }
 }
 
+/** Flags (or clears) a closed agent whose folder nobody could read: the clean-up then keeps it. */
+function markUnread(chatId: string, on: boolean): void {
+  if (on) kvSet(unreadKey(chatId), String(Date.now()))
+  else if (kvGet(unreadKey(chatId))) kvDel(unreadKey(chatId))
+}
+
 /** The strict look at an agent's folder, nothing written: what it holds, or why nobody can tell. */
 async function lookAtFolder(chatId: string): Promise<CloseSettle | null> {
   const row = getDb()
@@ -1757,7 +1767,13 @@ export async function closeIfSafe(
       { write: !!cwd && closeWrite(cwd), strict: true }
     ).finally(() => settling.delete(chatId))
   settling.set(chatId, run)
-  const s = await run
+  const settled = await run
+  // Could not be read, also not on another look: closing leaves folder and branch as they are, so it
+  // closes and they are kept and flagged. Never taken for clean (shared/close-guard.ts UNREAD_KEPT).
+  const s: CloseSettle =
+    settled.verdict === 'ask' && whyOf(settled) === 'unreadable'
+      ? { ...settled, verdict: 'close', words: UNREAD_KEPT, unread: true }
+      : settled
   // It may have started again (a message came) or been closed by hand while git ran.
   const after = db.prepare('SELECT conductorClosedAt AS c FROM chats WHERE id = ?').get(chatId) as
     | { c: number | null }
@@ -1771,6 +1787,8 @@ export async function closeIfSafe(
       closeGuardLog(chatId, `settled: ${s.words} ${s.details.join(' | ')}`)
       if (cwd) forgetGit(cwd)
     }
+    if (s.unread) closeGuardLog(chatId, `closed, folder not read: ${s.details.join(' | ')}`)
+    markUnread(chatId, !!s.unread)
     close()
     // The folder is settled now: the cleanup judges it again soon, so its card stops saying "kept".
     if (s.acted) pokeFolderCleanup()
@@ -1894,7 +1912,7 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       broadcastToWindows('chat:notice', { chatId: info.chatId, text })
       void import('./companion/log').then(({ record }) => record(info.chatId, { kind: 'notice', text }))
     }
-    const reviews: { ticket: number | null; line: string; foundProblems: boolean }[] = []
+    const reviews: { ticket: number | null; line: string; foundProblems: boolean; unread: boolean }[] = []
     // An agent kept open as "Not finished: unsaved work" is looked at again now and then: once its
     // work is saved or merged the note goes and it is judged like any other (it may close then).
     for (const r of rowsOfProject) {
@@ -1938,7 +1956,7 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       })
       if (!d.close) continue
       let did = false
-      await closeIfSafe(r.chatId, () => {
+      const how = await closeIfSafe(r.chatId, () => {
         did = closeSession(db, r.chatId)
       })
       if (!did) continue
@@ -1953,16 +1971,18 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
         title: r.title,
         shipped: r.saved?.why === 'device check' ? 'on main; a device check is left for you' : ship?.words
       })
-      if (isReviewerRow(r)) reviews.push({ ticket: r.ticket, line, foundProblems })
-      else say(line)
+      if (isReviewerRow(r)) reviews.push({ ticket: r.ticket, line, foundProblems, unread: !!how.unread })
+      else say(how.unread ? `${line} ${UNREAD_KEPT}` : line)
       broadcastToWindows('conductor:changed', { workspaceId: w.id })
       closed.push(r.chatId)
     }
     // Reviewers often go together (their author landed): one line for all of them.
-    if (reviews.length === 1) say(reviews[0].line)
+    const notRead = reviews.filter((x) => x.unread).length
+    const kept = notRead ? ` ${unreadKeptCount(notRead)}` : ''
+    if (reviews.length === 1) say(reviews[0].line + kept)
     else if (reviews.length) {
       const bad = reviews.filter((x) => x.foundProblems).map((x) => x.ticket)
-      say(autoCloseReviewsNote(reviews.map((x) => x.ticket), bad))
+      say(autoCloseReviewsNote(reviews.map((x) => x.ticket), bad) + kept)
     }
   }
   return closed
@@ -2006,12 +2026,14 @@ export async function tidyProject(
   const rows = listSessions(db, workspaceId, { includeClosed: true })
   const now = Date.now()
   // Through the one gate: a folder with unsaved work is settled first, or the agent stays open.
+  let notRead = 0
   const close = async (r: SessionRow): Promise<boolean> => {
     let did = false
-    await closeIfSafe(r.chatId, () => {
+    const how = await closeIfSafe(r.chatId, () => {
       did = closeSession(db, r.chatId)
     })
     if (!did) return false
+    if (how.unread) notRead++
     void shutDownSimulatorsOf(r.chatId).catch(() => undefined)
     forgetHeld(r.chatId)
     try {
@@ -2089,7 +2111,7 @@ export async function tidyProject(
     bits.push(`closed ${out.closedAgents} finished agent${out.closedAgents === 1 ? '' : 's'}`)
   if (out.toAsk.length)
     bits.push(`asked ${out.toAsk.length} stopped agent${out.toAsk.length === 1 ? '' : 's'} for a report`)
-  out.line = bits.length ? bits.join(', ') + '.' : null
+  out.line = bits.length ? bits.join(', ') + '.' + (notRead ? ` ${unreadKeptCount(notRead)}` : '') : null
   if (out.closedReviewers || out.closedAgents) {
     try {
       broadcastToWindows('conductor:changed', { workspaceId })
@@ -3189,19 +3211,7 @@ export async function verifyAgent(r: SessionRow): Promise<string> {
   const verdict = honestVerdictOf(r.chatId, r.saved)
   const cwd = getChat(r.chatId)?.cwd ?? null
   let gitLine = 'Git: no folder of its own (works in the project folder).'
-  if (cwd) {
-    const g = await freshGit(cwd)
-    const base = g.base ?? 'main'
-    const head = await headOnBase(cwd, base)
-    const onMain = head ? head.onBase || g.unmerged === 0 : g.unmerged === 0
-    const latest = head ? `latest ${head.sha} "${head.subject.slice(0, 80)}"` : 'no commit read'
-    gitLine =
-      g.unmerged == null
-        ? `Git: could not read (${latest}).`
-        : onMain
-          ? `Git: on ${base} (${latest}${g.files?.length ? `; ${g.files.length} file(s) still differ or are uncommitted` : ''}).`
-          : `Git: ${g.unmerged} commit${g.unmerged === 1 ? '' : 's'} NOT on ${base}${g.approx ? ' (~, base may be stale)' : ''} (${latest}, branch ${g.branch ?? '?'}).`
-  }
+  if (cwd) gitLine = await folderGitLine(cwd)
   const head = verdict.done ? 'DONE' : `NOT DONE: ${verdict.why}`
   return `${name}: ${head}. ${gitLine}`
 }
@@ -8486,7 +8496,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const chat = getChat(s.chatId)
-      let git: Awaited<ReturnType<typeof freshGit>> = chat?.cwd ? await freshGit(chat.cwd) : {}
+      let git: FolderGit = chat?.cwd ? await folderGit(chat.cwd) : {}
       const mainId = getConductor(getDb(), ws)?.chatId
       // Their "Close anyway" on a question that names this agent: it closes now, first time, and its
       // folder and branch stay as they are. Whatever else was passed, nothing is merged or thrown away.
@@ -8580,13 +8590,12 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         how,
         generating: activeNow(s.chatId)
       })
-      if (!gate.ok)
+      // 'unknown' (git gave no answer) is not decided here: the strict look below reads the folder itself.
+      if (!gate.ok && gate.why !== 'unknown')
         return said(
           gate.why === 'working'
             ? `${label} is still working, so it cannot be merged now. Wait for it to finish, or close it with how 'keep'.`
-            : gate.why === 'unmerged'
-              ? `${label} has ${git.unmerged} commit(s) not in the main branch. Ask the person: merge them and close, or close and keep the branch. Then call this again with how.`
-              : `Could not read ${label}'s git state, so it is not closed. If its work is safe, close it with how 'keep'; otherwise ask the person.`,
+            : `${label} has ${git.unmerged} commit(s) not in the main branch. Ask the person: merge them and close, or close and keep the branch. Then call this again with how.`,
           true
         )
       // 2026-12-09: Main never closes an agent that still holds work of its own (edits, or commits not
@@ -8635,7 +8644,10 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       }
       if (how === 'discard' && chat?.cwd) {
         const wsRow = getWorkspace(ws)
-        if (wsRow) {
+        const now = existsSync(chat.cwd) ? await lookAtFolder(s.chatId) : null
+        // Nothing is thrown away from a folder that could not be read, whoever asked.
+        if (now?.why === 'unreadable') stays = UNREAD_KEPT
+        else if (wsRow) {
           const { removeAndSay } = await import('./chat-copy')
           stays = (await removeAndSay(wsRow.path, chat.cwd, [s.chatId])).stays
         }
@@ -8649,8 +8661,12 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           true,
           s.chatId
         )
-      if (how === 'discard' || override) closeSession(getDb(), s.chatId)
-      else {
+      if (how === 'discard' || override) {
+        const now = how !== 'discard' && chat?.cwd ? await lookAtFolder(s.chatId) : null
+        if (now?.why === 'unreadable') stays = UNREAD_KEPT
+        markUnread(s.chatId, stays === UNREAD_KEPT)
+        closeSession(getDb(), s.chatId)
+      } else {
         const g = await closeIfSafe(s.chatId, () => closeSession(getDb(), s.chatId), {
           quietAsk: true,
           fresh: true
@@ -8669,6 +8685,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           }
           return said(`Not closed: ${g.words} ${KEPT_NEXT}`, true, s.chatId)
         }
+        if (g.unread) stays = [stays, UNREAD_KEPT].filter(Boolean).join(' ')
       }
       void shutDownSimulatorsOf(s.chatId).catch(() => undefined)
       forgetHeld(s.chatId)
@@ -9134,8 +9151,9 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       if (isGenerating(s.chatId))
         return said(`${label} is still working. Merge when it is done.`, true)
       const chat = getChat(s.chatId)
-      if (!chat?.cwd || !((await freshGit(chat.cwd)).unmerged ?? 0))
-        return said(`${label} has nothing to merge.`)
+      const git = chat?.cwd ? await folderGit(chat.cwd) : null
+      if (!chat?.cwd || git?.unmerged === 0) return said(`${label} has nothing to merge.`)
+      if (!git?.unmerged) return said(`${label} was not merged: its folder could not be read.`, true)
       const wsRow = getWorkspace(ws)
       if (!wsRow) return said('That project is gone.', true)
       if (!(await settleYes('merge', s.chatId, label))) return said(WATCH_DENY_REASON, true, s.chatId)
@@ -10350,7 +10368,9 @@ export async function conductorMergeFor(
   const chat = getChat(chatId)
   const wsRow = getWorkspace(workspaceId)
   if (!chat?.cwd || !wsRow) return { ok: false, error: 'no folder to merge' }
-  if (!((await freshGit(chat.cwd)).unmerged ?? 0)) return { ok: false, error: 'nothing to merge' }
+  const git = await folderGit(chat.cwd)
+  if (git.unmerged === undefined) return { ok: false, error: 'its folder could not be read' }
+  if (!git.unmerged) return { ok: false, error: 'nothing to merge' }
   const { mergeCopy } = await import('./chat-copy')
   const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor session', {
     leaving: [chatId]

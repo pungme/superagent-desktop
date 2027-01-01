@@ -465,6 +465,8 @@ export function judgeWorktree(f: WorktreeFacts, closed = false): Verdict {
       return { safe: true, remove: false }
     if (f.running !== false) return { safe: false, reason: f.running ? 'running' : 'unknown' }
     if (f.sharedWithOther) return { safe: true, remove: false }
+    // Could not be read: nobody knows what would go. It waits, and a delete by hand says so.
+    if (f.dirty === null || f.merged === null) return { safe: false, reason: 'unknown' }
     return { safe: true, remove: true, ...(f.dirty === false && f.merged === true ? {} : { rescue: true }) }
   }
   // The user's own folder: never removed, whatever else is true of it.

@@ -81,6 +81,14 @@ function isMember(setPath: string, name: string): boolean {
 
 /** The worktrees in a copy: the repos the chat has changed. A linked one is not. */
 export function setMembers(setPath: string): SetMember[] {
+  return readSetMembers(setPath) ?? []
+}
+
+/**
+ * The same for whoever decides what may be closed or removed: null when the copy could not be listed,
+ * which is not "it changed no repo" (an empty list: it holds only links).
+ */
+export function readSetMembers(setPath: string): SetMember[] | null {
   const root = repoSetRoot(setPath)
   try {
     return readdirSync(setPath, { withFileTypes: true })
@@ -88,7 +96,7 @@ export function setMembers(setPath: string): SetMember[] {
       .map((e) => ({ name: e.name, path: join(setPath, e.name), repo: join(root, e.name) }))
       .sort((a, b) => a.name.localeCompare(b.name))
   } catch {
-    return []
+    return null
   }
 }
 

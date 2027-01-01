@@ -39,6 +39,7 @@ vi.mock('electron', () => ({
 vi.mock('../main/session-git', () => ({
   cachedGit: (cwd: string) => h.git.get(cwd) ?? {},
   freshGit: async () => ({ branch: 'b', unmerged: 0 }),
+  headOnBase: async () => null,
   forgetGit: () => undefined,
   setGitUpdateHandler: () => undefined
 }))

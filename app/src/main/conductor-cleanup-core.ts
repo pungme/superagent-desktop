@@ -12,7 +12,8 @@ import {
   writeFileSync
 } from 'fs'
 import { basename, dirname, join, relative, resolve, sep, isAbsolute } from 'path'
-import { isRepoSet, looseEntries, setMembers } from './repo-set'
+import { isRepoSet, looseEntries, readSetMembers, setMembers } from './repo-set'
+import { unreadKey } from '../shared/close-guard'
 import { checkoutDirt, claudeEditedPaths } from './shared-folder'
 import { trackChild } from './cleanup-children'
 import { folderUse } from './folder-use'
@@ -465,7 +466,9 @@ export async function readFacts(
     base.running = null
   } else base.running = inUse(resolved ?? path, ctx.cwds)
   if (isRepoSet(path)) {
-    const members = setMembers(path)
+    const members = readSetMembers(path)
+    // Not listed is not empty: dirty and merged stay unknown.
+    if (!members) return base
     const unsaved = await Promise.all(members.map((m) => unsavedFiles(m.path)))
     const merged = await Promise.all(members.map((m) => isMerged(m.path)))
     // Only what would really be lost: not a .superagent (moved to the project), build output or an
@@ -561,6 +564,25 @@ function othersIn(db: Db): (path: string, chatId: string) => FolderUse {
   return (path, chatId) => folderUse(db, path, [chatId], seen)
 }
 
+/**
+ * It closed while its folder could not be read (shared/close-guard.ts), so nobody was told what it holds.
+ * It is judged like an open agent: the folder goes by itself only once it is read and found clean.
+ */
+function closedUnread(db: Db, chatId: string): boolean {
+  try {
+    return !!db.prepare('SELECT 1 FROM kv WHERE key = ?').get(unreadKey(chatId))
+  } catch {
+    return false // no kv table (a bare test database)
+  }
+}
+function forgetUnread(db: Db, chatId: string): void {
+  try {
+    db.prepare('DELETE FROM kv WHERE key = ?').run(unreadKey(chatId))
+  } catch {
+    // no kv table (a bare test database)
+  }
+}
+
 /** Asked again right before a folder is touched. */
 const stillFree = (db: Db, c: Candidate): boolean =>
   !!c.cwd && folderUse(db, c.cwd, [c.chatId]).state === 'free'
@@ -587,7 +609,7 @@ async function judge(
   const out: { c: Candidate; verdict: Verdict }[] = []
   for (const c of list) {
     const facts = await readFacts(c, { projects, cwds, use, isRunning: deps.isRunning })
-    let verdict = judgeWorktree(facts, c.state === 'closed')
+    let verdict = judgeWorktree(facts, c.state === 'closed' && !closedUnread(db, c.chatId))
     // A Done agent is only cleaned when its work is known to be merged: no folder to check, no go.
     // (Its folder already went in the fast layer, which only removes merged work: that is known.)
     if (c.state === 'done' && verdict.safe && !verdict.remove && !deps.wasCleaned?.(c.chatId))
@@ -716,6 +738,7 @@ export async function applyCleanup(
       writeHistory(db, c, null, now)
     }
     deps.deleteChat(c.chatId)
+    forgetUnread(db, c.chatId)
     result.removed.push({
       chatId: c.chatId,
       workspaceId: c.workspaceId,
@@ -749,9 +772,11 @@ export async function discardAgent(
   })
   // Judge as if the work were safe: only the folder rules can still refuse.
   const judged = judgeWorktree({ ...facts, dirty: false, merged: true })
-  // Another chat works in its folder: that stays, and only the agent goes.
+  // Another chat works in its folder, or it could not be read: that stays, and only the agent goes.
   const v: Verdict =
-    !judged.safe && judged.reason === 'shared' ? { safe: true, remove: false } : judged
+    (!judged.safe && judged.reason === 'shared') || (judged.safe && unread(facts))
+      ? { safe: true, remove: false }
+      : judged
   if (!v.safe) return { ok: false, reason: v.reason }
   const now = deps.now()
   if (v.remove && c.cwd && stillFree(db, c)) {
@@ -937,7 +962,7 @@ export async function lookBulk(
   if (!allowed(c, deps))
     return { verdict: { safe: false, reason: 'outside-worktrees' }, facts: null }
   const facts = await readFacts(c, { ...ctx, isRunning: deps.isRunning })
-  const verdict = judgeWorktree(facts, c.closedAt != null && !plain)
+  const verdict = judgeWorktree(facts, c.closedAt != null && !plain && !closedUnread(db, c.chatId))
   return {
     verdict,
     facts,
@@ -1128,6 +1153,7 @@ export async function applyBulk(
       }
     } else writeHistory(db, c, null, now)
     deps.deleteChat(c.chatId)
+    forgetUnread(db, c.chatId)
     try {
       db.prepare('DELETE FROM kv WHERE key = ?').run(`sharedSnap:${c.chatId}`)
     } catch {

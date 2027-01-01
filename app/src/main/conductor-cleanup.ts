@@ -6,7 +6,8 @@ import { join } from 'path'
 import { hookChildExit, killCleanupChildren, measureSize, trackChild } from './cleanup-children'
 import { gateJobs, loadSample } from './conductor-load'
 import { deleteChat, getChat, getDb, getWorkspace, kvGet, kvSet, markPendingBranch } from './store'
-import { forgetGit, freshGit } from './session-git'
+import { forgetGit } from './session-git'
+import { folderGit } from './folder-git'
 import { folderUse } from './folder-use'
 import {
   createBulkFlow,
@@ -1208,7 +1209,7 @@ function bulkFlow(): BulkFlow {
     unmergedOf: async (chatId) => {
       const cwd = getChat(chatId)?.cwd
       if (!cwd) return { unmerged: null, branch: null }
-      const g = await freshGit(cwd)
+      const g = await folderGit(cwd)
       return { unmerged: g.unmerged ?? null, branch: g.branch ?? null }
     },
     merge: async (ws, chatId) => {
