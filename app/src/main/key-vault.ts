@@ -24,8 +24,16 @@ export interface KeyRecord {
   updatedAt: number
   lastUsedAt?: number
   useCount: number
-  /** Commands the person said "Always" to: by mark, with the line Settings shows. */
-  allowed?: { id: string; hash: string; what: string; label: string; at: number; rule?: number }[]
+  /** Commands the person said "Always" to: by mark, with the line Settings shows. `wide`: also when its code changes. */
+  allowed?: {
+    id: string
+    hash: string
+    what: string
+    label: string
+    at: number
+    rule?: number
+    wide?: true
+  }[]
 }
 
 const ALLOWED_MAX = 50
@@ -144,7 +152,15 @@ export class KeyVault {
         updatedAt: k.updatedAt,
         ...(k.lastUsedAt ? { lastUsedAt: k.lastUsedAt } : {}),
         useCount: k.useCount,
-        ...(k.allowed?.length ? { allowed: k.allowed.map(({ id, label }) => ({ id, label })) } : {})
+        ...(k.allowed?.length
+          ? {
+              allowed: k.allowed.map(({ id, label, wide }) => ({
+                id,
+                label,
+                ...(wide ? { wide } : {})
+              }))
+            }
+          : {})
       }))
   }
 
@@ -196,15 +212,24 @@ export class KeyVault {
 
   /**
    * "Always allow", for this mark (key-always.ts), on every key the command gets. `what`: the command as the
-   * card showed it. Allowed again after its code changed, it takes the place of the older yes.
+   * card showed it. Allowed again after its code changed, it takes the place of the older yes. `wide`: the
+   * kind that was on the card, kept with it and never changed.
    */
-  allow(ids: string[], hash: string, what: string, label: string): void {
+  allow(ids: string[], hash: string, what: string, label: string, wide = false): void {
     const keys = (this.load()?.keys ?? []).filter((k) => ids.includes(k.id))
     if (keys.length !== new Set(ids).size) return // one was deleted meanwhile
     this.setAllowed(keys, (k) =>
       [
         ...(k.allowed ?? []).filter((a) => a.what !== what),
-        { id: randomUUID(), hash, what, label, at: this.now(), rule: ALWAYS_RULE }
+        {
+          id: randomUUID(),
+          hash,
+          what,
+          label,
+          at: this.now(),
+          rule: ALWAYS_RULE,
+          ...(wide ? { wide: true as const } : {})
+        }
       ].slice(-ALLOWED_MAX)
     )
     this.halted.delete(hash)
@@ -225,23 +250,26 @@ export class KeyVault {
     }
   }
 
-  isAllowed(ids: string[], hash: string): boolean {
+  isAllowed(ids: string[], hash: string, wide = false): boolean {
     const keys = this.load()?.keys ?? []
     if (this.unguarded || !ids.length || this.halted.has(hash)) return false
-    return ids.every((id) => keys.find((k) => k.id === id)?.allowed?.some((a) => a.hash === hash))
+    return ids.every((id) =>
+      keys
+        .find((k) => k.id === id)
+        ?.allowed?.some((a) => a.hash === hash && (a.wide === true) === wide)
+    )
   }
 
-  /** Settings: this command asks again. */
+  /** Settings: this command asks again. One yes for several keys goes from each of them. */
   disallow(id: string, allowedId: string): boolean {
     const k = this.load()?.keys.find((x) => x.id === id)
     const gone = k?.allowed?.find((a) => a.id === allowedId)
     if (!k || !gone) return false
-    this.halted.add(gone.hash)
-    this.setAllowed([k], (x) => (x.allowed ?? []).filter((a) => a.id !== allowedId))
+    this.drop(gone.hash)
     return true
   }
 
-  /** Its files changed while it ran: this mark counts no more, on any key. */
+  /** Taken back, or its files changed while it ran: this mark counts no more, on any key. */
   drop(hash: string): void {
     this.halted.add(hash)
     const keys = (this.load()?.keys ?? []).filter((k) => k.allowed?.some((a) => a.hash === hash))

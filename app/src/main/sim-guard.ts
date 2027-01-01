@@ -1,3 +1,6 @@
+import { nameForOthers } from './incognito-ids'
+import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
+import { deviceCommand } from '../shared/sim-commands'
 import { getChat } from './store'
 import { simulatorWentOn } from './sim-handoff'
 import {
@@ -23,7 +26,10 @@ import {
  */
 
 const UDID = /\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b/gi
-const MAY_DRIVE = /\b(?:simctl|xcodebuild|xcrun|maestro|fastlane|idb|baguette|sim\w*|make)\b|\.(?:sh|py|rb|mjs|cjs|js|swift)\b/i
+/** What uses a simulator, and so keeps hold of the agent's own. */
+const MAY_DRIVE = /\b(?:simctl|xcodebuild|xcrun|maestro|fastlane|idb|baguette|sim\w*|make|run[:-]ios|flutter\s+(?:run|drive|install)|detox\s+test|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?ios)\b|\.(?:sh|py|rb|mjs|cjs|js|swift)\b/i
+/** Also looked at while the device must restart first: tools that may install, and do not say so. */
+const MAY_INSTALL = /\b(?:expo|flutter|detox|react-native)\b/i
 /** simctl verbs that only look. */
 const READS = /^(list|help|runtime|getenv|get_app_container|listapps|appinfo|diagnose|logverbose)$/
 
@@ -123,6 +129,9 @@ export function simShellVerdict(command: string, who: SimHolders): string | null
   return null
 }
 
+/** Told once, per command, that a script may hit a device that must restart first (by chat and device). */
+const warned = new Map<string, Set<string>>()
+
 /** Called before a shell tool runs; null lets it through. */
 export async function simulatorBeforeShell(
   toolName: string,
@@ -139,12 +148,31 @@ export async function simulatorBeforeShell(
     if (lost)
       return `Not run: ${lost} If this command does not touch that simulator, run it again as it is.`
   }
+  const targets = new Set(command.match(UDID) ?? [])
+  const mine = simulatorsByChat().get(chatId)
+  if (mine && (MAY_DRIVE.test(command) || MAY_INSTALL.test(command))) targets.add(mine)
+  for (const udid of targets) {
+    await beforeSimAppUse(udid)
+    const unsafe = simAppInstallNote(udid)
+    const asked = `${chatId} ${udid.toUpperCase()}`
+    if (!unsafe) {
+      warned.delete(asked)
+      continue
+    }
+    // Only what installs, launches or tests on this device waits for the restart: reading, git, unit tests, builds go on.
+    const does = deviceCommand(command, udid, udid.toUpperCase() === mine?.toUpperCase())
+    if (does === 'drives') return `Not run: ${unsafe}`
+    if (does === 'unclear' && !warned.get(asked)?.has(command)) {
+      warned.set(asked, (warned.get(asked) ?? new Set()).add(command))
+      return `Not run, said once: ${unsafe} If this command does not install or test on that simulator, run it again as it is.`
+    }
+  }
   const verdict = simShellVerdict(command, {
     mine: simulatorsByChat().get(chatId) ?? null,
     names: knownDeviceNames(),
     takenBy: (udid) => {
       const holder = chatHoldingSimulator(udid, chatId)
-      return holder ? getChat(holder)?.title || 'another conversation' : null
+      return holder ? nameForOthers(holder, getChat(holder)?.title) || 'another conversation' : null
     }
   })
   // Let through: whatever free device it names is this conversation's now.

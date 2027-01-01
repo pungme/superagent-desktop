@@ -20,6 +20,7 @@ import { tmpdir } from 'os'
 import { execFileSync } from 'child_process'
 import { createServer, type Server } from 'https'
 import type { AddressInfo } from 'net'
+import { pressAsk } from './stand-in'
 
 /**
  * A saved login offered to the PERSON at a sign-in field (main/login-hand.ts): the
@@ -196,7 +197,7 @@ async function allowOnce(asked: Promise<string>): Promise<void> {
   const once = win.getByTestId('login-once')
   const early = await Promise.race([once.waitFor({ timeout: 60_000 }).then(() => null), asked])
   if (early !== null) throw new Error(`No card: sign_in was answered with "${early}"`)
-  await once.click()
+  await pressAsk(once)
 }
 const save = (name: string, origin: string, username: string, password: string): Promise<unknown> =>
   win.evaluate((l) => window.cove.loginsSave({ ...l, scope: 'global' as const }), {
@@ -468,6 +469,8 @@ setTimeout(() => {
   win = await app.firstWindow()
   await win.waitForLoadState('domcontentloaded')
   await win.evaluate(() => {
+    // The strip's tools, as an existing install has them (a new one starts with none).
+    localStorage.setItem('cove.stripApps.v1', JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] }))
     for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e'])
       localStorage.setItem(k, '1')
     // A new install has no tools in the strip: this spec needs the Browser.
@@ -643,6 +646,53 @@ test('two pages, name first: the save offer carries the name from the page befor
   await p.locator('input[type=password]').fill(TYPED)
   await p.getByRole('button').click()
   await expect(win.getByTestId('login-offer')).toContainText('steps@acme.test')
+  await win.getByTestId('login-offer').getByText('Not now').click()
+})
+
+test('an incognito chat is never asked to save a login and keeps none; the ordinary chat still is asked', async () => {
+  await wipe()
+  const byHand = async (): Promise<void> => {
+    await open(at('two.acme.test', '/step1')).then(async (p) => {
+      await p.locator('input').fill('quiet@acme.test')
+      await p.getByRole('button').click()
+    })
+    await expect.poll(() => app.windows().some((w) => w.url().includes('/step2'))).toBe(true)
+    const p = app.windows().find((w) => w.url().includes('/step2'))!
+    const sent = got.length
+    await p.locator('input[type=password]').fill(TYPED)
+    await p.getByRole('button').click()
+    // The site got it: this was a real sign-in.
+    await expect.poll(() => got.length).toBe(sent + 1)
+  }
+  const select = (c: string): Promise<void> =>
+    win.evaluate(
+      async ([w, id]) => {
+        type S = { refreshChats: () => Promise<void>; selectChat: (w: string, c: string) => void }
+        const s = (window as unknown as { __store: { getState: () => S } }).__store.getState()
+        await s.refreshChats()
+        s.selectChat(w, id)
+      },
+      [ws, c]
+    )
+  const plain = chat
+  chat = await win.evaluate((w) => window.cove.chatCreate(w, undefined, true), ws)
+  try {
+    await select(chat)
+    await expect(win.locator('[data-testid="incognito-notice"]:visible')).toBeVisible()
+    if (!(await win.locator('.browser-address:visible').count()))
+      await win.click('.toolbar-btn[data-tab="browser"]:visible')
+    await expect(win.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
+    await byHand()
+    await win.waitForTimeout(1500)
+    await expect(win.getByTestId('login-offer')).toHaveCount(0)
+    const kept = await win.evaluate(() => window.cove.loginsList())
+    expect([kept.logins, kept.neverSave]).toEqual([[], []])
+  } finally {
+    chat = plain
+    await select(plain)
+  }
+  await byHand()
+  await expect(win.getByTestId('login-offer')).toContainText('quiet@acme.test')
   await win.getByTestId('login-offer').getByText('Not now').click()
 })
 
@@ -884,8 +934,8 @@ test('closing one of two filled tabs lets go of that one only', async () => {
   await closeTab(1)
   await win.waitForTimeout(600)
   expect(await readBack()).toMatch(HELD)
-  // The closed one is emptied there and then, the open one is left as it is.
-  expect(two.url()).toBe('about:blank')
+  // The closed one's page is gone there and then, the open one is left as it is.
+  expect(two.isClosed()).toBe(true)
   await expect(one.locator('input[type=password]')).toHaveValue(PW)
   await one.getByRole('button', { name: 'Sign in' }).click()
   await expect.poll(readBack, { timeout: 10_000 }).toContain(reversed('nothing here'))
@@ -990,7 +1040,7 @@ test('the person going on frees a page that would not reload, and a mouse passin
   await win.waitForTimeout(HOLD_MS + 300)
   // Asked for a real one, it is the emptied page the person is asked about.
   const asked = rpc('sign_in', { login: 'Acme' })
-  await win.getByTestId('login-deny').click({ timeout: 15_000 })
+  await pressAsk(win.getByTestId('login-deny'), 15_000)
   expect(await asked).toContain('the person said no')
   expect(await readBack()).not.toContain(reversed(PW))
 })
@@ -1101,7 +1151,7 @@ test('a computer tool that takes long keeps the offer away until it is through',
   const long = rpc('computer_screenshot')
   await see(null)
   await never(AGENT_MS + 1500)
-  await win.getByTestId('guard-deny').click({ timeout: 10_000 })
+  await pressAsk(win.getByTestId('guard-deny'), 10_000)
   await long
   await never(1000)
   await see('list')
@@ -1151,7 +1201,7 @@ const leaks = (from: number): string[] =>
 const closePopups = (): Promise<void> =>
   app.evaluate(({ BrowserWindow }) => {
     for (const w of BrowserWindow.getAllWindows())
-      if (w.webContents.getURL() === 'about:blank') w.close()
+      if (w.webContents.getURL().includes('Pop-up')) w.close() // our bar (popup-window.ts)
   })
 
 for (const path of ['/show', '/show-nostore', '/show-script', '/show-spa', '/holds-show'])

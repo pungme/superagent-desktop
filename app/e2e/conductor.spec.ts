@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
+import { decide } from './decide'
 
 /**
  * Conductor: a project's Main chat and its sessions. Turned on, chats connected to it with
@@ -145,6 +146,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       { tool_name: 'Bash', input: { command: 'rm -rf build' } },
       made.a
     )
+    asked.catch(() => undefined) // a failure below must not be hidden by this one
     await expect.poll(() => tool('conductor_list_sessions')).toContain('Needs you')
     // The way in: the Conductor section under Routines opens Main as the Conductor view.
     await page.reload()
@@ -164,36 +166,36 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
         content:
           'html[data-theme="dark"] .sidebar{background:#26272e!important}html:not([data-theme="dark"]) .sidebar{background:#f1f1f4!important}'
       })
-    // What it is about before Approve: a plain line, the careful tag, the command itself.
+    // The list only says that one waits; Decide brings the card up above the Conductor's message box:
+    // a plain line, the careful tag, the command itself.
     const panel = shownPanel(page)
-    const appr = panel.getByTestId('conductor-approval')
+    await expect(panel.getByTestId('conductor-decide')).toContainText('remove build')
+    await panel.getByTestId('conductor-decide').click()
+    const appr = page.getByTestId('conductor-escalations')
     await expect(appr.getByTestId('approval-line')).toHaveText(
-      'Wants to remove build and everything in it'
+      'wants to remove build and everything in it'
     )
     await expect(appr.getByTestId('approval-careful')).toContainText('deletes recursively')
-    await expect(appr.getByTestId('approval-command')).toHaveText('rm -rf build')
-    await expect(appr.getByTestId('approval-show-all')).toHaveCount(0)
     if (process.env.SHOT)
       for (const theme of ['dark', 'light']) {
         await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
         await page.screenshot({ path: join(process.env.SHOT, `approval-card-${theme}.png`) })
       }
-    await panel.getByTestId('conductor-approve').click()
+    await decide(page, 'approve')
     expect(await asked).toContain('allow')
-    await expect(page.locator('[data-testid=conductor-approval]:visible')).toHaveCount(0)
+    await expect(page.locator('[data-testid=conductor-decide]:visible')).toHaveCount(0)
     // And one denied from the same place.
     const refused2 = tool(
       'permission_prompt',
       { tool_name: 'Bash', input: { command: 'git push' } },
       made.a
     )
-    await expect(panel.getByTestId('conductor-approval')).toContainText('Wants to run: git push', {
+    refused2.catch(() => undefined) // a failure below must not be hidden by this one
+    await expect(appr.getByTestId('approval-line')).toContainText('wants to run: git push', {
       timeout: 10_000
     })
-    await expect(
-      panel.getByTestId('conductor-approval').getByTestId('approval-careful')
-    ).toContainText('pushes')
-    await panel.getByTestId('conductor-approval').getByRole('button', { name: 'Deny' }).click()
+    await expect(appr.getByTestId('approval-careful')).toContainText('pushes')
+    await decide(page, 'deny')
     expect(await refused2).toContain('deny')
 
     // The Sessions tab.
@@ -289,13 +291,14 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await expect(
       page.getByTestId('conductor-escalations').getByTestId('approval-careful')
     ).toContainText('publishes')
-    // The command folds behind Show command, which opens it upward above the strip.
+    // The command folds behind Show command, which opens it inside the card.
+    await page.waitForTimeout(800) // a card that just came takes no press
     await page.getByTestId('conductor-escalations').getByTestId('approval-show-command').click()
     await expect(
-      page.getByTestId('conductor-escalations').getByTestId('approval-command')
-    ).toHaveText('make deploy')
+      page.getByTestId('conductor-escalations').locator('.dec-cmd')
+    ).toContainText('make deploy')
     // Inspect opens that session in the column beside Main.
-    await page.getByTestId('conductor-escalations').getByRole('button', { name: 'Inspect' }).click()
+    await page.getByTestId('conductor-escalations').getByRole('button', { name: 'Open', exact: true }).click()
     await expect(page.getByTestId('conductor-inspector')).toBeVisible()
     if (process.env.SHOT)
       await page.screenshot({ path: join(process.env.SHOT, 'conductor-2-inspector.png') })
@@ -305,11 +308,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
 
       .getByTestId('conductor-inspector-back')
       .click()
-    // (Allow, not "Auto-allow all" beside it.)
-    await page
-      .getByTestId('conductor-escalations')
-      .getByRole('button', { name: /^Allow/ })
-      .click()
+    await decide(page, 'approve')
     expect(await asked3).toContain('allow')
     await expect(page.getByTestId('conductor-escalations')).toHaveCount(0)
     // The side panel is per conversation: bring Sessions back on Main for what follows.

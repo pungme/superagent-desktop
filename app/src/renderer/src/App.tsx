@@ -1,3 +1,4 @@
+import { reportSavedTabs } from './lib/chat-tabs'
 import { useSidebarKey } from './lib/sidebar-key'
 import { defaultChat } from './lib/default-chat'
 import { isSidebarKeyEvent } from '../../shared/shortcuts'
@@ -56,7 +57,7 @@ import { PENDING_CONDUCTOR_KEY } from './lib/start-surface'
 import { RemoveConductorLayer } from './components/RemoveConductor'
 import { askRemoveConductor } from './lib/remove-conductor'
 import { ShortcutSheet } from './components/ShortcutSheet'
-import { useAppShortcuts } from './lib/app-shortcuts'
+import { OPEN_SEARCH, useAppShortcuts } from './lib/app-shortcuts'
 import { UpdateBanner } from './components/UpdateBanner'
 import { WhatsNew } from './components/WhatsNew'
 import { markAllSeen } from './lib/whats-new'
@@ -73,7 +74,10 @@ import { ReceivedAppSheet, SendAppSheet } from './components/AppShareSheets'
 import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
 import { PromptLibraryHost } from './components/PromptLibrary'
+import { BrowserLibraryHost } from './components/BrowserLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
+import { MeetingPill } from './components/meetings/MeetingsView'
+import { startMeetings } from './lib/meetings'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
 import { SECTIONS, type SettingsTarget } from './lib/settings-index'
@@ -421,8 +425,8 @@ function App(): React.JSX.Element {
   // Keep was confirmed in the native dialog: squash the chat's changes into the
   // branch it was cut from, then remove the chat (keepWorktreeChat does both).
   useEffect(() => {
-    return window.cove.onChatMergeWorktree(async ({ chatId, workspaceId }) => {
-      await keepChatChanges(workspaceId, chatId)
+    return window.cove.onChatMergeWorktree(async ({ chatId, workspaceId, told }) => {
+      await keepChatChanges(workspaceId, chatId, told)
     })
   }, [])
 
@@ -430,7 +434,7 @@ function App(): React.JSX.Element {
   // guard asking again.
   useEffect(() => {
     return window.cove.onChatThrowAway(async ({ chatId, workspaceId, told }) => {
-      const stays = await useStore.getState().removeChat(workspaceId, chatId, true)
+      const stays = await useStore.getState().removeChat(workspaceId, chatId, true, told)
       // Another chat came to work in its copy after the dialog said it would go.
       if (stays && !told) window.alert(`The chat is deleted. ${stays}`)
     })
@@ -564,6 +568,13 @@ function App(): React.JSX.Element {
   const sendingApp = useUserApps((s) => s.send)
   const ownTimeApp = useUserApps((s) => s.ownTime)
   useEffect(() => startUserApps(), [])
+  useEffect(() => startMeetings(), [])
+  // A search icon anywhere opens what ⌘K opens.
+  useEffect(() => {
+    const open = (): void => setPaletteOpen(true)
+    window.addEventListener(OPEN_SEARCH, open)
+    return () => window.removeEventListener(OPEN_SEARCH, open)
+  }, [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
   useAppShortcuts({
@@ -928,6 +939,7 @@ function App(): React.JSX.Element {
     startHookListener()
     startGuardrailListener()
     startBrowsingListener()
+    reportSavedTabs()
     startRoutinesListener()
     // Dev-server chips: keep the ones still listening, drop the rest. On a
     // timer, not just at startup — a server that dies mid-session used to keep
@@ -1297,7 +1309,12 @@ function App(): React.JSX.Element {
         onOpen={() => setPaletteOpen(false)}
         onInsert={() => setSettingsOpen(false)}
       />
+      <BrowserLibraryHost
+        onOpen={() => setPaletteOpen(false)}
+        onGo={() => setSettingsOpen(false)}
+      />
       <ArchiveToast />
+      <MeetingPill />
       <PdfModal />
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}
     </div>

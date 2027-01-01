@@ -18,7 +18,9 @@ import {
   applyData,
   keepVersion,
   listSource,
+  newAppId,
   readAppFile,
+  styleAddresses,
   readData,
   undoSteps,
   undoVersion,
@@ -29,6 +31,11 @@ import {
 
 const ID = 'aaaaaaaaaaaa'
 const OTHER = 'bbbbbbbbbbbb'
+it('a new app never gets an id its page cannot be opened at', () => {
+  const made = ['907182622736', '845628931483', '90718262273a']
+  expect(newAppId(() => made.shift()!)).toBe('90718262273a')
+  expect(newAppId()).toMatch(/^(?=.*[a-f])[0-9a-f]{12}$/)
+})
 let root: string
 let p: AppPaths
 const at = (path: string, id = ID): ReturnType<typeof readAppFile> =>
@@ -179,5 +186,17 @@ describe('what an app keeps', () => {
     rmSync(p.dir, { recursive: true })
     writeData(p, { a: '1' })
     expect(existsSync(p.dir)).toBe(false)
+  })
+})
+
+describe('the style files a page names (is it made for the dark?)', () => {
+  const own = (f: string): string => `sa-app://${ID}/${f}`
+  it('few, short, and each file once', () => {
+    expect(styleAddresses([own('a.css'), own('a.css?1'), own('a.css#x'), own('b.css')])).toEqual([own('a.css'), own('b.css')])
+    expect(styleAddresses(Array.from({ length: 100_000 }, (_, i) => own(`${i}.css`)))).toHaveLength(50)
+    expect(styleAddresses([own('a/'.repeat(4_000_000)), own('b.css')])).toEqual([own('b.css')])
+  })
+  it('nothing but a list of words', () => {
+    for (const said of [true, null, 'x', { length: 9 }, [1, null, { toString: () => own('a.css') }]]) expect(styleAddresses(said)).toEqual([])
   })
 })

@@ -60,7 +60,7 @@ export function handoffNote(h: string[]): string {
  * "I can't / there is no tool for that" (2026-12-11: the person asked a chat to rename a project; it
  * said it could not, and the request sat there while another agent (#370) had just built the tools
  * for it). A finish report that says so is never relayed as the answer: Main finds the agent that owns
- * the feature, or does it itself. Real blockers (a password, a payment, the person's own go) are not
+ * the feature, or starts one. Real blockers (a password, a payment, the person's own go) are not
  * "cannots".
  */
 const CANT =
@@ -77,6 +77,6 @@ export function cantNote(c: string[]): string {
   return (
     'It says it cannot do the job: ' +
     c.map((s) => `"${s}"`).join(' ') +
-    ' Do NOT relay that to the person. Another agent may own this feature (search the agent list, the board and the commit log for the subject, e.g. an agent that built the tools for it), or you have a tool for it yourself. Send the job, with the person\'s own words, to the owner with conductor_send_to_session, or do it yourself, then tell the person in one line who does it.'
+    ' Do NOT relay that to the person. Another agent may own this feature (search the agent list, the board and the commit log for the subject, e.g. an agent that built the tools for it), or you have a tool of Superagent\'s for it (a rename, an icon, a setting): then use it. Send any other job, with the person\'s own words, to the owner with conductor_send_to_session, or to a new agent, then tell the person in one line who does it.'
   )
 }

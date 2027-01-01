@@ -10,8 +10,9 @@ import type { RpcResult } from './rpc'
  *
  * `MAC_SETTINGS_LEVEL` is `WireMachine.packages.macSettings`: 0 = not told to the phone, which then shows nothing of it.
  * 1 = every method of `MacSettingsMethod` (2026-12-27).
+ * 2 = `mac.updateCheck`, and `mac.update` says where the update stands (2026-12-29).
  */
-export const MAC_SETTINGS_LEVEL: number = 1
+export const MAC_SETTINGS_LEVEL: number = 2
 
 /** The answer to one of this package's methods, or null when the method is not one it answers. */
 export async function macSettingsRpc(method: string, params: unknown): Promise<RpcResult | null> {

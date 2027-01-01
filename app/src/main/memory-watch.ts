@@ -1,3 +1,4 @@
+import { incognitoIds } from './incognito-ids'
 import { app, webContents } from 'electron'
 import { appendFileSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
@@ -131,6 +132,15 @@ function pruneSnapshots(): void {
   }
 }
 
+/** Something the person deleted for good may be in one. */
+export function dropSnapshots(dir = join(app.getPath('userData'), 'diagnostics')): void {
+  try {
+    for (const f of readdirSync(dir)) if (f.endsWith('.heapsnapshot')) unlinkSync(join(dir, f))
+  } catch {
+    /* no diagnostics folder: nothing to remove */
+  }
+}
+
 let started = false
 
 export function startMemoryWatch(): void {
@@ -150,7 +160,8 @@ export function startMemoryWatch(): void {
       `heap=${mb(u.heapUsed)} heapTotal=${mb(u.heapTotal)} external=${mb(u.external)} ` +
         `rss=${mb(u.rss)} sessions=${listSessions().length} webContents=${webContents.getAllWebContents().length} pages=${paneCounts().open} asleep=${paneCounts().asleep}`
     )
-    if (verdict.snapshot) {
+    // It would hold the words of an incognito chat for a week.
+    if (verdict.snapshot && !incognitoIds().length) {
       state.snapshotTaken = true
       memoryLog(`snapshot ${takeSnapshot() ?? 'failed'}`)
     }

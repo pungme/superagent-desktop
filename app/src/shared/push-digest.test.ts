@@ -17,9 +17,15 @@ const ASK =
   'The beta is built and checked.\n\n```ask\n{"question": "Release 2.1.36 as a beta?", "options": [{"label": "Release"}, {"label": "Not yet"}]}\n```\n\nNEEDS YOU: a go for the release'
 
 describe('turnMoment: which turn ends push', () => {
-  it('a worker under a Conductor never pushes, whatever it says', () => {
+  it('a worker under a Conductor pushes only its own question with choices', () => {
     expect(turnMoment({ role: 'worker', reply: 'Done. Shipped it.\n\nDONE' })).toBeNull()
-    expect(turnMoment({ role: 'worker', reply: ASK })).toBeNull()
+    expect(turnMoment({ role: 'worker', reply: 'Stuck.\n\nNEEDS YOU: the token' })).toBeNull()
+    expect(turnMoment({ role: 'worker', reply: ASK, quiet: true })).toBeNull()
+    expect(turnMoment({ role: 'worker', reply: ASK })).toEqual({
+      kind: 'ask',
+      line: 'Release 2.1.36 as a beta?',
+      ask: { question: 'Release 2.1.36 as a beta?', options: ['Release', 'Not yet'] }
+    })
   })
 
   it('a question with choices pushes as an ask, with the question itself', () => {

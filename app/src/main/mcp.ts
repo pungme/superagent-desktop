@@ -1,6 +1,22 @@
+import { nameForOthers, namesEndedIncognito, namesIncognito } from './incognito-ids'
+import {
+  anyAuthHeld,
+  authAsking,
+  authHeld,
+  authMessage,
+  computerMessage,
+  heldPages,
+  heldWhere,
+  scrubHttpSecrets
+} from './http-auth-guard'
+import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
+import { registerShipTools, shipAround, shipPane } from './ship-check'
+import { shipAppId } from './ship-guard'
+import { invoicesAppId, invoicesBeforeTool } from './invoices-guard'
+import { registerInvoiceTools } from './invoices'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
 import { registerNotifyTool } from './push-intent'
@@ -74,7 +90,7 @@ import { tmpdir } from 'os'
 import { app } from 'electron'
 import { existsSync, writeFileSync, mkdirSync } from 'fs'
 import { join, basename } from 'path'
-import { createRoutineForWorkspace, listRoutines, deleteRoutine } from './routines'
+import { registerRoutineTools } from './routine-tools'
 import {
   DESKTOP_WORKSPACE_ID,
   getWorkspacePath,
@@ -84,7 +100,10 @@ import {
   updateCard,
   moveCard,
   removeCard,
-  getChat
+  getChat,
+  getWorkspaceName,
+  isIncognitoChat,
+  keepComputerTabPrivate
 } from './store'
 import { activeDesktopTab, describeDesktop, desktopState } from './desktop'
 import {
@@ -105,6 +124,7 @@ import {
   openExternalTab,
   switchExternalTab,
   switchBrowser,
+  INCOGNITO_BROWSER,
   scopeOfPane,
   yourBrowser
 } from './external-browser'
@@ -179,40 +199,77 @@ const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
   browser_open_tab: (a) => a.url,
   browser_upload_file: (a) => a.paths
 }
-function scrubOutputs(server: McpServer, chatId: string | null): void {
+/** A deleted incognito chat's agent, still ending, would open a page that nothing closes. */
+const DRIVES_A_PAGE = /^(browser_|sign_in$)/
+function scrubOutputs(server: McpServer, chatId: string | null, paneId: string): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
   ) => {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
+    const name = String(args[0])
+    const scrub = (t: string): string => scrubHttpSecrets(scrubForAgent(t), paneId)
+    /** Why this tool may not run, or its answer not be given, now (http-auth-guard.ts). */
+    const authNo = (before: boolean): string | null => {
+      if (name.startsWith('computer_')) return anyAuthHeld() ? computerMessage(heldPages().map(whereIs)) : null
+      if (!name.startsWith('browser_') && name !== 'sign_in') return null
+      if (name === 'browser_ask_user' || !authHeld(paneId)) return null
+      // The ways out of a closed page. They say nothing about it, and what they lead to is asked again after.
+      const out = name === 'browser_close_tab' || (before && name === 'browser_navigate')
+      return out && !authAsking(paneId) ? null : authMessage(paneId)
+    }
+    const refused = (text: string): unknown => ({ isError: true, content: [{ type: 'text', text }] })
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      if (namesEndedIncognito(chatId) && DRIVES_A_PAGE.test(String(args[0])))
+        return { isError: true, content: [{ type: 'text', text: 'This chat was deleted: its browser is closed.' }] }
+      const closed = authNo(true)
+      if (closed) return refused(closed)
       const no =
-        given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
+        invoicesBeforeTool(chatId, `mcp__cove-browser__${String(args[0])}`, h[0]) ||
+        (given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId))
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
-        out = (await inToolCall(chatId, String(args[0]), h, () =>
-          noteActing(chatId, String(args[0]), h, () => handler(...h))
+        out = (await shipAround(
+          chatId,
+          String(args[0]),
+          (h[0] ?? {}) as Record<string, unknown>,
+          () => inToolCall(chatId, String(args[0]), h, () => noteActing(chatId, String(args[0]), h, () => handler(...h))) as Promise<typeof out>
         )) as typeof out
       } catch (e) {
-        if (e instanceof Error) e.message = scrubForAgent(e.message)
+        if (e instanceof Error) e.message = scrub(e.message)
         throw e
       }
+      const shut = authNo(false)
+      if (shut) return refused(shut)
       if (out && Array.isArray(out.content))
         for (const c of out.content)
-          if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
+          if (c.type === 'text' && typeof c.text === 'string') c.text = scrub(c.text)
       return out
     }
     return register(...args.slice(0, -1), wrapped)
   }
 }
 
+/**
+ * Whether this conversation drives the Computer: its windows and its tabbed browser, which is the ordinary one.
+ * Every chat in Chats does (they live in the Computer's workspace) but an incognito one: that has a signed-out
+ * pane of its own beside it, as in a project, and must neither use nor read the Computer's.
+ */
+const drivesComputer = (workspaceId: string, chatId: string | null | undefined): boolean =>
+  workspaceId === DESKTOP_WORKSPACE_ID && !namesIncognito(chatId)
+
+const whereIs = (page: { base: string; site: string }): string => {
+  const [ws, chat] = page.base.split('::')
+  return heldWhere(page, chat ? getChat(chat)?.title : null, getWorkspaceName(ws))
+}
+
 /** The page an upload would go to, for the approval card: the one browser_upload_file acts on. */
 setUploadLook((workspaceId, chatId, input) => {
   const base = chatId ? `${workspaceId}::${chatId}` : workspaceId
   const pane =
-    workspaceId === DESKTOP_WORKSPACE_ID ? (activeDesktopTab() ?? base) : agentChatTab(base)
+    drivesComputer(workspaceId, chatId) ? (activeDesktopTab() ?? base) : agentChatTab(base)
   return auto.lookAtUpload(pane, input as auto.UploadPick)
 })
 
@@ -225,7 +282,7 @@ function buildServer(
   const PANE_ID = paneId
   const CHAT_ID = chatId
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
-  scrubOutputs(server, CHAT_ID)
+  scrubOutputs(server, CHAT_ID, PANE_ID)
   registerCloudTools(server)
   macOnlyTools(server)
   registerMailTools(server, {
@@ -254,6 +311,10 @@ function buildServer(
       sessionId: chatId ?? paneId,
       chatId
     })
+  // "Get my invoices" has its own tools and its own page, in its own conversation only (invoices.ts).
+  if (chatId && invoicesAppId(chatId)) {
+    registerInvoiceTools(server, chatId)
+  }
   // Only a project's Main chat gets these (conductor-tools.ts); for every other chat it adds nothing.
   if (!paneId.endsWith('::routine')) registerConductorTools(server, { chatId })
   // A Conductor's worker gets agent_status: where it stands at each turn's end, read before its words.
@@ -266,7 +327,8 @@ function buildServer(
    */
   // PANE_ID may now carry a chat suffix (workspace::chat) so each conversation
   // drives its own browser view — so compare the workspace part, not the raw id.
-  const isDesktop = workspaceIdFromPane(PANE_ID) === DESKTOP_WORKSPACE_ID
+  const isDesktop = drivesComputer(workspaceIdFromPane(PANE_ID), CHAT_ID)
+  const incognito = !!chatId && isIncognitoChat(chatId)
 
   /**
    * Which browser the browser_* tools drive.
@@ -279,8 +341,15 @@ function buildServer(
    * so a tab the user opens to look something up is not taken over by the
    * agent's next navigate.
    */
-  const browserPane = (): string =>
-    isDesktop ? (activeDesktopTab() ?? PANE_ID) : agentChatTab(PANE_ID)
+  const ownBrowser = isDesktop && !!shipAppId(CHAT_ID)
+  const browserPane = (): string => {
+    if (ownBrowser) return shipPane(CHAT_ID!)
+    if (!isDesktop) return agentChatTab(PANE_ID)
+    const tab = activeDesktopTab()
+    // A second net: an incognito chat does not drive the Computer (above), whose tabs' ids would not say so.
+    if (tab && incognito) keepComputerTabPrivate(tab)
+    return tab ?? PANE_ID
+  }
 
   // Saved logins (logins.ts): only for a caller that proved which conversation it is,
   // as computer use. A routine may use a login the person already allowed "Always".
@@ -522,13 +591,18 @@ function buildServer(
       udid = choice.use.udid
       name = choice.use.name
     }
-    if (!('use' in choice) || choice.use.state !== 'Booted') {
+    await beforeSimAppUse(udid)
+    if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID)) return { error: TOOK_MEANWHILE }
+    // An app clean-up that never finished here ends only with a restart: done for the agent, on its own device.
+    const restart = !!simAppInstallNote(udid)
+    if (!('use' in choice) || choice.use.state !== 'Booted' || restart) {
       // Its own from here on: switched off, it was free to take while this agent waited for room.
       if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID))
         return { error: TOOK_MEANWHILE }
       try {
         // At most one booted across all agents: on a busy Mac this waits for room like an iOS build does.
         await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        if (restart) await simctl(['shutdown', udid]).catch(() => undefined)
         await starting(udid, () => simctl(['boot', udid])).catch((e) => {
           if (!String(e).includes('current state: Booted')) throw e
         })
@@ -544,6 +618,7 @@ function buildServer(
       udid
     })
     noteSimulatorOpen(CHAT_ID, udid)
+    reservationOver(CHAT_ID, udid)
     if (isMirroring(udid)) keepSimulatorHidden(udid)
     const guessed = 'use' in choice ? choice.guessedOver : undefined
     if (guessed)
@@ -554,7 +629,7 @@ function buildServer(
     return {
       udid,
       note: other
-        ? `${handoffNote ? handoffNote + ' ' : ''}"${other.name}" (${other.udid}) is in use by "${(holder && getChat(holder)?.title) || 'another conversation'}", so this conversation has its own: "${name}" — ${udid}${'create' in choice ? ', newly created, so nothing is installed on it yet' : ''}. Build, install and launch onto THIS UDID, also in xcodebuild -destination and any simctl you run yourself; never "booted".`
+        ? `${handoffNote ? handoffNote + ' ' : ''}"${other.name}" (${other.udid}) is in use by "${(holder && nameForOthers(holder, getChat(holder)?.title)) || 'another conversation'}", so this conversation has its own: "${name}" — ${udid}${'create' in choice ? ', newly created, so nothing is installed on it yet' : ''}. Build, install and launch onto THIS UDID, also in xcodebuild -destination and any simctl you run yourself; never "booted".`
         : handoffNote || undefined
     }
   }
@@ -584,7 +659,7 @@ function buildServer(
           const mine = d.udid === simTarget(CHAT_ID) ? '  <-- YOURS' : ''
           const holder = mine ? null : chatHoldingSimulator(d.udid, CHAT_ID)
           const taken = holder
-            ? `  <-- in use by "${getChat(holder)?.title || 'another conversation'}"`
+            ? `  <-- in use by "${nameForOthers(holder, getChat(holder)?.title) || 'another conversation'}"`
             : ''
           lines.push(
             `${d.name} — ${d.state} — ${d.udid} (${runtime.split('.').pop()})${mine}${taken}`
@@ -666,6 +741,7 @@ function buildServer(
     },
     async ({ udid: asked, share }) => {
       let udid = asked
+      await beforeSimAppUse(asked)
       let swapped = ''
       if (share) allowSharedSimulator(CHAT_ID)
       else if (chatHoldingSimulator(asked, CHAT_ID) || !reserveSimulator(CHAT_ID, asked)) {
@@ -680,6 +756,8 @@ function buildServer(
       try {
         // One booted at a time (sim-idle.ts): an idle agent's simulator makes room first.
         crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        // As in ownSim: ends an app clean-up that never finished. Never under another agent that shares the device.
+        if (simAppInstallNote(udid) && !(share && chatHoldingSimulator(udid, CHAT_ID))) await simctl(['shutdown', udid]).catch(() => undefined)
         await starting(udid, () => simctl(['boot', udid])).catch((e) => {
           if (!String(e).includes('current state: Booted')) throw e
         })
@@ -700,7 +778,7 @@ function buildServer(
       // allowed — sometimes it is the point — but it has to be said, or the
       // first sign is your app being replaced by someone else's build.
       const other = chatHoldingSimulator(udid, CHAT_ID)
-      const otherName = other ? getChat(other)?.title || 'another conversation' : null
+      const otherName = other ? nameForOthers(other, getChat(other)?.title) || 'another conversation' : null
       // Phones mirror it too, and they cannot see the window's localStorage.
       noteSimulatorOpen(CHAT_ID, udid)
       // A build with a simulator destination opens Apple's window by itself.
@@ -716,6 +794,7 @@ function buildServer(
                   ? `Booted ${udid}. "${otherName}" is using this simulator too, as asked: installing or launching here replaces what it is running.`
                   : `Booted ${udid}. This conversation now drives that device; other conversations can use their own.`) +
               (crowded ? ` ${crowded}` : '') +
+              (simAppInstallNote(udid) ? ` Not restarted, so installs and tests here are still refused. ${simAppInstallNote(udid)}` : '') +
               ' When your turn ends it goes to the next agent, or is turned off by itself: do not shut it down.'
           }
         ]
@@ -816,6 +895,8 @@ function buildServer(
     async ({ appPath, bundleId }) => {
       const own = await ownSim(undefined, await appFamily(appPath))
       if ('error' in own) return { isError: true, content: [{ type: 'text', text: own.error }] }
+      const installNote = simAppInstallNote(own.udid)
+      if (installNote) return { isError: true, content: [{ type: 'text', text: installNote }] }
       await simctl(['install', simTarget(CHAT_ID), appPath])
       const out = await simctl(['launch', simTarget(CHAT_ID), bundleId])
       broadcastToWindows('app:open-simulator', {
@@ -901,6 +982,8 @@ function buildServer(
       }
     }
   }
+
+  registerShipTools(server, { chatId: CHAT_ID, phone: async () => (await grabScreen()).buf })
 
   const sizeFor = async (): Promise<{ w: number; h: number }> => {
     const known = screenSize.get(simTarget(CHAT_ID))
@@ -1223,6 +1306,7 @@ function buildServer(
           }
           return text("Browser tools now drive Superagent's built-in browser pane.")
         }
+        if (namesIncognito(scope)) return text(INCOGNITO_BROWSER)
         const id = current !== 'builtin' ? current : yourBrowser()
         if (!id)
           return text(
@@ -1733,27 +1817,8 @@ function buildServer(
     async () => ({ content: [{ type: 'text', text: JSON.stringify(auto.network(browserPane())) }] })
   )
 
-  server.registerTool(
-    'create_routine',
-    {
-      description:
-        'Schedule a recurring task for this project (e.g. "check the homepage loads"). Store the user\'s own wording as the prompt, minus the recurrence phrase. Minimum interval is 60 minutes — if the user asks for less, tell them you are using 60 and continue. Routines only run while Superagent is open.',
-      inputSchema: {
-        prompt: z.string().describe("The task to run each time, in the user's own words"),
-        intervalMinutes: z.number().describe('How often to run, in minutes (min 60)')
-      }
-    },
-    async ({ prompt, intervalMinutes }) => {
-      // Strip the "::routine" suffix so routine-launched sessions map to the real workspace.
-      const res = createRoutineForWorkspace(
-        workspaceIdFromPane(PANE_ID),
-        prompt,
-        intervalMinutes,
-        CHAT_ID ?? null
-      )
-      return { content: [{ type: 'text', text: res.message }] }
-    }
-  )
+  // Strip the "::routine" suffix so routine-launched sessions map to the real workspace.
+  registerRoutineTools(server, { workspaceId: workspaceIdFromPane(PANE_ID), chatId: CHAT_ID ?? null })
 
   /**
    * Who did this. A card is far more useful if it can take you back to the
@@ -2147,54 +2212,6 @@ function buildServer(
     }
   )
 
-  server.registerTool(
-    'list_routines',
-    {
-      description:
-        "List this project's scheduled routines (id, prompt, how often it runs, whether it's enabled). Call this before create_routine to avoid making a duplicate, and to get the id to pass to delete_routine.",
-      inputSchema: {}
-    },
-    async () => {
-      const rs = listRoutines(workspaceIdFromPane(PANE_ID)).map((r) => ({
-        id: r.id,
-        prompt: r.prompt,
-        everyMinutes: Math.round(r.intervalMs / 60000),
-        enabled: r.enabled === 1,
-        lastRun: r.lastRunStatus ?? 'never'
-      }))
-      return {
-        content: [
-          {
-            type: 'text',
-            text: rs.length ? JSON.stringify(rs, null, 2) : 'No routines for this project yet.'
-          }
-        ]
-      }
-    }
-  )
-
-  server.registerTool(
-    'delete_routine',
-    {
-      description:
-        "Delete one of this project's routines by id (get ids from list_routines). Use this to remove a routine the user no longer wants, or to replace an old routine before creating a new one.",
-      inputSchema: {
-        id: z.string().describe('The routine id, as returned by list_routines')
-      }
-    },
-    async ({ id }) => {
-      // Scope safety: only delete a routine that belongs to THIS workspace, so an
-      // agent in one project can never remove another project's routines.
-      const owned = listRoutines(workspaceIdFromPane(PANE_ID)).some((r) => r.id === id)
-      if (!owned) {
-        return { content: [{ type: 'text', text: `No routine with id ${id} in this project.` }] }
-      }
-      deleteRoutine(id)
-      broadcastToWindows('routines:changed')
-      return { content: [{ type: 'text', text: `Deleted routine ${id}.` }] }
-    }
-  )
-
   // --- This chat's own browser tabs ----------------------------------------
   // Not for the desktop: its Browser is a whole application with its own tab
   // set (computer_browser_open, computer_state) that a project's chat has no
@@ -2301,7 +2318,11 @@ function buildServer(
           if (!tab) return said(`There is no tab ${index} — there are ${list.length}.`)
           if (tab.taken)
             return said(`Tab ${index} is another chat's: its agent is working in it. Pick another.`)
-          await switchExternalTab(browserPane(), external, tab.targetId)
+          const page = await switchExternalTab(browserPane(), external, tab.targetId)
+          if (page.targetId !== tab.targetId)
+            return said(
+              `Tab ${index} has had an address with a name and password in it, which you may not see. The page has a tab of its own for you, which is yours now: ${await page.getURL().catch(() => tab.url)}. The user's own tab is as they left it.`
+            )
           return said(`Switched to tab ${index}: ${tab.title || tab.url}. It is yours now.`)
         }
         const tab = tabByNumber(PANE_ID, index)
@@ -2504,7 +2525,7 @@ function buildServer(
         }
       },
       async ({ url, newTab }) => {
-        command('browser', { url, newTab: newTab ?? false })
+        command('browser', { url, newTab: newTab ?? false, incognito })
         // The tab has to exist before it can be navigated, and both happen in
         // the renderer — wait for it rather than reporting a page that is not
         // loading yet.
@@ -2561,7 +2582,7 @@ export function startMcpServer(): Promise<{ url: string }> {
       // own tabbed browser, so it stays on the bare workspace id. workspaceIdFrom-
       // Pane() strips the chat suffix wherever the workspace itself is needed
       // (board cards, reveal broadcasts).
-      const paneId = chatId && ws !== DESKTOP_WORKSPACE_ID ? `${ws}::${chatId}` : ws
+      const paneId = chatId && !drivesComputer(ws, chatId) ? `${ws}::${chatId}` : ws
       // Stateless mode: fresh server+transport per request, no session tracking.
       // Every address this app hands an agent carries the token for its own
       // workspace and chat (workspaceMcpUrl). One that names them without it

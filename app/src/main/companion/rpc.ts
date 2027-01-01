@@ -1,3 +1,6 @@
+import { workActivityRpc } from './work-activity-live'
+import { WATCH_MESSAGE_PREFIX, watchMessageAllowed } from '../watch-message'
+import { bareAddress, bareText } from '../../shared/bare-address'
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
 import { noteConductorSend } from '../browser-ask'
 import { conductorMarks, conductorOfMain } from '../conductor-store'
@@ -11,7 +14,8 @@ import { agentLog } from '../agent-log'
 import { listCalendarEvents, openCards, tailChatEvents, tailChatTexts } from '../store'
 import { markTitledByPerson } from '../../shared/agent-title'
 import { personWroteAfter } from '../../shared/push-digest'
-import { isSystemNotice } from '../../shared/system-notice'
+import { isNudge, isSystemNotice } from '../../shared/system-notice'
+import { nextPlace, placeNow } from '../stop-place'
 import { handCard, todayAsk as todayAsk_ } from '../today'
 import { allowsMore } from '../auto-allow'
 import { isMoreLine, MORE_LINE_WORDS, todayCards } from './today-cards'
@@ -19,6 +23,7 @@ import { boardForPhone, bodyFromPhone, CUT_WORDS, sentWhole, tooLongWords } from
 import { CARD_BODY_MAX } from '../../shared/card-limits'
 import { duplicateChat } from '../chat-duplicate'
 import { receivedChatScope } from '../user-app-guard'
+import { onlyClaude } from '../ship-guard'
 import { isAppleModel } from '../../shared/apple-chat'
 import { discoverSkills } from '../skills'
 import { libraryRpc } from './library-rpc'
@@ -109,11 +114,13 @@ import {
   paneViewSize,
   skipNativeMenuFor
 } from '../browser'
+import { standingTab } from '../chat-browser-tabs'
 import { playingInput } from '../keyboard-owner'
 import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
-import { copyKind, copyUse, cutChatBranch, removeAndSay } from '../chat-copy'
+import { FOLDER_STAYED } from '../../shared/folder-stays'
+import { copyKind, copyStays, copyUse, cutChatBranch, removeAndSay } from '../chat-copy'
 import { deleteSettled, isBeingDeleted, stopAndWait } from '../chat-stop'
 import { deleteChatFromPhone } from './chat-delete'
 import { clearLazyCopy, lazyState, snapshotSharedFolder } from '../lazy-copy'
@@ -163,6 +170,7 @@ import { loopCommand, loopFor, setUnattendedSend } from '../loops'
 import { pushChats } from './index'
 import { SPACES_METHODS, handleSpacesRpc } from './spaces-rpc'
 import { agentsRpc } from './agents-rpc'
+import { appsRpc } from './apps-rpc'
 import { buildsRpc } from './builds-rpc'
 import { historyRpc } from './history-rpc'
 import { listsRpc } from './lists-rpc'
@@ -208,7 +216,9 @@ const PACKAGES: ((
   listsRpc,
   panelsRpc,
   macSettingsRpc,
-  buildsRpc
+  buildsRpc,
+  workActivityRpc,
+  appsRpc
 ]
 
 const fail = (code: RpcErrorCode, message: string): RpcResult => ({
@@ -289,7 +299,8 @@ const skillsList = z.object({
   provider: z.enum(['claude', 'codex', 'antigravity']).optional(),
   workspaceId: z.string().min(1).optional()
 })
-const conductorGet = z.object({ workspaceId: z.string().min(1) })
+// `decisions`: the feed version the phone reads (WireMachine.conductor 18); an older phone sends none.
+const conductorGet = z.object({ workspaceId: z.string().min(1), decisions: z.number().optional() })
 const projectLook = z.object({
   id: z.string().min(1),
   // A PNG data URI (the phone draws emoji/letters badges itself), or null = back to the folder's own.
@@ -539,6 +550,18 @@ export async function handleRpc(
         return { ok: true, result: listChats() }
       case 'splits.list':
         return { ok: true, result: { splits: listSplits() } }
+      case 'watch.status': {
+        const p = z.object({ chatId: z.string().min(1), projectId: z.string().min(1) }).safeParse(params)
+        if (!p.success) return fail('bad-params', 'Open on iPhone')
+        return { ok: true, result: { version: 1, allowed: watchMessageAllowed(p.data.chatId, p.data.projectId) } }
+      }
+      case 'watch.message': {
+        const p = z.object({ chatId: z.string().min(1), projectId: z.string().min(1),
+          text: z.string().min(1).max(4000), localId: z.string().min(1).max(80) }).safeParse(params)
+        if (!p.success || !watchMessageAllowed(p.data.chatId, p.data.projectId)) return fail('unavailable', 'Open on iPhone')
+        return sendToChat({ chatId: p.data.chatId, text: WATCH_MESSAGE_PREFIX + p.data.text,
+          localId: p.data.localId, source: 'superagent' })
+      }
       case 'chat.send': {
         const p = chatSend.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
@@ -590,12 +613,14 @@ export async function handleRpc(
           return sent.ok ? { ok: true, result: { id: null, sent: true } } : sent
         }
         const id = addQueuedSend(p.data.chatId, p.data.text)
+        queuedAt.set(id, nextPlace())
         if (between) phoneQueue.idle(p.data.chatId)
         return { ok: true, result: { id } }
       }
       case 'chat.cancelQueuedSend': {
         const p = chatCancelQueuedSend.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
+        queuedAt.delete(p.data.id)
         cancelQueuedSend(p.data.chatId, p.data.id)
         return { ok: true }
       }
@@ -640,10 +665,11 @@ export async function handleRpc(
         // Somebody else's app stays with Claude: nothing is stopped for a switch that cannot be.
         if (receivedChatScope(p.data.chatId)) {
           if (p.data.provider !== 'claude')
-            return fail('unavailable', 'Somebody else made this app, so its agent is always Claude.')
+            return fail('unavailable', 'Somebody else made this agent, so it always runs on Claude.')
           setChatProvider(p.data.chatId, 'claude')
           return { ok: true }
         }
+        if (onlyClaude(p.data.chatId) && p.data.provider !== 'claude') return fail('unavailable', 'Ship check works with Claude only for now.')
         const running = findSessionByChat(p.data.chatId)
         if (running) stopAgent(running.id, 'phone: switched agent')
         // An agent that ran this chat before resumes its own thread and is told
@@ -731,10 +757,11 @@ export async function handleRpc(
       case 'conductor.get': {
         const p = conductorGet.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
-        const { conductorStateFor } = await import('../conductor-tools')
+        const { conductorStateFor, phoneDecisionsFor } = await import('../conductor-tools')
         const state = conductorStateFor(p.data.workspaceId)
+        const decisions = state && p.data.decisions ? phoneDecisionsFor(p.data.workspaceId, state) : null
         return state
-          ? { ok: true, result: state }
+          ? { ok: true, result: decisions ? { ...state, decisions } : state }
           : fail('not-found', 'no Conductor in this project')
       }
       case 'conductor.routing': {
@@ -1483,9 +1510,11 @@ export async function handleRpc(
             // the main row came back with no conversation at all — the phone
             // then opened whichever chat was touched last, or made a new one.
             // It is the same chat the window puts on the project row.
-            const chat = w.main
-              ? chats.find((c) => !c.cwd && !isPendingBranch(c.id))
-              : chats.find((c) => c.cwd && norm(c.cwd) === norm(w.path))
+            const here = chats.filter((c) =>
+              w.main ? !c.cwd && !isPendingBranch(c.id) : c.cwd && norm(c.cwd) === norm(w.path)
+            )
+            // An incognito chat is the Mac's only: the copy it works in is a row without a conversation.
+            const chat = here.find((c) => c.incognito !== 1)
             return { ...w, chatId: chat?.id, chatTitle: chat?.title ?? undefined }
           })
         }
@@ -1639,7 +1668,7 @@ export async function handleRpc(
 function paneFor(chatId: string): string | null {
   const chat = getChat(chatId)
   if (!chat) return null
-  const perChat = `${chat.workspaceId}::${chatId}`
+  const perChat = standingTab(`${chat.workspaceId}::${chatId}`)
   if (getPaneWebContents(perChat)) return perChat
   if (getPaneWebContents(chat.workspaceId)) return chat.workspaceId
   return perChat
@@ -1703,8 +1732,8 @@ function shrinkShot(
   }
   const out = img.getSize()
   return {
-    url: wc.getURL(),
-    title: wc.getTitle(),
+    url: bareAddress(wc.getURL()),
+    title: bareText(wc.getTitle()),
     canGoBack: wc.navigationHistory.canGoBack(),
     canGoForward: wc.navigationHistory.canGoForward(),
     width: out.width,
@@ -2114,7 +2143,7 @@ export async function sendToChat(p: Parameters<typeof sendToChatNow>[0]): Promis
 }
 
 async function sendToChatNow(
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean; nth?: number; place?: number }
 ): Promise<Awaited<RpcResult>> {
   // Held while the chat is being deleted: it goes on if the chat stays, and finds it gone if not.
   if (isBeingDeleted(p.chatId)) await deleteSettled(p.chatId)
@@ -2181,7 +2210,7 @@ function inLog(chatId: string, localId: string): boolean {
 
 async function sendToChatOnce(
   chat: NonNullable<ReturnType<typeof getChat>>,
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean; nth?: number; place?: number }
 ): Promise<Awaited<RpcResult>> {
   // Superagent's own "go on" (keep-going, stall / restart / slot-free resumes, limit carry-ons)
   // never reaches an agent that waits on the person: an open ask block, a NEEDS YOU line, an open
@@ -2258,7 +2287,7 @@ async function sendToChatOnce(
   // before it, unfinished (2026-12-28).
   const shutIn = !!receivedChatScope(chat.id)
   // It is Claude's from the first message on: named only once it ran, the next one saw another model.
-  if (shutIn && getChatProvider(chat.id) !== 'claude') setChatProvider(chat.id, 'claude')
+  if ((shutIn || onlyClaude(chat.id)) && getChatProvider(chat.id) !== 'claude') setChatProvider(chat.id, 'claude')
   const sessionProvider = getChatProvider(chat.id)
   const phoneModel = shutIn && (!p.model || isAppleModel(p.model)) ? undefined : p.model
   const askedModel =
@@ -2321,7 +2350,9 @@ async function sendToChatOnce(
     glance: p.glance,
     ...(p.source ? { source: p.source } : {}),
     ...(p.via ? { via: p.via } : {}),
-    ...(p.silent ? { silent: true } : {})
+    ...(p.silent ? { silent: true } : {}),
+    ...(p.nth !== undefined ? { nth: p.nth } : {}),
+    ...(p.place !== undefined ? { place: p.place } : {})
   })
   // Only a message that actually reached the agent counts as seen — recording a
   // failed send would make the legitimate retry look like a duplicate and eat it.
@@ -2333,7 +2364,7 @@ async function sendToChatOnce(
 
 // A loop round for a chat no window has open starts its agent the way a
 // phone message does.
-setUnattendedSend(async (chatId, text) => (await sendToChat({ chatId, text })).ok)
+setUnattendedSend(async (chatId, text) => (await sendToChat({ chatId, text, place: placeNow() })).ok)
 /**
  * A limit in a chat no window has open: the same message, sent again on the account or
  * agent main moved the chat to (see carryOnWithoutWindow in agent.ts). Called at startup,
@@ -2342,14 +2373,15 @@ setUnattendedSend(async (chatId, text) => (await sendToChat({ chatId, text })).o
  */
 export function registerResendWithoutWindow(): void {
   setResendWithoutWindow(
-    async (chatId, text, images, source, silent) =>
+    async (chatId, text, images, source, silent, place) =>
       (
         await sendToChat({
           chatId,
           text,
           ...(images.length ? { images } : {}),
           ...(source ? { source } : {}),
-          ...(silent ? { silent: true } : {})
+          ...(silent ? { silent: true } : {}),
+          ...(place !== undefined ? { place } : {})
         })
       ).ok
   )
@@ -2364,16 +2396,20 @@ export function registerResendWithoutWindow(): void {
  */
 export async function deleteChatFully(
   chatId: string,
-  why: string
+  why: string,
+  /** `folderStays`: the person was told so before their yes. Only the conversation goes. */
+  opts: { folderStays?: boolean } = {}
 ): Promise<{ deleted: boolean; stays?: string }> {
   const dying = getChat(chatId)
   if (!dying) return { deleted: false }
   const s = findSessionByChat(chatId)
   if (s) stopAgent(s.id, why, { final: true })
   const copy =
-    dying.cwd && inWorktree(dying.cwd)
-      ? await removeAndSay(worktreeProject(dying.cwd), dying.cwd, [chatId])
-      : undefined
+    !dying.cwd || !inWorktree(dying.cwd)
+      ? undefined
+      : opts.folderStays
+        ? { stays: copyStays(dying.cwd, [chatId]) ?? FOLDER_STAYED }
+        : await removeAndSay(worktreeProject(dying.cwd), dying.cwd, [chatId])
   deleteChat(chatId)
   broadcastToWindows('projects:changed', {})
   pushChats()
@@ -2391,7 +2427,10 @@ export async function askFromDot(
   // Every send of the Conductor's is its own words, never the person asking for their browser
   // (browser-ask.ts): the brief that merely says "my browser" used to count and sent agents to Brave.
   noteConductorSend(chatId, text)
-  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}), ...(mayGo ? { mayGo } : {}) })
+  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}), ...(mayGo ? { mayGo } : {}),
+    // "Go on": decided on now, and not sent when a stop comes while its folder is brought up to date.
+    ...(source && isNudge(text) ? { place: placeNow() } : {})
+  })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 
@@ -2446,7 +2485,11 @@ const stoppedAt = new Map<string, number>()
 // not exist yet while this file first runs.
 setImmediate(() =>
   // `?.`: a unit test can load this file without agent.ts having finished (agent-images.test).
-  agentBus?.on('interrupted', ({ chatId, takingOver }: { chatId?: string; takingOver?: boolean }) => {
+  agentBus?.on('interrupted', ({ chatId, takingOver, typed }: { chatId?: string; takingOver?: boolean; typed?: boolean }) => {
+    if (chatId && typed) {
+      interruptedChats.add(chatId)
+      phoneQueue.keepPastAnswer(chatId)
+    }
     if (chatId) stoppedAt.set(chatId, Date.now())
     if (chatId && !takingOver) plainStopAt.set(chatId, Date.now())
   })
@@ -2469,15 +2512,21 @@ export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
 //
 // When exactly, and when a row is deleted: phone-queue.ts. The deps are set here and not in
 // agent.ts, which this module and it import each other.
+/** The place of each queued message when it was written (stop-place.ts); none after a restart, like the stops. */
+const queuedAt = new Map<string, number>()
 phoneQueue.setPhoneQueueDeps({
   rows: listQueuedSends,
-  remove: (chatId, id) => void cancelQueuedSend(chatId, id),
+  remove: (chatId, id) => {
+    queuedAt.delete(id)
+    cancelQueuedSend(chatId, id)
+  },
   generating: isGenerating,
   settling: (chatId) => (isBeingDeleted(chatId) ? deleteSettled(chatId) : null),
   send: async (chatId, row) => {
     // Shown before, and its agent was stopped before it had it: again, without a second bubble.
     const again = inLog(chatId, row.id)
-    const r = await sendToChat({ chatId, text: row.text, ...(again ? { silent: true } : { localId: row.id }) })
+    // Sent now, but written when it was queued: it does not end a stop that came after that. A Stop now keeps it.
+    const r = await sendToChat({ chatId, text: row.text, nth: queuedAt.get(row.id) ?? 0, place: placeNow(), ...(again ? { silent: true } : { localId: row.id }) })
     return r.ok && ((r.result as { sessionId?: string } | undefined)?.sessionId ?? null)
   },
   live: (id) => listSessions().some((s) => s.id === id),

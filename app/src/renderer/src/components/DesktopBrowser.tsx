@@ -1,6 +1,8 @@
+import { bareAddress } from '../../../shared/bare-address'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../state'
 import { BrowserPane } from './BrowserPane'
+import { OPEN_BESIDE } from '../lib/browser-library'
 
 interface Tab {
   id: string
@@ -73,7 +75,12 @@ export function DesktopBrowser({
   useEffect(() => {
     localStorage.setItem(
       KEY,
-      JSON.stringify(tabs.map((t) => ({ id: t.id, initialUrl: pageUrls[t.id] || t.initialUrl })))
+      JSON.stringify(
+        tabs.map((t) => ({
+          id: t.id,
+          initialUrl: pageUrls[t.id] || (t.initialUrl && bareAddress(t.initialUrl))
+        }))
+      )
     )
   }, [tabs, pageUrls])
 
@@ -83,18 +90,25 @@ export function DesktopBrowser({
    * computer_state can say what the user is looking at.
    */
   const reportedRef = useRef('')
+  const idsRef = useRef<string[]>([])
   useEffect(() => {
     const list = tabs.map((t) => ({ id: t.id, url: pageUrls[t.id] ?? '', active: t.id === activeId }))
     const key = JSON.stringify(list)
     if (key === reportedRef.current) return
     reportedRef.current = key
     window.cove.desktopReport?.({ tabs: list })
+    // After the report, so a closed tab is unknown before it is no longer private.
+    const closed = idsRef.current.filter((id) => !tabs.some((t) => t.id === id))
+    idsRef.current = tabs.map((t) => t.id)
+    if (closed.length) window.cove.libraryTabsClosed?.(closed)
   })
   // Closing the Browser window leaves no tab to drive.
   useEffect(() => () => window.cove.desktopReport?.({ tabs: [] }), [])
 
-  const openTab = (url?: string): void => {
+  const openTab = (url?: string, incognito?: boolean): void => {
     const t: Tab = { id: newId(), initialUrl: url }
+    // Before its page can load.
+    if (incognito) window.cove.libraryPrivateTab(t.id)
     setTabs((cur) => [...cur, t])
     setActiveId(t.id)
   }
@@ -112,18 +126,31 @@ export function DesktopBrowser({
       }
       return list
     })
+    window.cove.browserDestroy(id)
   }
 
   // The agent asks for a page by name; the browser decides which tab gets it.
   useEffect(() => {
     const onOpen = (e: Event): void => {
-      const d = (e as CustomEvent<{ url?: string; newTab?: boolean }>).detail
+      const d = (e as CustomEvent<{ url?: string; newTab?: boolean; incognito?: boolean }>).detail
       if (!d?.url) return
-      if (d.newTab) openTab(d.url)
-      else window.cove.browserNavigate(activeId, d.url)
+      if (d.newTab) return openTab(d.url, d.incognito)
+      if (d.incognito) window.cove.libraryPrivateTab(activeId)
+      window.cove.browserNavigate(activeId, d.url)
+    }
+    const onBeside = (e: Event): void => {
+      const d = (e as CustomEvent<{ paneId: string; url: string }>).detail
+      if (!tabs.some((t) => t.id === d.paneId)) return
+      e.preventDefault()
+      setActiveId(activeId)
+      setTabs((cur) => [...cur, { id: newId(), initialUrl: d.url }])
     }
     window.addEventListener('cove:desktop-browser-open', onOpen)
-    return () => window.removeEventListener('cove:desktop-browser-open', onOpen)
+    window.addEventListener(OPEN_BESIDE, onBeside)
+    return () => {
+      window.removeEventListener('cove:desktop-browser-open', onOpen)
+      window.removeEventListener(OPEN_BESIDE, onBeside)
+    }
   })
 
   return (

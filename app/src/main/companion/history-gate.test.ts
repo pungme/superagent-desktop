@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-/** history.* reads and changes whole chats: only the app itself may ask, past its hello. Its own file and its
+/** history.* reads and changes whole chats, apps.* the person's own agents and what they keep: only the app itself may ask, past its hello. Its own file and its
  *  own gate in session.ts, whatever other packages' gates cover. */
 const h = vi.hoisted(() => ({ keys: null as unknown, reached: [] as string[] }))
 vi.mock('electron', () => ({
@@ -54,7 +54,7 @@ const keys = deriveKeys(Buffer.alloc(32, 7), M)
 h.keys = keys
 const METHODS = ['before', 'untilDone', 'files', 'pins', 'pin', 'editResend'].map(
   (m) => `history.${m}`
-)
+).concat(['list', 'open', 'state', 'piece', 'save'].map((m) => `apps.${m}`))
 /** The calls that got past this link, and what it was told. */
 async function run(
   hello: string[] | null
@@ -91,7 +91,7 @@ async function run(
   return { reached: [...h.reached], answers }
 }
 
-describe('who may ask for history.*', () => {
+describe('who may ask for history.* and apps.*', () => {
   it.each([
     ['the share sheet’s link', ['send-only']],
     ['a phone before its hello', null]

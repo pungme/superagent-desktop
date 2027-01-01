@@ -36,6 +36,8 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/app-deps
+      - name: Install Chromium for Ship check tests
+        run: npx playwright install chromium
       - run: npx vitest run --shard=${{ matrix.shard }}/2

@@ -7,7 +7,9 @@ import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'os'
-import { compactHook, finishHookPath, getHookUrl } from '../hooks'
+import { compactHook, everyToolHook, finishHookPath, getHookUrl } from '../hooks'
+import { shipAppId } from '../ship-guard'
+import { SHIP_AGENT_TOOLS } from '../../shared/ship-check'
 import { finishHookSettings } from '../finish-check'
 import { getMcpUrl } from '../mcp'
 import { buildAppendedPrompt, userAppBrief } from '../prompts'
@@ -132,7 +134,9 @@ export function buildAgentArgs(
   const memoryDir = projectMemoryDir(opts.cwd)
   // The finish check (main/finish-check.ts): a Stop hook that may send the agent back once it reports
   // the work finished. Claude Code adds these hooks to the person's own; Superagent decides per call.
-  const hooks = { ...(ctx.finishHook ? finishHookSettings(ctx.finishHook) : {}), ...ctx.compactHook }
+  // Ship check's conversation has a short list of tools and no connected service (shared/ship-check.ts).
+  const checking = !!shipAppId(opts.chatId)
+  const hooks = { ...(ctx.finishHook ? finishHookSettings(ctx.finishHook) : {}), ...ctx.compactHook, ...(checking ? everyToolHook() : {}) }
   const settings: Record<string, unknown> = {
     ...(memoryDir ? { autoMemoryDirectory: memoryDir } : {}),
     ...(Object.keys(hooks).length ? { hooks } : {})
@@ -148,6 +152,7 @@ export function buildAgentArgs(
   // are Claude's task-tracking surface that the Tasks panel now reads, so
   // they're allowed. Unknown names are no-ops. Variadic, so this must stay
   // last — it would otherwise swallow whatever follows as tool names.
+  if (checking) args.push('--strict-mcp-config', '--tools', SHIP_AGENT_TOOLS.join(','))
   args.push('--disallowedTools', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup')
   return args
 }
@@ -186,7 +191,7 @@ function confinedArgs(
     '--append-system-prompt',
     opts.confined === 'app'
       ? userAppBrief(opts.chatId)
-      : 'This conversation holds words from an app somebody else wrote. You have no tools here.',
+      : 'This conversation holds words from an agent’s page somebody else wrote. You have no tools here.',
     '--tools',
     opts.confined === 'app' ? 'Read,Edit,Write,Glob,Grep' : ''
   ]
@@ -199,6 +204,8 @@ interface CliSays {
   /** It took our `perTaskStopAffordance`: an interrupt spares background agents (without it, it kills them). */
   spares: boolean
   capabilities: string[]
+  /** Its `init` came: before that it has read no message, or only just. */
+  up?: boolean
 }
 /** The CLI answers a control request at once, also inside a step; an older one never does. */
 const CONTROL_WAIT_MS = 3000
@@ -314,6 +321,12 @@ function claudeBackend(
      */
     async hardInterrupt() {
       onEnd?.()
+      // Still starting: asked nicely it would first read the very message it was stopped for (a carry-on written
+      // some ms before the Stop), and there is no work of its own to end with care.
+      if (!says.up) {
+        killProcessTree(proc, 'SIGKILL')
+        return (await gone(1200)) || true
+      }
       this.interrupt()
       if (await gone(700)) return true
       killProcessTree(proc, 'SIGINT')
@@ -436,6 +449,7 @@ export function startClaudeSession(
             says.capabilities = event.capabilities
           if (event?.type === 'system' && event?.subtype === 'init') {
             sawInit = true
+            says.up = true
             // Carry the CLI's own model line-up on init, the way Codex's does, so
             // the picker (here and on the phone) names whatever models are current.
             const models = cachedClaudeModels()
@@ -581,10 +595,10 @@ export function titleOneShotClaude(
  * One answer from a fresh model that has only what the prompt holds, as fast as the CLI can: no MCP servers,
  * hooks, settings or tools to load (1.9 s against 2.0-5.4 s with them, at load 35, 2026-12-25).
  */
-export function askLeanClaude(prompt: string, account: Record<string, string> = {}, timeoutMs = 25_000): Promise<string | null> {
+export function askLeanClaude(prompt: string, account: Record<string, string> = {}, timeoutMs = 25_000, signal?: AbortSignal): Promise<string | null> {
   const args = ['--strict-mcp-config', '--setting-sources', '', '--tools', '', '--no-session-persistence', '--system-prompt', 'You answer short questions from the text you are given.']
   const model = process.env.COVE_E2E_CLAUDE_BIN && !process.env.COVE_QUICK_MODEL ? undefined : 'sonnet'
-  return askOneShotClaude('', prompt, model, timeoutMs, { args, env: withAccountEnv(process.env, account) })
+  return askOneShotClaude('', prompt, model, timeoutMs, { args, env: withAccountEnv(process.env, account) }, signal)
 }
 
 /**
@@ -597,8 +611,10 @@ export function askOneShotClaude(
   prompt: string,
   model?: string,
   timeoutMs = 45_000,
-  lean?: { args: string[]; env: NodeJS.ProcessEnv }
+  lean?: { args: string[]; env: NodeJS.ProcessEnv },
+  signal?: AbortSignal
 ): Promise<string | null> {
+  if (signal?.aborted) return Promise.resolve(null)
   return new Promise((resolve) => {
     const proc = spawn(
       findClaude(),
@@ -626,6 +642,7 @@ export function askOneShotClaude(
       resolve(value)
     }
     const timer = setTimeout(() => done(null), timeoutMs)
+    signal?.addEventListener('abort', () => done(null), { once: true })
     proc.stdout.on('data', (c: Buffer) => {
       out += c.toString('utf8')
     })

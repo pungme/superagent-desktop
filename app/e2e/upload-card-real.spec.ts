@@ -12,6 +12,7 @@ import {
 } from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
+import { ownHook } from '../src/test/own-app'
 import { createServer } from 'http'
 import type { AddressInfo } from 'net'
 
@@ -111,7 +112,7 @@ test('real data: an upload names its site, its button and its file on the strip'
       sid: sql(`SELECT claudeSessionId FROM chats WHERE id='${a}'`)
     }
     const hook = async (ev: string, body: Record<string, unknown>): Promise<string> =>
-      fetch(`${env.hook}/${ev}`, {
+      fetch(`${ownHook(env.hook, app.process().pid)}/${ev}`, {
         signal: AbortSignal.timeout(20_000),
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-cove-workspace': env.ws },

@@ -4,6 +4,7 @@ import { execFile } from 'child_process'
 import { appendFileSync, mkdirSync, writeFileSync } from 'fs'
 import { cpus, loadavg } from 'os'
 import { basename, join } from 'path'
+import { hideIncognito } from './incognito-ids'
 
 /**
  * What the Mac was doing when it last felt frozen.
@@ -199,7 +200,7 @@ export function healthLog(line: string): void {
   try {
     appendFileSync(
       join(app.getPath('userData'), 'memory.log'),
-      `${new Date().toISOString()} ${line}\n`
+      `${new Date().toISOString()} ${hideIncognito(line, true)}\n`
     )
   } catch {
     /* logging must never break the app */

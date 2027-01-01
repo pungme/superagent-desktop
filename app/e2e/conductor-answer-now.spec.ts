@@ -2,6 +2,7 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { OWN_HOOK_JS } from '../src/test/own-app'
 
 /**
  * A short question must not cost a Conductor the build it is running (2026-12-23, "why does it says
@@ -24,7 +25,7 @@ const OUT = process.env.COVE_APP_OUT ?? 'out'
  * KEYBOX: ask_for_key through the app's own server; the call ends after FAKE_KEY_MS, the box stays open.
  */
 const FAKE = `#!${process.execPath}
-const fs = require('fs')
+${OWN_HOOK_JS}const fs = require('fs')
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('2.1.357 (Claude Code)'); process.exit(0) }
 if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
@@ -123,7 +124,7 @@ process.stdin.on('data', (c) => {
       out({ type: 'assistant', message: { id: 'm2' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu2', name, input: { query: 'invoices' } }] } })
       if (process.env.FAKE_LOOKUP_MS) setTimeout(() => { if (looking) { lookupEnds('3 invoices'); read(queue.splice(0).join(' ')) } }, Number(process.env.FAKE_LOOKUP_MS))
       if (process.env.FAKE_APPROVAL)
-        fetch(process.env.COVE_HOOK_URL + '/PermissionRequest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-cove-workspace': process.env.COVE_WORKSPACE_ID }, body: JSON.stringify({ session_id: sid, tool_name: name, tool_input: { command: 'deploy' } }) })
+        fetch(ownHook() + '/PermissionRequest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-cove-workspace': process.env.COVE_WORKSPACE_ID }, body: JSON.stringify({ session_id: sid, tool_name: name, tool_input: { command: 'deploy' } }) })
           .then(async (r) => note({ approved: 'said ' + (await r.text()) }), (e) => note({ approved: 'failed ' + e }))
     } else if (text.includes('BUILD')) {
       busy = true

@@ -16,7 +16,11 @@ import { describeRepoSet } from '../repo-set'
 import { workspaceMcpUrl } from '../mcp'
 import { toolPreview } from '../guardrail'
 import { requestApproval, reportAgentLifecycle } from '../hooks'
+import { shipAppId, shipBeforeAgent } from '../ship-guard'
+import { WATCH_CARD_LINE, isWatchTurn, watchActOf, watchToolAct, watchWhy } from '../watch-turn'
+import { UNREAD, type WatchAct } from '../watch-acts'
 import { computerShellVerdict } from '../computer-guard'
+import { screenShellVerdict } from '../screen-guard'
 import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } from '../agent-backend'
 
 /**
@@ -81,7 +85,8 @@ export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions 
     cwd: opts.cwd || os.homedir(),
     ...(opts.model ? { model: opts.model } : {}),
     sandbox,
-    approvalPolicy,
+    // Codex has no hook: Ship check's commands come by here only when it has to ask for them (onRequest below).
+    approvalPolicy: shipAppId(opts.chatId) ? 'untrusted' : approvalPolicy,
     developerInstructions:
       buildAppendedPrompt({
         chatId: opts.chatId,
@@ -104,7 +109,9 @@ export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions 
     // keyboard that the user was never asked about here and ⌥Esc does not
     // stop, so it is turned off: using the Mac goes through Superagent's tools.
     config: {
-      features: { computer_use: false },
+      // A check uses no connected service, no browser of Codex's own and no helpers of its own.
+      features: { computer_use: false, ...(shipAppId(opts.chatId) ? Object.fromEntries(['apps', 'plugins', 'browser_use', 'browser_use_external', 'browser_use_full_cdp_access', 'in_app_browser', 'multi_agent', 'image_generation'].map((f) => [f, false])) : {}) },
+      ...(shipAppId(opts.chatId) ? { web_search: 'disabled' } : {}),
       ...(mcpUrl ? { mcp_servers: { 'cove-browser': { url: mcpUrl, tool_timeout_sec: CODEX_TOOL_TIMEOUT_S } } } : {})
     }
   }
@@ -141,9 +148,31 @@ export function startCodexSession(
   // Codex asks over the wire, which is why a Codex chat needs none of the
   // `~/.claude/settings.json` hook installation: the request arrives here and
   // goes straight to the same approval bus the Mac modal and the phone read.
+  // In full access Codex asks nothing. A turn an Apple Watch message started asks, and everything but
+  // a release, deploy, merge, push to a main branch or deletion is answered yes here (watch-turn.ts).
+  const asksNothing = threadOptions.approvalPolicy === 'never'
+  /** This turn asks only because of that. */
+  let raised = false
+  /** The files each file change of this turn deletes, by its id. */
+  const fileChanges = new Map<string, string[]>()
   const onRequest = (req: CodexServerRequest): void => {
     const p = req.params
-    const decide = async (toolName: string, preview: string): Promise<boolean> => {
+    const checking = !!shipAppId(opts.chatId)
+    const watchTurn = isWatchTurn(opts.chatId)
+    const askWatch = (toolName: string, preview: string, act: WatchAct): Promise<boolean> =>
+      requestApproval(
+        opts.workspaceId ?? '',
+        threadId,
+        toolName,
+        WATCH_CARD_LINE + preview,
+        'guardrail',
+        undefined,
+        false,
+        { why: watchWhy(act) }
+      )
+    const decide = async (toolName: string, preview: string, always = false): Promise<boolean> => {
+      // Asked only so that Ship check's limits hold: where the person has allowed everything, that is their answer.
+      if (checking && !always && codexPermissions(opts.permissionMode).approvalPolicy === 'never') return true
       // The turn is blocked on a person now — same beat Claude's Notification
       // hook reports, so the badge and the phone say so either way.
       reportAgentLifecycle('Notification', opts.workspaceId ?? '', {
@@ -172,14 +201,63 @@ export function startCodexSession(
           req.respond({ decision: 'decline' })
           return
         }
+        const verdict = shipBeforeAgent(opts.chatId, 'Bash', { command }, typeof p.cwd === 'string' ? p.cwd : undefined)
+        if (verdict && 'no' in verdict) {
+          req.respond({ decision: 'decline' })
+          return
+        }
+        // The headless way instead (screen-guard.ts). A decline carries no words, so they follow
+        // into the running turn. In full access nothing is asked, and only the rule in the prompt holds.
+        const front = screenShellVerdict(command)
+        if (front) {
+          req.respond({ decision: 'decline' })
+          explain(
+            `[Superagent, not the person] ${front}\nThe command: ${command.slice(0, 500)}`,
+            typeof p.threadId === 'string' ? p.threadId : threadId,
+            typeof p.turnId === 'string' ? p.turnId : activeTurn
+          )
+          return
+        }
+        const act = watchTurn
+          ? watchActOf(opts.chatId!, command, typeof p.cwd === 'string' ? p.cwd : threadOptions.cwd)
+          : null
+        if (act) {
+          void askWatch('Bash', toolPreview('Bash', { command }), act).then((ok) =>
+            req.respond({ decision: ok ? 'accept' : 'decline' })
+          )
+          return
+        }
+        if (raised && !verdict) {
+          req.respond({ decision: 'accept' })
+          return
+        }
         const reason = typeof p.reason === 'string' && p.reason ? `\n${p.reason}` : ''
-        void decide('Bash', toolPreview('Bash', { command }) + reason).then((ok) =>
+        void decide('Bash', toolPreview('Bash', { command }) + reason, !!verdict).then((ok) =>
           req.respond({ decision: ok ? 'accept' : 'decline' })
         )
         return
       }
       case 'item/fileChange/requestApproval':
       case 'applyPatchApproval': {
+        // Which files is not said: a check changes none.
+        if (checking) {
+          req.respond({ decision: 'decline' })
+          return
+        }
+        if (raised) {
+          // One that deletes a file asks, and so does one whose files were not named.
+          const old = p.fileChanges as Record<string, { type?: string }> | undefined
+          const gone = old
+            ? Object.keys(old).filter((f) => 'delete' in old[f] || old[f].type === 'delete')
+            : fileChanges.get(String(p.itemId ?? ''))
+          const act: WatchAct | null = !watchTurn || gone?.length === 0 ? null : gone ? 'deletes' : UNREAD
+          if (!act) req.respond({ decision: 'accept' })
+          else
+            void askWatch('Edit', gone ? `Delete ${gone.join(', ')}` : 'Apply a file change', act).then((ok) =>
+              req.respond({ decision: ok ? 'accept' : 'decline' })
+            )
+          return
+        }
         const root = typeof p.grantRoot === 'string' ? p.grantRoot : ''
         const preview = root ? `Write files under ${root}` : 'Apply a file change'
         void decide('Edit', preview).then((ok) =>
@@ -197,6 +275,17 @@ export function startCodexSession(
       case 'mcpServer/elicitation/request': {
         const server = typeof p.serverName === 'string' ? p.serverName : 'a tool'
         const message = typeof p.message === 'string' ? p.message : ''
+        // Mail, chat, tickets: none of them in a check.
+        if (checking && server !== 'cove-browser') {
+          req.respond({ action: 'decline', content: null, _meta: null })
+          return
+        }
+        const act = watchTurn ? watchToolAct(`mcp__${server}__${message}`) : null
+        if (act || raised) {
+          const answer = act ? askWatch(`mcp__${server}`, message || `${server} wants to run a tool`, act) : Promise.resolve(true)
+          void answer.then((ok) => req.respond({ action: ok ? 'accept' : 'decline', content: null, _meta: null }))
+          return
+        }
         void decide(`mcp__${server}`, message || `${server} wants to run a tool`).then((ok) =>
           req.respond({ action: ok ? 'accept' : 'decline', content: null, _meta: null })
         )
@@ -218,6 +307,17 @@ export function startCodexSession(
     ...(text ? [{ type: 'text', text, text_elements: [] }] : [])
   ]
 
+  /**
+   * Words of Superagent's own for the turn that is running, and only for that one: never a new turn (the
+   * person may have pressed Stop meanwhile), and a refused steer is dropped, not an end of the session.
+   */
+  const explain = (text: string, thread: string, turn: string | null): void => {
+    delivery = delivery.then(async () => {
+      if (ended || !turn || (thread === threadId && turn !== activeTurn)) return
+      await client.turnSteer(thread, turn, encode(text, [])).catch(() => {})
+    })
+  }
+
   const deliver = (text: string, imagePaths: string[]): void => {
     const input = encode(text, imagePaths)
     if (!input.length) return
@@ -228,7 +328,14 @@ export function startCodexSession(
       if (ended) return
       const start = async (): Promise<void> => {
         const revision = turnRevision
-        const id = await client.turnStart(threadId, input)
+        const ask = asksNothing && isWatchTurn(opts.chatId)
+        const back = raised && !ask
+        // First: its questions can come before the answer to this call.
+        raised = ask
+        const id =
+          ask || back
+            ? await client.turnStart(threadId, input, ask ? 'untrusted' : 'never')
+            : await client.turnStart(threadId, input)
         // A very fast failure can complete before the start response arrives.
         // Never resurrect that finished turn and steer the next message at it.
         if (revision === turnRevision) activeTurn = id
@@ -318,6 +425,15 @@ export function startCodexSession(
       const usage = usageFromCodex(params.rateLimits)
       if (usage) host.usage?.(usage)
     }
+    const item = params.item as { type?: string; id?: string; changes?: { path?: string; kind?: { type?: string } | string }[] } | undefined
+    if (method === 'item/started' && item?.type === 'fileChange' && item.id && item.changes)
+      fileChanges.set(
+        item.id,
+        item.changes
+          .filter((c) => (typeof c.kind === 'string' ? c.kind : c.kind?.type) === 'delete')
+          .map((c) => String(c.path ?? 'a file'))
+      )
+    if (method === 'turn/completed') fileChanges.clear()
     const events = translator.handle(method, params)
     for (const event of events) {
       const limit = limitFromEvent(event)

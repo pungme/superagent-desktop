@@ -1,3 +1,4 @@
+import { chatForOthers, isKnownIncognito } from './incognito-ids'
 import { OWN_TIME_WORDS, scheduleWords } from '../shared/app-schedule'
 import { askToOpen } from './open-request'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -11,6 +12,8 @@ import { inWorktree } from '../shared/worktree-path'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
 import { requestApproval, requestApprovalOutcome } from './hooks'
+import { watchYes } from './watch-ask'
+import { WATCH_DENY_REASON } from './watch-turn'
 import {
   addCalendarEvent,
   addCard,
@@ -81,7 +84,8 @@ async function findable(words: string[]): Promise<(FindableChat & { running: boo
     }
   }
   return listAllChats()
-    .filter((c) => c.title || said.has(c.id))
+    // Another chat's agent hears nothing of an incognito one, not even that a word was said in it.
+    .filter((c) => !isKnownIncognito(c.id) && (c.title || said.has(c.id)))
     .map((c) => ({
       id: c.id,
       title: c.title ?? 'New chat',
@@ -188,7 +192,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       showChat(chat.workspaceId, chat.id)
       return said(`Superagent is now showing "${chat.title ?? 'New chat'}".`)
@@ -290,7 +294,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100), text: z.string().min(1).max(8000) }
     },
     async ({ chatId, text }, extra) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId) return said('That is this conversation: just answer here.', true)
       const o = await mayMessage(`"${chat.title ?? 'New chat'}"`, text.trim(), extra.signal)
@@ -314,7 +318,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       const { stopFromDot } = await import('./companion/rpc')
       const stopped = await stopFromDot(chatId)
@@ -349,7 +353,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100), pinned: z.boolean() }
     },
     async ({ chatId, pinned }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       setChatPinned(chatId, pinned)
       broadcastToWindows('projects:changed', {})
@@ -537,7 +541,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
-      const chat = getChat(chatId)
+      const chat = chatForOthers(getChat(chatId))
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId)
         return said('That is this conversation; it cannot delete itself.', true)
@@ -552,7 +556,9 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       )
       if (!yes) return said('The user did not allow deleting it. Leave it as it is.', true)
       const { deleteChatFully } = await import('./companion/rpc')
-      const { stays } = await deleteChatFully(chatId, 'asked for through an agent')
+      const { stays } = await deleteChatFully(chatId, 'asked for through an agent', {
+        folderStays: !!kept
+      })
       return said(`Deleted "${chat.title ?? 'New chat'}".${stays ? ` ${stays}` : ''}`)
     }
   )
@@ -737,6 +743,11 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!r) return said(`There is no routine with the id "${id}".`, true)
       // Off is always allowed; on and now are the person's.
       if (r.appId && action !== 'pause') return said(OWN_TIME_WORDS, true)
+      if (
+        action !== 'pause' &&
+        !(await watchYes([ctx.chatId], ctx.workspaceId, 'app_routine', `${action === 'run' ? 'Run now' : 'Turn on'}: ${r.prompt}`, 'sets up work for later'))
+      )
+        return said(WATCH_DENY_REASON, true)
       if (action === 'run') {
         void runRoutine(r)
         return said('The routine is running now; app_routines says how it went.')

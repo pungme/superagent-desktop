@@ -8,7 +8,13 @@ import {
   isUpdateSessionError,
   UPDATE_REOPEN_MESSAGE
 } from './update-executor'
-import { BrowserWindow, Notification, app, ipcMain } from 'electron'
+import {
+  BrowserWindow,
+  Notification,
+  app,
+  ipcMain,
+  autoUpdater as nativeUpdater
+} from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { appendFileSync } from 'fs'
 import { join } from 'path'
@@ -51,6 +57,140 @@ let installer: (() => void) | null = null
 /** A test run's waiting update: shown like a real one, and installing it only writes a note. */
 const fakeUpdate = (): string | null =>
   (process.env.COVE_USER_DATA && process.env.COVE_E2E_FAKE_UPDATE) || null
+// Where the updater stands, for the phone (`mac.update`). The window has its own `update:*` events.
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'downloading' | 'upToDate' | 'failed'
+  /** The version being downloaded. */
+  next?: string
+  /** Of the download, 0–100. */
+  percent?: number
+  /** Why it failed, in plain words. */
+  problem?: string
+}
+let status: UpdateStatus = { state: 'idle' }
+/** The check in flight: everyone who asks meanwhile gets the same one. */
+let checking: ReturnType<typeof autoUpdater.checkForUpdates> | null = null
+/** Set by startAutoUpdate, in a packaged build only. */
+let checker: (() => ReturnType<typeof autoUpdater.checkForUpdates>) | null = null
+
+export function updateStatus(): UpdateStatus {
+  return status
+}
+
+/** A server that says nothing ends nothing by itself, so both waits have a limit. */
+const CHECK_LIMIT_MS = 60_000
+const STALL_LIMIT_MS = 5 * 60_000
+/** macOS unpacking and verifying the file it was handed reports no progress. */
+const STAGING_LIMIT_MS = 10 * 60_000
+let executor: RecoveringUpdateExecutor | null = null
+let stall: ReturnType<typeof setTimeout> | undefined
+let download: { cancel: () => void } | null = null
+/** The version macOS is preparing: downloaded, not yet installable. */
+let staging: string | null = null
+/** The version we stopped waiting for while macOS prepared it: its late answer still counts. */
+let late: string | null = null
+/** We ended this attempt ourselves: what it says on its way down does not overwrite why. */
+let gaveUp = false
+
+/** Also an "offline" error by `isOfflineError`, so it paints no banner for a background check. */
+const silence = (): Error => new Error('network timeout: no answer from the update server')
+
+/** electron-updater hands out the unfinished check or download again and again until it ends. */
+function forget(field: 'checkForUpdatesPromise' | 'downloadPromise'): void {
+  ;(autoUpdater as unknown as Record<string, unknown>)[field] = null
+}
+
+function watchDownload(limit: number, stalled: () => void): void {
+  clearTimeout(stall)
+  stall = setTimeout(stalled, limit)
+}
+
+function downloadOver(): void {
+  clearTimeout(stall)
+  staging = null
+}
+
+/** One check at a time, and none while a download runs: that one is already the newest found. */
+function checkOnce(): ReturnType<typeof autoUpdater.checkForUpdates> {
+  if (checking) return checking
+  if (status.state === 'downloading')
+    return Promise.resolve({ updateInfo: { version: status.next } } as never)
+  status = { state: 'checking' }
+  gaveUp = false
+  let limit: ReturnType<typeof setTimeout> | undefined
+  const unanswered = new Promise<never>((_, reject) => {
+    limit = setTimeout(() => {
+      const err = silence()
+      failed(err)
+      gaveUp = true
+      executor?.abortAll(err)
+      forget('checkForUpdatesPromise')
+      reject(err)
+    }, CHECK_LIMIT_MS)
+  })
+  checking = Promise.race([autoUpdater.checkForUpdates(), unanswered])
+    .then((r) => {
+      // No answer and no event: this build has no updater.
+      if (!r && status.state === 'checking') status = { state: 'idle' }
+      // A download that ends without saying so must not hold back every later check.
+      const settled = (): void => {
+        if (status.state === 'downloading' && !staging) {
+          clearTimeout(stall)
+          status = { state: 'idle' }
+        }
+      }
+      download = r?.cancellationToken ?? download
+      r?.downloadPromise?.then(settled, () => undefined)
+      return r
+    })
+    .catch((err) => {
+      failed(err)
+      throw err
+    })
+    .finally(() => {
+      clearTimeout(limit)
+      checking = null
+      // A download it started keeps its requests: it may still have to end them.
+      if (status.state !== 'downloading') executor?.release()
+    })
+  return checking
+}
+
+/** "Check for updates" from a paired phone. Answers at once; `updateStatus` says how it goes. */
+export function checkForUpdateNow(): void {
+  if (fakeUpdate()) return
+  if (!checker) {
+    status = { state: 'failed', problem: "This is a development build. It doesn't update itself." }
+    return
+  }
+  checker().catch(() => undefined)
+}
+
+function failed(err: unknown): void {
+  // macOS can report one failure twice; the first says what happened.
+  if (gaveUp || status.state === 'failed') return
+  const preparing = staging !== null
+  downloadOver()
+  const msg = String((err as Error)?.message ?? err)
+  if (noBuildForThisOs(msg)) {
+    status = { state: 'upToDate' }
+    return
+  }
+  // A download that was found and broke, or a check that never got that far.
+  const downloading = status.state === 'downloading' || status.next !== undefined
+  status = {
+    state: 'failed',
+    next: status.next,
+    problem: isUpdateSessionError(err)
+      ? UPDATE_REOPEN_MESSAGE
+      : preparing
+        ? 'macOS could not prepare the update. Try again, or look at Settings → About on the Mac.'
+        : isOfflineError(msg)
+        ? "Couldn't reach the update server. Check the Mac's internet connection."
+        : `${downloading ? 'The download' : 'The check'} did not work. Try again, or look at Settings → About on the Mac.`
+  }
+}
+
 /** The version that is downloaded and waits for a restart, or null. */
 export function updateReadyVersion(): string | null {
   return fakeUpdate() ?? (updateDownloaded ? readyVersion : null)
@@ -125,8 +265,7 @@ class VersionTagsOnlyProvider extends GitHubProvider {
 }
 
 export function startAutoUpdate(): void {
-  const checkForUpdates = (): ReturnType<typeof autoUpdater.checkForUpdates> =>
-    autoUpdater.checkForUpdates()
+  const checkForUpdates = checkOnce
 
   // Manual "check now" from Settings. Registered before the dev bail-out so the
   // invoke never dangles in dev — it just reports the current version. If a
@@ -188,7 +327,11 @@ export function startAutoUpdate(): void {
   // Renderer can trigger the install immediately (quit + relaunch into the update).
   // Quit and relaunch into the downloaded update, now. Also what closing the
   // last window does with the dot on and an update waiting (index.ts).
+  // Two phones (or a phone and the window) may both confirm: one restart.
+  let installing = false
   const install = (): void => {
+    if (installing) return
+    installing = true
     logLine('info', `install requested (downloaded=${updateDownloaded})`)
     // Chats that are mid-turn are written down now; the new version tells each to carry on.
     try {
@@ -243,6 +386,7 @@ export function startAutoUpdate(): void {
           // otherwise a forced exit would just close the app for nothing.
           if (!updateDownloaded && process.env.COVE_E2E_FAKE_STAGED !== '1') {
             logLine('warn', 'no staged update; not forcing exit')
+            installing = false
             return
           }
           logLine('warn', 'still running after quitAndInstall — forcing exit so ShipIt can install')
@@ -257,6 +401,7 @@ export function startAutoUpdate(): void {
         }, 1200)
         autoUpdater.quitAndInstall()
       } catch (err) {
+        installing = false
         logLine('error', `quitAndInstall failed: ${String(err)}`)
         broadcast('update:error', `Restart failed: ${String((err as Error)?.message ?? err)}`)
       }
@@ -266,11 +411,14 @@ export function startAutoUpdate(): void {
   ipcMain.on('update:install', install)
 
   if (is.dev) return
+  checker = checkOnce
 
   // The provider retains this executor; recovery changes only its network session.
   // electron-updater exposes this runtime field but omits it from its declarations.
-  ;(autoUpdater as unknown as { httpExecutor: RecoveringUpdateExecutor }).httpExecutor =
-    new RecoveringUpdateExecutor((auth, callback) => autoUpdater.emit('login', auth, callback))
+  executor = new RecoveringUpdateExecutor((auth, callback) =>
+    autoUpdater.emit('login', auth, callback)
+  )
+  ;(autoUpdater as unknown as { httpExecutor: RecoveringUpdateExecutor }).httpExecutor = executor
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
   // electron-updater documents this as true by default, but Squirrel's staged
@@ -307,32 +455,78 @@ export function startAutoUpdate(): void {
   // Without this the stretch between "downloading" and the restart pill is a
   // silent minute-plus for a ~220MB DMG.
   let pendingVersion: string | null = null
+  autoUpdater.on('update-not-available', () => {
+    status = { state: 'upToDate' }
+  })
+  const stalled = (): void => {
+    logLine('error', `${staging ? 'preparing' : 'the download of'} ${status.next} stopped`)
+    late = staging
+    const problem = staging
+      ? 'macOS did not finish preparing the update. Check for updates to try again.'
+      : 'The download stopped. Check for updates to try again.'
+    downloadOver()
+    status = { state: 'failed', next: status.next, problem }
+    gaveUp = true
+    download?.cancel()
+    executor?.abortAll(silence())
+    forget('downloadPromise')
+    broadcast('update:error', status.problem)
+  }
   autoUpdater.on('update-available', (info) => {
+    gaveUp = false
+    late = null
     pendingVersion = info.version
+    watchDownload(STALL_LIMIT_MS, stalled)
+    status = { state: 'downloading', next: info.version, percent: 0 }
     broadcast('update:progress', { version: info.version, percent: 0 })
   })
   autoUpdater.on('download-progress', (p) => {
+    if (gaveUp) return
+    watchDownload(STALL_LIMIT_MS, stalled)
+    status = { state: 'downloading', next: pendingVersion ?? undefined, percent: p.percent }
     broadcast('update:progress', { version: pendingVersion, percent: p.percent })
   })
 
-  autoUpdater.on('update-downloaded', (info) => {
+  const ready = (version: string): void => {
+    downloadOver()
+    late = null
+    const news = readyVersion !== version
     updateDownloaded = true
-    readyVersion = info.version
+    readyVersion = version
+    status = { state: 'idle' }
     for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send('update:ready', info.version)
+      if (!win.isDestroyed()) win.webContents.send('update:ready', version)
     }
-    if (Notification.isSupported()) {
+    if (news && Notification.isSupported()) {
       new Notification({
         title: 'Superagent update ready',
-        body: `Version ${info.version} will install the next time you quit — or restart now.`
+        body: `Version ${version} will install the next time you quit — or restart now.`
       }).show()
     }
+  }
+  // On a Mac the download is only half: Squirrel then fetches it from electron-updater,
+  // unpacks and verifies it. Until it says so, a restart would install nothing.
+  const macOS = process.platform === 'darwin'
+  if (macOS)
+    nativeUpdater.on('update-downloaded', () => {
+      const version = staging ?? late
+      if (version) ready(version)
+    })
+  autoUpdater.on('update-downloaded', (info) => {
+    // The two-hourly check hands over the same version again: it is already staged.
+    if (!macOS || (updateDownloaded && readyVersion === info.version)) return ready(info.version)
+    gaveUp = false
+    late = null
+    staging = info.version
+    status = { state: 'downloading', next: info.version, percent: 100 }
+    watchDownload(STAGING_LIMIT_MS, stalled)
   })
 
   autoUpdater.on('error', (err) => {
     const msg = String(err?.message ?? err)
     console.error('[updater]', msg)
     logLine('error', msg)
+    failed(err)
     // Offline / DNS hiccup on a routine background check: log it, but don't paint
     // a red "Update failed" banner the user can't act on — it retries on its own,
     // and a manual "Check for updates" still reports the friendly version.

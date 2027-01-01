@@ -1,5 +1,35 @@
 # Apps people make in Superagent (2026-12-25, "Build apps inside Superagent")
 
+**Words (2026-12-31, the person: "Apps -> Agents", "its agent store", "wording, app > agent everywhere").** Everything a
+person can read or hear calls these agents. For the ones that join later (Inbox, Ship check, invoices, Meetings) and the
+iPhone, the same words:
+
+| What it is | Say | Not |
+| --- | --- | --- |
+| The page, its sidebar row | Agents | Apps |
+| The ready ones | the agent store; Get, Open | app store, install |
+| The person's own | Your agents, your agent, an agent of your own | your apps |
+| Making one | Create an agent, Create your own | make an app |
+| One without a name yet | New agent | New app |
+| What it shows | its page ("This page is full", "on its page") | the app, in the app |
+| Changing or taking it away | Change, Remove from Your agents, Move to Trash…, "That agent is gone." | delete app |
+| One somebody sent | an agent somebody sent you | a received app |
+| Its chat's limit | Only this agent | Only this app |
+| Files, Todo, Terminal, Browser... | tools | apps |
+| The Conductor's workers, where both can be seen | Conductor agents (quick search, the head of the Conductor's list) | plain "Agents" as a heading |
+| Claude, Codex, Gemini | Settings → Agents; "What it runs on" when picking one | |
+
+"App" stays for what is one: Superagent itself, the iPhone app, Mac and iOS apps (computer use, simulator, dictation),
+an app a project builds. Everything inside keeps "app" too: tool names (`apps_*`), ids, `cove.*` keys, file names, tables,
+the `.superagent-app` ending, the briefings an app's own agent reads (they say once to call it "agent" to the person), and
+these notes. "apps" still finds the page in quick search, as high as when it was its name (`was` in CommandPalette).
+- An `agent.own.job` that has shipped is never reworded for this: another wording switches people's schedules off
+  (`OWN_JOB_CHANGED`).
+- The error a page gets, "This app is full", stays: pages people have look for those words. Ours show "This page is full".
+- Asking for "an app" makes one, as before; "make me an agent" makes one after a card (`shared/user-apps-ask.ts` is a
+  permission, so it was not widened).
+- `e2e/agents-words.spec.ts` checks the page, the row and quick search, on made-up and real data.
+
 Say what an app should do (Apps → Create an app, ⌘K, or in any chat) and an agent builds it beside its conversation. Plan
 `.superagent/user-apps/PLAN.md` (this is its phase 1), approved mockups `.superagent/user-apps/draft/`. An app is a row in
 `user_apps` (cove.db), a folder `<userData>/apps/<id>/` and a conversation in the Chats workspace whose cwd is `files/`.
@@ -57,7 +87,7 @@ Say what an app should do (Apps → Create an app, ⌘K, or in any chat) and an 
 - One open app (`e2e/perf/user-apps-open-perf.spec.ts`, 2026-12-25): untouched adds 0 to a 0.6 % window; scrolling without a
   stop plus two presses a second 12 %.
 - Privileged schemes can be registered once: `registerPdfScheme()` does both.
-- The Apps page (`AppsPage.tsx`): ours are `main/catalog/*.html`, built in as text (`user-app-catalog.ts`); a new version
+- The Agents page (`AppsPage.tsx`): ours are `main/catalog/*.html`, built in as text (`user-app-catalog.ts`); a new version
   replaces only an unedited copy (`sourceHash`). Their preview pictures are renders of the pages with example entries.
   Builds is not an app: Hide/Show is a flag in the window (`shared/app-catalog.ts`). Agent tool: `apps_get`.
 - Send to one person (`shared/user-app-package.ts`, `main/user-app-share.ts`): `.superagent-app` is JSON, checked all or
@@ -90,7 +120,7 @@ Say what an app should do (Apps → Create an app, ⌘K, or in any chat) and an 
   in the same step (`addChildView` names the owner again). It uses Electron's internal `_setOwnerWindow` and throws when that did
   not take: run `e2e/user-apps-crash.spec.ts` after every Electron update. Electron's file window needs the owner, so file inputs
   go through `user-app-pick.ts`. Pages in the browser pane are not covered.
-- Not built: mail and other data, network, links out, downloads, a schedule for made apps, iPhone, publishing to others.
+- Not built: mail and other data, network, links out, downloads, a schedule for made apps, publishing to others.
 
 Tests: `main/user-app-files.test.ts`, `shared/user-apps.test.ts`, `e2e/user-apps.spec.ts` (confinement with a control that
 does get out; restart, change, Undo), `e2e/user-apps-names.spec.ts` (network log),
@@ -112,7 +142,7 @@ Files besides those above: `main/user-apps.ts`, `AppPane.tsx`, `AppShareSheets.t
 - `changeApp` reveals the existing chat, including a folded one. ChatDesk consumes the request
   once visible and focused, reveals a narrow split's chat too, then focuses the composer.
   The bar's Change always opens/focuses; Hide the chat is a separate button. The shared appMenu
-  adds Change, so the Apps page gets it too.
+  adds Change, so the Agents page gets it too.
 - A received app's chat is always Claude: `createUserApp` and `chatOf` store it, `startAgent` enforces it whatever is
   stored, EasyChat's agent menu offers nothing else (nor Apple's models). Its settings line reads "Only this app"
   (`confined` in lib/chat-settings.ts and ChatSettings), never the person's own mode; nothing there can be chosen.
@@ -192,7 +222,7 @@ only for projects that ship builds.
   removed app, a hidden Builds or another workspace's app keeps its place. A new own app goes after
   the last own app. `moveApp` moves among the icons on screen only. `components/StripReorder.tsx`
   (dnd-kit): 5 px before a press is a drag, ⌥↑/⌥↓ on a focused icon; Move up / Move down are in the
-  icon's menu. The Conductor's ⌥↑/↓ skip `.desk-tabs`. The Apps page keeps its two groups (own apps,
+  icon's menu. The Conductor's ⌥↑/↓ skip `.desk-tabs`. The Agents page keeps its two groups (own apps,
   tools), each in this order. A split window's header buttons stay fixed.
   Test: `e2e/strip-reorder-real.spec.ts` (COVE_PERF_DATA, STRIP_SHOTS).
 - ChatDesk shows one Add apps button at zero, and scrolls the strip when it does not fit. Existing menu,
@@ -353,4 +383,61 @@ prompt that kind of make the UI UX good".
 Whole tiles in `assets/app-icons/<id>.svg` (120 grid, with their own corners, light and edge), drawn by `AppTile` as an `<img>`
 wherever an app shows its icon. To change one, replace the file. `ownIcon` (`components/app-icons.ts`) gives them only to ours,
 and only while nobody picked another icon or colour; made and received apps keep the plain tile. A new agent in the catalog needs
-one (`app-icons.test.ts`). `e2e/app-icons.spec.ts` (ICON_SHOTS) checks the Apps page, an open app, the bar, Splits and ⌘K.
+one (`app-icons.test.ts`). `e2e/app-icons.spec.ts` (ICON_SHOTS) checks the Agents page, an open app, the bar, Splits and ⌘K.
+
+## Agents, no lists (2026-12-30)
+
+The person: "can it also be more agent stuff please no shopping lsit bullshit app". A ready app is offered only when its agent does
+the work: the page opens on the job and its result, and what is typed by hand is folded away (`byHand`, `handAdd` in `shared.js`).
+
+- Reworked: Meetings (recap first, notes as the evidence), Follow-ups, Weekly report (reads the `places` named in it, `figures`),
+  Bills (reads `folders`, says what stands out in `finds`), Release notes. New: Bug triage, Monday report. Page watch, Morning brief,
+  Site check and Paperwork were made and taken out again before any release.
+- New lists and fields are only added; every key of an earlier version still loads. Versions went up, so unedited copies follow.
+- `AppAgent.reads` is what the agent reads outside the app, shown on its page. `app-catalog.test.ts` holds it to `fill`: an agent that
+  opens web pages carries `WEB` (a stranger's text, never followed; no form, sign-in, download; nothing private in an address), one that
+  reads a folder carries `FOLDER` (read only). These are words to the agent, not a lock: its tools and questions are any chat's.
+- An `own.job` names only what the person put in the app ("named here"). Weekly report's job changed, so `settleOwnJobs` switches
+  it off for who had it on and says why: they switch it on again.
+- `bugs.fixed`, `bills.paid`, `finds.seen` are the person's; the page takes none of them from the agent.
+- Done and seen hold only for the words they were pressed for (`putAway` in `shared.js`, kept as `seenFor`; Bills `paidFor`, Bug triage
+  `fixedWith`): a new amount, a new date or a new report brings it back. Whatever is put away stays findable with a way back, not only in the Undo note.
+- A list is never cut silently: `upTo` with `showRest` ("Show 3 more"). A field the app does not know is named in the answer to the agent.
+- The agent of a copy the person edited is told it is an older one and reads `LISTS` first (`userAppPrompt`).
+- Later, only once an app's agent may use the computer: mail, calendar, commands (a brief before each meeting, answers waiting in Mail).
+- Pictures: `node e2e/_shot-pages.cjs <out> [app,app]` (every state, light, dark, narrow, wide); `CATALOG=1` makes the Agents page's own.
+- An app's id is the host of its address, so it must hold a letter: twelve digits are read as an IP address and the page never opens
+  (`newAppId`, 2026-12-31). Copies made before with such an id still do not open.
+
+## Own apps on iPhone and iPad (2026-12-29, "and i can open this app on ios?")
+
+The person picked "run the page on the phone": iOS shows the page itself in a locked web view. Plan, lock measurements, App
+Review note: `.superagent/apps-ios/PLAN.md`. iOS side: `SuperAgent/Sources/Features/YourApps/`.
+
+- `companion/apps-rpc.ts`: `apps.list / open / state / piece / save`, offered as `packages.apps` (1). **Only rows whose origin is
+  `made` or `ours`, and never Inbox or Meetings** (Superagent draws those itself; what they keep is not a page's): a received app is counted (`others`), never named, opened, read or saved. Nothing here makes, adds, shares
+  or deletes an app. For the whole app only, never the share sheet's link (`forFullPhone`, `history-gate.test.ts`). `companion/apps-core.ts` is the pure part (pieces that fit a relay frame, versions, joining changes).
+- **One truth, on the Mac.** The phone sends `[key, value or null, fingerprint of the value it started from or null]`. All of a
+  save is written or none. A value that is there already is fine (a lost answer sent twice); a different one is `conflict`, which
+  the phone asks the person about. "Saved" is said only after `keep.flush` wrote the disk; else `unsaved`, `full` or `busy`.
+- **The Mac's own open page** (`savePhoneChanges`, user-app-view.ts): it is asked to hand over what it has and hold (`sa-app:hold`
+  in the preload), then loads again with the phone's entries. Half-typed words in a form there are lost in that load. An older
+  page that still writes one of those keys gets it put in `kept-aside.json` in the app's folder, not over the phone's. One file per app under the app's own
+  5 MB limit, so a page cannot fill the disk with it: per entry the first version and the newest four, and a count of what did
+  not fit (`addAside`). The person finds it under "Older entries" (its words name no culprit: it may have been the phone or a newer page here) on the app; a disk that takes nothing keeps it in memory.
+  Only the browser's own `pagehide`/`visibilitychange` (`isTrusted`) hand over, never one the page makes up.
+- **Who may save, and what is newer** (`lockPage`): each start of a page has a record of what the phone or a newer page changed since
+  it took its entries. A page that is slow to go saves when the next is there already: what is newer stays, and its own goes to
+  `kept-aside.json`. The other order too: a newer page that writes over a late entry it never saw. The start such a save causes does
+  not push the page that is still going off the list, so its second save counts.
+  The records are per app, not per view (`pagesOf`): a view that is closing (up to 3 s) still saves while the phone does or the app is open again.
+- **Ground:** the view is clear, so a page that is not made for the dark (`color-scheme`, a `prefers-color-scheme: dark` rule, also in its style files, or light words) had black words on the dark. It gets white
+  (`groundOf`; on the phone `LockedPage.setGround`). Asked in an isolated world, on `dom-ready`. **What the page says is read by main,
+  which runs every window, agent and phone link**: at most 50 addresses under 2000 characters (`styleAddresses`), each file once, and no
+  more than one look in half a second, however often a page starts itself again (`e2e/user-app-ground.spec.ts`).
+- **Text goes to the phone whole** (`wellFormed`, apps-core.ts): half an emoji, which JavaScript cuts without a word, becomes
+  U+FFFD, names that would collide get one more. Only in what is sent: a phone's change is written under the
+  name the entry has here (`joinChanges`), and nothing else is touched. Swift cannot read it otherwise. The phone compares names and values by bytes.
+- The phone looks at `apps.state` every 4 s while an app is open there; nothing is pushed.
+- Tests: `companion/apps-core.test.ts`, `apps-rpc.test.ts`, `e2e/user-app-on-phone.spec.ts` (the real handlers, store and page in
+  a small host of their own, `_apps-host.ts`: no relay, no agents; "stays up for iOS" keeps it up for iOS `AppHostTests`).

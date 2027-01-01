@@ -61,6 +61,11 @@ export function parseChoiceSpec(source: string): ChoiceSpec | null {
   return null
 }
 
+/** Every valid ask block of a message, in order. */
+export function extractAsks(text: string): ChoiceSpec[] {
+  return [...text.matchAll(new RegExp(ASK_RE.source, 'g'))].flatMap((m) => parseChoiceSpec(m[1]) ?? [])
+}
+
 /** The last valid ask block of a message (what is still open), or null. */
 export function extractAsk(text: string): ChoiceSpec | null {
   let found: ChoiceSpec | null = null

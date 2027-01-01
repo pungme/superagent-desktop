@@ -28,6 +28,8 @@ export interface CleanupInput {
   before?: string
   /** The last lines of the conversation, newest last. */
   context?: string
+  /** The chat the words go into: main sends nothing for an incognito one. Never sent itself. */
+  chatId?: string
 }
 
 const INSTRUCTIONS = `You clean up dictated text. The person spoke into a message box of Superagent, an app where they direct coding agents, and speech recognition wrote down what it heard. Write what they meant to type.

@@ -1,9 +1,15 @@
+import { expect, type Locator } from '@playwright/test'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
 /** Every launch of a test copy passes these, so it never asks for the login keychain. */
 export const NO_KEYCHAIN = ['--use-mock-keychain', '--password-store=basic']
+/** Electron now and then crashes while it quits; macOS then holds the next start behind its "reopen windows?" question. */
+export const NO_REOPEN = ['-ApplePersistenceIgnoreState', 'YES']
+/** Pages in the app under test find this Mac and nothing else: a made-up login never leaves it. */
+export const OFFLINE =
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE *.localhost'
 
 /**
  * An empty home and a stand-in `claude` that is signed in and answers every message with "ok", for a
@@ -41,4 +47,19 @@ require('readline').createInterface({ input: process.stdin }).on('line', (l) => 
     env: { HOME: home, COVE_E2E_CLAUDE_BIN: claude },
     remove: () => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
+}
+
+/**
+ * Press a button on a card in the chat that asks the person something. A new card takes no press for a
+ * moment (press-pause.ts), and an early one starts that moment again: so wait, as a person would, until the
+ * card says it is over. It is read off the card itself (its box has "wait" until then), never a fixed time.
+ */
+export async function pressAsk(button: Locator, timeout = 30_000): Promise<void> {
+  await button.waitFor({ timeout })
+  const box = (cls: string): string => `contains(concat(" ", normalize-space(@class), " "), " ${cls} ")`
+  const paused = button.locator(`xpath=ancestor::*[${box('easy-pause')} or ${box('easy-guard-actions')}]`)
+  // The box is there at all: were it renamed, "nothing waits" would be true of any page.
+  await expect(paused).not.toHaveCount(0)
+  await expect(button.locator(`xpath=ancestor::*[${box('wait')}]`)).toHaveCount(0)
+  await button.click({ timeout })
 }

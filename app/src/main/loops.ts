@@ -1,3 +1,4 @@
+import { isKnownIncognito } from './incognito-ids'
 import { EventEmitter } from 'events'
 import { ipcMain } from 'electron'
 import { agentBus, findSessionByChat, sendToAgent } from './agent'
@@ -130,6 +131,8 @@ async function deliver(chatId: string, text: string): Promise<'sent' | 'busy' | 
   const offered = await offerToWindow(chatId, text)
   if (offered === 'taken') return 'sent'
   if (offered === 'busy') return 'busy'
+  // Stopped while the windows were asked.
+  if (!loops.has(chatId)) return 'failed'
   // No window has it open. A live agent (started from the phone, or one whose
   // window closed) takes it directly; otherwise start one the way the phone does.
   const s = findSessionByChat(chatId)
@@ -457,6 +460,10 @@ export function registerLoops(): void {
   agentBus.on('interrupted', ({ chatId }: { chatId?: string }) => {
     if (chatId) stopWith(chatId, '⏹ Loop stopped: the agent was interrupted.')
   })
+  // Between two runs (an account switch) the phone's and the dot's Stop has no turn to interrupt.
+  agentBus.on('stopped-idle', ({ chatId }: { chatId?: string }) => {
+    if (chatId) stopWith(chatId, '⏹ Loop stopped.')
+  })
   ipcMain.handle('loops:command', (_e, chatId: string, text: string) => loopCommand(chatId, text))
   ipcMain.handle('loops:stop', (_e, chatId: string) => stopLoop(chatId))
   ipcMain.handle('loops:pause', (_e, chatId: string, paused: boolean) =>
@@ -487,7 +494,7 @@ interface SavedLoop {
 }
 
 export function saveLoopsForUpdate(now = Date.now()): number {
-  const saved: SavedLoop[] = [...loops.values()].map((l) => ({
+  const saved: SavedLoop[] = [...loops.values()].filter((l) => !isKnownIncognito(l.chatId)).map((l) => ({
     chatId: l.chatId,
     prompt: l.prompt,
     intervalMs: l.intervalMs,

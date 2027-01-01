@@ -1,6 +1,8 @@
 import { ipcMain, type BrowserWindow, type Session, type WebContents } from 'electron'
 import { randomUUID } from 'crypto'
 import { settingGet, settingSet } from './computer-settings'
+import { namesIncognito } from './incognito-ids'
+import { isId, isOneOf, speaksFor } from './pane-caller'
 import {
   askWords,
   canRemember,
@@ -18,8 +20,8 @@ import {
  * Asks the person before a website uses something of theirs (rules: shared/site-permissions.ts).
  *
  * - The question is a bar in Superagent's own window, over no page: a page cannot draw, press or time it,
- *   and computer use is refused there (`data-agent-off`). Only the app's window may answer (the sender is
- *   checked), and not in the first half second, so a click meant for the page is never a yes.
+ *   and computer use is refused there (`data-agent-off`). Only the window that page is in may read or answer
+ *   it (pane-caller.ts), and not in the first half second, so a click meant for the page is never a yes.
  * - Only a page on screen, and only its own top document's site, may ask. Hidden pages (an agent's), frames
  *   of other sites and pop-ups are refused, and nothing is remembered from that.
  * - Kept answers are in the sealed settings (computer-settings.ts): an agent's shell cannot write itself one.
@@ -69,6 +71,9 @@ const note = (map: WeakMap<WebContents, Set<string>>, wc: WebContents, key: stri
   map.set(wc, set.add(key))
 }
 
+/** An incognito chat's answers are for now only: a kept one is a list of the sites it opened. */
+const mayRemember = (w: Waiting): boolean => canRemember(w.kind) && !namesIncognito(w.pane.id)
+
 const grants = (): SiteGrants => parseGrants(settingGet(KEY))
 
 export function siteGrants(site: string): Partial<Record<SiteKind, Remembered>> {
@@ -84,7 +89,7 @@ function cardOf(paneId: string): PermissionCard | null {
   const w = waiting.find((x) => x.pane.id === paneId)
   if (!w) return null
   if (!w.shownAt) w.shownAt = Date.now()
-  return { id: w.id, ...askWords(w.site, w.kind, w.about), remember: canRemember(w.kind) }
+  return { id: w.id, ...askWords(w.site, w.kind, w.about), remember: mayRemember(w) }
 }
 
 function show(pane: Pane): void {
@@ -182,20 +187,22 @@ export function guardSession(
   })
 }
 
-export type PermissionAnswer = 'allow' | 'once' | 'block' | 'close'
+const ANSWERS = ['allow', 'once', 'block', 'close'] as const
+export type PermissionAnswer = (typeof ANSWERS)[number]
 
-export function registerSitePermissionsIpc(
-  isAppWindow: (e: Electron.IpcMainInvokeEvent) => boolean
-): void {
-  ipcMain.handle('browser:permission-now', (_e, paneId: string) => cardOf(paneId))
-  ipcMain.handle('browser:permission-answer', (e, id: string, answer: PermissionAnswer): boolean => {
-    const w = waiting.find((x) => x.id === id)
-    if (!w || !isAppWindow(e)) return false
+export function registerSitePermissionsIpc(): void {
+  ipcMain.handle('browser:permission-now', (e, paneId: unknown): PermissionCard | null => {
+    const w = isId(paneId) && waiting.find((x) => x.pane.id === paneId)
+    return w && speaksFor(e, w.pane.window) ? cardOf(w.pane.id) : null
+  })
+  ipcMain.handle('browser:permission-answer', (e, id: unknown, answer: unknown): boolean => {
+    const w = isId(id) && waiting.find((x) => x.id === id)
+    if (!w || !speaksFor(e, w.pane.window) || !isOneOf(ANSWERS, answer)) return false
     const yes = answer === 'allow' || answer === 'once'
     if (yes && (!w.shownAt || Date.now() - w.shownAt < ANSWER_AFTER_MS)) return false
-    if (answer === 'allow' && canRemember(w.kind)) setSiteGrant(w.site, w.kind, 'allow')
+    if (answer === 'allow' && mayRemember(w)) setSiteGrant(w.site, w.kind, 'allow')
     else if (yes && w.kind !== 'app') note(forNow, w.wc, noteKey(w.site, w.kind, w.about))
-    else if (answer === 'block' && canRemember(w.kind)) setSiteGrant(w.site, w.kind, 'block')
+    else if (answer === 'block' && mayRemember(w)) setSiteGrant(w.site, w.kind, 'block')
     else if (!yes) note(closed, w.wc, noteKey(w.site, w.kind))
     settle(w, yes)
     return true

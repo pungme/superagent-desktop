@@ -65,6 +65,17 @@ describe('createPushDigest', () => {
     expect(sent[0].push.body).toBe('Release it?\nAlso 2 updates.')
   })
 
+  it("an agent's question and its Conductor's copy of it are one line and one answer", () => {
+    const h = harness()
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'a', line: 'Merge it?', about: 'Header' }))
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'main', line: 'Merge it?' }))
+    h.advance(6_000)
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0].push).toMatchObject({ chatId: 'a', body: 'Header: Merge it?' })
+    h.d.answered('a')
+    expect(h.d.pending('w')).toEqual([])
+  })
+
   it('projects push separately', () => {
     const { d, sent, advance, mo } = harness()
     d.note('wepush', mo({ kind: 'ask', line: 'Q1?', chatId: 'a' }))
@@ -129,6 +140,18 @@ describe('createPushDigest', () => {
     expect(sent).toHaveLength(1)
   })
 
+  it('two agents that ask the same words are two questions', () => {
+    const h = harness()
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'a', line: 'Merge it?', about: 'Header' }))
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'b', line: 'Merge it?', about: 'Footer' }))
+    expect(h.d.pending('w')).toHaveLength(2)
+    h.advance(6_000)
+    const n = h.sent.length
+    // Neither buzzes again for the words it already said.
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'a', line: 'Merge it?', about: 'Header' }))
+    h.advance(60_000)
+    expect(h.sent).toHaveLength(n)
+  })
   it('the Conductor raising the same question again in a later turn does not buzz again', () => {
     const { d, sent, advance, mo } = harness()
     d.note('w', mo({ kind: 'ask', line: 'Merge 365 into main?', chatId: 'main' }))

@@ -3,7 +3,9 @@ import { healthLog } from './health'
 import { Worker } from 'node:worker_threads'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
-import { TRANSCRIPT_SCHEMA } from './transcript-db'
+import { runTranscriptOp, TRANSCRIPT_SCHEMA } from './transcript-db'
+import { isKnownIncognito } from './incognito-ids'
+import { memoryDb, memoryTranscripts } from './incognito-memory'
 import { retrySync, rideOutOtherPrograms } from './sqlite-retry'
 import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck, TranscriptTail } from '../shared/transcript'
 let worker: Worker | undefined
@@ -159,6 +161,15 @@ export function flushAllTranscripts(timeoutMs = 8000): Promise<string[]> {
   return flushAll(timeoutMs)
 }
 export function transcriptRequest<T = void>(op: string, id = '', value?: unknown): Promise<T> {
+  if (id && isKnownIncognito(id)) {
+    // Never the file. Only a forget goes there as well: an older version, or a crash of one, left rows in it.
+    try {
+      const result = runTranscriptOp(memoryTranscripts(), op, id, value) as T
+      if (op !== 'forget') return Promise.resolve(result)
+    } catch (error) {
+      return Promise.reject(error as Error)
+    }
+  }
   if (!worker) return Promise.reject(new Error('Transcript storage is unavailable'))
   return new Promise((resolve, reject) => {
     const key = ++seq
@@ -172,12 +183,18 @@ export const loadTranscriptTail = (id: string, from: number): Promise<Transcript
   transcriptRequest('loadTail', id, from)
 export const saveTranscriptPatch = (id: string, patch: TranscriptPatch): Promise<TranscriptAck> =>
   transcriptRequest('save', id, patch)
+function readerOf(id: string): Database.Database | undefined {
+  if (!isKnownIncognito(id)) return reader
+  memoryTranscripts()
+  return memoryDb()
+}
 /** Compatibility for infrequent synchronous consumers (recap/phone projection). Autosave and
  * renderer hydration never use this. Undefined means the untouched legacy copy is authoritative. */
 export function readTranscript(id: string): string | undefined {
+  const reader = readerOf(id)
   if (!reader) return undefined
   return reader.transaction(() => {
-    if (!reader!.prepare('SELECT 1 FROM transcripts WHERE id=?').get(id)) return undefined
+    if (!reader.prepare('SELECT 1 FROM transcripts WHERE id=?').get(id)) return undefined
     const rows = reader
       .prepare('SELECT data FROM transcript_items WHERE chatId=? ORDER BY position')
       .all(id) as { data: string }[]
@@ -193,6 +210,7 @@ export function readTranscript(id: string): string | undefined {
  * is not in the new store yet (the worker moves it on its first load).
  */
 export function readTranscriptTail(id: string, max = TAIL_ITEMS): string | null {
+  const reader = readerOf(id)
   if (!reader) return null
   try {
     return reader.transaction(() => {
@@ -211,6 +229,15 @@ export function readTranscriptTail(id: string, max = TAIL_ITEMS): string | null 
   }
 }
 const TAIL_ITEMS = 40
+
+/** When a conversation's first message was sent (its id says so), read at once like the tail. Null: not known. */
+export function firstMessageAt(id: string): number | null {
+  const row = reader
+    ?.prepare('SELECT substr(data, 1, 120) AS head FROM transcript_items WHERE chatId=? AND position=0')
+    .get(id) as { head: string } | undefined
+  const ms = /^\{"kind":"\w+","msg":\{"id":"u-(1\d{12})\b/.exec(row?.head ?? '')?.[1]
+  return ms ? Number(ms) : null
+}
 
 export function resetTranscripts(): Promise<void> {
   return worker ? transcriptRequest('reset') : Promise.resolve()

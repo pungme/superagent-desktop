@@ -1,0 +1,281 @@
+import { powerMonitor } from 'electron'
+import { z } from 'zod'
+import type { RpcResult } from './rpc'
+import { hasPendingGate, hookBus } from '../hooks'
+import { conductorOfMain, conductorOfWorker } from '../conductor-store'
+import { getChat, getDb, isIncognitoChat, kvDel, kvGet, kvSet } from '../store'
+import { conductorChangedStamp } from '../util'
+import { freshBattery, latestBattery } from './battery'
+import { connLog } from './conn-log'
+import { listDevices } from './devices'
+import { protect, unprotect } from './identity'
+import { generatingChats, logBus } from './log'
+import { watchForSuspend } from './suspend-watch'
+import {
+  forPhone,
+  WORK,
+  WorkActivity,
+  type WorkCount,
+  type WorkItem,
+  type WorkPush,
+  type WorkRegistration
+} from './work-activity'
+
+/** work-activity.ts on this Mac: what is counted, and when it is looked at. */
+
+/** Under `companion.`, which main alone writes (shared/kv-owned.ts) and test copies leave out. */
+const KEY = 'companion.workActivity'
+/** Its first name. The window copied that one and wrote dropped card keys back. */
+const OLD_KEY = 'cove.companion.workActivity'
+/** A look is cheap when nothing changed, and only happens while a phone shows a card. */
+const LOOK_MS = 5_000
+const SURE_MS = 60_000
+
+type ConductorTools = typeof import('../conductor-tools')
+/** Large, and it imports the companion: loaded once, after it. Nothing is counted before. */
+let conductor: Promise<ConductorTools> | null = null
+let tools: ConductorTools | null = null
+let work: WorkActivity | null = null
+
+/** Since when each chat works, card or not: a card that starts later still knows. */
+const started = new Map<string, { at: number; gone?: number }>()
+function noteStarted(now: number): void {
+  const busy = new Set(generatingChats().map(([chat]) => chat))
+  for (const [chat, s] of started) {
+    if (busy.has(chat)) continue
+    s.gone ??= now
+    if (now - s.gone >= WORK.settleMs) started.delete(chat)
+  }
+  for (const chat of busy) {
+    const s = started.get(chat)
+    if (s && (s.gone === undefined || now - s.gone < WORK.settleMs)) delete s.gone
+    else started.set(chat, { at: now })
+  }
+}
+
+/**
+ * What the phone's list of decisions holds, the Conductors' agents at work, and every other chat with a
+ * turn running (a project's own chat, the Conductor itself). An incognito chat is never spoken of.
+ */
+export function countWork(
+  tools: Pick<ConductorTools, 'conductorOverview' | 'agentsAtWork' | 'needsThePerson'> &
+    Partial<Pick<ConductorTools, 'promptSince' | 'waitsForChecks'>>,
+  /** Filled with who they are, for the taller card. */
+  items: WorkItem[] = []
+): WorkCount {
+  const c: WorkCount = { needsYou: 0, working: 0, ready: 0 }
+  let waits = 0
+  let checks = true
+  let needs: { chat: string; request?: string } | undefined
+  let busy: { chat: string } | undefined
+  let steps: { done: number; total: number } | undefined
+  // Chats whose requests the list holds already: the Conductor's own is held inside its running turn.
+  const listed = new Set<string>()
+  for (const p of tools.conductorOverview()) {
+    for (const n of tools.needsThePerson(p.workspaceId)) {
+      c.needsYou++
+      listed.add(n.chatId)
+      needs ??= { chat: n.chatId, request: n.request }
+    }
+    c.working += p.working
+    c.ready += p.ready ?? 0
+    if (p.waiting) {
+      waits += p.waiting
+      checks &&= !!tools.waitsForChecks?.(p.workspaceId)
+    }
+    for (const a of tools.agentsAtWork(p.workspaceId)) {
+      if (a.state === 'needs-you' && !listed.has(a.chatId)) continue
+      items.push({
+        chat: a.chatId,
+        project: p.workspaceId,
+        title: a.title,
+        ...(a.state === 'working'
+          ? { state: 'work' as const, at: started.get(a.chatId)?.at }
+          : { state: 'ask' as const, kind: a.kind, at: a.askedAt }),
+        done: a.done,
+        total: a.total
+      })
+      if (a.state !== 'working') continue
+      busy ??= { chat: a.chatId }
+      const { done, total } = a
+      if (total && done !== undefined && done >= 0 && done <= total) steps ??= { done, total }
+    }
+  }
+  for (const [chat, workspace] of generatingChats()) {
+    if (isIncognitoChat(chat) || conductorOfWorker(getDb(), chat)) continue
+    const waits = listed.has(chat) || hasPendingGate(chat)
+    items.push({
+      chat,
+      project: workspace ?? '',
+      ...(conductorOfMain(getDb(), chat)
+        ? { title: 'Conductor', main: true as const }
+        : { title: getChat(chat)?.title || 'Chat' }),
+      ...(waits
+        ? { state: 'ask' as const, kind: 'permission' as const, at: tools.promptSince?.(chat) }
+        : { state: 'work' as const, at: started.get(chat)?.at })
+    })
+    if (listed.has(chat)) continue
+    if (waits) {
+      c.needsYou++
+      needs ??= { chat }
+    } else {
+      c.working++
+      busy ??= { chat }
+    }
+  }
+  const open = needs ?? busy
+  return {
+    ...c,
+    waits: { waits, ...(waits && checks ? { checks: true as const } : {}) },
+    ...(c.working === 1 && steps ? steps : {}),
+    ...(open ? { chat: open.chat } : {}),
+    ...(needs?.request ? { request: needs.request } : {})
+  }
+}
+
+function saved(): WorkRegistration[] {
+  try {
+    const raw = kvGet(KEY)
+    return raw ? JSON.parse(unprotect(Buffer.from(raw, 'base64')).toString('utf8')) : []
+  } catch {
+    return [] // the keychain said no: the phone registers again when it is opened
+  }
+}
+
+export function startWorkActivity(
+  push: (p: WorkPush) => boolean,
+  onLink: (f: () => void) => void = () => undefined
+): void {
+  if (work) return
+  kvDel(OLD_KEY)
+  conductor = import('../conductor-tools')
+  conductor.then(
+    (t) => (tools = t),
+    (e: Error) => connLog(`live activity: ${e.message}`)
+  )
+  let items: WorkItem[] = []
+  noteStarted(Date.now())
+  const w = (work = new WorkActivity(
+    {
+      count: () => countWork(tools!, (items = [])),
+      items: () => items,
+      finished: (chat, at) => tools!.finishedAt(chat, at),
+      push,
+      battery: latestBattery,
+      paired: (id) => listDevices().some((d) => d.id === id),
+      save: (regs) =>
+        kvSet(
+          KEY,
+          regs.length ? protect(Buffer.from(JSON.stringify(regs), 'utf8')).toString('base64') : ''
+        )
+    },
+    saved()
+  ))
+  let stamp = -1
+  let sure = 0
+  let dirty = true
+  const look = (): void => {
+    if (!w.active || !tools) return
+    const s = conductorChangedStamp()
+    const now = Date.now()
+    if (!dirty && s === stamp && now - sure < SURE_MS) return
+    stamp = s
+    sure = now
+    try {
+      dirty = w.look()
+    } catch {
+      dirty = true // the store is busy or going: the next look says it
+    }
+  }
+  logBus.on('busy', () => {
+    noteStarted(Date.now())
+    // An incognito chat is not counted, so it moves no time either.
+    w.note(generatingChats().some(([chat]) => !isIncognitoChat(chat)))
+    dirty = true
+  })
+  hookBus.on('approval', () => (dirty = true))
+  setInterval(look, LOOK_MS).unref?.()
+  powerMonitor.on('suspend', () => workActivityLeaving())
+  powerMonitor.on('resume', () => {
+    // The battery from before the sleep is not today's: read it, then speak.
+    void freshBattery(true)
+      .catch(() => undefined)
+      .then(() => {
+        dirty = true
+        dirty = w.back()
+      })
+      .catch(() => undefined) // the next look says it
+  })
+  // The charger went in or out: known now, not at the next minute.
+  const plug = (): void => {
+    if (w.active)
+      void freshBattery(true).then(
+        () => (dirty = true),
+        () => undefined
+      )
+  }
+  powerMonitor.on('on-ac', plug)
+  powerMonitor.on('on-battery', plug)
+  onLink(() => {
+    w.linked()
+    dirty = true
+  })
+  watchForSuspend(() => w.jumped())
+}
+
+/** Is there a phone that shows a card? Then the battery is looked at, connected or not. */
+export function workActivityCards(): number {
+  return work?.active ? 1 : 0
+}
+
+/** Superagent quits: said while the relay link is still up. */
+export function workActivityLeaving(): void {
+  try {
+    if (tools) work?.leaving()
+  } catch {
+    // the card says "Last seen" by itself
+  }
+}
+
+const registerParams = z.object({
+  token: z.string().regex(/^[0-9a-fA-F]{32,512}$/),
+  env: z.enum(['production', 'sandbox']),
+  key: z.string().refine((k) => Buffer.from(k, 'base64').length === 32),
+  startedAt: z.number().positive().optional(),
+  titles: z.boolean().optional()
+})
+
+/** `activity.*` (workActivity: 1 in WireMachine): the phone's Live Activity. */
+export async function workActivityRpc(
+  method: string,
+  params: unknown,
+  phone: string
+): Promise<RpcResult | null> {
+  if (!method.startsWith('activity.')) return null
+  await conductor?.catch(() => undefined)
+  if (!work || !tools)
+    return { ok: false, error: { code: 'unavailable', message: 'not ready yet' } }
+  if (method !== 'activity.forget') await freshBattery().catch(() => undefined)
+  switch (method) {
+    case 'activity.facts':
+      return {
+        ok: true,
+        result: forPhone(
+          work.facts(),
+          z.object({ titles: z.boolean() }).safeParse(params).data?.titles
+        )
+      }
+    case 'activity.register': {
+      const p = registerParams.safeParse(params)
+      if (!p.success || !phone)
+        return { ok: false, error: { code: 'bad-params', message: 'bad activity' } }
+      work.register({ device: phone, ...p.data })
+      return { ok: true }
+    }
+    case 'activity.forget':
+      work.forget(phone, z.object({ token: z.string() }).safeParse(params).data?.token)
+      return { ok: true }
+    default:
+      return null
+  }
+}

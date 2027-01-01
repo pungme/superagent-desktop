@@ -1,18 +1,25 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { UserApp } from '../../../shared/user-apps'
 import { doneByAgent } from '../../../shared/app-catalog'
+import { isInboxApp } from '../../../shared/inbox'
 import { appBack, appMenu, changeApp, setAppSolo, showApps, undoApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
+import { isMeetingsApp } from '../../../shared/meetings'
 import { AppName } from './AppName'
 import { MacButton } from './AppMac'
 import { AppTile } from './AppTile'
+import { InboxView } from './inbox/InboxView'
 
 /**
  * Where an app shows. Its page is a native view main owns (main/user-app-view.ts), drawn above
  * all HTML: this box only says where, and shows a still of it while something of the window's own
  * (a menu, a sheet) has to be seen over it.
  */
-export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): React.JSX.Element {
+export function AppPane(o: { app: UserApp; visible: boolean }): React.JSX.Element {
+  // Inbox is drawn by this window, not by a page (components/inbox/).
+  return isInboxApp(o.app) ? <InboxView {...o} /> : <PagePane {...o} />
+}
+function PagePane({ app, visible }: { app: UserApp; visible: boolean }): React.JSX.Element {
   const box = useRef<HTMLDivElement>(null)
   const last = useRef('')
   const covered = useStore((s) => s.overlayCount > 0)
@@ -90,7 +97,7 @@ export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): R
     <div ref={box} className="uapp-pane" data-testid="app-pane" data-app-id={id} data-native-pane>
       {gone ? (
         <div className="uapp-gone">
-          <p>This app stopped. {app.unsaved ? UNSAVED : 'What you entered is saved.'}</p>
+          <p>Its page stopped. {app.unsaved ? UNSAVED : 'What you entered is saved.'}</p>
           <button className="uapp-make" onClick={() => appBack(id)}>
             Open it again
           </button>
@@ -104,7 +111,7 @@ export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): R
 
 const UNSAVED = 'Not saved yet, trying again. Free some disk space before you quit.'
 const KEPT =
-  'Superagent asks before another chat looks inside an app. An agent that can run commands on your Mac could still find the file, as it could any other file of yours. The agent that builds this app can read what you keep in it: be careful with text from strangers.'
+  'Superagent asks before another chat looks inside one of your agents. A chat that can run commands on your Mac could still find the file, as it could any other file of yours. This agent can read what you keep in it: be careful with text from strangers.'
 
 /** An app's own bar: whose page this is, and what can be done to it. */
 export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
@@ -113,8 +120,8 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
   const { working } = app
   return (
     <div className="workspace-toolbar plain-toolbar uapp-bar" data-testid="app-bar">
-      <button className="uapp-act uapp-back" title="All your apps" onClick={showApps}>
-        ‹ Apps
+      <button className="uapp-act uapp-back" title="All your agents" onClick={showApps}>
+        ‹ Agents
       </button>
       <AppTile app={app} />
       {renaming ? (
@@ -125,10 +132,10 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
         </span>
       )}
       <span className={`uapp-where${app.unsaved ? ' unsaved' : ''}`} role="status" title={app.unsaved ? UNSAVED : KEPT}>
-        {app.unsaved ? UNSAVED : note ?? (working && !app.agent ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
+        {app.unsaved ? UNSAVED : note ?? (working && !app.agent ? (app.empty ? 'Being built…' : 'Being changed…') : app.agent?.offer ? 'Files stay on this Mac' : 'Saved on this Mac')}
       </span>
       <div className="workspace-toolbar-spacer" />
-      <AppActions app={app} onRename={() => setRenaming(true)} />
+      {!isMeetingsApp(app) && <AppActions app={app} onRename={() => setRenaming(true)} />}
     </div>
   )
 }
@@ -147,6 +154,7 @@ export function AppActions({
   const folded = useUserApps((s) => !!s.solo[app.id])
   const solo = chat ? !chat.on : folded
   const { working } = app
+  const page = !isInboxApp(app)
   return (
     <>
       <MacButton app={app} words={!!onRename} />
@@ -155,7 +163,16 @@ export function AppActions({
           Not saved yet
         </span>
       )}
-      <button
+      {app.aside && (
+        <button
+          className="uapp-act"
+          title="The same entries were changed somewhere else since, and those were kept. See or copy what a page on this Mac had."
+          onClick={() => void window.cove.userApps.aside(app.id)}
+        >
+          Older entries
+        </button>
+      )}
+      {page && <button
         className="uapp-act"
         disabled={app.undo === 0 || working}
         title={
@@ -172,17 +189,17 @@ export function AppActions({
           <path d="M5.5 3L2.5 6l3 3M2.8 6h6.7a3.7 3.7 0 0 1 0 7.4H6" />
         </svg>
         {onRename && <span className="uapp-act-words">Undo last change</span>}
-      </button>
-      <button className="uapp-act" title="Reload the app" aria-label="Reload the app" onClick={() => window.cove.userApps.reload(app.id)}>
+      </button>}
+      {page && <button className="uapp-act" title="Reload its page" aria-label="Reload its page" onClick={() => window.cove.userApps.reload(app.id)}>
         <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M13.5 8a5.5 5.5 0 1 1-1.8-4.1M13.8 2.2v3h-3" />
         </svg>
-      </button>
+      </button>}
       {onRename && (
         <button
           className="uapp-act"
           title="Rename or delete"
-          aria-label="App menu"
+          aria-label="More for this agent"
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect()
@@ -200,7 +217,7 @@ export function AppActions({
         <button
           className={`uapp-act uapp-change ${solo ? '' : 'on'}`}
           aria-expanded={!solo}
-          title={doneByAgent(app) ? 'Ask your agent in this app’s chat' : 'Change this app in its chat'}
+          title={doneByAgent(app) ? 'Ask this agent in its chat' : 'Change this agent in its chat'}
           onClick={() => { chat?.set(true); changeApp(app.id) }}
         >
           <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">

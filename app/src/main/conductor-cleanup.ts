@@ -19,8 +19,8 @@ import type { BulkFilter } from '../shared/conductor-bulk-delete'
 import type { WireBulkEvent } from '../shared/companion-protocol'
 import { macAsksChanged } from './companion/mac-asks-live'
 import { BulkAsks } from './conductor-bulk-asks'
-import { triageAgents } from './conductor-triage-core'
-import { lostWords, type TriageItem } from '../shared/conductor-triage'
+import { triageAgents, unchecked } from './conductor-triage-core'
+import type { TriageItem } from '../shared/conductor-triage'
 import { broadcastToWindows } from './util'
 import {
   agentFolders,
@@ -1147,16 +1147,11 @@ export function startTriage(requestId: string): boolean {
       logLine(`triage failed: ${String(err)}`)
     }
     if (sig.aborted) return
-    // Anything it did not reach still goes when the person says Delete (2026-12-15): said, never kept.
+    // Anything it did not reach still goes when the person says Delete (2026-12-15); its folder stays.
     const have = new Set(items.map((i) => i.chatId))
     for (const id of ids)
       if (!have.has(id))
-        items.push({
-          chatId: id,
-          verdict: 'clear',
-          words: lostWords(['its folder: could not be checked, so nothing was saved']),
-          details: []
-        })
+        items.push(unchecked(id))
     const c = (v: string): number => items.filter((i) => i.verdict === v).length
     logLine(
       `triage: ${c('clear')} cleared, ${c('ask')} to ask, ${c('keep')} kept (${write ? 'saved' : 'read only'})`
@@ -1185,7 +1180,7 @@ let flow: BulkFlow | null = null
 function bulkFlow(): BulkFlow {
   return (flow ??= createBulkFlow({
     plan: (ws, filter) => planBulk(getDb(), ws, filter, bulkDeps(), new Set(read().exempt)),
-    ask: (req) => bulkAsks.ask(req),
+    ask: (req, onStays) => bulkAsks.ask(req, onStays),
     apply: async (ws, ids, force, keepFolder) => {
       const r = await applyBulk(getDb(), ws, ids, force, bulkDeps(), keepFolder)
       for (const x of r.removed) logLine(`bulk delete: ${x.title} (${x.chatId})`)

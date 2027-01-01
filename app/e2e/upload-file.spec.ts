@@ -1,4 +1,5 @@
 import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test'
+import { pressAsk } from './stand-in'
 import { join } from 'path'
 import {
   existsSync,
@@ -180,7 +181,8 @@ test.beforeAll(async () => {
   await window.waitForLoadState('domcontentloaded')
   await window.evaluate(() => {
     localStorage.setItem('cove.onboarded', '1')
-    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
+    // The strip's tools, as an existing install has them (a new one starts with none).
+    localStorage.setItem('cove.stripApps.v1', JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] }))
     localStorage.setItem('cove.connectionsOffered', '1')
   })
   await window.reload()
@@ -388,10 +390,7 @@ for (const where of ['built-in', 'yours'] as const) {
           await window.waitForTimeout(350)
           await card.screenshot({ path: join(SHOTS, `card-${where}-${name}-${theme}.png`) })
         }
-      await card
-        .getByRole('button', { name: /^Allow/ })
-        .first()
-        .click()
+      await pressAsk(card.getByRole('button', { name: /^Allow/ }).first())
       expect(await verdict).toContain('"allow"')
       return text
     }

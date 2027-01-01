@@ -1,4 +1,5 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
+import { isTypingIn } from '../lib/typing'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DeskEntry, announceDeskChange } from './deskEvents'
 
@@ -114,7 +115,7 @@ export function FolderView({
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Enter' || renaming || selected.length !== 1) return
       const el = document.activeElement
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return
+      if (isTypingIn(el)) return
       const f = entries.find((x) => x.path === selected[0])
       if (f) {
         e.preventDefault()

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { NO_KEYCHAIN } from './stand-in'
 
 /**
  * Incognito chats: marked in the sidebar and in the chat, deleted by hand or
@@ -19,12 +20,15 @@ test('an incognito chat is marked, and is gone with the session and its agent lo
   const sql = (q: string): string => execFileSync('sqlite3', [db, q]).toString().trim()
   const launch = (): Promise<ElectronApplication> =>
     electron.launch({
-      args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+      args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
       env: {
         ...process.env,
         HOME: home,
         COVE_USER_DATA: data,
         COVE_E2E_PROJECT: proj,
+        COVE_E2E_CLAUDE_BIN: '/usr/bin/false',
+        COVE_E2E_CODEX_BIN: '/usr/bin/false',
+        COVE_E2E_AGY_BIN: '/usr/bin/false',
         NODE_ENV: 'production'
       }
     })
@@ -86,7 +90,7 @@ test('an incognito chat is marked, and is gone with the session and its agent lo
     await app.close()
   } finally {
     rmSync(data, { recursive: true, force: true })
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
     rmSync(proj, { recursive: true, force: true })
   }
 })

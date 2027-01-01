@@ -1,11 +1,15 @@
 // Before everything: what the released app will not be started with.
+import { sweepHeldDownloads } from './page-downloads'
 import { noAgentNear } from './login-hand'
+import { watchMainEdits } from './main-edits'
 import { setHandOverAsk } from './external-browser'
 import { requestApprovalOutcome } from './hooks'
 import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
-import { setSelfWindow } from './self-guard'
+import { noteLists, setSelfWindow } from './self-guard'
+import { speaksFor } from './pane-caller'
 import { registerContactsIpc } from './contacts'
+import { registerAppleKeyIpc } from './apple-key'
 import { registerBuildsIpc } from './builds'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
 import { openInSystemBrowser, registerLinkIpc } from './links'
@@ -137,7 +141,7 @@ import { registerDesktopIpc } from './desktop'
 import { registerChatBrowserTabsIpc } from './chat-browser-tabs'
 import { registerDeskIpc } from './desk'
 import { isKeyBoxStep } from '../shared/queued-interrupt'
-import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
+import { startHookServer, registerHookIpc, hookBus, hasPendingGate, closeGates, gateTools } from './hooks'
 import { setFixerStore } from './pr-autofix'
 import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
@@ -150,6 +154,9 @@ import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
   killAllAgents,
+  backgroundRuns,
+  endedOnLimit,
+  phaseOf,
   runsSomething,
   agentBus,
   findSessionByChat,
@@ -181,7 +188,10 @@ import {
   conductorTurnPrefix,
   afterCompact,
   compactingBegan,
+  backToRead,
+  compactingGaveUp,
   forgetSentState,
+  stateRead,
   setGeneratingProbe,
   setBackgroundProbe,
   setCleanupProbes,
@@ -189,6 +199,7 @@ import {
   setConfirmCloseProbe,
   setBulkDeleteProbe,
   setReclaimInfo,
+  askAboutQuietRun,
   hasOpenApprovalFor,
   agentWaitsOnLoad,
   setLiveAgentProbe,
@@ -252,6 +263,9 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { registerInvoices } from './invoices'
+import { registerMeetings } from './meetings'
+import { registerInbox } from './inbox'
 import { catchAppFiles } from './user-app-share'
 
 catchAppFiles()
@@ -267,7 +281,8 @@ import {
   shutDownSimulatorsOnQuit,
   stopAllSimInput,
   attachSimOwners,
-  onSimulatorReleased
+  onSimulatorReleased,
+  onSimulatorUnused
 } from './simulator'
 import { chatHoldingSimulator, knownDeviceNames } from './simulator'
 import { setSimOwnerProbe } from './conductor-load'
@@ -298,8 +313,10 @@ import { buildDiagnostics } from './diagnostics'
 import { startCrashRelaunch } from './crash-relaunch'
 // Last: it reaches into the companion's send path, which has to be loaded first.
 import { chatToken } from './mcp-token'
-import { appendChatEvent, clearIncognitoLeftovers, kvByPrefix, purgeIncognitoChats } from './store'
+import { appendChatEvent, clearIncognitoLeftovers, endIncognitoChats, kvByPrefix, purgeIncognitoChats } from './store'
 import { sessionHomes } from './incognito'
+import { alsoBeforeQuit } from './quit-drain'
+import { hideIncognito } from './incognito-ids'
 import { appHotkey, bringAppForward, registerAppHotkey } from './app-hotkey'
 import { askToOpen, registerOpenRequests } from './open-request'
 import {
@@ -783,6 +800,7 @@ app.whenReady().then(async () => {
   )
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
+  watchMainEdits(agentBus)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
   agentBus.on(
     'compacted',
@@ -790,10 +808,13 @@ app.whenReady().then(async () => {
       if (chatId) afterCompact(chatId, pre, post)
     }
   )
-  // Its last state block is gone, or was never read: the next one goes whole (shared/conductor-state-block.ts).
+  // What of the state block its conversation still holds decides how much the next one says (conductor-tools.ts).
   agentBus.on('compacting', ({ chatId }: { chatId?: string }) => chatId && compactingBegan(chatId))
-  for (const gone of ['started', 'unread'])
-    agentBus.on(gone, ({ chatId }: { chatId?: string }) => chatId && forgetSentState(chatId))
+  agentBus.on('compacting-ends', ({ chatId }: { chatId?: string }) => chatId && compactingGaveUp(chatId))
+  agentBus.on('all-read', ({ chatId }: { chatId?: string }) => chatId && stateRead(chatId))
+  agentBus.on('unread', ({ chatId }: { chatId?: string }) => chatId && backToRead(chatId))
+  agentBus.on('started', ({ chatId, resume }: { chatId?: string; resume?: string }) => chatId && backToRead(chatId, resume ?? null))
+  agentBus.on('resume-lost', ({ chatId }: { chatId?: string }) => chatId && forgetSentState(chatId))
   // In the log, so every phone shows it; the window has its own line with the seconds (WaitingLine).
   agentBus.on('waits-for-room', ({ chatId, text }: { chatId: string; text: string }) => {
     void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text }))
@@ -804,7 +825,6 @@ app.whenReady().then(async () => {
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()
   // Key boxes left open when the app stopped are open again (main/keys.ts).
-  restoreKeyAsks()
   setSimOwnerProbe((udid) => {
     const chatId = chatHoldingSimulator(udid)
     if (!chatId) return null
@@ -818,18 +838,24 @@ app.whenReady().then(async () => {
     !app.isPackaged && process.env.COVE_E2E_FAKE_WORKING === '1' ? () => true : chatIsGenerating
   )
   setStoppedProbe((id) => stoppedRecently(id), stoppedAtOf)
+  // The kept questions first: a card that only ran out could be put up again.
+  const dropQuestions = (chatId: string, closed?: string[]): void => {
+    closed?.push(...gateTools(chatId))
+    dropSecureAsks(chatId)
+    closeGates(chatId)
+  }
   // A cut that takes over goes on with a new message; any other is a Stop.
-  agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
+  agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean; closed?: string[] }) => {
     if (p.chatId && !p.takingOver) {
       untilDoneStopped(p.chatId)
       failedAgentStopped(p.chatId)
       // Its open questions go too: a yes later would start the agent the person stopped.
-      dropSecureAsks(p.chatId)
+      dropQuestions(p.chatId, p.closed)
     }
   })
   // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
   agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
-    dropSecureAsks(p.chatId)
+    dropQuestions(p.chatId)
     // The phone's Stop is then answered with yes, not "no running agent".
     if (failedAgentStopped(p.chatId) && p.heard) p.heard.on = true
     if (untilDoneOf(p.chatId).on) {
@@ -880,6 +906,8 @@ app.whenReady().then(async () => {
   setLiveAgentProbe((id) => findSessionByChat(id) !== undefined)
   setLiveModelProbe((id, model) => setLiveModel(id, model))
   watchConductor(logBus, hookBus)
+  // Only now: the Conductor's card has what the watcher heard (a box left open stood in its chat alone).
+  restoreKeyAsks()
   // A sleeping Mac runs no timers: on wake the Conductor's watcher catches up at once, and agents
   // that stopped on the network are tried again (2026-12-11: a send died overnight, nobody looked).
   powerMonitor.on('resume', () => void catchUpAfterWake())
@@ -895,6 +923,7 @@ app.whenReady().then(async () => {
   })
   registerContactsIpc()
   registerBuildsIpc()
+  registerAppleKeyIpc()
   registerCtxMenuIpc()
   registerLinkIpc()
   registerEnvironmentIpc()
@@ -925,6 +954,9 @@ app.whenReady().then(async () => {
   setComputerUseProbe(computerUseEnabled)
   setOwnSurfaceProbe(dotCovers)
   setSelfWindow(() => (appWindow && !appWindow.isDestroyed() ? appWindow : null))
+  ipcMain.on('agent:lists', (e, open: unknown) => {
+    if (speaksFor(e, appWindow)) noteLists(e.sender, open === true)
+  })
   setShotCurtain(outOfShot)
   setStreamExclusions(dotWindowNumbers)
   installStreamTestHook()
@@ -975,6 +1007,9 @@ app.whenReady().then(async () => {
   registerConnectorsIpc()
   registerDrafts()
   registerUserApps()
+  registerInvoices()
+  registerMeetings(() => (appWindow && !appWindow.isDestroyed() ? appWindow : null))
+  registerInbox()
   void watchScreenshots()
   registerFilesIpc()
   registerChatCopyIpc()
@@ -982,7 +1017,7 @@ app.whenReady().then(async () => {
   attachSimOwners(
     {
       load: () => kvGet('sim.owners'),
-      save: (json) => kvSet('sim.owners', json),
+      save: (json) => kvSet('sim.owners', hideIncognito(json)),
       log: healthLog
     },
     (chatId) => !!getChat(chatId),
@@ -992,6 +1027,13 @@ app.whenReady().then(async () => {
   registerSidebarKeyIpc()
   startHookServer()
   startRoutines()
+  alsoBeforeQuit(() => endIncognitoChats(sessionHomes(app.getPath('userData'))))
+  // Downloads nobody said yes to, from any chat.
+  try {
+    sweepHeldDownloads()
+  } catch (e) {
+    console.error('download sweep failed', e)
+  }
   // Incognito chats do not outlive a session: any a crash left are gone now, with
   // the agents' own logs of them (and of the ones the last quit left behind).
   try {
@@ -1072,18 +1114,26 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
+    const { startSimHandoff, simHoldLines, waitsForSim, freeSimulatorOf, joinTests, endJoinedTests, simulatorUnused, registerSimFloatIpc, startSimLine, afterRelease } =
       await import('./sim-handoff')
     startSimHandoff(agentBus)
     // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
     startSimLine({
       load: () => kvGet('sim.line') ?? undefined,
-      save: (json) => kvSet('sim.line', json),
+      save: (json) => kvSet('sim.line', hideIncognito(json)),
+      loadRuns: () => kvGet('sim.joined') ?? undefined,
+      saveRuns: (json) => kvSet('sim.joined', hideIncognito(json)),
       tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
       stopped: stoppedRecently,
+      stoppedAt: stoppedAtOf,
+      limited: endedOnLimit,
+      turnAt: (chatId) => phaseOf(chatId)?.turnAt ?? 0,
+      background: backgroundRuns,
+      askAbout: askAboutQuietRun,
       runs: runsSomething
     })
     onSimulatorReleased(afterRelease)
+    onSimulatorUnused(simulatorUnused)
     registerSimFloatIpc()
     const reclaim = startReclaim(agentBus, {
       generating: chatIsGenerating,
@@ -1102,7 +1152,10 @@ app.whenReady().then(async () => {
       held: () => reclaim?.held() ?? [],
       simsHeldAll: () => bootedByChat(),
       simHoldLines,
+      waitsForSim,
       freeSim: freeSimulatorOf,
+      joinTests,
+      endJoinedTests,
       processes: processesFor,
       stop: (list, pids) => stopListed(list, pids),
       stopOthers
@@ -1153,7 +1206,7 @@ app.whenReady().then(async () => {
             : "They'll be added to the project as one change. The chat closes.") +
         (stays ? ` ${stays} Everything changed there is added, whichever chat did it.` : '')
     })
-    if (response === 0) win.webContents.send('chat:merge-worktree', p)
+    if (response === 0) win.webContents.send('chat:merge-worktree', { ...p, told: !!stays })
   }
   const listNames = (names: string[]): string =>
     names.length <= 2
@@ -2082,7 +2135,7 @@ ipcMain.handle('project:icon-offer', (_e, workspaceId: string) => {
   const titles = (
     db
       .prepare(
-        'SELECT title FROM chats WHERE workspaceId = ? AND title IS NOT NULL ORDER BY updatedAt DESC LIMIT 30'
+        'SELECT title FROM chats WHERE workspaceId = ? AND title IS NOT NULL AND incognito = 0 ORDER BY updatedAt DESC LIMIT 30'
       )
       .all(workspaceId) as { title: string }[]
   ).map((r) => r.title)

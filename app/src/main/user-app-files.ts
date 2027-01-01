@@ -17,7 +17,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { basename, dirname, extname, join, sep } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { APP_LIMITS, APP_SCHEME, isAppId } from '../shared/user-apps'
 import { FROM_AGENT } from '../shared/app-catalog'
 import { EMPTY_BYTES, entryBytes, goodKey } from '../shared/user-app-data'
@@ -36,6 +36,15 @@ export interface AppPaths {
   files: string
   data: string
   history: string
+}
+/**
+ * An id is also the host of its page's address, and a host of digits alone is read as an IP address: `sa-app://907182622736/`
+ * is refused as invalid, and that app's page never opened (one new app in 280). So there is always a letter in it.
+ */
+export function newAppId(random = (): string => randomBytes(6).toString('hex')): string {
+  let id = random()
+  while (!/[a-z]/.test(id)) id = random()
+  return id
 }
 export function appPaths(root: string, id: string): AppPaths {
   if (!isAppId(id)) throw new Error('Not an app')
@@ -113,6 +122,17 @@ export const appHeaders = (type: string, strict = false): Record<string, string>
   'permissions-policy':
     'camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), serial=(), hid=(), bluetooth=(), clipboard-read=(), payment=()'
 })
+
+/** How many of its style files a page may name to main, and how long an address may be. */
+export const STYLE_ADDRESSES = { count: 50, chars: 2000 } as const
+/** Those a page named, which is not to be trusted: few, short, and each file once whatever stands after `?`. */
+export function styleAddresses(said: unknown): string[] {
+  if (!Array.isArray(said)) return []
+  const short = said
+    .slice(0, STYLE_ADDRESSES.count)
+    .filter((u): u is string => typeof u === 'string' && u.length < STYLE_ADDRESSES.chars)
+  return [...new Set(short.map((u) => u.split(/[?#]/, 1)[0]))]
+}
 
 export type Served =
   | { ok: true; body: Buffer; type: string }

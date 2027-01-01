@@ -15,6 +15,7 @@ export default defineConfig({
           'transcript-worker': resolve('src/main/transcript-worker.ts'),
           'store-read-worker': resolve('src/main/store-read-worker.ts'),
           'git-read-worker': resolve('src/main/git-read-worker.ts'),
+          'invoice-zip-worker': resolve('src/main/invoice-zip-worker.ts'),
           'stall-watch-worker': resolve('src/main/stall-watch-worker.ts'),
           'sim-input-worker': resolve('src/main/sim-input-worker.ts')
         },
@@ -35,6 +36,7 @@ export default defineConfig({
           // login-offer: the saved-login offer above a page (main/login-hand.ts).
           pane: resolve('src/preload/pane.ts'),
           'login-offer': resolve('src/preload/login-offer.ts'),
+          'http-auth': resolve('src/preload/http-auth.ts'),
           'user-app': resolve('src/preload/user-app.ts')
         }
       }

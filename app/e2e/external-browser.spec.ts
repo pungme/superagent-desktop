@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { createServer, Server } from 'http'
 import type { AddressInfo } from 'net'
 import { execSync, spawn } from 'child_process'
-import { NO_KEYCHAIN, standIn } from './stand-in'
+import { NO_KEYCHAIN, pressAsk, standIn } from './stand-in'
 
 /**
  * A project whose agent browses in the user's real Brave: pick it, then drive it
@@ -218,7 +218,7 @@ test('the browser stays live while the agent waits for you', async () => {
   await expect(card).toContainText('Log in on the page')
   await window.waitForTimeout(800)
   expect(await attached()).toBe(before)
-  await card.getByRole('button', { name: 'Done' }).click()
+  await pressAsk(card.getByRole('button', { name: 'Done' }))
   await pending
 })
 

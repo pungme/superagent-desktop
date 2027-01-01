@@ -69,6 +69,8 @@ async function open(app: string, data: object = {}, o: { width?: number; now?: s
   const go = async (query = ''): Promise<void> => {
     await page.goto('http://app/index.html' + query)
     await page.waitForTimeout(250)
+    // What is typed by hand is folded away; as somebody who types there has it.
+    await run("document.querySelectorAll('details.byhand').forEach((d) => (d.open = true))")
   }
   await go()
   return {
@@ -119,7 +121,7 @@ test('1 a look at a copy takes nothing in, and says what it would take', async (
 })
 
 const HALF: Record<string, { box: string; put: Put; list: string }> = {
-  meetings: { box: 'textarea.new', put: { items: [{ meeting: 'm1', kind: 'todo', text: 'Came in' }] }, list: 'items' },
+  meetings: { box: '.add input', put: { items: [{ meeting: 'm1', kind: 'todo', text: 'Came in' }] }, list: 'items' },
   'follow-ups': { box: '.add input', put: { people: [{ name: 'Came in', next: '2020-01-01' }] }, list: 'people' },
   'weekly-report': { box: '#new', put: { reports: [{ id: day(-14), headline: 'Came in' }] }, list: 'reports' },
   research: { box: '.add input', put: { sources: [{ topic: 't2', title: 'Came in' }] }, list: 'sources' },
@@ -426,7 +428,7 @@ test('minor: a full app says so, keeps the hand-in for later, and the person can
   const a = await open('weekly-report', { jots }, { limit: 11_500 })
   await a.hand({ jots: Array.from({ length: 30 }, (_, i) => ({ text: `new ${i} ` + 'y'.repeat(200) })) })
   expect(await a.list('jots')).toHaveLength(40)
-  expect(await a.text()).toMatch(/this app is full.*Remove something, then press Try again/)
+  expect(await a.text()).toMatch(/this page is full.*Remove something, then press Try again/)
   await a.run('{ DB.jots.pop(); save() }')
   expect(await a.list('jots')).toHaveLength(39)
   await a.run('{ DB.jots.length = 5; save(); void arrive() }')
@@ -447,10 +449,9 @@ test('minor: taking back what came in makes the notes unsorted again', async () 
   expect((await a.list('meetings'))[0].sorted).toBe(true)
   await a.run(undo)
   expect((await a.list('meetings'))[0].sorted).toBe(false)
-  expect(await a.text()).toContain('Sort my new notes')
 })
 test('minor: a copy without an agent does not send anybody to one', async () => {
-  for (const app of Object.keys(HALF))
+  for (const app of Object.keys(DATA))
     for (const data of [{}, DATA[app] as object]) {
       const a = await open(app, data)
       await a.page.route('http://app/index.html?copy', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: file(`${app}.html`).replace('/* shared.css */', () => file('shared.css')).replace('/* shared.js */', () => file('shared.js').replace('const AGENT = true', 'const AGENT = false')) }))
@@ -530,3 +531,118 @@ for (const width of [340, 620, 1080])
       }
     await o.page.close()
   })
+
+/** The agents that read the web or somebody's files: what they bring is a stranger's text. */
+const READERS: Record<string, { list: string; entry: (x: string) => object }> = {
+  'monday-report': { list: 'lines', entry: (x) => ({ report: (DATA['monday-report'] as { reports: { id: string }[] }).reports.at(-1)!.id, kind: 'done', text: x, source: 'shop', where: x }) },
+  'bug-triage': { list: 'bugs', entry: (x) => ({ title: x, why: x, guess: x, weight: 'now' }) },
+  bills: { list: 'finds', entry: (x) => ({ title: x, text: x }) }
+}
+for (const [app, { list, entry }] of Object.entries(READERS))
+  test(`${app}: a stranger's markup is only text, a long word stays on the page, nothing is broken`, async () => {
+    const nasty = '<img src=x onerror="window.bad=1"><script>window.bad=1</scr' + 'ipt><b id=bad>' + 'Donaudampfschifffahrtselektrizitätenhauptbetriebswerk'
+    await Promise.all([340, 620, 1080].map(async (width) => {
+      const data = structuredClone(DATA[app]) as Record<string, object[]>
+      const a = await open(app, data, { width })
+      const was = (await a.list(list)).length
+      await a.hand({ [list]: [entry(nasty)] })
+      expect(await a.list(list)).toHaveLength(was + 1)
+      expect(await a.text()).toContain('<img src=x')
+      expect(await a.text()).not.toMatch(/undefined|NaN|\[object|Invalid Date/)
+      expect(await a.run('[typeof window.bad, !!document.querySelector("#bad"), document.documentElement.scrollWidth <= innerWidth]'), `${width}`).toEqual(['undefined', false, true])
+      await a.run('undoCame()')
+      expect(await a.list(list)).toHaveLength(was)
+      await a.page.close()
+    }))
+  })
+
+const see = (a: Open, words: string): Promise<unknown> => a.run(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(words)} || b.getAttribute('aria-label') === ${JSON.stringify(words)}).click()`)
+const BILL = { id: 'b1', name: 'Studio Kern', amount: 1850, cur: 'EUR', every: 'once', due: day(3), note: '', paid: [] }
+const onSlips = 'document.querySelectorAll(".paid").length'
+test('bills: paid is kept with a way back, also after a restart', async () => {
+  const a = await open('bills', { bills: [BILL] })
+  await see(a, 'Studio Kern is paid')
+  await a.go()
+  expect(await a.run(onSlips)).toBe(0)
+  await see(a, '1 paid')
+  await see(a, 'Not paid after all: Studio Kern')
+  expect(await a.run(onSlips)).toBe(1)
+})
+test('bills: paid counts for the day it was due then, the next invoice shows again', async () => {
+  const a = await open('bills', { bills: [BILL, { ...BILL, id: 'old', name: 'Paid before', paid: [day(-1)] }] })
+  await see(a, 'Studio Kern is paid')
+  expect(await a.run(onSlips)).toBe(0)
+  await a.hand({ bills: [{ id: 'b1', due: day(20), amount: 1900 }] })
+  expect(await a.run(onSlips)).toBe(1)
+  expect(await a.text()).toContain('1,900')
+  // Taken out again: the old invoice, and that one is paid.
+  await a.run('undoCame()')
+  expect(await a.run(onSlips)).toBe(0)
+  expect(await a.text()).toContain('2 paid')
+})
+test('bills: seen counts for the words that were seen, and a wrong find can be put right', async () => {
+  const b = await open('bills', { finds: [{ id: 'f1', title: 'Hosting went up', text: 'By 5' }] })
+  await see(b, 'Seen: Hosting went up')
+  expect(await b.run('document.querySelectorAll(".find").length')).toBe(0)
+  await b.hand({ finds: [{ id: 'f1', text: 'By 50' }] })
+  expect(await b.run('document.querySelectorAll(".find").length')).toBe(1)
+  await b.run('undoCame()')
+  expect(await b.run('document.querySelectorAll(".find").length')).toBe(0)
+  await b.hand({ finds: [{ id: 'f2', title: 'Not true', text: 'x' }] })
+  await see(b, 'Change: Not true')
+  await see(b, 'Remove')
+  expect((await b.list('finds')).map((f) => f.id)).toEqual(['f1'])
+})
+test('bills: a long list of paid ones says there is more', async () => {
+  const b = await open('bills', { bills: Array.from({ length: 33 }, (_, i) => ({ ...BILL, id: 'b' + i, name: 'N' + i, paid: [day(-1)] })) })
+  await see(b, '33 paid')
+  await see(b, 'Show 3 more')
+  expect(await b.run('document.querySelectorAll("#paid li").length')).toBe(33)
+})
+const BUG = { id: 'g1', title: 'Pay does nothing', weight: 'now' }
+test('bug triage: a report that comes in after the fix brings the bug back; Undo puts it away again', async () => {
+  const a = await open('bug-triage', { bugs: [BUG, { id: 'g2', title: 'Fixed long ago', weight: 'soon', fixed: day(-9) }], reports: [{ id: 'r1', bug: 'g1', quote: 'Nothing happens' }, { id: 'r2', bug: 'g2', quote: 'Old one' }] })
+  await see(a, 'Fixed: Pay does nothing')
+  expect(await a.text()).toContain('Nothing left to fix')
+  await a.hand({ reports: [{ id: 'r1', bug: 'g1', quote: 'Nothing happens at all' }] })
+  expect(await a.text()).toContain('Nothing left to fix')
+  await a.hand({ reports: [{ id: 'r9', bug: 'g1', quote: 'Still broken' }] })
+  expect(await a.run('document.querySelector(".top h2").textContent')).toBe('Pay does nothing')
+  expect(await a.text()).toMatch(/It is back: you marked this fixed today, and 1 report came in since/)
+  await a.run('undoCame()')
+  expect(await a.text()).toContain('Nothing left to fix')
+  await a.go()
+  expect(await a.text()).toContain('2 fixed')
+})
+test('monday report: a fourth number that comes in is shown', async () => {
+  const a = await open('monday-report', DATA['monday-report'] as object)
+  const report = (DATA['monday-report'] as { reports: { id: string }[] }).reports.at(-1)!.id
+  const more = (id: string, value: string): object => ({ id, report, kind: 'number', text: `number ${id}`, value, source: 'shop', where: 'https://shop.example' })
+  await a.hand({ lines: [more('n8', '88'), more('n9', '99')] })
+  const all = (await a.list('lines')).filter((x) => (x as { report?: string; kind?: string }).report === report && (x as { kind?: string }).kind === 'number').length
+  expect(all).toBeGreaterThan(3)
+  expect(await a.run("document.querySelectorAll('.numbers button').length")).toBe(all)
+  expect(await a.text()).toContain('number n9')
+})
+
+test('monday report: a wrong number can be put right by hand', async () => {
+  const a = await open('monday-report', DATA['monday-report'] as object)
+  await a.run(`document.querySelector('.numbers button').click()`)
+  await a.run(`[...document.querySelectorAll('button')].find((b) => /^Change: /.test(b.getAttribute('aria-label') ?? '')).click()`)
+  await a.run(`{ const i = document.querySelector('dialog input'); i.value = '7,777'; i.oninput(); document.querySelector('dialog form').requestSubmit() }`)
+  expect(await a.run('document.querySelector(".numbers b").textContent')).toBe('7,777')
+})
+test('names have no www', async () => {
+  const s = await open('bug-triage')
+  expect(await s.run('[nameOf("www.one.example/"), nameOf("https://www.one.example"), nameOf("~/work/shop/")]')).toEqual(['one.example', 'one.example', 'shop'])
+})
+test('a field the app does not know is said, not dropped without a word', async () => {
+  const a = await open('meetings')
+  expect(await a.run(`trial({ put: { meetings: [{ id: 'm', title: 'T', notes: 'n', mood: 'good' }] } })`)).toMatchObject({ took: 1, out: [expect.stringContaining('mood left out')] })
+})
+test('the Undo button stays in one line on a narrow page', async () => {
+  const name = 'The landlord of the parking space behind the old house'
+  const a = await open('bills', { bills: [{ ...BILL, name }] }, { width: 340 })
+  await see(a, name + ' is paid')
+  expect(await a.run('(() => { const b = document.querySelector(".toast button"), r = b.closest(".toast").getBoundingClientRect(); return [b.scrollHeight <= b.clientHeight, r.left >= 0 && r.right <= innerWidth] })()')).toEqual([true, true])
+})

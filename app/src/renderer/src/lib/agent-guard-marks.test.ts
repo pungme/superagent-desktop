@@ -6,15 +6,14 @@ import { describe, expect, it } from 'vitest'
 // widen its own powers (shared/self-guard.ts). A component that calls one of these APIs draws a
 // control an agent could press (the Terminal's shell too: termWrite types into the person's own pty): it must carry the mark (data-agent-off) or the page must be sealed.
 const CALLS =
-  /resolveGuardrailAsk|resolveAsk\(|asksAnswer\(|requestLoginApproval|setComputerUse\(|setPermissionMode\(|conductorAutoAllow|remoteSetEnabled|browsersImport|conductorAnswer|conductorBulkAnswer|hooksInstall|companionPairDecide|todayAsk|skillsAddInstall|conductorRuleAction|loginsSave|termWrite|termCreate|keysAnswer|keysCancel|keysRemove|keysDisallow|routinesSetEnabled|routinesRunNow/
+  /resolveGuardrailAsk|resolveAsk\(|asksAnswer\(|requestLoginApproval|setComputerUse\(|setPermissionMode\(|conductorAutoAllow|remoteSetEnabled|browsersImport|conductorAnswer|conductorBulkAnswer|hooksInstall|companionPairDecide|todayAsk|skillsAddInstall|conductorRuleAction|loginsSave|termWrite|termCreate|keysAnswer|keyUseAnswer|answerKeyUse|keysCancel|keysRemove|keysDisallow|keysAllowHour|keysEndHour|apple(?:ChooseKey|TakeKey|Connect|Share|Disconnect)\b|routinesSetEnabled|routinesRunNow|cove\.inbox\b/
 const LOGIC_ONLY = new Set(['state.ts'])
 // Files whose controls are covered elsewhere: the page is sealed whole by Settings (data-agent-sealed,
 // every section except general / keyboard / statistics / about), or the buttons are drawn by a marked child.
 const COVERED_ELSEWHERE = new Set([
   'components/ConductorRules.tsx', // Settings → Conductor, sealed page
   'components/LoginsSettings.tsx', // Settings → Logins, sealed page
-  'components/SkillsPanel.tsx', // Settings → Skills, sealed page
-  'components/ConductorPanel.tsx' // Allow / Deny and ask options are PermissionButtons / ConductorCardAsk (marked)
+  'components/SkillsPanel.tsx' // Settings → Skills, sealed page
 ])
 
 function walk(dir: string, out: string[] = []): string[] {

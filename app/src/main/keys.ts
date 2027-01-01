@@ -1,20 +1,33 @@
 import { app, clipboard, ipcMain, shell } from 'electron'
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { changedSince, filesNamed } from './asked-files'
-import { askSecure, dropGrants, dropSecureAsks, QUESTION_MS } from './secure-ask'
+import { askSecure, dropGrants, dropSecureAsks, openOn, QUESTION_MS } from './secure-ask'
 import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
-import { sameStamp, stampOf, standingFor, type Stamp } from './key-always'
+import {
+  endHour,
+  endHoursOf,
+  endHoursOfKey,
+  giveHour,
+  hourLeft,
+  hoursOfKey,
+  onHoursChanged
+} from './key-hour'
+import { replaceable } from './key-place'
+import { sameStamp, stampOf, standingFor, wideHash, type Stamp } from './key-always'
 import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
-import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
+import { OwnKeyVault } from './own-key-vault'
+import { hookBus, requestKeyUseApproval, resolveKeyHour, TOOL_WAIT_MS } from './hooks'
+import { isWatchTurn } from './watch-turn'
+import { isKnownIncognito } from './incognito-ids'
 import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
 import { callerAllowed, npmCodexChild } from './peer-pid'
 import { joinPath } from './platform-shell'
@@ -32,12 +45,14 @@ import {
   ENV_NAME,
   envLine,
   envRefused,
+  HOUR_NOTE,
   KEYS_PER_ASK,
   refusedCommand,
   runsScript,
   templateProblem,
   tidyValue,
   useNote,
+  shortUse,
   usePreview,
   valueProblem,
   visible,
@@ -48,8 +63,10 @@ import {
   type KeyAskView,
   type KeyCheck,
   type KeyItemView,
+  type KeyMeta,
   type KeyUse
 } from '../shared/keys'
+import { watchSecretWhy } from '../shared/watch-message'
 
 /**
  * Keys an agent needs and never sees. ask_for_key puts a box in the chat; the person pastes there;
@@ -73,10 +90,47 @@ function vault(): KeyVault {
   ))
 }
 
+let theOwn: OwnKeyVault | null = null
+function ownVault(): OwnKeyVault {
+  return (theOwn ??= new OwnKeyVault(join(app.getPath('userData'), 'own-keys.vault'), cipher))
+}
+
 /** Keys written to files since the app started: hidden from tool answers too, never kept. */
 let fileForms: string[] = []
 
 const changed = (): void => broadcastToWindows('keys:changed', null)
+
+/**
+ * The keys Superagent uses itself (apple-key.ts), in a file of their own: no tool below reaches it.
+ * null while the Keychain key is not there.
+ */
+export function ownKeys(): Pick<
+  OwnKeyVault,
+  'ownFor' | 'ownList' | 'putOwn' | 'shareOwn' | 'dropOwnFor'
+> | null {
+  return ownVault().ready() ? ownVault() : null
+}
+export const ownKeysChanged = changed
+let ownGone: (workspaceIds: string[]) => void = () => undefined
+/** Told when one is deleted in Settings. */
+export function onOwnKeyDeleted(fn: (workspaceIds: string[]) => void): void {
+  ownGone = fn
+}
+
+/** The own ones as Settings lists them, without a value. */
+const ownMeta = (): KeyMeta[] =>
+  ownVault()
+    .ownList()
+    .map((k) => ({
+      id: k.id,
+      name: `App Store Connect ${k.keyId}`,
+      workspaceId: k.workspaceIds[0],
+      shape: 'PEM key',
+      createdAt: k.createdAt,
+      updatedAt: k.createdAt,
+      useCount: 0,
+      own: k.workspaceIds
+    }))
 
 // --- The box ----------------------------------------------------------------
 
@@ -179,7 +233,11 @@ function announce(a: KeyAsk, again = false): void {
 }
 
 function close(a: KeyAsk, outcome: Outcome | null): void {
-  broadcastToWindows('guardrail:resolved', { requestId: a.id })
+  broadcastToWindows('guardrail:resolved', {
+    requestId: a.id,
+    // Taken away with its chat: nobody answered.
+    ...(outcome ? { outcome: outcome.saved.length ? 'approved' : 'denied', by: 'desktop' } : {})
+  })
   hookBus.emit('approval-end', {
     requestId: a.id,
     outcome: outcome?.saved.length ? 'approved' : 'denied',
@@ -259,7 +317,9 @@ export async function answerKeyAsk(id: string, raw: KeyAnswer): Promise<KeyAnswe
         if (i.dest.kind === 'kept') {
           vault().put(ask.workspaceId, i.name, value)
           // A yes nobody has used yet was for the key before this one.
-          dropGrants(vault().find(ask.workspaceId, i.name)!.id)
+          const { id } = vault().find(ask.workspaceId, i.name)!
+          dropGrants(id)
+          endHoursOfKey(id)
           audit(
             ask.chatId,
             `🔑 You saved the key “${i.name}”. Superagent keeps it encrypted, and agents use it only in commands you allow`
@@ -343,7 +403,7 @@ function clearPasted(values: string[]): void {
 }
 
 /** The file it was chosen from, when the person asked and it still holds exactly this key. */
-async function toTrash(paths: string[], values: string[]): Promise<void> {
+export async function toTrash(paths: string[], values: string[]): Promise<void> {
   for (const p of paths.slice(0, KEYS_PER_ASK)) {
     try {
       if (typeof p !== 'string' || !isAbsolute(p) || statSync(p).size > 1024 * 1024) continue
@@ -561,6 +621,7 @@ export function registerKeyTools(
       if (!says) return text('Not run: say in what_for what this is for.')
       const uses: KeyUse[] = []
       const ids: string[] = []
+      const saved: number[] = []
       for (const k of keys) {
         const rec = vault().find(ctx.workspaceId, k.key)
         if (!rec)
@@ -580,6 +641,7 @@ export function registerKeyTools(
           if (no) return text(`Not run: ${no}.`)
         }
         ids.push(rec.id)
+        saved.push(rec.updatedAt)
         uses.push({
           key: rec.name,
           as: k.give_as,
@@ -647,87 +709,162 @@ export function registerKeyTools(
       const preview = usePreview(uses, found, cwd)
       // Taken now, as the card shows it: code that changes while it is up is not what "Always" is for.
       const standsFor = (): ReturnType<typeof standingFor> =>
-        vault().guarded()
-          ? standingFor(
-              hash,
-              found,
-              cwd,
-              agentDirs,
-              (n) => findProgram(n, path, folder),
-              uses.map((use) => ({
-                use,
-                value: vault().find(ctx.workspaceId, use.key)?.value ?? ''
-              }))
-            )
-          : { no: 'It can’t be always allowed: Superagent can’t reach the Keychain on this Mac.' }
+        standingFor(
+          hash,
+          found,
+          cwd,
+          agentDirs,
+          (n) => findProgram(n, path, folder),
+          uses.map((use) => ({
+            use,
+            value: vault().find(ctx.workspaceId, use.key)?.value ?? ''
+          }))
+        )
       const standing = standsFor()
       const codeAsShown = (): boolean => {
         const now = standsFor()
         return 'no' in standing || (!('no' in now) && now.hash === standing.hash)
       }
+      const loose = found.some((c) => replaceable(c.path))
+      // The kind this card offers: pinned wherever that can be told, and never both.
+      const wide = 'no' in standing
+      const mark = wide ? wideHash(found, uses, cwd) : standing.hash
+      const kind = wide ? 'wide' : standing.script ? 'script' : 'program'
+      // Work an Apple Watch message started: a kept yes does not count, and this one is not kept.
+      const watch = isWatchTurn(ctx.chatId)
+      const secret = isKnownIncognito(ctx.chatId)
+      const offered = !watch && !secret && vault().guarded()
       const card = {
-        note: useNote(uses, script || !!cwd || files),
+        note: useNote(uses, script || !!cwd || files, loose),
         says,
-        ...('no' in standing ? { noAlways: standing.no } : { always: alwaysNote(standing.script) })
+        ...(offered
+          ? { always: alwaysNote(kind) }
+          : {
+              noAlways: watch
+                ? 'Always allow is off here: a message from your Apple Watch started this work, so each use asks.'
+                : secret
+                  ? 'Always allow is off in an incognito chat: it would keep this command after the chat.'
+                  : 'Always allow is off: Superagent can’t reach the Keychain on this Mac, so it could not be kept safe.'
+            }),
+        ...(!watch && !secret ? { hour: HOUR_NOTE } : {}),
+        short: shortUse(uses, found, cwd, {
+          home: homedir(),
+          project: getWorkspacePath(ctx.workspaceId) ?? '',
+          code: script || !!cwd || files,
+          loose,
+          ...(!watch && !secret ? { hour: true } : {}),
+          ...(offered ? { always: kind } : {})
+        })
       }
-      const always = (): boolean => {
-        if ('no' in standing) return false
+      // The words of the command and nothing of its code, as a wide Always, but for this conversation.
+      const hourOf = { chatId: ctx.chatId, keys: ids, mark: wideHash(found, uses, cwd) }
+      // At the press, and only for the code its card was drawn for: what changes after that is the hour's to cover.
+      const missed = (button: string): void =>
+        audit(
+          ctx.chatId,
+          `🔑 The key ${names}: “${button}” did not count for ${short}: its program, code or files, or the key, changed while the card was open`
+        )
+      const once = (): boolean => {
+        const still = same()
+        if (!still) missed('Allow once')
+        return still
+      }
+      const hour = (): boolean => {
+        if (watch || isKnownIncognito(ctx.chatId)) return false
+        if (!same()) {
+          missed('Allow for 1 hour')
+          return false
+        }
+        giveHour({
+          ...hourOf,
+          workspaceId: ctx.workspaceId,
+          label: preview.split('\n').slice(1).join('\n')
+        })
+        audit(
+          ctx.chatId,
+          `🔑 The key ${names}: for one hour ${short} runs without asking in this conversation, also when its code or files change`
+        )
+        return true
+      }
+      // At the press too, also after the call had ended, and only for the code its card was drawn for. Kept or not,
+      // everyone is told what happened.
+      const always = (): 'always' | 'once' | 'changed' => {
+        if (watch || isKnownIncognito(ctx.chatId)) return 'once'
+        if (!same()) {
+          missed('Always allow')
+          return 'changed'
+        }
         const what = createHash('sha256').update(preview).digest('hex')
         try {
           // Settings shows all of it, as the card did: two commands that differ at the end look different.
-          vault().allow(ids, standing.hash, what, preview.split('\n').slice(1).join('\n'))
+          vault().allow(ids, mark, what, preview.split('\n').slice(1).join('\n'), wide)
         } catch {
           // Not written: it was for this once.
         }
         changed()
-        const kept = vault().isAllowed(ids, standing.hash)
+        const kept = vault().isAllowed(ids, mark, wide)
         audit(
           ctx.chatId,
           kept
-            ? `🔑 The key ${names}: from now on ${short} runs without asking`
+            ? `🔑 The key ${names}: from now on ${short} runs without asking${wide ? ', also when its code or files change' : ''}`
             : `🔑 The key ${names}: “Always allow” for ${short} could not be saved, so it asks again next time`
         )
-        return kept
+        return kept ? 'always' : 'once'
       }
+      // The keys the card was drawn for: one pasted over since is another key, under the same id.
+      const sameKeys = (): boolean =>
+        ids.every((id, i) => {
+          const r = vault().find(ctx.workspaceId, uses[i].key)
+          return r?.id === id && r.updatedAt === saved[i]
+        })
       const same = (): boolean => {
         try {
-          return (
-            commandHash(found, uses, cwd) === hash &&
-            codeAsShown() &&
-            ids.every((id, i) => vault().find(ctx.workspaceId, uses[i].key)?.id === id)
-          )
+          return commandHash(found, uses, cwd) === hash && codeAsShown() && sameKeys()
         } catch {
           return false // the program is gone
         }
       }
-      const before = !('no' in standing) && vault().isAllowed(ids, standing.hash)
-      const answer = before
+      // A wide yes still counts once the command can be pinned. A pinned one never stands in for a wide one.
+      const widely = vault().isAllowed(ids, hourOf.mark, true)
+      const stands = (): boolean =>
+        !watch && (vault().isAllowed(ids, hourOf.mark, true) || (!wide && vault().isAllowed(ids, mark)))
+      const before = stands()
+      const inHour = !watch && !secret && !before && hourLeft(hourOf) > 0
+      const said = before
         ? ('always' as const)
-        : await askSecure(
+        : inHour
+          ? ('hour' as const)
+          : await askSecure(
             {
               chatId: ctx.chatId,
               workspaceId: ctx.workspaceId,
               // The card's own words too, but not what the agent says it is for: that is no part of what runs.
+              // An unused yes from other work is not one for the Watch's either.
               // The code beside a script counts: changed while the card is up, it is another question.
-              mark: `key ${'no' in standing ? hash : standing.hash} ${ids.join(',')} ${preview}`,
+              mark: `${watch ? 'watch ' : ''}key ${'no' in standing ? hash : standing.hash} ${ids.map((id, i) => `${id}@${saved[i]}`).join(',')} ${preview}`,
               refs: ids,
               open: (signal, life) =>
-                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, life),
+                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, {
+                  ...life,
+                  ...(watch ? { why: watchSecretWhy('key') } : secret ? {} : { onHour: hour, onAlways: always }),
+                  onOnce: once
+                }),
               about: `the use of ${names} in ${short}`,
               thenCall: 'Call run_with_key again with exactly the same keys and commands.',
               signed: true,
-              onAlways: always,
-              still: same
+              still: same,
+              void: () => !sameKeys()
             },
             extra.signal,
             USE_WAIT_MS
           )
+      const answer = watch && (said === 'always' || said === 'hour') ? 'once' : said
       if (answer === 'cancelled') return text('Not run: the call was cancelled.')
       if (answer === 'full')
         return text('Not run: this chat already has several such questions open. Wait for those.')
       if (answer === 'waiting')
         return text(
-          `Not run yet: nobody has answered. The question stays open on the Mac and on the person's phone, ${Math.round(QUESTION_MS / 60_000)} minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
+          `Not run yet: nobody has answered. The question stays open ${openOn(ctx.chatId)}, ${Math.round(QUESTION_MS / 60_000)} minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
         )
       if (answer === 'deny') {
         audit(ctx.chatId, `🔑 Did not use the key ${names}: you said no to ${short}`)
@@ -735,23 +872,26 @@ export function registerKeyTools(
           `Not run: the person said no. Do not ask again for this; carry on without it or ask them what to do.`
         )
       }
+      const swapped =
+        'Not run: the program changed while the question was open, or a file the command names or the key did. Call again.'
+      if (answer === 'changed') return text(swapped)
       // Which files run, for a yes nobody is there to give: compared again after each command.
-      const pinned = answer === 'always' && !('no' in standing) ? standing : null
+      const pinned = answer === 'always' && !widely && !('no' in standing) ? standing : null
       const stamp = (): Stamp | null => pinned && stampOf(found, cwd, pinned)
       const stamped = stamp()
       // What they said yes to is what runs: a program swapped while the card was open is another program.
-      if (!same())
-        return text(
-          'Not run: the program changed while the question was open, or a file the command names or the key did. Call again.'
-        )
+      if (!same()) return text(swapped)
       if (extra.signal.aborted) return text('Not run: the call was cancelled.')
-      if (pinned && !before) always()
+      // One that could not be kept came back as a yes for this once, and those run to their end.
+      const byAlways = answer === 'always'
       const values = ids.map((id, i) => {
         const r = vault().find(ctx.workspaceId, uses[i].key)
         return r?.id === id ? r.value : null
       })
       if (values.some((v) => v === null)) return text('Not run: that key was just removed.')
-      const until = Date.now() + (timeout_seconds ?? 60) * 1000
+      const hourly = answer === 'hour'
+      const time = (timeout_seconds ?? 60) * 1000
+      const until = Date.now() + (hourly ? Math.min(time, hourLeft(hourOf)) : time)
       const out: string[] = []
       for (const c of found) {
         const left = until - Date.now()
@@ -759,6 +899,15 @@ export function registerKeyTools(
         if (left < 500 || extra.signal.aborted) {
           out.push('(not run: the time was up)')
           continue
+        }
+        // Over, or taken back in Settings, while the one before it ran.
+        if (hourly && !hourLeft(hourOf)) {
+          out.push('(not run: the hour the person allowed is over)')
+          break
+        }
+        if (byAlways && !stands()) {
+          out.push('(not run: the person took back “Always allow” for this, or the key was changed)')
+          break
         }
         // A step before this one had time to run: what the person saw named is still what is there.
         const other = out.length > 1 ? changedSince(named) : null
@@ -798,7 +947,7 @@ export function registerKeyTools(
       changed()
       audit(
         ctx.chatId,
-        `🔑 Used the key ${names} in ${short} (${before ? 'you always allow it' : 'you allowed it'})`
+        `🔑 Used the key ${names} in ${short} (${before ? 'you always allow it' : inHour ? 'you allowed it for an hour' : 'you allowed it'})`
       )
       return text(out.join('\n'))
     }
@@ -829,7 +978,7 @@ function realName(p: string): string {
 
 export function registerKeyIpc(): void {
   setKeyScrub((t) => {
-    const f = theVault?.hidden() ?? []
+    const f = [...(theVault?.hidden() ?? []), ...(theOwn?.hidden() ?? [])]
     const a = f.length ? hideForms(t, f) : t
     return fileForms.length ? hideForms(a, fileForms) : a
   })
@@ -846,10 +995,30 @@ export function registerKeyIpc(): void {
   })
   handle('keys:answer', (id: string, a: KeyAnswer) => answerKeyAsk(id, a))
   handle('keys:cancel', (id: string) => cancelKeyAsk(id))
-  handle('keys:list', () => (vault().ready() ? vault().list() : []))
+  handle('keys:list', () =>
+    vault().ready()
+      ? [...ownMeta(), ...vault()
+          .list()
+          .map((k) => {
+            const hours = hoursOfKey(k.id).map(({ chatId, ...h }) => ({
+              ...h,
+              chat: getChat(chatId)?.title ?? ''
+            }))
+            return hours.length ? { ...k, hours } : k
+          })]
+      : []
+  )
+  handle('keys:allow-hour', (requestId: string, shown: string) =>
+    resolveKeyHour(String(requestId), String(shown))
+  )
+  handle('keys:end-hour', (hourId: string) => endHour(String(hourId)))
+  onHoursChanged(changed)
   handle('keys:remove', (id: string) => {
-    const ok = vault().remove(id)
+    const projects = ownVault().removeOwn(id)
+    if (projects.length) ownGone(projects)
+    const ok = projects.length > 0 || vault().remove(id)
     dropGrants(id)
+    endHoursOfKey(id)
     changed()
     return ok
   })
@@ -861,6 +1030,7 @@ export function registerKeyIpc(): void {
   })
   onDeskGone((chatId) => {
     dropSecureAsks(chatId)
+    endHoursOf(chatId)
     for (const a of theVault
       ?.asks()
       .filter((x) => x.chatId === chatId || x.workspaceId === chatId) ?? []) {
@@ -884,5 +1054,11 @@ function openAsks(): KeyAsk[] {
 
 /** After a start: boxes left open are open again (what was typed in them is not: it was never kept). */
 export function restoreKeyAsks(): void {
+  // The scrub knows only what was opened, and nothing else may open this one before an agent's first tool answer.
+  try {
+    ownVault().ready()
+  } catch {
+    // The agents' keys are hidden all the same.
+  }
   if (vault().ready()) for (const a of openAsks()) announce(a, true)
 }

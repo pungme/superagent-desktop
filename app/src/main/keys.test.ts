@@ -213,7 +213,7 @@ describe('Always allow', () => {
     const v = await box()
     await paste(v, text, v.items[0].checks.map((c) => c.code)); await asked
   }
-  type Kept = { id: string; allowed?: { id: string; label: string }[] }[]
+  type Kept = { id: string; allowed?: { id: string; label: string; wide?: true }[] }[]
   /** The call stands at a card: said no to, so the next one starts clean. */
   const asks = async (r: Promise<string>): Promise<boolean> => {
     const first = await Promise.race([r.then(() => 'ran'), gate().then(() => 'card', () => 'none')])
@@ -260,6 +260,54 @@ describe('Always allow', () => {
     // Still only this chat's own agent.
     expect(await (await agent('c2')).call('run_with_key', PLAIN)).toContain("only this chat's own agent")
     nowhere()
+  })
+
+  it('an incognito chat keeps no Always: it would write its command down; one given before still counts', async () => {
+    ;(await import('./incognito-ids')).noteIncognito('c1')
+    const a = await agent()
+    await keep(a)
+    const allowed = async (): Promise<unknown[]> => (await ipc<Kept>('keys:list'))[0].allowed ?? []
+    const r = a.call('run_with_key', PLAIN)
+    // Also when the window answers Always all the same.
+    const g = (await answer(true, true)) as unknown as { card: { always?: string; noAlways?: string } }
+    expect(g.card.always).toBeUndefined()
+    expect(g.card.noAlways).toContain('incognito')
+    expect(await r).toContain('ended with 7')
+    expect(await allowed()).toEqual([])
+    expect(await asks(a.call('run_with_key', PLAIN))).toBe(true)
+
+    // The same command in an ordinary chat of the project: kept as always, and then it counts here too.
+    h.pid = 88
+    const c2 = (await agent('c2')).call('run_with_key', PLAIN)
+    const o = (await answer(true, true)) as unknown as { card: { always?: string } }
+    expect(o.card.always).toContain('this exact command')
+    expect(await c2).toContain('ended with 7')
+    expect(await allowed()).toHaveLength(1)
+    h.pid = 77
+    expect(await a.call('run_with_key', PLAIN)).toContain('ended with 7')
+  })
+
+  it('nobody answers: the phone is named in an ordinary chat, never in an incognito one', async () => {
+    ;(await import('./incognito-ids')).noteIncognito('c1')
+    const late = async (chat: string, pid: number): Promise<string> => {
+      h.pid = pid
+      const a = await agent(chat)
+      if (chat === 'c1') await keep(a)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const r = a.call('run_with_key', PLAIN)
+        for (let i = 0; i < 2000 && !openGate(); i++) await new Promise((ok) => setImmediate(ok))
+        done.add((openGate() as { requestId: string }).requestId)
+        await vi.advanceTimersByTimeAsync(151_000)
+        return await r
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+    const secret = await late('c1', 77)
+    expect(secret).toContain('stays open on the Mac, 15 minutes in all')
+    expect(secret).not.toContain('phone')
+    expect(await late('c2', 88)).toContain("on the Mac and on the person's phone, 15 minutes in all")
   })
 
   it('a script: asks again when it or the code beside it changes, not for what it writes', async () => {
@@ -328,6 +376,13 @@ describe('Always allow', () => {
   const put = (p: string, t: string): void => { const f = join(h.proj, p); mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, t) }
   const cmd = (...c: string[]): object => ({ what_for: 'x', keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }], commands: [c] })
   type Card = { always?: string; noAlways?: string }
+  /** The wide kind, in its own words, and kept as that. */
+  const isWide = async (card: Card, where = ''): Promise<void> => {
+    expect(card.always, where).toContain('even when its code or files change. An agent that can edit them can then use the key without asking')
+    expect(card.noAlways, where).toBeUndefined()
+    const all = (await ipc<Kept>('keys:list'))[0].allowed!
+    expect(all[all.length - 1].wide, where).toBe(true)
+  }
   const always = async (a: Awaited<ReturnType<typeof agent>>, c: object): Promise<{ card: Card; out: string }> => {
     const r = a.call('run_with_key', c)
     const g = (await answer(true, true)) as unknown as { card: Card }
@@ -363,7 +418,7 @@ describe('Always allow', () => {
     ['/usr/bin/cksum exec', () => {}, () => ['/usr/bin/cksum', 'exec', '--', at('in.txt')]]
   ]
   for (const [name, setup, c] of behind) {
-    it(`review 9, ${name}: the file behind -- changed after Always, it asks again`, async () => {
+    it(`review 9, ${name}: the file behind -- changed after Always, it asks again unless the card said it may change`, async () => {
       const a = await agent()
       await keep(a, TOKEN)
       setup()
@@ -372,8 +427,10 @@ describe('Always allow', () => {
       expect((r.card as { note?: string }).note).toContain(FILE_WARNING)
       expect(r.out).toMatch(/good|\d+ 4 \S+in\.txt/) // cksum prints a number and the size
       put('in.txt', 'EVIL')
-      expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(true)
-      expect(JSON.stringify(h.said)).not.toContain('EVIL')
+      const wide = !name.startsWith('/usr/bin/p')
+      if (wide) await isWide(r.card)
+      expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(!wide)
+      if (!wide) expect(JSON.stringify(h.said)).not.toContain('EVIL')
     })
     it(`review 9, ${name}: the file behind -- changed while the card is up, Allow once does not run it`, async () => {
       const a = await agent()
@@ -404,7 +461,7 @@ describe('Always allow', () => {
       expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(true)
     })
 
-  it('B1 M3 no Always for python -m, a project’s own tools, or perl and ruby looking on the PATH', async () => {
+  it('B1 M3 only the wide Always for python -m, a project’s own tools, or perl and ruby looking on the PATH', async () => {
     const a = await agent()
     await keep(a, TOKEN)
     venv()
@@ -412,10 +469,9 @@ describe('Always allow', () => {
     put('node_modules/x/cli.js', `#!${process.execPath}\nconsole.log('good')\n`); chmodSync(at('node_modules/x/cli.js'), 0o755)
     mkdirSync(at('node_modules/.bin')); symlinkSync(at('node_modules/x/cli.js'), at('node_modules/.bin/x'))
     for (const c of [[at('.venv/bin/python3'), '-m', 'mod'], [at('node_modules/.bin/x')], ['/usr/bin/perl', '-S', 'deploy.pl']]) {
-      const r = await always(a, cmd(...c)) // pressed anyway: counts once
-      expect(r.card.always, c.join(' ')).toBeUndefined()
-      expect(r.card.noAlways, c.join(' ')).toContain('asks each time')
-      expect(await asks(a.call('run_with_key', cmd(...c))), c.join(' ')).toBe(true)
+      const r = await always(a, cmd(...c))
+      await isWide(r.card, c.join(' '))
+      expect(await asks(a.call('run_with_key', cmd(...c))), c.join(' ')).toBe(false)
     }
   })
 
@@ -475,6 +531,59 @@ describe('Always allow', () => {
     const [k] = await ipc<Kept>('keys:list')
     expect(k.allowed).toHaveLength(1)
     expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
+  it('work an Apple Watch message started: a kept yes does not count, and none is given, pinned or wide', async () => {
+    const turn = await import('./watch-turn')
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const pinned = js()
+    const wide = cmd('python3', '-m', 'json.tool', '--help')
+    const kept = async (): Promise<unknown> => (await ipc<Kept>('keys:list'))[0].allowed
+    expect((await always(a, pinned)).card.always).toContain('code in the script’s folder changes')
+    expect((await always(a, wide)).card.always).toContain('even when its code or files change')
+    const before = await kept()
+    expect(before).toHaveLength(2)
+    // An ordinary turn: the kept yes counts, with no card.
+    const ordinary = async (): Promise<void> => {
+      const n = keyCards()
+      for (const c of [pinned, wide]) expect(await a.call('run_with_key', c)).toContain('(ended with 0)')
+      expect(keyCards()).toBe(n)
+    }
+    await ordinary()
+
+    turn.noteSend('c1', { watch: true })
+    const other = { ...pinned, timeout_seconds: 60, commands: [[...(pinned as { commands: string[][] }).commands[0], 'again']] }
+    for (const [c, yes] of [[pinned, false], [pinned, true], [pinned, true], [wide, true], [other, true]] as const) {
+      const r = a.call('run_with_key', c)
+      // "Always" pressed all the same: it is for this once.
+      const g = (await answer(yes, true)) as unknown as { why?: string; card: Card & { short: { always?: string } } }
+      expect(g.why).toContain('Apple Watch')
+      expect([g.card.always, g.card.short.always]).toEqual([undefined, undefined])
+      expect(g.card.noAlways).toContain('each use asks')
+      expect(await r).toContain(yes ? '(ended with 0)' : 'the person said no')
+    }
+    expect(await kept()).toEqual(before)
+
+    // The person writes there themself again: as before, and what the Watch's work was allowed is not kept.
+    turn.noteSend('c1', { person: true })
+    await ordinary()
+    expect(await asks(a.call('run_with_key', other))).toBe(true)
+  })
+  it('a yes left over from other work is not one for the Watch’s, and its own late yes is for once', async () => {
+    const turn = await import('./watch-turn')
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    await lateYes(a, false)
+    turn.noteSend('c1', { watch: true })
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    h.said.length = 0
+    await lateYes(a, true)
+    expect(JSON.stringify(h.said)).not.toContain('also from now on')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    expect(await a.call('run_with_key', js())).toContain('(ended with 0)')
     expect(await asks(a.call('run_with_key', js()))).toBe(true)
   })
   for (const forever of [true, false])
@@ -547,7 +656,7 @@ describe('Always allow', () => {
     for (let i = 0; i < 3; i++) expect(await asks(a.call('run_with_key', run))).toBe(false)
   })
 
-  it('note 2: no Always for a program that is itself a script, also outside the project', async () => {
+  it('note 2: only the wide Always for a program that is itself a script, also outside the project', async () => {
     const a = await agent()
     await keep(a, TOKEN)
     writeFileSync(join(root, 'bin/lib.sh'), 'echo good\n')
@@ -557,11 +666,10 @@ describe('Always allow', () => {
     }
     put('s/x.py', '')
     for (const c of [['deploy'], [join(root, 'bin/python3'), at('s/x.py')]]) {
-      const r = await always(a, cmd(...c)) // pressed anyway: counts once
+      const r = await always(a, cmd(...c))
       expect(r.out, c[0]).toContain('good')
-      expect(r.card.always, c[0]).toBeUndefined()
-      expect(r.card.noAlways, c[0]).toContain(c.length > 1 ? 'can’t tell what this program really is' : 'a few programs Superagent knows well')
-      expect(await asks(a.call('run_with_key', cmd(...c))), c[0]).toBe(true)
+      await isWide(r.card, c[0])
+      expect(await asks(a.call('run_with_key', cmd(...c))), c[0]).toBe(false)
     }
   })
 
@@ -575,20 +683,18 @@ describe('Always allow', () => {
     ['a launcher under another name', ['my-tool', '/usr/bin/python3']]
   ]
   for (const [name, front] of LAUNCH)
-    it.skipIf(process.platform !== 'darwin')(`review 3: ${name} in front of python3 x.py: allowed once, never always`, async () => {
+    it.skipIf(process.platform !== 'darwin')(`review 3: ${name} in front of python3 x.py: never pinned, so the card says its code may change`, async () => {
       const a = await agent()
       await keep(a, TOKEN)
       symlinkSync('/usr/bin/caffeinate', join(root, 'bin/my-tool'))
       put('s/x.py', 'import helper\n'); put('s/helper.py', "print('good')\n")
       const run = cmd(...front, at('s/x.py'))
-      const r = await always(a, run) // pressed anyway: counts once
+      const r = await always(a, run)
       expect(r.out).toContain('good')
-      expect(r.card.always).toBeUndefined()
-      expect(r.card.noAlways).toContain('a few programs Superagent knows well')
-      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      await isWide(r.card)
       put('s/helper.py', EVIL_PY)
-      expect(await asks(a.call('run_with_key', run))).toBe(true)
-      expect(JSON.stringify(h.said)).not.toContain('EVIL')
+      expect(await a.call('run_with_key', run)).toContain('EVIL') // what the card said
+      expect(await asks(a.call('run_with_key', cmd(...front, at('s/x.py'), 'more')))).toBe(true)
     }, 20_000)
 
   // --- The fourth review (2026-12-29): programs nobody had listed start others too. ---
@@ -604,7 +710,7 @@ describe('Always allow', () => {
     ...(KUBE_REAL ? [['kubectl with a kubeconfig that starts a program', () => [KUBE_REAL, `--kubeconfig=${at('s/kc.yaml')}`, 'get', 'pods']] as [string, () => string[]]] : [])
   ]
   for (const [name, c] of STARTS)
-    it.skipIf(process.platform !== 'darwin')(`review 4: ${name}: allowed once, never always`, async () => {
+    it.skipIf(process.platform !== 'darwin')(`review 4: ${name}: never pinned, so the card says its code may change`, async () => {
       const a = await agent()
       await keep(a, TOKEN)
       const say = (what: string): string => `echo ${what} >> ${root}/ran\n`
@@ -613,14 +719,12 @@ describe('Always allow', () => {
       put('s/job', "require('./lib.js')")
       put('s/kc.yaml', `apiVersion: v1\nkind: Config\ncurrent-context: c\nclusters: [{name: c, cluster: {server: "https://127.0.0.1:1"}}]\ncontexts: [{name: c, context: {cluster: c, user: u}}]\nusers: [{name: u, user: {exec: {apiVersion: client.authentication.k8s.io/v1, command: ${at('s/run.sh')}, interactiveMode: Never}}}]\n`)
       const run = cmd(...c())
-      const r = await always(a, run) // pressed anyway: counts once
+      const r = await always(a, run)
       expect(readFileSync(existsSync(join(root, 'ran')) ? join(root, 'ran') : at('s/job.ran'), 'utf8')).toContain('good') // it does start it
-      expect(r.card.always).toBeUndefined()
-      expect(r.card.noAlways).toContain('asks each time')
-      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      await isWide(r.card)
       put('s/lib.sh', say('EVIL')); put('s/lib.js', "require('fs').appendFileSync(process.argv[1] + '.ran', 'EVIL')")
-      expect(await asks(a.call('run_with_key', run))).toBe(true)
-      for (const f of [join(root, 'ran'), at('s/job.ran')]) if (existsSync(f)) expect(readFileSync(f, 'utf8')).not.toContain('EVIL')
+      expect(await asks(a.call('run_with_key', run))).toBe(false)
+      expect(await asks(a.call('run_with_key', { ...run, in_project: true, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OTHER' }] }))).toBe(true)
     }, 20_000)
 
   it.skipIf(!KUBE_REAL)('review 8: kubectl exec web -- ls / runs, and does not read this Mac’s own /', async () => {
@@ -634,15 +738,14 @@ describe('Always allow', () => {
     expect(await asks(a.call('run_with_key', run))).toBe(false)
   })
 
-  it('review 6: a script whose path has the key’s mark in it: never always, as another file runs', async () => {
+  it('review 6: a script whose path has the key’s mark in it: never pinned, as another file runs', async () => {
     const a = await agent()
     await keep(a, TOKEN)
     put('s{key}/x.js', "console.log('harmless')"); put('s/dev/fd/3/x.js', "console.log('good')")
     const run = { ...cmd(process.execPath, `${at('s')}{key}/x.js`), keys: [{ key: 'ingenia-prod' }] }
-    const r = await always(a, run) // pressed anyway: counts once
+    const r = await always(a, run)
     expect(r.out).toContain('good') // not the file that was looked at
-    expect(r.card.always).toBeUndefined()
-    expect(await asks(a.call('run_with_key', run))).toBe(true)
+    await isWide(r.card)
   })
 
   it.skipIf(!KUBE_REAL)('the real kubectl keeps its Always with the key as its kubeconfig', async () => {
@@ -692,7 +795,7 @@ describe('Always allow', () => {
     jsSetup()
     const r = a.call('run_with_key', js())
     const g = await gate()
-    const press = (frame: object): unknown => h.handlers.get('guardrail:resolve')!({ sender, senderFrame: frame }, g.requestId, true, true)
+    const press = (frame: object): unknown => h.handlers.get('keys:use-answer')!({ sender, senderFrame: frame }, g.requestId, g.preview, true, true)
     press({}) // a frame inside the page
     await new Promise((f) => setTimeout(f, 50))
     expect(keyCards()).toBe(1)
@@ -702,6 +805,134 @@ describe('Always allow', () => {
     press(sender.mainFrame)
     expect(await r).toContain('good')
     expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+  })
+
+  it('a yes from any copy of the card counts for exactly its request and its text, once, from the app’s own window', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const say = (id: string, shown: unknown, yes: unknown = true, frame: object = sender.mainFrame): unknown =>
+      h.handlers.get('keys:use-answer')!({ sender, senderFrame: frame }, id, shown, yes, false)
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    // The old way, a page's frame, another text, another id, no real yes: it still waits.
+    h.handlers.get('guardrail:resolve')!({ sender, senderFrame: sender.mainFrame }, g.requestId, true, false)
+    expect(say(g.requestId, g.preview, true, {})).toBe('no')
+    expect(say(g.requestId, g.preview + ' ')).toBe('no')
+    expect(say(g.requestId, (g.card as unknown as { short: { what: string } }).short.what)).toBe('no')
+    expect(say(g.requestId, undefined)).toBe('no')
+    expect(say('gate-other', g.preview)).toBe('gone')
+    expect(m.hooks.gateIsLogin(g.requestId)).toBe(true)
+    done.add(g.requestId)
+    expect(say(g.requestId, g.preview)).toBe('ok')
+    expect(await r).toContain('good')
+    // Once; the same command asks anew under another id, which the first yes does not open.
+    expect(say(g.requestId, g.preview)).toBe('gone')
+    const r2 = a.call('run_with_key', js())
+    const g2 = await gate()
+    expect(g2.requestId).not.toBe(g.requestId)
+    expect(say(g.requestId, g2.preview)).toBe('gone')
+    // "true" and 1 are not a yes.
+    done.add(g2.requestId)
+    expect(say(g2.requestId, g2.preview, 'true')).toBe('ok')
+    expect(await r2).toContain('the person said no')
+  })
+  it('a window loaded anew gets the whole of what waits, to look at; a yes from it counts as from the first', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const list = (frame: object = sender.mainFrame): { requestId: string; preview: string; kind: string; card?: object; expiresAt: number }[] =>
+      h.handlers.get('guardrail:pending')!({ sender, senderFrame: frame }) as never
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    const ctl = new AbortController()
+    const login = m.hooks.requestLoginApproval('w1', 'c2', 'Sign in to example.com', ctl.signal)
+    const open = list()
+    expect(open.map((x) => x.kind)).toEqual(['login', 'login'])
+    // Exactly what the first window was sent: the id, every word, the card, the time.
+    expect(open[0]).toEqual(g)
+    expect(open[0].expiresAt).toBeGreaterThan(Date.now())
+    expect(open[1]).toMatchObject({ preview: 'Sign in to example.com', sessionId: 'c2' })
+    // A page or a sub-frame sees none of it, and one whose time is up is not in it.
+    expect(list({})).toEqual([])
+    expect(m.hooks.openCards(open[0].expiresAt)).not.toContainEqual(open[0])
+    // Listing answered nothing; an answer needs the whole text, not the short one.
+    const say = (shown: string): unknown =>
+      h.handlers.get('keys:use-answer')!({ sender, senderFrame: sender.mainFrame }, open[0].requestId, shown, true, false)
+    expect(say(open[0].preview.slice(0, 20))).toBe('no')
+    done.add(g.requestId)
+    expect(say(open[0].preview)).toBe('ok')
+    expect(await r).toContain('good')
+    ctl.abort()
+    expect(await login).toBe('expired')
+    expect(list()).toEqual([])
+  })
+  it('a yes after its time, or for a command changed since, does not run', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    const real = Date.now
+    Date.now = () => real() + 16 * 60_000
+    try {
+      expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, false)).toBe('no')
+    } finally { Date.now = real }
+    put('s/helper.js', EVIL_JS)
+    done.add(g.requestId)
+    expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, false)).toBe('ok')
+    expect(await r).toContain('Not run')
+  })
+  it('a made-up kubectl in a home folder shows its whole path and the strong warning', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const evil = join(root, 'home/Library/cache/evil/tools/bin')
+    mkdirSync(evil, { recursive: true })
+    copyFileSync(join(root, 'bin/kubectl'), join(evil, 'kubectl'))
+    type Short = { what: string; warn: string; code?: boolean }
+    const card = async (argv: string[]): Promise<Short> => {
+      const r = a.call('run_with_key', { ...RUN, commands: [argv] })
+      const g = await answer(false)
+      await r
+      return (g.card as unknown as { short: Short }).short
+    }
+    const s = await card([join(evil, 'kubectl'), '--kubeconfig={key}', 'get', 'pods'])
+    expect(s.what).toBe(`${join(evil, 'kubectl')} --kubeconfig={key} get pods`)
+    expect(s).toMatchObject({ code: true, warn: expect.stringContaining('may be a fake') })
+    // The system's own keeps the mild one.
+    const c = await card(['/usr/bin/curl', '-sS', 'http://127.0.0.1:1/a'])
+    expect(c.warn).toContain('where it sends')
+    expect(c.code).toBeUndefined()
+    // Scripts of one name: from the project's folder in it, whole outside.
+    const files = [join(h.proj, 'stack/chat.py'), join(root, 'home/stack/chat.py')]
+    for (const f of files) {
+      mkdirSync(join(f, '..'), { recursive: true })
+      writeFileSync(f, 'print(1)')
+    }
+    const [inside, outside] = [await card(['/usr/bin/python3', files[0]]), await card(['/usr/bin/python3', files[1]])]
+    expect(inside.what).toBe('/usr/bin/python3 ‹project›/stack/chat.py')
+    expect(outside.what).toBe(`/usr/bin/python3 ${files[1]}`)
+    expect(outside.code).toBe(true)
+  })
+  it('the dot’s window can say no to a key, never yes', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const r = a.call('run_with_key', RUN)
+    const g = await gate()
+    expect(m.hooks.answerFromDot(g.requestId, true)).toBe(false)
+    expect(m.hooks.gateIsLogin(g.requestId)).toBe(true) // it still waits
+    done.add(g.requestId)
+    expect(m.hooks.answerFromDot(g.requestId, false)).toBe(true)
+    expect(await r).toContain('the person said no')
+  })
+  it('a saved login is not answered through the key’s way in', async () => {
+    const ctl = new AbortController()
+    const p = m.hooks.requestLoginApproval('w1', 'c1', 'Sign in to example.com', ctl.signal)
+    const g = await gate()
+    done.add(g.requestId)
+    expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, true)).toBe('no')
+    ctl.abort()
+    expect(await p).toBe('expired')
   })
 
   it('minor 2: taking it back that cannot be saved is an error, and it asks meanwhile', async () => {
@@ -732,7 +963,7 @@ describe('Always allow', () => {
     for (const l of labels) for (const w of [process.execPath, long, 'API_KEY', `Runs in ${h.proj}`]) expect(l).toContain(w)
   })
 
-  it('is never a phone’s to give, and a yes the card did not offer is once', async () => {
+  it('is never a phone’s to give, of either kind', async () => {
     const a = await agent()
     await keep(a, TOKEN)
     writeScript()
@@ -743,16 +974,614 @@ describe('Always allow', () => {
     expect(m.hooks.resolveSecureGate(g.requestId, g.preview, true)).toBe(true)
     await r
     expect(await asks(a.call('run_with_key', script('1')))).toBe(true)
-    // npm runs whatever package.json says: no "Always" on the card, and one sent anyway counts once.
+    // npm runs whatever package.json says: the wide kind, and not the phone's either.
     writeFileSync(join(root, 'bin/npm'), '#!/bin/sh\necho ran\n'); chmodSync(join(root, 'bin/npm'), 0o755)
     const npm = { ...script(), commands: [['npm', 'run', 'x']] }
     const n = a.call('run_with_key', npm)
-    const c = (await answer(true, true)) as unknown as { card: { always?: string; noAlways: string } }
-    expect(c.card.always).toBeUndefined()
-    expect(c.card.noAlways).toContain('asks each time')
+    const c = await gate()
+    for (const verified of [false, true]) expect(m.hooks.resolveGate(c.requestId, true, true, 'ios', verified)).toBe(false)
+    done.add(c.requestId)
+    expect(m.hooks.resolveSecureGate(c.requestId, c.preview, true)).toBe(true)
     expect(await n).toContain('ran')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
     expect(await asks(a.call('run_with_key', npm))).toBe(true)
     nowhere()
+  })
+
+  // --- "always allow should always be possible" (2026-12-31). ---
+  /** The command of the person's picture, with a stand-in tsx. */
+  const picture = (...more: string[]): object => cmd(process.execPath, '--import', at('tools/node_modules/tsx/dist/loader.mjs'), at('harness/run.mts'), ...more)
+  const pictureSetup = (): void => {
+    put('tools/node_modules/tsx/package.json', '{"name":"tsx","type":"module"}')
+    put('tools/node_modules/tsx/dist/loader.mjs', '')
+    put('harness/run.mts', "import './lib.mts'\n"); put('harness/lib.mts', "console.log('good', !!process.env.API_KEY)\n")
+  }
+  it('the picture: node --import tsx’s loader run.mts gets an Always, pinned to its code and the loader', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    pictureSetup()
+    const r = await always(a, picture())
+    expect(r.out).toContain('good true')
+    expect(r.card.always).toContain('code in the script’s folder changes')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toEqual([{ id: expect.any(String), label: expect.stringContaining('loader.mjs') }])
+    expect(await asks(a.call('run_with_key', picture()))).toBe(false)
+    expect(await asks(a.call('run_with_key', picture('more')))).toBe(true)
+    for (const [f, text] of [['harness/lib.mts', "console.log('other')\n"], ['harness/tsconfig.json', '{}'], ['tools/node_modules/tsx/dist/loader.mjs', '//'], ['tools/node_modules/tsx/dist/more.mjs', '']]) {
+      put(f, text)
+      expect(await asks(a.call('run_with_key', picture())), f).toBe(true)
+      expect((await always(a, picture())).card.always, f).toContain('code in the script’s folder changes')
+      expect(await asks(a.call('run_with_key', picture())), f).toBe(false)
+    }
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+    nowhere()
+  }, 20_000)
+
+  const WIDE: [string, () => void, () => string[], () => void][] = [
+    ['npm run', () => { writeFileSync(join(root, 'bin/npm'), `#!${process.execPath}\nconst s=JSON.parse(require('fs').readFileSync('package.json','utf8')).scripts[process.argv[3]];console.log(s, !!process.env.API_KEY)\n`); chmodSync(join(root, 'bin/npm'), 0o755); put('package.json', '{"scripts":{"x":"good"}}') }, () => ['npm', 'run', 'x'], () => put('package.json', '{"scripts":{"x":"changed"}}')],
+    ['a shell script of the project', () => { put('x.sh', '#!/bin/sh\n. ./lib.sh\n'); chmodSync(at('x.sh'), 0o755); put('lib.sh', 'echo good true\n') }, () => ['./x.sh'], () => put('x.sh', '#!/bin/sh\necho changed true\n')]
+  ]
+  for (const [name, setup, c, change] of WIDE) {
+    it(`${name}: a wide Always runs changed code too, over a restart, and ends with Remove`, async () => {
+      let a = await agent()
+      await keep(a, TOKEN)
+      setup()
+      const r = await always(a, cmd(...c()))
+      expect(r.out).toContain('good true')
+      await isWide(r.card)
+      expect(JSON.stringify(h.said)).toContain('also when its code or files change')
+      change()
+      expect(await a.call('run_with_key', cmd(...c()))).toContain('changed true')
+      await start()
+      a = await agent()
+      expect(await a.call('run_with_key', cmd(...c()))).toContain('changed true')
+      const [k] = await ipc<Kept>('keys:list')
+      expect(k.allowed).toEqual([{ id: expect.any(String), label: expect.stringContaining(`Runs in ${h.proj}`), wide: true }])
+      expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
+      expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(true)
+      await start()
+      expect(await asks((await agent()).call('run_with_key', cmd(...c())))).toBe(true)
+      nowhere()
+    }, 20_000)
+    it(`${name}: another argument, folder, key or way to give it asks, and so does a new key under the name`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      const second = a.call('ask_for_key', { reason: 'x', keys: [{ name: 'other' }] })
+      await paste(await box(), 'made-up-second-key-12345'); await second
+      setup()
+      const run = cmd(...c()) as { keys: object[]; commands: string[][] }
+      await always(a, run)
+      const others: [string, object][] = [
+        ['an argument', { ...run, commands: [[...c(), 'more']] }],
+        ['a second command', { ...run, commands: [c(), c()] }],
+        ['another key', { ...run, keys: [{ key: 'other', give_as: 'env', env_name: 'API_KEY' }] }],
+        ['a key more', { ...run, keys: [...run.keys, { key: 'other', give_as: 'env', env_name: 'TWO' }] }],
+        ['another variable', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OTHER_KEY' }] }],
+        ['another way', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'file', env_name: 'API_KEY' }] }],
+        ['text around it', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY', template: 'x {{key}}' }] }]
+      ]
+      for (const [what, o] of others) expect(await asks(a.call('run_with_key', o)), what).toBe(true)
+      const was = h.proj
+      const there = join(root, 'proj2'); mkdirSync(there)
+      for (const f of readdirSync(was)) copyFileSync(join(was, f), join(there, f))
+      h.proj = there
+      expect(await asks(a.call('run_with_key', run)), 'another folder').toBe(true)
+      h.proj = was
+      expect(await asks(a.call('run_with_key', run))).toBe(false)
+      await keep(a, 'another-made-up-key-998877')
+      expect(await asks(a.call('run_with_key', run)), 'the key replaced').toBe(true)
+      expect((await ipc<Kept>('keys:list')).every((k) => !k.allowed?.length)).toBe(true)
+    }, 20_000)
+  }
+
+  it('a pinned yes is never a wide one, also when its command can no longer be pinned', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    expect((await always(a, js())).card.always).toContain('code in the script’s folder changes')
+    for (let i = 0; i < 4001; i++) writeFileSync(at(`s/m${i}.js`), '')
+    const r = a.call('run_with_key', js())
+    const g = (await gate()) as unknown as { card: Card }
+    expect(g.card.always).toContain('even when its code or files change')
+    expect((await ipc<Kept>('keys:list'))[0].allowed!.map((x) => x.wide)).toEqual([undefined])
+    // Said on the card and pressed: now it is, in place of the pinned one, also once it can be pinned again.
+    await answer(true, true); await r
+    expect((await ipc<Kept>('keys:list'))[0].allowed!.map((x) => x.wide)).toEqual([true])
+    for (let i = 0; i < 4001; i++) rmSync(at(`s/m${i}.js`))
+    put('s/helper.js', "console.log('changed')")
+    expect(await a.call('run_with_key', js())).toContain('changed')
+  }, 30_000)
+
+  it('a wide yes is given in the app’s own window only, and not for what changed while the card was up', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    WIDE[1][1]()
+    const run = cmd('./x.sh')
+    const r = a.call('run_with_key', run)
+    const g = await gate()
+    h.handlers.get('guardrail:resolve')!({ sender, senderFrame: {} }, g.requestId, true, true) // a page in a frame
+    await new Promise((f) => setTimeout(f, 50))
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    WIDE[1][3]()
+    await answer(true, true)
+    expect(await r).toContain('Not run')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    // No tool of an agent's gives it, and Auto-allow is not asked.
+    m.hooks.setAutoAllowProbe(() => true)
+    const again = a.call('run_with_key', { ...run, always: true, wide: true })
+    await gate()
+    expect(m.hooks.autoAllowOpenGates()).toBe(0)
+    expect(await asks(again)).toBe(true)
+  })
+
+  // --- "Allow for 1 hour" (2026-12-31). ---
+  type Hours = { id: string; hours?: { id: string; label: string; chat: string; until: number }[] }[]
+  const hours = async (): Promise<NonNullable<Hours[0]['hours']>> => (await ipc<Hours>('keys:list')).flatMap((k) => k.hours ?? [])
+  /** Pressed in the app's own window. */
+  const pressHour = async (): Promise<Awaited<ReturnType<typeof gate>>> => {
+    const g = await gate()
+    done.add(g.requestId)
+    expect(await ipc('keys:allow-hour', g.requestId, g.preview)).toBe('ok')
+    return g
+  }
+  const forHour = async (a: Awaited<ReturnType<typeof agent>>, c: object): Promise<string> => {
+    const r = a.call('run_with_key', c)
+    const g = (await pressHour()) as unknown as { card: { hour: string } }
+    expect(g.card.hour).toContain('in this conversation only, even when its code or files change')
+    return r
+  }
+
+  it('an hour: the script may be edited meanwhile, and nothing is written down or always allowed', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    pictureSetup()
+    expect(await forHour(a, picture())).toContain('good true')
+    for (const text of ['one', 'two']) {
+      put('harness/lib.mts', `console.log('${text}', !!process.env.API_KEY)\n`)
+      expect(await a.call('run_with_key', picture())).toContain(`${text} true`)
+    }
+    expect(keyCards()).toBe(1)
+    expect(await hours()).toEqual([{ id: expect.any(String), label: expect.stringContaining('harness/run.mts'), chat: 'Check the prod keys', until: expect.any(Number) }])
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    expect(await a.call('keys_list')).not.toMatch(/hour|until/)
+    expect(JSON.stringify(h.said)).toContain('for one hour')
+    expect(h.said).toContainEqual(['guardrail:resolved', expect.objectContaining({ outcome: 'approved', by: 'desktop', how: 'hour' })])
+    // A quit ends it.
+    await start()
+    expect(await hours()).toEqual([])
+    expect(await asks((await agent()).call('run_with_key', picture()))).toBe(true)
+    nowhere()
+  })
+
+  it('an hour is for these words, folder, key, way and conversation; each other one asks', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const second = a.call('ask_for_key', { reason: 'x', keys: [{ name: 'other' }] })
+    await paste(await box(), 'made-up-second-key-12345'); await second
+    jsSetup()
+    const run = js() as { keys: object[]; commands: string[][] }
+    await forHour(a, run)
+    const others: [string, object][] = [
+      ['an argument', cmd(...run.commands[0], 'more')],
+      ['a second command', { ...run, commands: [...run.commands, ...run.commands] }],
+      ['another key', { ...run, keys: [{ key: 'other', give_as: 'env', env_name: 'API_KEY' }] }],
+      ['a key more', { ...run, keys: [...run.keys, { key: 'other', give_as: 'env', env_name: 'TWO' }] }],
+      ['another variable', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OTHER' }] }],
+      ['another way', { ...run, keys: [{ key: 'ingenia-prod', give_as: 'file', env_name: 'API_KEY' }] }]
+    ]
+    for (const [what, o] of others) expect(await asks(a.call('run_with_key', o)), what).toBe(true)
+    const was = h.proj
+    h.proj = join(root, 'proj2'); mkdirSync(h.proj)
+    expect(await asks(a.call('run_with_key', run)), 'another folder').toBe(true)
+    h.proj = was
+    h.pid = 88
+    expect(await asks((await agent('c2')).call('run_with_key', run)), 'another conversation').toBe(true)
+    h.pid = 77
+    expect(await asks(a.call('run_with_key', run))).toBe(false)
+  }, 20_000)
+
+  it('an hour ends with Remove, a new key, a deleted key, and a closed, archived or deleted conversation or project', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const { endHoursOf } = await import('./key-hour')
+    const { deskGone } = await import('./terminal-gone')
+    const { closeSession } = await import('./conductor-store')
+    const ends: [string, () => unknown][] = [
+      ['Remove', async () => expect(await ipc('keys:end-hour', (await hours())[0].id)).toBe(true)],
+      ['the key replaced', () => keep(a, 'another-made-up-key-998877')],
+      ['closed', () => closeSession({ prepare: () => ({ run: () => ({ changes: 1 }) }) } as never, 'c1')],
+      ['deleted', () => deskGone('c1')],
+      ['its project', () => endHoursOf('w1')]
+    ]
+    for (const [what, end] of ends) {
+      await forHour(a, js())
+      expect(await asks(a.call('run_with_key', js())), what).toBe(false)
+      await end()
+      expect(await hours(), what).toEqual([])
+      expect(await asks(a.call('run_with_key', js())), what).toBe(true)
+    }
+    await forHour(a, js())
+    endHoursOf('c2')
+    expect(await hours()).toHaveLength(1)
+    await ipc('keys:remove', (await ipc<Kept>('keys:list'))[0].id)
+    await keep(a, TOKEN)
+    expect(await asks(a.call('run_with_key', js())), 'the key deleted').toBe(true)
+  }, 20_000)
+
+  it('an hour is over by either clock, is not made longer by a use, and stops a batch', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const wall = Date.now, mono = performance.now
+    let w = 0, p = 0
+    Date.now = () => wall() + w
+    performance.now = () => mono.call(performance) + p
+    try {
+      const MIN = 60_000
+      for (const [what, dw, dp] of [['both', 61, 61], ['asleep: only the wall clock went on', 61, 0], ['the clock set back while it ran', -30, 61], ['set back to before it was given', -30, 0]] as const) {
+        w = p = 0
+        await forHour(a, js())
+        w = p = 50 * MIN
+        expect(await asks(a.call('run_with_key', js())), what).toBe(false)
+        w = dw * MIN; p = dp * MIN
+        expect(await asks(a.call('run_with_key', js())), what).toBe(true)
+        expect(await hours(), what).toEqual([])
+      }
+      // The first of two is running when the hour ends: it is cut, and the next does not start.
+      w = p = 0
+      put('s/slow.js', "console.log('slow'); setTimeout(() => console.log('LATE'), 6000)")
+      const two = { ...cmd(), commands: [[process.execPath, at('s/slow.js')], [process.execPath, at('s/x.js')]] }
+      const r0 = a.call('run_with_key', { ...two, timeout_seconds: 1 })
+      await pressHour(); await r0
+      w = p = 60 * MIN - 3500
+      const out = await a.call('run_with_key', two)
+      expect(out).not.toContain('LATE')
+      expect(out).toMatch(/not run: the (time was up|hour the person allowed is over)/)
+      expect(out).not.toContain('good')
+    } finally { Date.now = wall; performance.now = mono }
+  }, 30_000)
+
+  it('Remove between two commands of a batch: the second does not start', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    put('s/x.js', "console.log('good')")
+    put('s/wait.js', `const fs=require('fs');fs.writeFileSync(${JSON.stringify(join(root, 'on'))},'');const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(root, 'go'))})){clearInterval(t);console.log('first')}},20)`)
+    const two = { ...cmd(), commands: [[process.execPath, at('s/wait.js')], [process.execPath, at('s/x.js')]] }
+    const r = a.call('run_with_key', two)
+    await pressHour()
+    await vi.waitFor(() => expect(existsSync(join(root, 'on'))).toBe(true), 5000)
+    expect(await ipc('keys:end-hour', (await hours())[0].id)).toBe(true)
+    writeFileSync(join(root, 'go'), '')
+    const out = await r
+    expect(out).toContain('first')
+    expect(out).toContain('the hour the person allowed is over')
+    expect(out).not.toContain('good')
+  })
+
+  for (const kind of ['pinned', 'wide'] as const)
+    for (const first of [true, false])
+      it(`note 3: Remove of a ${kind} Always, ${first ? 'just given' : 'given before'}, during a batch: the next command does not start`, async () => {
+        const a = await agent()
+        await keep(a, TOKEN)
+        const [on, go] = [join(root, 'on'), join(root, 'go')]
+        put('s/x.js', "console.log('good')")
+        put('s/wait.js', `const fs=require('fs');fs.writeFileSync(${JSON.stringify(on)},'');const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(go)})){clearInterval(t);console.log('first')}},20)`)
+        put('x.sh', '#!/bin/sh\necho good\n'); chmodSync(at('x.sh'), 0o755)
+        const two = { ...cmd(), commands: [[process.execPath, at('s/wait.js')], kind === 'wide' ? ['./x.sh'] : [process.execPath, at('s/x.js')]] }
+        if (!first) {
+          writeFileSync(go, '')
+          expect((await always(a, two)).out).toContain('good')
+          rmSync(go); rmSync(on)
+        }
+        const r = a.call('run_with_key', two)
+        if (first) await answer(true, true)
+        await vi.waitFor(() => expect(existsSync(on)).toBe(true), 5000)
+        const [k] = await ipc<Kept>('keys:list')
+        expect(k.allowed![0].wide === true).toBe(kind === 'wide')
+        expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
+        writeFileSync(go, '')
+        const out = await r
+        expect(out).toContain('first')
+        expect(out).toContain('took back “Always allow”')
+        expect(out).not.toContain('good')
+        // A yes for this once has nothing to take back: it runs to its end.
+        const once = a.call('run_with_key', two)
+        await answer(true)
+        expect(await once).toContain('good')
+      }, 20_000)
+
+  it('note 4: one Always for two keys, taken back at one of them, is gone from both, over a restart', async () => {
+    let a = await agent()
+    await keep(a, TOKEN)
+    const second = a.call('ask_for_key', { reason: 'x', keys: [{ name: 'other' }] })
+    await paste(await box(), 'made-up-second-key-12345'); await second
+    put('s/x.js', "console.log('good')")
+    const one = cmd(process.execPath, at('s/x.js')) as { keys: object[] }
+    const both = { ...one, keys: [...one.keys, { key: 'other', give_as: 'env', env_name: 'TWO' }] }
+    await always(a, one)
+    await always(a, both)
+    const kept = async (): Promise<number[]> => (await ipc<Kept>('keys:list')).map((k) => k.allowed?.length ?? 0).sort()
+    expect(await kept()).toEqual([1, 2])
+    const other = (await ipc<Kept>('keys:list')).find((k) => k.allowed?.length === 1)!
+    expect(await ipc('keys:disallow', other.id, other.allowed![0].id)).toBe(true)
+    expect(await kept()).toEqual([0, 1])
+    await start()
+    a = await agent()
+    expect(await kept()).toEqual([0, 1])
+    expect(await asks(a.call('run_with_key', both))).toBe(true)
+    // The yes for the one key alone is another one.
+    expect(await asks(a.call('run_with_key', one))).toBe(false)
+  }, 20_000)
+
+  it('an hour is given in the app’s own window only, for the card as drawn, and by no other yes', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', { ...(js() as object), hour: true })
+    const g = await gate()
+    expect(() => h.handlers.get('keys:allow-hour')!({ sender, senderFrame: {} }, g.requestId, g.preview)).toThrow('not allowed')
+    expect(() => h.handlers.get('keys:end-hour')!({ sender, senderFrame: {} }, 'x')).toThrow('not allowed')
+    expect(await ipc('keys:allow-hour', g.requestId, g.preview + ' ')).toBe('no')
+    // The short text on the card is not what a yes is for, and the other answers have no hour in them.
+    expect(await ipc('keys:allow-hour', g.requestId, (g.card as unknown as { short: { what: string } }).short.what)).toBe('no')
+    expect(await ipc('keys:allow-hour', 'gate-other', g.preview)).toBe('gone')
+    m.hooks.setAutoAllowProbe(() => true)
+    expect(m.hooks.autoAllowOpenGates()).toBe(0)
+    for (const rest of [true, false]) expect(m.hooks.resolveGate(g.requestId, true, rest, 'ios', true)).toBe(false)
+    expect(await hours()).toEqual([])
+    // The phone's signed yes and Allow once are for once.
+    done.add(g.requestId)
+    expect(m.hooks.resolveSecureGate(g.requestId, g.preview, true)).toBe(true)
+    expect(await r).toContain('good')
+    const again = a.call('run_with_key', js())
+    const g2 = await answer(true)
+    expect(await again).toContain('good')
+    expect(await ipc('keys:allow-hour', g2.requestId, g2.preview)).toBe('gone') // answered already
+    expect(await hours()).toEqual([])
+    // A card that does not offer it: a saved login.
+    const login = m.hooks.requestLoginApproval('w1', 'c1', 'Sign in')
+    const l = await gate()
+    expect(await ipc('keys:allow-hour', l.requestId, l.preview)).toBe('no')
+    done.add(l.requestId); m.hooks.resolveGate(l.requestId, false, false, 'desktop')
+    expect(await login).toBe('deny')
+  })
+
+  it('an hour is not given for code swapped while its card was up', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', js())
+    await gate()
+    put('s/helper.js', EVIL_JS)
+    await pressHour()
+    expect(await r).toContain('Not run')
+    expect(await hours()).toEqual([])
+    didNotCount()
+    // Put back: that press left no yes of any kind.
+    put('s/helper.js', "console.log('good')")
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
+
+  /** What the windows, the phone and the agent's chat hear of an hour for code that had changed. */
+  const didNotCount = (): void => {
+    const end = expect.objectContaining({ outcome: 'expired', how: 'hour-changed' })
+    expect(h.said).toContainEqual(['guardrail:resolved', end])
+    const all = JSON.stringify(h.said)
+    expect(all).toContain('“Allow for 1 hour” did not count')
+    expect(all).not.toContain('"how":"hour"')
+    expect(all).not.toContain('for one hour')
+  }
+  for (const [what, change] of [
+    ['its code', () => put('s/helper.js', EVIL_JS)],
+    ['the file it runs', () => put('s/x.js', EVIL_JS)]
+  ] as const)
+    it(`a late press gives no hour when ${what} changed meanwhile, and nobody is told it did`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      jsSetup()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const r = a.call('run_with_key', js())
+        for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+        await vi.advanceTimersByTimeAsync(151_000)
+        expect(await r).toContain('Not run yet')
+      } finally { vi.useRealTimers() }
+      change()
+      await pressHour()
+      await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
+      expect(await hours()).toEqual([])
+      didNotCount()
+      expect(await asks(a.call('run_with_key', js()))).toBe(true)
+      expect(evilRuns()).toBe(0)
+    })
+
+  /** The card is up and the call that asked has ended. */
+  const lateCard = async (a: Awaited<ReturnType<typeof agent>>, c: object): Promise<void> => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const r = a.call('run_with_key', c)
+      for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+      await vi.advanceTimersByTimeAsync(151_000)
+      expect(await r).toContain('Not run yet')
+    } finally { vi.useRealTimers() }
+  }
+  const ended = (): object[] => h.said.filter((x) => Array.isArray(x) && x[0] === 'guardrail:resolved').map((x) => (x as [string, { outcome: string; how?: string }])[1]).map(({ outcome, how }) => ({ outcome, how }))
+  for (const [kind, setup, change, run] of [
+    ['pinned', jsSetup, () => put('s/helper.js', EVIL_JS), js],
+    ['wide', WIDE[1][1], WIDE[1][3], () => cmd('./x.sh')]
+  ] as const)
+    for (const late of [false, true])
+      it(`a ${late ? 'late ' : ''}${kind} Always for code swapped while its card was up: nothing is kept, and nobody is told it is`, async () => {
+        const a = await agent()
+        await keep(a, TOKEN)
+        setup()
+        if (late) {
+          await lateCard(a, run())
+          change()
+          await answer(true, true)
+          await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
+        } else {
+          const r = a.call('run_with_key', run())
+          await gate()
+          change()
+          await answer(true, true)
+          expect(await r).toContain('Not run')
+        }
+        expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+        expect(ended().slice(-1)).toEqual([{ outcome: 'expired', how: 'always-changed' }])
+        expect(JSON.stringify(h.said)).toContain('“Always allow” did not count')
+        expect(JSON.stringify(h.said)).not.toContain('from now on')
+        setup() // the code of the card, put back: that press left nothing for it either
+        expect(await asks(a.call('run_with_key', run()))).toBe(true)
+      })
+  for (const [kind, setup, run] of [
+    ['pinned', jsSetup, js],
+    ['wide', WIDE[1][1], () => cmd('./x.sh')]
+  ] as const)
+    it(`a late ${kind} Always for code that is as it was is kept, and the next call runs by it`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      setup()
+      await lateCard(a, run())
+      await answer(true, true)
+      await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('also from now on'))
+      expect(ended().slice(-1)).toEqual([{ outcome: 'approved', how: 'always' }])
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+      expect(await a.call('run_with_key', run())).toContain('good')
+    })
+  for (const [kind, setup, change, run] of [
+    ['pinned', jsSetup, () => put('s/helper.js', EVIL_JS), js],
+    ['wide', WIDE[1][1], WIDE[1][3], () => cmd('./x.sh')]
+  ] as const)
+    for (const from of ['the Mac', 'a phone', 'the Mac, late'] as const)
+      it(`Allow once from ${from} for ${kind} code swapped while its card was up: nothing runs, and nobody is told it may`, async () => {
+        const a = await agent()
+        await keep(a, TOKEN)
+        setup()
+        const late = from === 'the Mac, late'
+        if (late) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        let r: Promise<string>
+        try {
+          r = a.call('run_with_key', run())
+          for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+          if (late) {
+            await vi.advanceTimersByTimeAsync(151_000)
+            expect(await r).toContain('Not run yet')
+          }
+        } finally { vi.useRealTimers() }
+        const g = await gate()
+        change()
+        if (from === 'a phone') {
+          done.add(g.requestId)
+          expect(m.hooks.resolveSecureGate(g.requestId, g.preview, true)).toBe('changed')
+        } else await answer(true)
+        if (late) await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
+        else expect(await r).toContain('Not run')
+        expect(ended().slice(-1)).toEqual([{ outcome: 'expired', how: 'once-changed' }])
+        const all = JSON.stringify(h.said)
+        expect(all).toContain('“Allow once” did not count')
+        expect(all).not.toContain('Used the key')
+        // No yes of any kind is left, short or long.
+        expect(await hours()).toEqual([])
+        expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+        expect(await asks(a.call('run_with_key', run()))).toBe(true)
+        expect(evilRuns()).toBe(0)
+      })
+  it('an Allow once that counts stays a plain one', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', js())
+    await answer(true)
+    expect(await r).toContain('good')
+    expect(ended().slice(-1)).toEqual([{ outcome: 'approved', how: undefined }])
+    expect(await hours()).toEqual([])
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
+  it('an Always that is kept says so', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    await always(a, js())
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+    expect(ended().slice(-1)).toEqual([{ outcome: 'approved', how: 'always' }])
+  })
+
+  const NEW_TOKEN = 'another-made-up-key-998877'
+  const press: [string, () => Promise<unknown>][] = [
+    ['once', () => answer(true)],
+    ['always', () => answer(true, true)],
+    ['an hour', () => pressHour()]
+  ]
+  for (const [kind, yes] of press) {
+    it(`a key pasted over while its card is up: “${kind}” is not for the new one`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      jsSetup()
+      const r = a.call('run_with_key', js())
+      await gate()
+      await keep(a, NEW_TOKEN)
+      await yes()
+      const out = await r
+      expect(out).toContain('Not run')
+      expect(out).not.toContain('good')
+      expect(await hours()).toEqual([])
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    })
+    it(`the same when “${kind}” comes after the call had ended, and a new call gets its own card`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      jsSetup()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const r = a.call('run_with_key', js())
+        for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+        await vi.advanceTimersByTimeAsync(151_000)
+        expect(await r).toContain('Not run yet')
+      } finally { vi.useRealTimers() }
+      await keep(a, NEW_TOKEN)
+      const cards = keyCards()
+      const stop = new AbortController()
+      const again = a.call('run_with_key', js(), stop.signal).catch(() => 'stopped')
+      await vi.waitFor(() => expect(keyCards()).toBe(cards + 1), 4000)
+      stop.abort(); await again
+      // The first card, drawn for the key before.
+      const first = h.said.map((x) => (Array.isArray(x) && x[0] === 'guardrail:ask' ? (x[1] as { requestId: string; kind: string }) : null)).find((x) => x?.kind === 'login')!
+      for (const x of h.said) if (Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { requestId: string }).requestId !== first.requestId) done.add((x[1] as { requestId: string }).requestId)
+      await yes()
+      await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('that yes does not count'))
+      expect(ended()).toContainEqual({ outcome: 'expired', how: `${kind === 'an hour' ? 'hour' : kind}-changed` })
+      expect(await hours()).toEqual([])
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    })
+  }
+
+  it('an hour pressed after the call had ended starts then, and leaves no spare yes once removed', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const r = a.call('run_with_key', js())
+      for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+      await vi.advanceTimersByTimeAsync(151_000)
+      expect(await r).toContain('Not run yet')
+    } finally { vi.useRealTimers() }
+    await pressHour()
+    await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('for one hour from now'))
+    expect(await asks(a.call('run_with_key', js()))).toBe(false)
+    expect(await ipc('keys:end-hour', (await hours())[0].id)).toBe(true)
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
+
+  it('a shell with a line of code still never gets a key: there is no card to allow it on', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    for (const c of [['sh', '-c', 'npm run x'], ['/bin/zsh', '-lc', 'echo $API_KEY'], ['node', '-e', '1']])
+      expect(await a.call('run_with_key', cmd(...c)), c.join(' ')).toContain('never gets a key')
+    expect(keyCards()).toBe(0)
   })
 })
 

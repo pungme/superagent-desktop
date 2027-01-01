@@ -50,6 +50,7 @@ import {
 } from './pairing'
 import { watchStatuses, effectiveStatus } from './status'
 import { startReaper } from './reaper'
+import { startWorkActivity, workActivityCards, workActivityLeaving } from './work-activity-live'
 import {
   composePush,
   macOnlyPushDue,
@@ -75,6 +76,7 @@ import { turnMoment, type ChatRole, type PushAsk } from '../../shared/push-diges
 import { afterLastReply } from '../../shared/conductor-state'
 import { createPushDigest, digestSender } from './push-digest'
 import { dropNotice, markDelivered, takeNotice } from '../push-intent'
+import { isIncognitoSession } from '../incognito-ids'
 import { conductorOfMain, conductorOfWorker, getConductor } from '../conductor-store'
 
 /**
@@ -200,6 +202,7 @@ export function startCompanion(): void {
   })
   // Save for later: every phone hears a chat's new list.
   savedPromptsBus.on('changed', (chatId: string) => {
+    if (isIncognitoChat(chatId)) return
     const prompts = listSaved(chatId)
     for (const c of conns.values()) if (c.authenticated) c.send({ t: 'saved', chatId, prompts })
   })
@@ -220,6 +223,10 @@ export function startCompanion(): void {
     }, 250)
   })
   watchStatuses()
+  startWorkActivity(
+    (p) => relay.push({ ...p }),
+    (linked) => relay.on('state', ({ state }) => state === 'connected' && linked())
+  )
   startReaper()
   // A phone, after its Face ID, let an agent use this Mac: say so here.
   onPhoneAllowedMac(() => {
@@ -250,7 +257,7 @@ export function startCompanion(): void {
   })
   // The Mac's battery, told to every phone when it changes.
   watchBattery(
-    () => [...conns.values()].filter((c) => c.authenticated).length,
+    () => [...conns.values()].filter((c) => c.authenticated).length + workActivityCards(),
     (battery) => {
       for (const c of conns.values()) if (c.authenticated) c.send({ t: 'battery', battery })
     }
@@ -461,9 +468,12 @@ export function startCompanion(): void {
       again?: boolean
       macOnly?: boolean
       card?: { note: string; says: string }
+      why?: string
       expiresAt: number
     }) => {
       const chatId = chatForSession(a.sessionId)
+      // An incognito chat's is answered on this Mac. By its session too: a chat just deleted has no row to find.
+      if (isIncognitoSession(a.sessionId) || (chatId && isIncognitoChat(chatId))) return
       // A key box (keys.ts): the phone hears that one is open, and nothing else. No key is ever typed there.
       if (a.kind === 'key') {
         if (a.again) return
@@ -507,6 +517,7 @@ export function startCompanion(): void {
           preview: a.preview,
           ...(words ? { line: words.line, ...(words.risk ? { risk: words.risk } : {}) } : {}),
           approvalKind: a.kind ?? 'guardrail',
+          ...(a.why ? { why: a.why } : {}),
           expiresAt: a.expiresAt
         })
       }
@@ -607,6 +618,7 @@ export function revokePhone(id: string): void {
 }
 
 export function stopCompanion(): void {
+  workActivityLeaving()
   relayUp = false
   relay.stop()
   directUp = false
@@ -666,7 +678,7 @@ async function nameIfNeeded(chatId: string): Promise<void> {
       .join('\n')
       .slice(0, 1200)
     if (!excerpt) return
-    const title = await suggestTitle(chat.cwd ?? ws?.path ?? '', excerpt)
+    const title = await suggestTitle(chat.cwd ?? ws?.path ?? '', excerpt, undefined, chatId)
     if (!title || getChat(chatId)?.title) return
     setChatTitle(chatId, title)
     broadcastToWindows('projects:changed')
@@ -718,6 +730,7 @@ function schedulePushChats(): void {
  * the phone shows what following along on the Mac shows.
  */
 export function pushOpenFile(workspaceId: string, path: string, chatId: string | null): void {
+  if (chatId && isIncognitoChat(chatId)) return
   for (const c of conns.values()) {
     if (c.authenticated) c.send({ t: 'openFile', workspaceId, path, chatId })
   }
@@ -883,13 +896,18 @@ function noteTurnEnd(
   notice: string | null
 ): void {
   try {
+    // A project's push says several chats' news at once, under one of their ids: never an incognito one's.
+    if (isIncognitoChat(chatId)) return
     const role = chatRole(chatId)
-    if (role === 'worker') return
     const rows = tailChatEvents(chatId, 80)
     const { reply, after } = afterLastReply(rows)
     if (after === 'a new message') return
     const turn = turnMoment({ role, reply, quiet, notice })
-    if (!turn) return
+    if (!turn) {
+      // A worker its Conductor answered went on without the question: it is no longer open.
+      if (role === 'worker' && !quiet) pushDigest.answered(chatId)
+      return
+    }
     // The question's own time rides with its buttons (the Mac refuses a button once the person
     // wrote after it): the last reply's row.
     const askAt = turn.ask ? [...rows].reverse().find((r) => r.kind === 'assistant')?.ts : undefined
@@ -900,7 +918,7 @@ function noteTurnEnd(
       : turn
     // A phone open right now saw the report live; only a question stays until it is answered.
     if (m.kind === 'report' && [...conns.values()].some((c) => c.presenceActive)) return
-    const title = role === 'solo' ? getChat(chatId)?.title?.trim() : undefined
+    const title = role !== 'conductor' ? getChat(chatId)?.title?.trim() : undefined
     pushDigest.note(workspaceId, { ...m, chatId, about: title || undefined, at: Date.now() })
   } catch {
     // a push is a nudge: a chat that cannot be read sends none
@@ -922,6 +940,8 @@ function notifyPhones(
     digest?: { title: string; body: string; ask?: PushAsk }
   }
 ): boolean {
+  // An incognito chat is the Mac's only: no banner says what it asks.
+  if (e.chatId && isIncognitoChat(e.chatId)) return false
   const active = new Set(
     [...conns.values()].filter((c) => c.presenceActive && c.deviceId).map((c) => c.deviceId!)
   )

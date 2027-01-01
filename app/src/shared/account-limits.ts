@@ -403,6 +403,8 @@ export interface CarryOn {
   images: { mediaType: string; data: string }[]
   /** Superagent's own words (a quiet notice), not the person's message sent again. */
   quiet: boolean
+  /** The place of the work it carries (main/stop-place.ts): a later stop drops it. */
+  place?: number
 }
 
 /**
@@ -415,20 +417,22 @@ export interface CarryOn {
  */
 export function limitCarryOn(
   again:
-    | { text: string; images: { mediaType: string; data: string }[]; midTurn?: boolean }
+    | { text: string; images: { mediaType: string; data: string }[]; midTurn?: boolean; place?: number }
     | null
     | undefined,
   resumable: boolean
 ): CarryOn | null {
+  const place = again?.place
   if (!again) return resumable ? { text: LIMIT_CARRY_ON, images: [], quiet: true } : null
-  if (!resumable) return { text: again.text, images: again.images, quiet: false }
+  if (!resumable) return { text: again.text, images: again.images, quiet: false, place }
   if (again.midTurn && (again.text.trim() || again.images.length))
     return {
       text: `${LIMIT_CARRY_ON}\n\nThis message reached you while you were working, just before the cut; in case you had not read it yet:\n\n${again.text}`,
       images: again.images,
-      quiet: true
+      quiet: true,
+      place
     }
-  return { text: LIMIT_CARRY_ON, images: [], quiet: true }
+  return { text: LIMIT_CARRY_ON, images: [], quiet: true, place }
 }
 
 /** One line when there is nowhere to go. */

@@ -121,6 +121,10 @@ export const SELF_PACE_NOTE =
 export const LOOP_STOP_NOTE =
   '\n\n(/loop: this repeats on a timer until it is stopped. ' + LOOP_KEEP_GOING + ')'
 
+/** A round of a loop, however it is sent: a window's, a running agent's or one that starts it. Never the person's own words. */
+export const isLoopRound = (text: string): boolean =>
+  text.includes(SELF_PACE_NOTE.trim()) || text.includes(LOOP_STOP_NOTE.trim())
+
 export const LOOP_USAGE =
   'Usage: /loop [5m·2h·…] <prompt> — repeats the prompt in this chat until you Stop it. `/loop pause` and `/loop resume` hold and continue it; `/loop stop` ends it.'
 

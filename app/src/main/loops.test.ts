@@ -60,6 +60,7 @@ import {
   setUnattendedSend,
   _resetLoopsForTests
 } from './loops'
+import { noteIncognito, resetIncognito } from './incognito-ids'
 import { LOOP_STOP_NOTE, parseLoopCmd, quietGapMs, SELF_PACE_NOTE } from '../shared/loop'
 
 registerLoops()
@@ -205,6 +206,11 @@ describe('loops', () => {
       kind: 'notice',
       text: expect.stringMatching(/interrupted/)
     })
+
+    // The phone's Stop between two runs: there is no turn to interrupt.
+    loopCommand('c4', '/loop 1m d')
+    h.agentBus.emit('stopped-idle', { chatId: 'c4' })
+    expect(loopFor('c4')).toBeNull()
 
     // No cap: a loop runs until it is stopped.
     loopCommand('c3', '/loop 1s c')
@@ -430,6 +436,15 @@ describe('loops across an update', () => {
     expect(h.rounds).toHaveLength(0)
     // Once, however many starts follow.
     expect(restoreLoopsAfterUpdate([])).toEqual([])
+  })
+  it('saves no prompt of an incognito chat, and still the ordinary one beside it', () => {
+    noteIncognito('secret')
+    loopCommand('secret', '/loop 5m zorvexquill')
+    loopCommand('c1', '/loop 5m check the build')
+    expect(saveLoopsForUpdate()).toBe(1)
+    expect([...kv.values()].join()).not.toContain('zorvexquill')
+    expect([...kv.values()].join()).toContain('check the build')
+    resetIncognito()
   })
   it('keeps a paused loop paused', () => {
     loopCommand('c2', '/loop 5m tidy')

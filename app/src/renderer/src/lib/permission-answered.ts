@@ -1,3 +1,5 @@
+import { didNotCount, type AnswerHow } from '../../../shared/decisions'
+
 /**
  * One permission request can show in several places at once: the Conductor's strip above Main's
  * message box, the agent's card in the agents list, and the agent's own chat (opened beside Main or
@@ -10,11 +12,13 @@ export const PERMISSION_ANSWERED = 'cove:permission-answered'
 export interface PermissionAnswered {
   requestId: string
   allow: boolean
+  /** For a key's card: once main said what came of it. */
+  how?: AnswerHow
 }
 
-export function announceAnswered(requestId: string, allow: boolean): void {
+export function announceAnswered(requestId: string, allow: boolean, how?: AnswerHow): void {
   window.dispatchEvent(
-    new CustomEvent<PermissionAnswered>(PERMISSION_ANSWERED, { detail: { requestId, allow } })
+    new CustomEvent<PermissionAnswered>(PERMISSION_ANSWERED, { detail: { requestId, allow, ...((allow || didNotCount(how)) && how ? { how } : {}) } })
   )
 }
 
@@ -34,4 +38,21 @@ export function onUnanswered(on: (requestId: string) => void): () => void {
   const h = (e: Event): void => on((e as CustomEvent<{ requestId: string }>).detail.requestId)
   window.addEventListener(PERMISSION_UNANSWERED, h)
   return () => window.removeEventListener(PERMISSION_UNANSWERED, h)
+}
+
+/** An agent's question answered in the card above the Conductor's message box and sent: its card in the list says "Sent: …". */
+export interface QuestionSent {
+  chatId: string
+  /** Which question (`requestKey`), so a newer one is never hidden by this answer. */
+  key: string
+  text: string
+}
+export const QUESTION_SENT = 'cove:question-sent'
+export function announceQuestionSent(detail: QuestionSent): void {
+  window.dispatchEvent(new CustomEvent(QUESTION_SENT, { detail }))
+}
+export function onQuestionSent(on: (a: QuestionSent) => void): () => void {
+  const h = (e: Event): void => on((e as CustomEvent<QuestionSent>).detail)
+  window.addEventListener(QUESTION_SENT, h)
+  return () => window.removeEventListener(QUESTION_SENT, h)
 }

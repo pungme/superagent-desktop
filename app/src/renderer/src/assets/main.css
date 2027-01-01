@@ -8652,6 +8652,23 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-tertiary);
 }
 
+.file-viewer-wrap {
+  border: none;
+  background: none;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+.file-viewer-wrap:hover {
+  color: var(--text-primary);
+}
+.file-viewer-wrap.on {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
 .file-viewer-close {
   border: none;
   background: none;
@@ -8680,146 +8697,34 @@ html:not(.platform-win):not(.platform-linux)
   cursor: auto;
 }
 
-.file-viewer-code {
-  margin: 0;
-  padding: 20px 24px 48px;
-  font-family: 'SF Mono', ui-monospace, monospace;
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  tab-size: 4;
-  cursor: auto;
-}
-
-/* ---- The editor: a transparent textarea over a coloured copy of its text. ---- */
-.fv-editor {
-  display: grid;
-  min-height: 100%;
-  box-sizing: border-box;
-  padding: 20px 24px 40vh;
-}
-/* Prose (Markdown) reads as a centred column, like a page. */
-.fv-editor-prose {
-  max-width: 820px;
-  margin: 0 auto;
-  padding: 36px 40px 40vh;
-}
-
-.fv-editor-layer,
-.fv-editor-input {
-  grid-area: 1 / 1;
-  margin: 0;
-  padding: 0;
-  border: none;
-  font-family: 'SF Mono', ui-monospace, monospace;
-  font-size: 12.5px;
-  line-height: 1.7;
-  letter-spacing: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  word-break: normal;
-  tab-size: 4;
-  font-variant-ligatures: none;
-}
-.fv-editor-prose .fv-editor-layer,
-.fv-editor-prose .fv-editor-input {
-  font-size: 13px;
-  line-height: 1.75;
-}
-
-.fv-editor-layer {
-  color: var(--text-primary);
-  pointer-events: none;
-}
-
-.fv-editor-input {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 60vh;
-  resize: none;
-  outline: none;
-  overflow: hidden;
-  background: transparent;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  caret-color: var(--text-primary);
-}
-.fv-editor-input::selection {
-  background: color-mix(in srgb, var(--syn-number) 28%, transparent);
-}
-
-/* Markdown colouring: structure in weight and colour, syntax marks pushed back. */
-.mde-mark,
-.mde-dim,
-.mde-fence {
-  color: var(--text-tertiary);
-}
-.mde-h {
-  font-weight: 700;
-  color: var(--text-primary);
-}
-.mde-strong {
-  font-weight: 700;
-}
-.mde-em {
-  font-style: italic;
-}
-.mde-strike {
-  text-decoration: line-through;
-  color: var(--text-secondary);
-}
-.mde-code,
-.mde-codeblock {
-  color: var(--syn-function);
-}
-.mde-code {
-  background: var(--accent-soft);
-  border-radius: 4px;
-}
-.mde-link {
-  color: var(--syn-number);
-}
-.mde-url {
-  color: var(--text-tertiary);
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-}
-.mde-bullet,
-.mde-task {
-  color: var(--syn-builtin);
-  font-weight: 600;
-}
-/* Table rows as bands. Vertical padding on an inline box paints the full line
-   height without moving a single glyph, so the caret still lines up; clone
-   repeats the band on every line a long row wraps onto. */
-.mde-row {
-  padding-block: 4px;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-}
-.mde-row-head {
-  font-weight: 700;
-  background: color-mix(in srgb, var(--text-primary) 11%, transparent);
-}
-.mde-row-odd {
-  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
-}
-.mde-pipe {
-  color: var(--text-tertiary);
-  opacity: 0.6;
-  font-weight: 400;
-}
-.mde-quote {
-  color: var(--text-secondary);
-  font-style: italic;
-}
-
 /* The file changed on disk under unsaved edits: say so, and offer both ways out. */
+/* A narrow pane: the name and close on one row, the buttons under them. */
+.file-viewer {
+  container-type: inline-size;
+}
+@container (max-width: 420px) {
+  .file-viewer-bar {
+    flex-wrap: wrap;
+  }
+  .file-viewer-title {
+    order: -2;
+    flex: 1 1 calc(100% - 60px);
+  }
+  .file-viewer-dot {
+    order: -2;
+  }
+  .file-viewer-close {
+    order: -1;
+  }
+}
+
+.file-viewer.switched {
+  animation: none;
+}
+
 .file-viewer-conflict {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 7px 12px;
@@ -8831,9 +8736,6 @@ html:not(.platform-win):not(.platform-linux)
 }
 .file-viewer-conflict-text {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .file-viewer-conflict button {
   white-space: nowrap;
@@ -8993,10 +8895,10 @@ html:not(.platform-win):not(.platform-linux)
   display: none;
 }
 /* The same controls closer together (like the big page's bar, dock-big.css): the room is the address's. */
-.browser-toolbar.snug:not(.tighter) {
+.browser-toolbar.snug {
   gap: 2px;
 }
-.browser-toolbar.snug:not(.tighter) .browser-nav-btn {
+.browser-toolbar.snug .browser-nav-btn {
   width: 24px;
 }
 /* Its hover box reaches 4px out; with the smaller gap that lay 2px over Back. */
@@ -9020,10 +8922,16 @@ html:not(.platform-win):not(.platform-linux)
 .browser-toolbar.tighter .pane-source {
   display: none;
 }
+/* A document or a new tab is not looked at in a screen of some size: in a tight pane its address has that room. */
+.browser-toolbar.tight.document .browser-viewport,
 .browser-toolbar.tighter .browser-viewport,
 .browser-toolbar.tighter .browser-zoom {
   display: none;
 }
+.browser-toolbar.tiny {
+  padding-inline: 4px;
+}
+/* With the site button always there, forward and ↗ left the address a letter or two. */
 .browser-toolbar.tiny .browser-extra,
 .browser-toolbar.tiny .browser-fwd {
   display: none;
@@ -11407,8 +11315,10 @@ html:not(.platform-win):not(.platform-linux)
 .omnibox-suggest {
   position: absolute;
   top: calc(100% + 4px);
+  /* Its place and width: BrowserPane, SUGGEST_W. */
   left: 0;
-  right: 0;
+  width: 100%;
+  box-sizing: border-box;
   z-index: 20;
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -11457,12 +11367,23 @@ html:not(.platform-win):not(.platform-linux)
 }
 
 .omnibox-sub {
+  display: flex;
   color: var(--text-tertiary);
   font-size: 11px;
+  flex: 1 0 auto;
+  max-width: 50%;
+  min-width: 0;
+}
+.omnibox-sub > * {
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 1;
   min-width: 0;
+}
+.omnibox-sub > span {
+  flex: 0 1000 auto;
+}
+.omnibox-sub > bdi {
+  flex: 0 1 auto;
 }
 
 .browser-address:focus {
@@ -13160,6 +13081,11 @@ html:not(.platform-win):not(.platform-linux)
 }
 .easy-guard-shield {
   font-size: 16px;
+}
+/* A long path breaks inside the card and does not run out of it. */
+.easy-guard-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .easy-guard-why {
   margin: 8px 0 10px;
@@ -18415,6 +18341,10 @@ button.easy-run-agent {
 .ctx-row:hover:not(:disabled) {
   background: var(--bg-hover, rgba(127, 127, 127, 0.18));
 }
+/* The row with the keyboard is the highlighted one. */
+.ctx-row:focus {
+  outline: none;
+}
 .ctx-row:disabled {
   opacity: 0.4;
 }
@@ -20616,22 +20546,6 @@ body.cd-resizing * {
   display: flex;
   gap: 8px;
 }
-
-/* ── Agent questions: an ```ask block shown in the agent inspector and on an agent's card ── */
-.cr-question {
-  margin: 0 6px 8px 24px;
-  padding: 8px 10px;
-  border: 1px solid rgba(224, 145, 47, 0.35);
-  border-radius: 10px;
-  background: rgba(224, 145, 47, 0.1);
-}
-.cr-question .easy-choices {
-  margin: 0;
-}
-.cr-question .easy-choices-q {
-  color: var(--text-primary);
-  font-weight: 500;
-}
 .easy-choices.stale {
   opacity: 0.6;
 }
@@ -21035,6 +20949,10 @@ body.cd-resizing * {
   flex-direction: column;
   gap: 8px;
   margin: 4px 0 8px;
+}
+/* In the Conductor's list: the search box's and the cards' edges, clear of the spine. */
+.split-main.conductor .cd-list.cards .cc-notices {
+  margin: 8px 8px 8px var(--gut);
 }
 .cc-card {
   padding: 10px 12px;

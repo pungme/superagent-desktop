@@ -1,13 +1,24 @@
 import { describe, it, expect } from 'vitest'
 import {
+  everyToolHook,
   mergeCoveHooks,
   removeCoveHooks,
   backgroundCapBeforeTool,
   setBackgroundCountProbe
 } from './hooks'
+import { UNTRUSTED_READ_TOOLS } from './guardrail'
 import { MAX_BACKGROUND_TASKS } from '../shared/bg-tasks'
 
 const SCRIPT = '/Users/x/Library/Application Support/SuperAgent/cove-hook.sh'
+
+it('Ship check’s conversation is asked about every tool, once each', () => {
+  const [mine] = everyToolHook(SCRIPT, 'darwin').PreToolUse as { matcher: string }[]
+  const [all] = mergeCoveHooks({}, SCRIPT, 'darwin').hooks!.PreToolUse as { matcher: string }[]
+  // How Claude Code reads a matcher: a name or names between bars are exact, anything else is searched for.
+  const hears = (m: string, t: string): boolean => new RegExp(m === all.matcher ? `^(?:${m})$` : m).test(t)
+  for (const t of ['Bash', 'Read', 'Monitor', 'WebFetch', 'WebSearch', 'Task', 'Skill', 'mcp__claude_ai_Gmail__send', 'mcp__cove-browser__ship_look', 'mcp__cove-browser__browser_click', 'SomethingNew'])
+    expect([hears(mine.matcher, t), hears(all.matcher, t)].filter(Boolean), t).toHaveLength(1)
+})
 
 describe('mergeCoveHooks', () => {
   it('adds all events to an empty settings object', () => {
@@ -38,6 +49,12 @@ describe('mergeCoveHooks', () => {
     expect(
       new RegExp(`^(?:${pre[0].matcher})$`).test('mcp__cove-browser__browser_upload_file')
     ).toBe(true)
+    // What an invoices agent reads of a stranger's page marks the turn: classified alone, the hook never ran for it (#883).
+    const readers = [...UNTRUSTED_READ_TOOLS].filter((t) => t.includes('__invoices_'))
+    expect(readers).toEqual(expect.arrayContaining(['mcp__cove-browser__invoices_look', 'mcp__cove-browser__invoices_open']))
+    for (const tool of UNTRUSTED_READ_TOOLS) expect(new RegExp(`^(?:${pre[0].matcher})$`).test(tool), tool).toBe(true)
+    // Its other tools are not in it.
+    for (const tool of ['invoices_finish', 'invoices_openx', 'browser_click']) expect(new RegExp(`^(?:${pre[0].matcher})$`).test(`mcp__cove-browser__${tool}`), tool).toBe(false)
     // Running twice must not duplicate it.
     const twice = mergeCoveHooks(out, SCRIPT, 'darwin')
     expect((twice.hooks!.PreToolUse as unknown[]).length).toBe(1)

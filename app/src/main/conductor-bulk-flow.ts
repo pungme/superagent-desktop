@@ -1,5 +1,6 @@
 import {
   bulkResultLine,
+  stayedNote,
   willGo,
   type BulkFilter,
   type BulkPlan
@@ -36,6 +37,8 @@ export type BulkEvent =
       removed: number
       kept: number
       label?: string
+      /** Folders that are still there, in words, when the person was not told before. */
+      note?: string
     }
 
 /** What the card's own Delete may say about an agent with commits not on main. */
@@ -69,14 +72,20 @@ export type OneLook =
 
 export interface FlowDeps {
   plan: (workspaceId: string, filter: BulkFilter) => Promise<BulkPlan>
-  /** Shows the confirmation in a window; the ids of the agents ticked, or null when cancelled. */
-  ask: (req: {
-    requestId: string
-    workspaceId: string
-    filter: BulkFilter
-    plan: BulkPlan
-    by?: 'agent'
-  }) => Promise<string[] | null>
+  /**
+   * Shows the confirmation in a window; the ids of the agents ticked, or null when cancelled.
+   * `onStays`: called before the answer with the agents whose folder the check said stays.
+   */
+  ask: (
+    req: {
+      requestId: string
+      workspaceId: string
+      filter: BulkFilter
+      plan: BulkPlan
+      by?: 'agent'
+    },
+    onStays: (ids: string[]) => void
+  ) => Promise<string[] | null>
   apply: (
     workspaceId: string,
     ids: string[],
@@ -116,6 +125,13 @@ export interface BulkFlow {
 const nameOf = (i: { title: string; ticket: number | null }): string =>
   i.title || (i.ticket != null ? `#${i.ticket}` : 'agent')
 
+/**
+ * Whose folder the plan says stays. A promise: it travels with the delete, which would otherwise judge
+ * afresh and take a folder whose other chat has gone by then (deleted together, 2026-12-31).
+ */
+const saidToStay = (plan: BulkPlan): Set<string> =>
+  new Set(plan.items.filter((i) => i.folderStays).map((i) => i.chatId))
+
 export function createBulkFlow(d: FlowDeps): BulkFlow {
   let seq = 0
   const waiting = new Map<string, () => void>()
@@ -127,7 +143,9 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     ids: string[],
     force: ReadonlySet<string>,
     keepFolder?: ReadonlySet<string>,
-    label?: string
+    label?: string,
+    /** Who the person was told about before the yes: not said again. */
+    told: ReadonlySet<string> = new Set()
   ): Promise<string> => {
     const ms = d.undoMs ?? UNDO_MS
     d.announce({ type: 'pending', workspaceId, batchId, ids, ms, ...(label ? { label } : {}) })
@@ -157,6 +175,10 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     const r = keepFolder?.size
       ? await d.apply(workspaceId, ids, force, keepFolder)
       : await d.apply(workspaceId, ids, force)
+    const note = stayedNote(
+      (r.stays ?? []).filter((s) => s.refused || !told.has(s.chatId)),
+      ids.length === 1
+    )
     d.announce({
       type: 'done',
       workspaceId,
@@ -164,9 +186,10 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
       undone: false,
       removed: r.removed.length,
       kept: r.kept.length,
-      ...(label ? { label } : {})
+      ...(label ? { label } : {}),
+      ...(note ? { note } : {})
     })
-    return bulkResultLine({ removed: r.removed.length, kept: r.kept })
+    return `${bulkResultLine({ removed: r.removed.length, kept: r.kept })}${note ? ` ${note}` : ''}`
   }
 
   const confirmThenRun = async (
@@ -176,19 +199,18 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     by?: 'agent'
   ): Promise<string> => {
     const requestId = `bulk-${Date.now().toString(36)}-${++seq}`
-    const ticked = await d.ask({
-      requestId,
-      workspaceId,
-      filter,
-      plan,
-      ...(by ? { by } : {})
-    })
+    // What the plan said and what the check said later: either one holds.
+    const stays = saidToStay(plan)
+    const ticked = await d.ask(
+      { requestId, workspaceId, filter, plan, ...(by ? { by } : {}) },
+      (said) => said.forEach((id) => stays.add(id))
+    )
     if (ticked === null) return 'The person did not confirm: nothing was deleted.'
     const force = new Set(ticked)
     const ids = willGo(plan, force).map((i) => i.chatId)
     if (!ids.length) return 'The person confirmed no agent: nothing was deleted.'
     const one = plan.items.length === 1 ? nameOf(plan.items[0]) : undefined
-    return run(workspaceId, `${requestId}-b`, ids, force, undefined, one)
+    return run(workspaceId, `${requestId}-b`, ids, force, stays, one, stays)
   }
 
   const start = async (workspaceId: string, filter: BulkFilter, by?: 'agent'): Promise<string> => {
@@ -256,7 +278,7 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     const batch = (): string => `one-${Date.now().toString(36)}-${++seq}`
     const label = nameOf(item)
     if (item.outcome === 'go') {
-      quietly(run(workspaceId, batch(), [chatId], new Set(), undefined, label))
+      quietly(run(workspaceId, batch(), [chatId], new Set(), saidToStay(plan), label))
       return { kind: 'started' }
     }
     if (item.reason !== 'unmerged') {
@@ -266,11 +288,11 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     }
     if (!choice) return choice3(item, seen.branch)
     if (choice === 'keep') {
-      quietly(run(workspaceId, batch(), [chatId], new Set([chatId]), new Set([chatId]), label))
+      quietly(run(workspaceId, batch(), [chatId], new Set([chatId]), new Set([chatId]), label, new Set([chatId])))
       return { kind: 'started' }
     }
     if (choice === 'discard') {
-      quietly(run(workspaceId, batch(), [chatId], new Set([chatId]), undefined, label))
+      quietly(run(workspaceId, batch(), [chatId], new Set([chatId]), saidToStay(plan), label))
       return { kind: 'started' }
     }
     if (!d.merge) return { kind: 'failed', why: 'Merging is not available here.' }
@@ -286,7 +308,7 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
         kind: 'failed',
         why: `Merged, but ${item.flag ?? 'something still holds it'}, so it was not deleted.`
       }
-    quietly(run(workspaceId, batch(), [chatId], new Set(), undefined, label))
+    quietly(run(workspaceId, batch(), [chatId], new Set(), saidToStay(plan), label))
     return { kind: 'started' }
   }
 

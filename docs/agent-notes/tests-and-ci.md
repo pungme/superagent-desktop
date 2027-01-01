@@ -24,5 +24,17 @@
   version, package.json's postinstall line, fix-node-pty.mjs. The typecheck jobs always run `npm ci --ignore-scripts`,
   which fails when package.json and the lockfile disagree; the install scripts run only when the cache has nothing for
   the key. The Mac app that gets signed never uses it: that job runs a full `npm ci`.
+- **Never in the Dock** (2026-12-31, "what is hapeening"). macOS puts an app in the Dock by its Info.plist, before its code runs; `app.dock.hide()`
+  comes 0.5 to 4 s later, for every start of a test copy. A quiet run on a Mac therefore starts a copy of Electron marked `LSUIElement`
+  (`src/test/quiet-electron.ts`, set in `playwright.config.ts` through Electron's own `ELECTRON_OVERRIDE_DIST_PATH`), made once per version in
+  `~/Library/Caches/superagent-test-electron`; node_modules is not touched. Raise `VARIANT` when the copy has to be made differently. A test that
+  starts Electron outside Playwright calls `useQuietElectron()` first. `e2e/quiet-dock.spec.ts` reads macOS's list of apps, not the screen.
+- **Brave in the Dock** is something else: `external-browser.ts` runs the installed Brave as a second process with a profile of its own, and the
+  Dock gives each process of an app its own icon and keeps ended ones under recent apps. One runs at a time; a sign-in without the agent
+  is two more starts. Left so on purpose: a changed copy of Brave would lose its signature (keychain, updates), a headless one cannot be shown.
 
-Tests: `ci-new-failures.test.ts`.
+Tests: `ci-new-failures.test.ts`, `quiet-electron.test.ts`.
+- **A test that speaks to a hook must know whose it is.** An agent's shell carries `COVE_HOOK_URL` and `COVE_MCP_URL` of
+  the person's RUNNING app, and `env: {...process.env}` hands them on to stand-in agents: on 2026-12-30 a spec's made-up
+  requests showed as real cards. `playwright.config.ts` takes them out for every spec (`keepRunningAppOut`);
+  what posts to a hook goes through `ownHook` (a spec) or `OWN_HOOK_JS` (a stand-in agent), `src/test/own-app.ts`.

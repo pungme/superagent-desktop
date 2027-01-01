@@ -34,9 +34,11 @@ export async function duplicateChat(
   const spaceId = spaceOfChat(sourceId)
   // What the window has not saved yet would be missing from the copy.
   await flushAllTranscripts(3000).catch(() => [])
-  const chatId = createChat(source.workspaceId, undefined, false, spaceId)
+  // A copy of an incognito chat is one too: an ordinary copy would keep all of it, and send it to the phone.
+  const secret = source.incognito === 1
+  const chatId = createChat(source.workspaceId, undefined, secret, spaceId)
   chatCopied(sourceId, chatId)
-  if (source.workspaceId !== DESKTOP_WORKSPACE_ID) markPendingBranch(chatId)
+  if (source.workspaceId !== DESKTOP_WORKSPACE_ID && !secret) markPendingBranch(chatId)
   if (source.provider) setChatProvider(chatId, source.provider as never)
   copyChatModel(sourceId, chatId)
   if (source.title) setChatTitle(chatId, `${source.title} (copy)`)

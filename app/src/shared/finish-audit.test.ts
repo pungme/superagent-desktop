@@ -65,7 +65,7 @@ describe('the finish message', () => {
     expect(t).toMatch(/Not verified: the page on a phone/)
     expect(t).toMatch(/\/wt\/shot\.png is only 1200 bytes/)
     // the safety rules of the old message stay
-    expect(t).toMatch(/relay that block word for word/)
+    expect(t).toMatch(/already has that question in their decision card: do not repeat it/)
   })
 
   it('the app\'s own fallback line says it was not checked', () => {

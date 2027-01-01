@@ -307,3 +307,27 @@ it('retries a slow read once with a longer limit, and names the timeout', async 
     callMail('draft', { to: ['test@example.invalid'], subject: 'test', body: 'test' })
   ).rejects.toThrow('NOT SAVED')
 })
+
+describe('which Mail a test copy talks to (ee1)', () => {
+  const env = process.env
+  afterEach(() => vi.resetModules())
+  /** The program that was called for a question; undefined: none, so the made-up mailbox answered. */
+  const asked = async (more: Record<string, string>, source: boolean): Promise<string | undefined> => {
+    vi.resetModules()
+    vi.stubGlobal('process', { ...process, platform: 'darwin', defaultApp: source, env: { ...env, COVE_E2E_QUIET: undefined, COVE_E2E_MAIL: undefined, COVE_E2E_MAILBOX: undefined, COVE_USER_DATA: undefined, ...more } })
+    h.exec.mockReset().mockImplementation((_p, _a, _o, cb) => cb(null, '{"ok":true}', ''))
+    await (await import('./mail')).connectMail().catch(() => undefined)
+    return h.exec.mock.calls[0]?.[0] as string | undefined
+  }
+  const QUIET = { COVE_E2E_QUIET: '1', COVE_USER_DATA: '/made-up' }
+  it('never the real one, packaged or not', async () => {
+    expect(await asked({ ...QUIET, COVE_E2E_MAIL: '/stand-in' }, true)).toBe('/stand-in')
+    expect(await asked({ ...QUIET, COVE_E2E_MAIL: '/stand-in' }, false)).toBeUndefined()
+    expect(await asked(QUIET, true)).toBeUndefined()
+    expect(await asked(QUIET, false)).toBeUndefined()
+  })
+  it('and the person’s own copy talks to Mail as ever', async () => {
+    expect(await asked({}, false)).toBe('/usr/bin/osascript')
+    expect(await asked({ COVE_E2E_MAIL: '/stand-in' }, false)).toBe('/usr/bin/osascript')
+  })
+})

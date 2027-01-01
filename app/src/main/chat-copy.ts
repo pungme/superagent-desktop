@@ -1,3 +1,4 @@
+import { isKnownIncognito } from './incognito-ids'
 import { linkPath } from './platform-shell'
 import { ipcMain } from 'electron'
 import { execFile } from 'child_process'
@@ -51,7 +52,9 @@ import { realFolder } from './companion/chat-folders'
 import { broadcastToWindows } from './util'
 import { inWorktree, worktreeProject } from '../shared/worktree-path'
 import {
+  FOLDER_STAYED,
   folderStaysWords,
+  gitRefusedWords,
   partlyGoneWords,
   type FolderUse,
   type RemoveResult
@@ -606,7 +609,8 @@ export async function cutChatBranch(
   projectPath: string,
   hint: string
 ): Promise<string | null> {
-  const cwd = await ensureChatBranch(projectPath, hint)
+  // A branch is named after the hint, and outlives the chat.
+  const cwd = await ensureChatBranch(projectPath, isKnownIncognito(chatId) ? 'work' : hint)
   if (!cwd) return null
   if (!getChat(chatId)) {
     await removeCopy(projectPath, cwd)
@@ -698,8 +702,10 @@ async function takeCopyNow(
   // Read while its repos are there: what the next one cut in it is called, should it stay.
   const meta = readSetMeta(wtPath) ?? setBranch(wtPath)
   const results = await Promise.all(members.map((m) => removeWorktree(m.repo, m.path, how)))
-  if (!mayGo()) {
-    // Whoever came finds every repo there: the ones that went are the project's own again.
+  // One git would not take (a locked worktree) is still there with its work: the copy stays around it.
+  const refused = members.some((m, i) => !results[i] && existsSync(m.path))
+  if (!mayGo() || refused) {
+    // Whoever is there finds every repo: the ones that went are the project's own again.
     const gone = members.filter((_, i) => results[i])
     if (gone.length && !readSetMeta(wtPath)) writeSetMeta(wtPath, meta)
     for (const m of gone)
@@ -708,7 +714,7 @@ async function takeCopyNow(
       } catch (err) {
         console.log(`[worktree] could not link ${m.name} back into ${wtPath}:`, err)
       }
-    return { removed: false, held, gone: gone.map((m) => m.name) }
+    return { removed: false, ...(held ? { held } : {}), gone: gone.map((m) => m.name) }
   }
   removeSetDir(wtPath)
   return { removed: results.every(Boolean) }
@@ -829,21 +835,24 @@ function moveLooseHome(setPath: string, but?: string): void {
  * with nothing to land, and is simply removed with the rest.
  *
  * `cleanup: false` lands it and leaves the copy: `tips` says what was merged, for copyUnchanged.
- * It also stays when another chat than `leaving` works in it: `stays` says so.
+ * It also stays when another chat than `leaving` works in it, or when the person was told it would
+ * (`folderStays`): `stays` says so.
  */
 export async function mergeCopy(
   projectPath: string,
   wtPath: string,
   message: string,
-  opts: { cleanup?: boolean; leaving?: readonly string[] } = {}
+  opts: { cleanup?: boolean; leaving?: readonly string[]; folderStays?: boolean } = {}
 ): Promise<CopyMergeResult> {
   const cleanup = opts.cleanup ?? true
   const leaving = opts.leaving ?? []
+  const staying = (): string | undefined =>
+    copyStays(wtPath, leaving) ?? (opts.folderStays ? FOLDER_STAYED : undefined)
   if (!isRepoSet(wtPath)) {
     const { tip, ...r } = await mergeWorktree(projectPath, wtPath, message)
     if (!cleanup) return tip ? { ...r, tips: [{ path: wtPath, tip }] } : r
     if (!r.ok) return r
-    const shared = copyStays(wtPath, leaving)
+    const shared = staying()
     if (shared) return { ...r, stays: shared }
     if (!tip || (await changedSince(wtPath, tip))) return { ok: false, reason: 'late' }
     return { ...r, ...(await removeAfterMerge(projectPath, wtPath, leaving)) }
@@ -891,7 +900,7 @@ export async function mergeCopy(
   }
 
   // Another chat works here too: what lies beside the repos may be its, and stays with the folder.
-  const shared = cleanup ? copyStays(wtPath, leaving) : undefined
+  const shared = cleanup ? staying() : undefined
   if (shared) return { ok: true, committed: true, repos: kept, stays: shared }
   // Left in place, its .superagent is the caller's to save (rescueSuperagent).
   moveLooseHome(wtPath, cleanup ? undefined : '.superagent')
@@ -916,7 +925,7 @@ async function removeAfterMerge(
   return stays ? { stays } : {}
 }
 
-/** removeCopy, and why the folder is still there when another chat keeps it. */
+/** removeCopy, and why the folder is still there: another chat keeps it, or git would not remove it. */
 export async function removeAndSay(
   projectPath: string,
   wtPath: string,
@@ -924,11 +933,13 @@ export async function removeAndSay(
 ): Promise<RemoveResult> {
   const { removed, held, gone } = await takeCopy(projectPath, wtPath, { leaving })
   const stays =
-    !held || !existsSync(wtPath)
+    !existsSync(wtPath)
       ? undefined
-      : gone?.length
-        ? partlyGoneWords(held, gone)
-        : folderStaysWords(held)
+      : !held
+        ? gitRefusedWords(gone)
+        : gone?.length
+          ? partlyGoneWords(held, gone)
+          : folderStaysWords(held)
   return stays ? { removed, stays } : { removed }
 }
 
@@ -1061,7 +1072,18 @@ export function registerChatCopyIpc(): void {
   )
   ipcMain.handle(
     'worktree:merge',
-    (_e, projectPath: string, wtPath: string, message: string, chatId?: string) =>
-      mergeCopy(projectPath, wtPath, message, { leaving: leaves(chatId) })
+    (
+      _e,
+      projectPath: string,
+      wtPath: string,
+      message: string,
+      chatId?: string,
+      folderStays?: boolean
+    ) =>
+      // The message is the chat's name, and a commit stays: not an incognito chat's.
+      mergeCopy(projectPath, wtPath, isKnownIncognito(String(chatId)) ? 'Keep chat changes' : message, {
+        leaving: leaves(chatId),
+        folderStays: folderStays === true
+      })
   )
 }

@@ -1,3 +1,4 @@
+import { didNotCount } from '../../../shared/decisions'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
 import { useBottomFade } from '../lib/list-fade'
@@ -22,7 +23,7 @@ import { reviewNote } from '../../../shared/conductor-review'
 import { NudgeChip } from './NudgeChip'
 import { SleepHint } from './SleepHint'
 import { BrowsingHint } from './MiniBrowser'
-import { ApprovalLine, ApprovalWhat, HeldNote, TurnTrust } from './ApprovalAsk'
+import { ApprovalLine } from './ApprovalAsk'
 import {
   agentTopic,
   isAgentTopic,
@@ -67,9 +68,10 @@ import { AgentThumbs, openAgentImage } from './AgentThumbs'
 import { SimThumb } from './SimThumb'
 import { SimModalHost } from './SimulatorFloat'
 import { takePendingInspect } from '../lib/open-conductor'
+import { FIND_AGENTS, OPEN_SEARCH } from '../lib/app-shortcuts'
 import { Lightbox, type Shown } from './ChatImages'
 import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
-import { galleryOf, summaryLine } from '../../../shared/agent-images'
+import { summaryLine } from '../../../shared/agent-images'
 import { CleanupPreview, ConductorCleanupNotices } from './ConductorCleanup'
 import { deleteAllClosed, useHiddenAgents } from '../lib/bulk-delete'
 import { closedRuleLine, deletesLabel } from '../../../shared/conductor-cleanup'
@@ -100,9 +102,8 @@ import { useSectionLinger } from '../lib/use-section-linger'
 import { lingerPlace } from '../../../shared/section-linger'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
 import { useAgentFilter } from '../lib/agent-filter'
-import { announceAnswered, announceUnanswered, onAnswered } from '../lib/permission-answered'
-import { PermissionButtons } from './PermissionButtons'
-import { foldAsk, isFolded, pruneAskFolds, useAskFolds } from '../lib/ask-collapse'
+import { onAnswered, onQuestionSent } from '../lib/permission-answered'
+import { decide } from '../lib/decisions-store'
 import { stepClamped } from '../../../shared/shortcut-sheet'
 import {
   cmdOnly,
@@ -272,9 +273,15 @@ export function ConductorPanel({
     void window.cove.conductorCleanupView(workspaceId).then((v) => setCleanDays(v.days || 30))
   }, [cleanOpen, workspaceId])
   const [query, setQuery] = useState('')
-  // The compact column and the narrow list have no room for the search box in their header, so a
-  // magnifier there opens it in place (⌘F too); Esc or leaving it empty folds it back.
+  // The compact column and the narrow list have no room for the search box in their header: a
+  // magnifier there opens the quick search, as ⌘K does. ⌘F (lib/app-shortcuts' find) opens this
+  // list's own box in place; Esc or leaving it empty folds it back.
   const [searchOpen, setSearchOpen] = useState(false)
+  const searchIcon = useCallback((el: HTMLButtonElement | null) => {
+    const openBox = (): void => setSearchOpen(true)
+    el?.addEventListener(FIND_AGENTS, openBox)
+    return () => el?.removeEventListener(FIND_AGENTS, openBox)
+  }, [])
   const searchShown = !mini || searchOpen || query.trim() !== ''
   const [filter, setFilter] = useAgentFilter(workspaceId)
   // A filter picked: its first cards in the click's frame, the rest the frame after (306 closed
@@ -356,8 +363,6 @@ export function ConductorPanel({
   const agentIds = useMemo(() => mineIds.slice(1), [mineIds])
   const browserOpen = useLiveStoreShallow((s) => pickOf(s.browserOpen, agentIds), live)
   const [picked, setPicked] = useState<string | null>(null)
-  // Questions folded "for now" on their cards (lib/ask-collapse.ts), remembered across restarts.
-  const folds = useAskFolds()
   // A picture an agent sent, opened full size.
   const [shown, setShown] = useState<Shown | null>(null)
   useOverlayLock(shown !== null)
@@ -381,14 +386,6 @@ export function ConductorPanel({
   }
   // A picture in an agent's question: the viewer steps through the question's pictures, then the
   // agent's others.
-  const openAskImage = (s: ConductorSession, src: string): void =>
-    openImage(
-      src,
-      galleryOf(
-        (s.askImages ?? []).map((im) => im.src),
-        s.images ?? []
-      )
-    )
   const [spot, setSpot] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
   // The Connect agent picker closes on Esc and on a click outside it (its own button toggles it).
@@ -500,22 +497,6 @@ export function ConductorPanel({
   const [answers, setAnswers] = useState<Record<string, CardAnswer>>({})
   // The clock the cards read answers against: moved by the answer and by its expiry timer.
   const [answerNow, setAnswerNow] = useState(0)
-  // The answer itself is claimed and sent by main (LinkedChoices → asks:answer, so a stale copy
-  // can never answer twice); the card only keeps its "Sent: …" receipt, or why it failed.
-  const answerAsk = useCallback((s: ConductorSession, text: string) => {
-    const key = requestKey(s)
-    if (!key) return
-    const at = Date.now()
-    setAnswerNow(at)
-    setAnswers((a) => ({ ...a, [s.chatId]: { key, text, at } }))
-  }, [])
-  const askFailed = useCallback((s: ConductorSession, why: string) => {
-    const key = requestKey(s)
-    if (!key) return
-    const at = Date.now()
-    setAnswerNow(at)
-    setAnswers((a) => ({ ...a, [s.chatId]: { key, text: '', at, failed: why || 'try again' } }))
-  }, [])
   // A permission is ONE request wherever it shows (this card, the strip above Main's message box,
   // the agent's own chat): any answer in the window marks the card at once (lib/permission-answered).
   const sessionsRef = useRef<ConductorSession[]>([])
@@ -524,36 +505,24 @@ export function ConductorPanel({
   })
   useEffect(
     () =>
-      onAnswered(({ requestId, allow }) => {
+      onAnswered(({ requestId, allow, how }) => {
         const s = sessionsRef.current.find((x) => x.approval?.requestId === requestId)
         const key = s && requestKey(s)
         if (!s || !key) return
         const at = Date.now()
         setAnswerNow(at)
-        setAnswers((a) => ({ ...a, [s.chatId]: { key, text: allow ? 'Allowed' : 'Denied', at } }))
+        setAnswers((a) => ({ ...a, [s.chatId]: { key, text: allow ? 'Allowed' : didNotCount(how) ? 'Did not count' : 'Denied', at } }))
       }),
     []
   )
-  const answerApproval = useCallback(
-    (s: ConductorSession, allow: boolean, trustRest = false) => {
-      const key = requestKey(s)
-      if (!key || !s.approval) return
-      const id = s.approval.requestId
-      announceAnswered(id, allow)
-      void window.cove
-        .conductorAnswer(workspaceId, id, allow, trustRest)
-        .catch(() => false)
-        .then((ok) => {
-          if (ok) return
-          announceUnanswered(id)
-          setAnswers((a) =>
-            a[s.chatId]?.key === key
-              ? { ...a, [s.chatId]: { ...a[s.chatId], failed: 'it was already answered' } }
-              : a
-          )
-        })
-    },
-    [workspaceId]
+  useEffect(
+    () =>
+      onQuestionSent(({ chatId, key, text }) => {
+        const at = Date.now()
+        setAnswerNow(at)
+        setAnswers((a) => ({ ...a, [chatId]: { key, text, at } }))
+      }),
+    []
   )
   // Drop what is over when it runs out (and move `answerNow` on so the card re-reads): no timer at
   // all while nothing is held, and nothing set synchronously in the effect.
@@ -910,48 +879,6 @@ export function ConductorPanel({
       ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [frozen, inspecting])
 
-  // A folded question is forgotten once it is answered or the agent asks something new, so a new
-  // question opens out once (lib/ask-collapse.ts).
-  useEffect(() => {
-    if (loaded) pruneAskFolds(loaded.sessions)
-  }, [loaded])
-  // ← folds the question of the selected card for now, → opens it (the list's ↑ / ↓ / Return / Esc
-  // pick and open cards). The selected card: the one holding the focus, else the last one picked.
-  // Plain arrows only, never while text is edited or an agent is open.
-  useEffect(() => {
-    if (inspecting) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.defaultPrevented || e.isComposing || shown) return
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-      if (cmdKey(e) || e.altKey || ctrlKey(e) || e.shiftKey) return
-      const el = e.target as HTMLElement | null
-      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
-      const root = rootRef.current
-      if (!root || root.getClientRects().length === 0) return
-      const inCard =
-        el && root.contains(el)
-          ? (el.closest('[data-chat]') as HTMLElement | null)?.dataset.chat
-          : undefined
-      const id = inCard ?? picked
-      const s = id ? state?.sessions.find((x) => x.chatId === id) : undefined
-      if (!s?.ask || s.approval || s.status === 'closed') return
-      const fold = e.key === 'ArrowLeft'
-      if (isFolded(folds, s.chatId, s.ask) === fold) return
-      e.preventDefault()
-      foldAsk(s.chatId, s.ask, fold)
-      // The focus follows to the control that undoes it, so ← then → works from the keyboard.
-      requestAnimationFrame(() => {
-        const card = root.querySelector<HTMLElement>(`[data-chat="${CSS.escape(s.chatId)}"]`)
-        card
-          ?.querySelector<HTMLElement>(
-            fold ? '[data-testid="conductor-ask-folded"]' : '[data-testid="conductor-ask-fold"]'
-          )
-          ?.focus({ preventScroll: true })
-      })
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [inspecting, shown, picked, state, folds])
 
   // Only a changed answer re-renders the column (it was a new object every five seconds).
   const lastJson = useRef(lastStates.get(workspaceId)?.json ?? '')
@@ -1499,33 +1426,13 @@ export function ConductorPanel({
           variant="card"
         />
         <AgentStateMenu workspaceId={workspaceId} s={s} />
-        {ask && s.approval && (
-          <span className="cr-ask-btns compact" data-testid="conductor-approval">
-            <PermissionButtons
-              compact
-              testid="conductor"
-              onAllow={() => answerApproval(s, true)}
-              onDeny={() => answerApproval(s, false)}
-              openOnly={s.approval.openOnly}
-              onInspect={s.approval.openOnly ? () => switchTo(s.chatId) : undefined}
-              extra={
-                s.approval.turnTrust ? (
-                  <TurnTrust onClick={() => answerApproval(s, true, true)} />
-                ) : undefined
-              }
-            />
-          </span>
-        )}
-        {s.approval?.held && <HeldNote held={s.approval.held} card />}
         <ConductorCardAsk
           s={s}
           compact
           sent={answered.get(s.chatId)?.sent}
           failed={answered.get(s.chatId)?.failed}
-          onAnswer={(a) => answerAsk(s, a)}
-          onFailed={(why) => askFailed(s, why)}
+          onDecide={() => decide(workspaceId, s.chatId)}
           onCheck={() => switchTo(s.chatId)}
-          onOpenImage={(src) => openAskImage(s, src)}
         />
       </div>
     )
@@ -1576,12 +1483,8 @@ export function ConductorPanel({
     // Working agents are the hero cards; every other agent is a slim one-line row until it is
     // expanded. An ask or an approval keeps its buttons in view.
     const hero = working && !slotPill(s) && !s.queued
-    // A question folded "for now" (lib/ask-collapse.ts) lets the card be a slim row again: its one
-    // "Asks you: …" line stays under the title. Still Needs you; nothing was answered.
-    const askFolded =
-      !s.approval && s.status !== 'closed' && !!s.ask && isFolded(folds, s.chatId, s.ask)
     const actionable =
-      !!s.approval || (!!s.ask && s.status !== 'closed' && !askFolded) || answered.has(s.chatId)
+      !!s.approval || (!!s.ask && s.status !== 'closed') || answered.has(s.chatId)
     // A hand-set note keeps its row open: the note is the point of it. So does "Out of usage
     // until …", the one account line a card ever shows.
     const outOfUsage = !!s.stalledOnLimit && !!s.limitResumeAt && s.status !== 'closed'
@@ -1636,6 +1539,8 @@ export function ConductorPanel({
     const peekWhy =
       groupOf(s) === 'waiting' && !s.queued && s.slot?.state !== 'waiting' ? slimReason(s) : null
     const runN = meter && !running.length ? countFromWhy(s.stateWhy) : 0
+    // The wait's own line says "Not tested yet" already: once is enough.
+    const chipSaid = !!s.review?.untested && /^not tested yet/i.test(slimWhy ?? '')
     const hasChips =
       !!nudge ||
       !!s.keepUntilDone ||
@@ -1967,9 +1872,9 @@ export function ConductorPanel({
                     </span>
                   </span>
                 )}
-                {(s.review || (full && hasChips)) && (
+                {((s.review && (!chipSaid || hasChips)) || (full && hasChips)) && (
                   <span className="cr-chips">
-                    <ReviewChip review={s.review} />
+                    {!chipSaid && <ReviewChip review={s.review} />}
                     {s.branch && (
                       <span className="cr-chip" title={s.branch}>
                         <svg
@@ -2030,33 +1935,12 @@ export function ConductorPanel({
           </div>
         )}
         <SimThumb chatId={s.chatId} />
-        {s.approval && (
-          <div className="cr-ask" data-testid="conductor-approval">
-            <ApprovalWhat key={s.approval.requestId} approval={s.approval} />
-            <span className="cr-ask-btns">
-              <PermissionButtons
-                testid="conductor"
-                onAllow={() => answerApproval(s, true)}
-                onDeny={() => answerApproval(s, false)}
-                extra={
-                  s.approval.turnTrust ? (
-                    <TurnTrust onClick={() => answerApproval(s, true, true)} />
-                  ) : undefined
-                }
-                openOnly={s.approval.openOnly}
-                onInspect={() => switchTo(s.chatId)}
-              />
-            </span>
-          </div>
-        )}
         <ConductorCardAsk
           s={s}
           sent={answered.get(s.chatId)?.sent}
           failed={answered.get(s.chatId)?.failed}
-          onAnswer={(a) => answerAsk(s, a)}
-          onFailed={(why) => askFailed(s, why)}
+          onDecide={() => decide(workspaceId, s.chatId)}
           onCheck={() => switchTo(s.chatId)}
-          onOpenImage={(src) => openAskImage(s, src)}
         />
         {outOfUsage && s.limitResumeAt && (
           // The account is the Conductor's to pick and switch, so the card never names it. It
@@ -2189,14 +2073,10 @@ export function ConductorPanel({
           )}
           <button
             className="cr-act"
-            data-tip={askFolded ? 'Show the question (→)' : full ? 'Hide details' : 'Show details'}
-            aria-label={askFolded ? 'Show the question' : full ? 'Hide details' : 'Show details'}
-            aria-expanded={askFolded ? false : full}
-            onClick={() =>
-              askFolded && s.ask
-                ? foldAsk(s.chatId, s.ask, false)
-                : setExpanded((e) => toggle(e, s.chatId))
-            }
+            data-tip={full ? 'Hide details' : 'Show details'}
+            aria-label={full ? 'Hide details' : 'Show details'}
+            aria-expanded={full}
+            onClick={() => setExpanded((e) => toggle(e, s.chatId))}
           >
             <svg
               viewBox="0 0 16 16"
@@ -2207,7 +2087,7 @@ export function ConductorPanel({
               strokeWidth="1.5"
               strokeLinecap="round"
               strokeLinejoin="round"
-              style={{ transform: full && !askFolded ? 'rotate(180deg)' : 'none' }}
+              style={{ transform: full ? 'rotate(180deg)' : 'none' }}
             >
               <path d="M4 6l4 4 4-4" />
             </svg>
@@ -2333,7 +2213,7 @@ export function ConductorPanel({
               className="cd-h2"
               data-testid={activeChatId === state.chatId ? 'conductor-main-here' : undefined}
             >
-              Agents{' '}
+              Conductor agents{' '}
               <span className="cd-count" data-testid="conductor-agents-count">
                 {liveCount}
               </span>
@@ -2348,8 +2228,8 @@ export function ConductorPanel({
                 ↪ Connect agent
               </button>
             )}
-            {/* In a narrow list the filter and the search icon move as one: a slim column wraps the
-                pair under "Agents n" instead of leaving the icon alone on a line. */}
+            {/* In a narrow list the filter and the search icon move as one: where they do not fit
+                beside the heading, the pair takes the next line, never the icon alone. */}
             <span className={mini ? 'cd-head-tools' : 'cd-head-tools wide'}>
               <AgentFilters
                 value={filter}
@@ -2363,11 +2243,12 @@ export function ConductorPanel({
               />
               {sessions.length > 8 && mini && !searchShown && (
                 <button
+                  ref={searchIcon}
                   className="cd-search-open"
                   data-testid="agents-search-open"
-                  aria-label="Search agents"
-                  title="Search agents (⌘F)"
-                  onClick={() => setSearchOpen(true)}
+                  aria-label="Search"
+                  title="Search (⌘K)"
+                  onClick={() => window.dispatchEvent(new CustomEvent(OPEN_SEARCH))}
                 >
                   <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
                     <circle

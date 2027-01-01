@@ -1,0 +1,202 @@
+/* The file viewer's code editor (CodeMirror), in the app's theme. */
+.file-viewer-body .code-view {
+  height: 100%;
+}
+.code-view .cm-editor {
+  height: 100%;
+  color: var(--text-primary);
+  background: var(--bg-content);
+}
+.code-view .cm-editor.cm-focused {
+  outline: none;
+}
+.code-view .cm-scroller {
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  font-variant-ligatures: none;
+}
+.code-view .cm-content {
+  padding: 10px 0 30vh;
+  caret-color: var(--text-primary);
+}
+.code-view .cm-line {
+  padding: 0 16px 0 10px;
+}
+.code-view .cm-lineWrapping {
+  overflow-wrap: anywhere;
+}
+.code-view .cm-reading .cm-content {
+  caret-color: transparent;
+  cursor: text;
+}
+.code-view .cm-content ::selection,
+.code-view .cm-content::selection {
+  background: color-mix(in srgb, var(--syn-number) 28%, transparent);
+}
+
+.code-view .cm-gutters {
+  background: var(--bg-content);
+  color: var(--text-tertiary);
+  border: none;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.code-view .cm-lineNumbers .cm-gutterElement {
+  padding: 0 6px 0 14px;
+  opacity: 0.75;
+}
+.code-view .cm-activeLine {
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+.code-view .cm-activeLineGutter {
+  background: transparent;
+}
+.code-view .cm-lineNumbers .cm-activeLineGutter {
+  color: var(--text-primary);
+  opacity: 1;
+}
+.code-view .cm-matchingBracket,
+.code-view .cm-focused .cm-matchingBracket {
+  background: color-mix(in srgb, var(--syn-number) 22%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--syn-number) 55%, transparent);
+  border-radius: 2px;
+}
+.code-view .cm-nonmatchingBracket,
+.code-view .cm-focused .cm-nonmatchingBracket {
+  background: color-mix(in srgb, var(--syn-keyword) 22%, transparent);
+}
+.code-view .cm-selectionMatch {
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+}
+.code-view .cm-searchMatch {
+  background: color-mix(in srgb, var(--syn-builtin) 30%, transparent);
+}
+.code-view .cm-searchMatch-selected {
+  background: color-mix(in srgb, var(--syn-builtin) 62%, transparent);
+}
+
+/* Find and replace. */
+.code-view .cm-panels {
+  background: var(--bg-panel);
+  color: var(--text-primary);
+}
+.code-view .cm-panels-top {
+  border-bottom: 1px solid var(--border);
+}
+.code-view .cm-panel.cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 34px 7px 10px;
+  font-family: inherit;
+  font-size: 12px;
+}
+.code-view .cm-panel.cm-search br {
+  flex-basis: 100%;
+  content: '';
+}
+.code-view .cm-panel.cm-search input,
+.code-view .cm-panel.cm-search button,
+.code-view .cm-panel.cm-search label {
+  margin: 0;
+  font-size: 12px;
+}
+.code-view .cm-panel.cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-secondary);
+}
+.code-view .cm-textfield {
+  width: 190px;
+  max-width: 100%;
+  background: var(--bg-content);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+.code-view .cm-button {
+  background: var(--bg-content);
+  background-image: none;
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 2px 9px;
+  text-transform: capitalize;
+}
+.code-view .cm-panel.cm-search [name='close'] {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  color: var(--text-tertiary);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+/* The system's tick box is solid white on a dark bar: draw it in the app's colours. */
+.code-view .cm-panel.cm-search input[type='checkbox'] {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-content);
+}
+.code-view .cm-panel.cm-search input[type='checkbox']:checked {
+  background: var(--accent) linear-gradient(var(--accent), var(--accent));
+  box-shadow: inset 0 0 0 2px var(--bg-content);
+}
+.code-view .cm-panel.cm-search input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--syn-number);
+}
+
+/* Syntax. */
+.code-view .cv-keyword {
+  color: var(--syn-keyword);
+}
+.code-view .cv-string {
+  color: var(--syn-string);
+}
+.code-view .cv-number {
+  color: var(--syn-number);
+}
+.code-view .cv-comment {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+.code-view .cv-function {
+  color: var(--syn-function);
+}
+.code-view .cv-type {
+  color: var(--syn-builtin);
+}
+.code-view .cv-attr {
+  color: var(--syn-attr);
+}
+.code-view .cv-tag {
+  color: var(--syn-tag);
+}
+.code-view .cv-heading,
+.code-view .cv-strong {
+  font-weight: 700;
+}
+.code-view .cv-em {
+  font-style: italic;
+}
+.code-view .cv-strike {
+  text-decoration: line-through;
+}
+.code-view .cv-mark {
+  color: var(--text-tertiary);
+}
+.code-view .cv-row-head {
+  font-weight: 700;
+  background: color-mix(in srgb, var(--text-primary) 11%, transparent);
+}
+.code-view .cv-row-odd {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}

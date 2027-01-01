@@ -4,7 +4,7 @@
  * quoted line has to stand differently in the reviewed revision than after the fix. Whoever wrote the
  * reviewed work, or the fix, cannot clear it. A question git cannot answer is a refusal, never a yes.
  */
-import { checkTotals, latestChecks, squeeze, type CheckResult, type Finding, type FindingCheck, type ReviewCheck } from '../shared/review-check'
+import { checkTotals, latestChecks, quoteIn, READINGS, squeeze, type CheckResult, type Finding, type FindingCheck, type Reading, type ReviewCheck } from '../shared/review-check'
 
 export type Git = (args: string[]) => Promise<string | null>
 
@@ -32,6 +32,8 @@ export interface CheckRequest {
   author: string | null
   items: CheckInput[]
   now: number
+  /** The reviewed version was read from the review's own words: a fix has to be newer than its verdict too. */
+  fixAfter?: number
 }
 
 const HASH = /^[0-9a-f]{7,40}$/i
@@ -67,9 +69,9 @@ async function blobOf(git: Git, rev: string, file: string): Promise<string | nul
   const m = /^\d+ blob ([0-9a-f]+)\t/.exec(await ask(git, ['ls-tree', '--full-tree', rev, '--', file]))
   return m ? m[1] : null
 }
-async function has(git: Git, rev: string, file: string, quote: string): Promise<boolean> {
+async function has(git: Git, rev: string, file: string, quote: string, reading?: Reading): Promise<boolean> {
   const blob = await blobOf(git, rev, file)
-  return !!blob && squeeze(await ask(git, ['cat-file', 'blob', blob])).includes(squeeze(quote))
+  return !!blob && quoteIn(await ask(git, ['cat-file', 'blob', blob]), quote, reading)
 }
 
 /** The checker's own commits that changed this file (against every parent: a merge only passes work on). */
@@ -88,7 +90,7 @@ async function ownChanges(git: Git, own: Set<string>, file: string): Promise<{ c
 
 /** Whether the line stands after the fix the way a check says: there, or gone. */
 const stands = async (git: Git, rev: string, x: FindingCheck): Promise<boolean> =>
-  (await has(git, rev, x.file!, x.quote!)) === !x.gone
+  (await has(git, rev, x.file!, x.quote!, x.reading)) === !x.gone
 
 /** Main has the fixed content, and got it from this work (a line main never had is not "fixed on main"). */
 async function onMain(git: Git, main: string, reviewed: string, x: FindingCheck): Promise<boolean> {
@@ -321,6 +323,16 @@ export async function addChecks(r: CheckRequest): Promise<{ ok: true; record: Re
   }
 }
 
+/** What to quote instead: the commits since the review that did change this file. */
+async function whatChanged(git: Git, reviewed: string, revision: string, fix: string, file: string): Promise<string> {
+  const since = ((await git(['log', '--no-merges', '--abbrev=8', '--format=%h', `${reviewed}..${revision}`, '--', `:(top,literal)${file}`])) ?? '').split('\n').filter(Boolean)
+  if (!since.length) return `No commit since the review changed ${file}: if the fix is in another file, give that one; if nothing changed, record the finding as open, or as not_a_problem with the reason`
+  const here = since.some((c) => fix.startsWith(c))
+  return here
+    ? `It did change that file: copy a line it added or removed out of git show ${fix.slice(0, 8)} -- ${file}`
+    : `The commits that changed that file since the review: ${since.slice(0, 5).join(', ')}. Give the one that fixed it as fixed_in, with a line it added or removed`
+}
+
 async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck } | { ok: false; why: string[] }> {
   const { git, record } = r
   const revision = await commitOf(git, r.revision)
@@ -374,6 +386,8 @@ async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck }
     if (!fix) no(`fixed_in ${i.fixed_in ?? '(missing)'} is not a commit of this project`)
     else if (r.ownCommits.has(fix)) no(`${r.by} made ${fix.slice(0, 8)} itself; somebody else has to check that fix`)
     else if (!(await contains(git, revision, fix))) no(`${revision.slice(0, 8)} does not contain ${fix.slice(0, 8)}`)
+    else if (r.fixAfter != null && (Number(await ask(git, ['show', '-s', '--format=%ct', fix])) + 1) * 1000 < r.fixAfter)
+      no(`${fix.slice(0, 8)} is older than the review, so it cannot be the fix of what the review found`)
     else if (await contains(git, reviewed, fix)) no(`${fix.slice(0, 8)} was already there when the review found the problem`)
     else {
       const parent = await commitOf(git, (await git(['rev-parse', '--verify', '--quiet', `${fix}^1`])) ?? '')
@@ -381,30 +395,45 @@ async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck }
         no(`${fix.slice(0, 8)} has no commit before it to compare with`)
         continue
       }
-      const after = await has(git, fix, file, quote)
-      if (after === (await has(git, parent, file, quote))) 
+      // The first way of reading the quote in which this commit makes a difference to it.
+      let reading: Reading | undefined
+      let after = false
+      let differs = false
+      for (const way of READINGS) {
+        after = await has(git, fix, file, quote, way)
+        differs = after !== (await has(git, parent, file, quote, way))
+        if (differs) {
+          reading = way
+          break
+        }
+      }
+      const then = await has(git, reviewed, file, quote, reading)
+      const now = await has(git, revision, file, quote, reading)
+      if (!differs)
         no(
           `${fix.slice(0, 8)} neither added nor removed that line in ${file}${
             then && !now
               ? '. It is gone since the review, so the fix that took it out was probably squashed together with the reviewed work: check it at the commit on the branch, or quote the lines around the gap as they join now'
-              : ''
+              : `. ${await whatChanged(git, reviewed, revision, fix, file)}`
           }`
         )
       else if (after === then)
         no(`that line was ${then ? 'already' : 'not'} in ${file} when it was reviewed (${reviewed.slice(0, 8)}): it is the work that was reviewed, not a fix`)
       else if (now !== after) no(`that change to ${file} is no longer in ${revision.slice(0, 8)}`)
+      else if (finding.level !== 'minor' && reading && base.evidence.length < MIN_REASON)
+        no(`that commit only laid the line out anew; for a ${finding.level}, say in full how that settles it (at least ${MIN_REASON} characters)`)
       else if (finding.level !== 'minor' && elsewhere && base.evidence.length < MIN_REASON)
         no(`it is about ${named[0]}, not ${file}; for a ${finding.level} fixed somewhere else, say in full how that change settles it (at least ${MIN_REASON} characters)`)
       else {
         let mine: string | null = null
         for (const c of own) {
-          if ((await has(git, c.commit, file, quote)) !== after) continue
-          const before = await Promise.all(c.parents.map((p) => has(git, p, file, quote)))
+          if ((await has(git, c.commit, file, quote, reading)) !== after) continue
+          const before = await Promise.all(c.parents.map((p) => has(git, p, file, quote, reading)))
           if (!before.includes(after)) mine = c.commit
         }
         // The same change under another commit id: squashed or rebased since.
         if (mine) no(`${r.by} made that change itself (${mine.slice(0, 8)}); somebody else has to check it`)
-        else add.push({ ...base, fixedIn: fix, file, quote, ...(after ? {} : { gone: true }) })
+        else add.push({ ...base, fixedIn: fix, file, quote, ...(after ? {} : { gone: true }), ...(reading ? { reading } : {}) })
       }
     }
   }

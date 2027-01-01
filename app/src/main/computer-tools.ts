@@ -327,6 +327,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
             (s.hidden.length
               ? ` The user shows you only the apps they allowed: the grey parts are covered, not empty. Covered here: ${s.hidden.slice(0, 12).join(', ')}. To work in one of them, open it with computer_open_mac_app or act in it, and the user is asked.`
               : '') +
+            (s.covered ?? '') +
             (others.length
               ? ` Other displays: ${others.map((d) => `#${d.index} (${d.width}×${d.height})`).join(', ')}; pass display to computer_screenshot to look at one.`
               : '')
@@ -573,7 +574,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     .max(100)
     .optional()
     .describe(
-      'Work in this app from behind, by its name ("Mail", "Notes"): its window is read and acted in without bringing it to the front, moving the pointer or typing, so the user can keep using the Mac. Leave it out to work in the window in front.'
+      'Work in this app from behind, by its name ("Mail", "Notes"): its window is read and acted in without bringing it to the front, moving the pointer or typing, so the user can keep using the Mac. Pass it unless the user asked for work on their screen: left out, you work in the window in front, which is theirs.'
     )
 
   /** The app named, open and allowed for this conversation (asked the first time), or why not. */
@@ -599,7 +600,8 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
             type: 'text',
             text:
               `${said}${said ? ' ' : ''}${target.app.name}${p.title ? ` — ${p.title}` : ''}, its window alone (${p.width}×${p.height}), worked in from behind: ` +
-              'nothing in it is clicked by a point. Use computer_read_ui with app for its controls.'
+              'nothing in it is clicked by a point. Use computer_read_ui with app for its controls.' +
+              p.covered
           },
           { type: 'image', data: p.jpeg.toString('base64'), mimeType: 'image/jpeg' }
         ]
@@ -731,7 +733,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
                 type: 'text',
                 text: ui.lines.length
                   ? `${ui.app}${ui.window ? ` — ${ui.window}` : ''}, from behind (pass app: "${app}" to act on these by number):\n${ui.lines.join('\n')}${shownTexts(ui.texts)}`
-                  : `${ui.app} does not describe its controls, so it cannot be worked in from behind. Bring it to the front with computer_open_mac_app instead.`
+                  : `${ui.app} does not describe its controls, so it cannot be worked in from behind. Look at it with computer_window_screenshot; bring it to the front with computer_open_mac_app only if the user asked for this on their screen.`
               }
             ]
           }
@@ -1044,7 +1046,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     'computer_do',
     {
       description:
-        `Do up to ${BATCH_MAX} steps in a row in ONE call, then look once: far quicker than one call per step. Steps: click, scroll (by a point), type, key, press and fill (by number and name from computer_read_ui), menu (by path), open_app, wait. ` +
+        `Do up to ${BATCH_MAX} steps in a row in ONE call, then look once: far quicker than one call per step. Steps: click, scroll (by a point), type, key, press and fill (by number and name from computer_read_ui), menu (by path), open_app, wait. It works in the app in front, on the user's screen: only for what they asked you to do there; otherwise work from behind (app). ` +
         'Every step is checked and asked about exactly as the tool of its name would: a new app asks first, and nothing after it runs until answered. ' +
         'The batch STOPS at the first step that is refused, fails, is one that is asked about every time (delete, quit, log out, paste), or finds the screen changed under it, and says which step it stopped at; do the rest yourself after looking. ' +
         'A click or scroll by point is only allowed as the first step (what comes before could move things); after that use press, fill, menu or keys. ' +
@@ -1177,7 +1179,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
           content: [
             {
               type: 'text',
-              text: `The region at ${Math.round(x)},${Math.round(y)}, ${Math.round(width)}×${Math.round(height)}, enlarged. Coordinates you pass are still those of the full screenshot.`
+              text: `The region at ${Math.round(x)},${Math.round(y)}, ${Math.round(width)}×${Math.round(height)}, enlarged. Coordinates you pass are still those of the full screenshot.${z.covered}`
             },
             { type: 'image', data: z.jpeg.toString('base64'), mimeType: 'image/jpeg' }
           ]
@@ -1402,7 +1404,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
         }
       }
       if (!target)
-        return failed(`${which.name} did not start. Try again, or open it in front instead.`)
+        return failed(`${which.name} did not start. Try again; open it in front only if the user asked for it on their screen.`)
       // Some apps bring themselves forward as they start: the user gets theirs back.
       const back = await giveBack(before, target.app)
       return await lookBehind(target, `Opened ${target.app.name} behind the user's windows.${back}`)
@@ -1434,13 +1436,13 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     'computer_open_mac_app',
     {
       description:
-        'Open an app on this Mac by name ("Finder", "System Settings", "Figma"), or bring it to the front if it is open. Quicker and surer than clicking its Dock icon. Returns the screen afterwards. With background: true it opens behind the user\'s windows instead, without taking the screen, to work in from behind (the app argument of computer_read_ui, computer_press, computer_fill, computer_menu); returns its window alone.',
+        'Open an app on this Mac by name ("Finder", "System Settings", "Figma"). Pass background: true, the normal way: it opens behind the user\'s windows without taking the screen, to work in from behind (the app argument of computer_read_ui, computer_press, computer_fill, computer_menu), and returns its window alone. Without it the app comes to the front, over what the user is doing: only when they asked for it on their screen. Returns the screen afterwards.',
       inputSchema: {
         name: z.string().min(1).max(100),
         background: z
           .boolean()
           .optional()
-          .describe('Open it behind, leaving the user in the app they are using.')
+          .describe('Open it behind, leaving the user in the app they are using. Pass true unless they asked to have it in front.')
       }
     },
     ({ name, background }) => openApp(name, background)

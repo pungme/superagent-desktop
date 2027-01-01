@@ -57,7 +57,7 @@ let ready = false
 let loading: Promise<void> | null = null
 let nextId = 1
 const waiting = new Map<number, { resolve: (t: string) => void; reject: (e: Error) => void }>()
-const progressListeners = new Set<(pct: number) => void>()
+export const progressListeners = new Set<(pct: number) => void>()
 
 /** Where the ONNX runtime's files are, resolved against the page (see asr.worker.ts). */
 const ortBase = (): string => new URL('ort/', document.baseURI).href
@@ -84,7 +84,7 @@ function getWorker(): Worker {
 }
 
 /** Build the pipeline (downloading the model the first time). */
-function loadModel(): Promise<void> {
+export function loadModel(): Promise<void> {
   if (ready) return Promise.resolve()
   if (!loading) {
     const w = getWorker()
@@ -108,7 +108,7 @@ function loadModel(): Promise<void> {
   return loading
 }
 
-function transcribe(samples: Float32Array, long: boolean): Promise<string> {
+export function transcribe(samples: Float32Array, long: boolean): Promise<string> {
   const id = nextId++
   return new Promise<string>((resolve, reject) => {
     waiting.set(id, { resolve, reject })
@@ -154,11 +154,18 @@ export interface DictationContext {
   before?: string
   /** The last lines of the conversation. */
   context?: string
+  /** The chat the words go into. */
+  chatId?: string
 }
 
 export interface DictationOptions {
   context?: () => DictationContext
+  /** True where nothing may be sent to be cleaned up (an incognito chat): the words go in as heard. */
+  asHeard?: () => boolean
 }
+
+const cleansUp = (o: DictationOptions): boolean =>
+  !!o.context && !o.asHeard?.() && cleanupSettingOn()
 
 /** The last dictation's two versions, so the cleaned text can be undone. */
 export interface DictationResult {
@@ -261,7 +268,8 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
       raw,
       words: c.words,
       before: c.before ?? '',
-      context: c.context ?? ''
+      context: c.context ?? '',
+      chatId: c.chatId
     })
     if (!call) return Promise.resolve({ text: raw, cleaned: false })
     return call.catch(() => ({ text: raw, cleaned: false }))
@@ -271,7 +279,7 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
   const speculate = useCallback(
     (text: string): void => {
       if (specTimerRef.current) clearTimeout(specTimerRef.current)
-      if (!optsRef.current.context || !cleanupSettingOn()) return
+      if (!cleansUp(optsRef.current)) return
       specTimerRef.current = setTimeout(() => {
         const raw = text.trim()
         if (!recordingRef.current || raw.split(/\s+/).length < 3) return
@@ -400,7 +408,7 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
         raw = cleanTranscript(await transcribe(joined(pieces, total), true))
       }
       if (!raw) return ''
-      if (!optsRef.current.context || !cleanupSettingOn()) return raw
+      if (!cleansUp(optsRef.current)) return raw
       setPartial(raw)
       setState('polishing')
       const spec = specRef.current

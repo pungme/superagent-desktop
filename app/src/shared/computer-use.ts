@@ -966,3 +966,51 @@ export function coverApps(
   }
   return [...names]
 }
+
+/**
+ * The ordinary windows of other apps in front of ours, front to back in `windows`; null when ours is not on
+ * the screen at all. Ours but not where it should be (it was being moved): nothing is taken to be in front.
+ */
+export function windowsInFront(windows: LaidWindow[], ours: ScreenArea): ScreenArea[] | null {
+  const mine = (w: LaidWindow): boolean => !!w.app && isSelfApp(w.app.id)
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= 2
+  const at = windows.findIndex(
+    (w) =>
+      mine(w) &&
+      near(w.frame.x, ours.x) &&
+      near(w.frame.y, ours.y) &&
+      near(w.frame.width, ours.width) &&
+      near(w.frame.height, ours.height)
+  )
+  if (at < 0) return windows.some((w) => mine(w) && w.layer === 0) ? [] : null
+  return windows
+    .slice(0, at)
+    .filter((w) => w.app && !mine(w) && w.layer === 0)
+    .map((w) => w.frame)
+}
+
+/** Grey out parts of a picture, except where another window lies over them. */
+export function coverAreas(
+  pixels: Uint8Array,
+  shot: Shot,
+  areas: ScreenArea[],
+  inFront: ScreenArea[],
+  grey = 0x2b
+): void {
+  const { width, height, area } = shot
+  const k = width / area.width
+  for (const a of areas) {
+    const x0 = Math.max(0, Math.floor((a.x - area.x) * k))
+    const y0 = Math.max(0, Math.floor((a.y - area.y) * k))
+    const x1 = Math.min(width, Math.ceil((a.x + a.width - area.x) * k))
+    const y1 = Math.min(height, Math.ceil((a.y + a.height - area.y) * k))
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) {
+        const [sx, sy] = [area.x + (x + 0.5) / k, area.y + (y + 0.5) / k]
+        if (inFront.some((f) => sx >= f.x && sx < f.x + f.width && sy >= f.y && sy < f.y + f.height)) continue
+        const p = (y * width + x) * 4
+        pixels[p] = pixels[p + 1] = pixels[p + 2] = grey
+        pixels[p + 3] = 255
+      }
+  }
+}
