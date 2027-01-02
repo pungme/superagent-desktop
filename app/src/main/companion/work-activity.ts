@@ -320,12 +320,13 @@ export class WorkSpans {
     }
   }
 }
-const short = (t: string): string => {
+/** Never half a pair: the phone cannot read a list with one in it. */
+export const short = (t: string, most = TITLE): string => {
   // Control characters and halves of a pair take six bytes each in JSON, and show nothing.
   const c = [...t.replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim()]
-  return c.length > TITLE
+  return c.length > most
     ? c
-        .slice(0, TITLE - 1)
+        .slice(0, most - 1)
         .join('')
         .trimEnd() + '…'
     : c.join('')

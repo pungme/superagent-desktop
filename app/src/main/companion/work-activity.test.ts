@@ -1888,6 +1888,17 @@ describe('on this Mac', () => {
     h.cpu = undefined
   })
 
+  it('a long title is never cut through an emoji: the phone could not read the whole list', async () => {
+    const long = 'x'.repeat(198) + '😀'.repeat(20)
+    expect(long.slice(0, 199).isWellFormed()).toBe(false)
+    h.busy = [[long, 'x']]
+    const got = (await workActivityRpc('activity.sessions', {}, 'p1')) as unknown as { result: { sessions: { title: string }[] } }
+    const { title } = got.result.sessions[0]
+    expect([...title].length).toBe(200)
+    expect(title.isWellFormed() && title.endsWith('…')).toBe(true)
+    h.busy = []
+  })
+
   it('a phone waits for a start: kept sealed under a main-only name, looked for only when work runs, forgotten when off', async () => {
     const NAME = 'companion.workActivityStart'
     const ask = (method: string, params: unknown): Promise<unknown> => workActivityRpc(method, params, 'p1')

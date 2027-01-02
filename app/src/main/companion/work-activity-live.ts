@@ -17,6 +17,7 @@ import { watchForSuspend } from './suspend-watch'
 import {
   byProject,
   forPhone,
+  short,
   WORK,
   WorkActivity,
   type WorkCount,
@@ -422,7 +423,7 @@ export async function workActivityRpc(
           sessions: items.map(({ chat, project, title, state, at, done, total, main }) => ({
             chat,
             project,
-            title: title.slice(0, 200),
+            title: short(title, 200),
             state,
             at,
             ...(total && done !== undefined && done >= 0 && done <= total ? { done, total } : {}),
