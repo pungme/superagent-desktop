@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { ChoiceSpec } from './assistantSegments'
+import { shownHint } from '../../../shared/ask-block'
 import { norm, settledLine, type AskVia, type AskView } from '../../../shared/ask-link'
 import { putAskView, useAskView, type AskReq } from '../lib/ask-views'
 import { splitLinks } from '../../../shared/link-open'
@@ -123,7 +124,7 @@ export function Choices({
             >
               {multiple && <span className="easy-choice-box">{picked.has(o.label) ? '☑' : '☐'}</span>}
               <span className="easy-choice-label">{o.label}</span>
-              {o.hint && <span className="easy-choice-hint">{o.hint}</span>}
+              {o.hint && <span className="easy-choice-hint">{shownHint(o)}</span>}
             </button>
           )
           return optionMedia ? (
@@ -241,7 +242,7 @@ export function ChoicesSettled({
                 </span>
               )}
               <span className="easy-choice-label">{o.label}</span>
-              {o.hint && <span className="easy-choice-hint">{o.hint}</span>}
+              {o.hint && <span className="easy-choice-hint">{shownHint(o)}</span>}
             </span>
           )
         })}

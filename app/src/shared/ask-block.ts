@@ -61,11 +61,29 @@ function stable(v: unknown): string {
   return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stable(o[k])}`).join(',')}}`
 }
 
+/** Stands between two texts in `cut`, so that one that is JSON is still read as JSON (`jsonWords`). Also a line end for the risk check. */
+const GAP = '\n\u2029\n'
+
+/** Several `cut`s as one, each still a text of its own. */
+const joinCut = (...parts: (string | undefined)[]): { cut?: string } => {
+  const cut = parts.filter(Boolean).join(GAP)
+  return cut ? { cut } : {}
+}
+
+/** An option's hint as it is drawn: one that was shortened ends in "…". Only drawn: the hint itself is part of what is compared (`askScope`). */
+export function shownHint(o: { hint?: string; cut?: string }): string | undefined {
+  const flat = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  const hint = flat(o.hint ?? '')
+  if (!hint || hint.endsWith('…')) return o.hint
+  const more = (o.cut ?? '').split(GAP).some((t) => flat(t).length > hint.length && flat(t).startsWith(hint))
+  return more ? `${o.hint!.trimEnd()}…` : o.hint
+}
+
 /** `cut` for words shown shorter than they are; nothing when all of them are shown. */
 export function cutFrom(...pairs: [whole: unknown, shown: string | undefined][]): { cut?: string } {
   const flat = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
   const gone = pairs.filter(([whole, shown]) => flat(whole).length > flat(shown).length || (flat(whole) !== flat(shown) && /…$/.test(shown ?? '')))
-  return gone.length ? { cut: gone.map(([whole]) => whole).join('\n') } : {}
+  return joinCut(...gone.map(([whole]) => whole as string))
 }
 
 /** Deeper than anybody writes; some thousand levels more and reading it runs out of stack. */
@@ -95,6 +113,11 @@ const ESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t:
  * to the field as it is, never instead: it only finds more. '' for a field that is plain words. Never shown or compared.
  */
 export function jsonWords(text: string | undefined): string {
+  if (text?.includes(GAP)) return [jsonIn(text), ...text.split(GAP).map(jsonIn)].filter(Boolean).join('\n')
+  return jsonIn(text)
+}
+
+function jsonIn(text: string | undefined): string {
   if (!text || !/^\s*[{[]/.test(text)) return ''
   const forms: string[] = []
   // A text inside may be JSON itself, escaped once more.
@@ -225,19 +248,19 @@ export function pendingAsk(text: string): ChoiceSpec | null {
   const valid = ask.options.filter((o) => o && typeof o.label === 'string')
   // The options that are not shown count too: what the question offers is risky or not as the agent wrote it.
   const hidden = valid.slice(8).flatMap((o): [unknown, undefined][] => [[o.label, undefined], [o.hint, undefined], [o.cut, undefined]])
-  const cut = [ask.cut, cutFrom([whole, next], ...hidden).cut].filter(Boolean).join('\n')
+  const cut = joinCut(ask.cut, cutFrom([whole, next], ...hidden).cut)
   return {
     question: ask.question,
     multiple: !!ask.multiple,
     ...(next ? { next } : {}),
     ...(ask.plain ? { plain: ask.plain } : {}),
     ...(ask.unread ? { unread: true as const } : {}),
-    ...(cut ? { cut } : {}),
+    ...cut,
     options: valid.slice(0, 8).map((o) => {
       const label = o.label.slice(0, 120)
       const hint = o.hint ? String(o.hint).slice(0, 200) : undefined
-      const gone = [o.cut, cutFrom([o.label, label], [o.hint, hint]).cut].filter(Boolean).join('\n')
-      return { label, ...(hint ? { hint } : {}), ...(gone ? { cut: gone } : {}) }
+      const gone = joinCut(o.cut, cutFrom([o.label, label], [o.hint, hint]).cut)
+      return { label, ...(hint ? { hint } : {}), ...gone }
     })
   }
 }

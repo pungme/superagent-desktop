@@ -421,7 +421,11 @@ export function obviousPick(
       ok: false,
       why: 'the ask touches a risky class and the pick is not a do-nothing option'
     }
-  const q = [spec.question ?? '', spec.scope ?? '', spec.next ?? '', spec.cut ?? '']
+  // `cut` holds several texts: each kind of risk in it counts, or a softer word of one hides what another says.
+  const gone = [spec.cut ?? '', jsonWords(spec.cut)].map((t) => `${t}\n${t.normalize('NFC')}`).join('\n')
+  const hard = RISK.find(([name, re]) => QUESTION_FLOOR.has(name) && re.test(gone))
+  if (hard) return { ok: false, why: `this question touches ${hard[0]}: only the person answers it` }
+  const q = [spec.question ?? '', spec.scope ?? '', spec.next ?? '']
   for (const t of q) {
     const r = [firstRisk(t), firstRisk(jsonWords(t))].find((x) => x && QUESTION_FLOOR.has(x))
     if (r)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { askBlockOf, parseStatusCall } from './agent-status'
-import { extractAsk, pendingAsk, type ChoiceSpec } from './ask-block'
+import { extractAsk, pendingAsk, shownHint, type ChoiceSpec } from './ask-block'
+import { askScope, askSig } from './ask-link'
 import { isStepMenu, personOnly } from './settle-first'
 import {
   allowsFreeText,
@@ -518,5 +519,45 @@ describe('the risk is read in the whole words, not in what the card shows', () =
     expect(releaseGoPick(fix(long + 'then delete the folder'), go).ok).toBe(false)
     expect(JSON.stringify(fix('short'))).not.toContain('cut')
     expect(askRisk(pendingAsk(block({ question: 'Which blue?', options: [{ label: 'Light', hint: long }, two[1]] }))!)).toBeNull()
+  })
+
+  // Note 3 of the check of ec967329: joined to the cut label, the hint no longer started as JSON.
+  it('a risk behind a line break in a hint that is JSON, beside a label that is cut too', () => {
+    const hint = { a: 'x'.repeat(220) + ' build\ndelete it' }
+    const label = 'Light ' + 'tone, '.repeat(30)
+    for (const o of [
+      { question: 'Which blue?', options: [{ label, hint }, two[1]] },
+      { question: 'Which blue?', options: [{ label, hint: JSON.stringify(hint) }, two[1]] },
+      { question: 'Which blue?', options: [...two, ...'abcdef'.split('').map((l) => ({ label: l })), { label: 'x', hint: JSON.stringify(hint) }] },
+      { question: 'Which blue?', next: long, options: [...two, ...'abcdef'.split('').map((l) => ({ label: l })), { label, hint }] }
+    ]) {
+      const card = pendingAsk(block(o))!
+      const call = typeof o.options.at(-1)!.label === 'string' && parseStatusCall({ state: 'needs_you', summary: 's', ask: { ...o, options: o.options.map((x) => ('hint' in x && typeof x.hint === 'object' ? { ...x, hint: JSON.stringify(x.hint) } : x)) } })!
+      for (const s of [card, pendingAsk(block(card))!, pendingAsk(askBlockOf((call as NonNullable<ReturnType<typeof parseStatusCall>>).ask!))!]) {
+        expect(askRisk(s)).toBe('something destructive')
+        expect(obviousPick(s, s.options[0].label, reason).ok).toBe(false)
+      }
+    }
+  })
+  it('a softer word in one cut text does not hide a hard one in another', () => {
+    const o = { question: 'Which blue?', options: [...two, ...'abcdef'.split('').map((label) => ({ label })), { label: 'Merge it' }, { label: 'x', hint: long + 'then pay the bill' }] }
+    const call = askBlockOf(parseStatusCall({ state: 'needs_you', summary: 's', ask: o })!.ask!)
+    for (const s of [pendingAsk(block(o))!, pendingAsk(call)!]) expect(obviousPick(s, 'Leave it', reason).ok).toBe(false)
+  })
+  // Note 4: the person sees that words are missing; what is compared and judged stays as it was.
+  it('a hint that was cut is drawn with "…"', () => {
+    const o = { question: 'Which blue?', options: [{ label: 'Light', hint: long + 'then delete the folder' }, { label: 'Dark', hint: 'As it is now' }, { label: 'Leave it' }] }
+    const call = askBlockOf(parseStatusCall({ state: 'needs_you', summary: 's', ask: o })!.ask!)
+    for (const s of [pendingAsk(block(o))!, pendingAsk(call)!, extractAsk(call)!, pendingAsk(block(pendingAsk(block(o))!))!]) {
+      expect(shownHint(s.options[0])).toBe(s.options[0].hint!.trimEnd() + '…')
+      expect([shownHint(s.options[1]), shownHint(s.options[2])]).toEqual(['As it is now', undefined])
+      expect(s.options[0].hint).not.toContain('…')
+      expect(askRisk(s)).toBe('something destructive')
+      expect(askSig(s)).toBe(askSig(extractAsk(block(o))!))
+      expect(askScope(s)).not.toContain('…')
+    }
+    // Only the label was cut, or the agent ended its own words so: nothing is added.
+    expect(shownHint(pendingAsk(block({ question: 'q?', options: [{ label: 'Light ' + long, hint: 'short' }, two[1]] }))!.options[0])).toBe('short')
+    expect(shownHint({ hint: 'and so on…', cut: 'and so on… more' })).toBe('and so on…')
   })
 })

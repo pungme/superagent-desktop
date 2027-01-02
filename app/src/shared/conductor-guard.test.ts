@@ -437,9 +437,31 @@ describe('the go to merge one agent (mergeGoAt)', () => {
     it('said before the go, those words do not touch it', () => {
       expect(mergeGoOf([{ text: 'merge #102', at: 2 }, { text: 'ok', at: 3, heard: { text: HOLD, at: 1 } }], REF)).toEqual({ at: 2, loose: false })
     })
-    it('thanks, and an order of its own, agree to nothing', () => {
-      for (const t of ['thanks', 'danke 👍', 'hold #103', 'please hold #103', 'close #102', "don't wait", 'stop asking', 'merge #103 and close #104'])
-        expect(after(row(t, { heard: { text: HOLD, at: 2 } })), t).toEqual({ at: 1, loose: false })
+    const NEUTRAL = ['thanks', 'danke 👍', 'hold #103', 'please hold #103', 'close #102', "don't wait", 'stop asking', 'merge #103 and close #104']
+    // Note 2 of the check of ec967329: held back, it needs a fresh go whatever follows.
+    it.each(NEUTRAL)('"%s" after words that may hold this agent back: a fresh go is needed', (t) => {
+      for (const said of [
+        HOLD, 'Hold #102 for now', 'Anna wants to look first.', 'On it.\nBut I will hold it until Anna has looked.', 'Anna found a bug in #102.',
+        'WD-231 waits for Anna.', 'I will merge only #103 for now.', 'I do #103 first, the rest waits.', 'I wait for #103.', 'Not until #103 is merged.', '#103 is merged. The other one is on hold.',
+        'On it, merging #102 after the beta.', 'Merging #102 now? Anna is not happy.',
+        '```ask\n{"question":"Hold it for Anna?","agent":102,"options":[{"label":"Yes"},{"label":"No"}]}\n```'
+      ]) {
+        expect(after(row(t, { heard: { text: said, at: 2 } })), said).toBeNull()
+        // Also when other words came after them, and a fresh go counts.
+        const told = [{ text: said, at: 2 }, { text: 'On it.', at: 2.5 }]
+        expect(after(row(t, { heard: told[1], told })), said).toBeNull()
+        expect(mergeGoOf([{ text: 'merge #102', at: 1 }, { text: 'merge #102', at: 3, told }, row(t, { at: 4 })], REF), said).toEqual({ at: 3, loose: false })
+      }
+    })
+    it.each(NEUTRAL)('"%s" after words that do not: the go stands', (t) => {
+      for (const said of ['On it.', 'On it, merging #102 now.', 'Ok, I am merging #102 into main now.', 'I will hold #103 until Anna has looked.', 'Anna found a bug in #103.',
+        '#103 asks:\n```ask\n{"question":"Which blue?","agent":103,"options":[{"label":"Light"},{"label":"Dark"}]}\n```'])
+        expect(after(row(t, { heard: { text: said, at: 2 } })), said).toEqual({ at: 1, loose: false })
+    })
+    it("an answer to another agent's question does not pass over a hold in the same words", () => {
+      const light = (text: string): unknown => after(row('Light', { answers: { agent: '#103', question: 'Which blue?', binds: true }, heard: { text, at: 2 } }))
+      expect(light(`${HOLD} #103 asks: Which blue?`)).toBeNull()
+      expect(light('#103 asks: Which blue?')).toEqual({ at: 1, loose: false })
     })
     it('the merge question itself, heard as text or as a block', () => {
       const q = 'Merge #102 into main (3 commits)?'
