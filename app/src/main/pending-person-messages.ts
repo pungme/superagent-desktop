@@ -11,6 +11,7 @@ interface Row {
   text?: string
   source?: string
   replyTo?: { role?: string; text?: string }
+  images?: unknown[]
 }
 
 /** Words of the person's (system reminders and other Conductors are not human intent). */
@@ -23,11 +24,20 @@ const fromPerson = (d: Row): boolean =>
 /** When a question Main posted was closed outside Main's chat (main/ask-ledger.ts `closedElsewhere`). */
 export type ClosedElsewhere = (spec: ChoiceSpec, at: number) => number | undefined
 
+export interface SaidRow {
+  d: Row
+  at: number
+  answers?: Answered
+  /** A message of the person: what Main had said last before it. */
+  heard?: { text: string; at: number }
+}
+
 /** Main's events, each message of the person with the question it answers (shared/answered-by.ts). */
-export function rowsWithAnswers(events: { data: string; ts: number }[], closed?: ClosedElsewhere): { d: Row; at: number; answers?: Answered }[] {
-  const out: { d: Row; at: number; answers?: Answered }[] = []
+export function rowsWithAnswers(events: { data: string; ts: number }[], closed?: ClosedElsewhere): SaidRow[] {
+  const out: SaidRow[] = []
   const asks: PostedAsk[] = []
   let before: string | undefined
+  let heard: SaidRow['heard']
   for (const e of events) {
     let d: Row
     try {
@@ -40,6 +50,7 @@ export function rowsWithAnswers(events: { data: string; ts: number }[], closed?:
       if (d.kind === 'assistant' && d.text?.trim() && !quietReply(d.text, false)) {
         // (A "[quiet]" answer to a heartbeat is never shown: the question above it is still the newest.)
         before = d.text.slice(0, 4000)
+        heard = { text: d.text, at: e.ts }
         for (const a of asks) a.newest = false
         for (const spec of d.text.includes('```ask') ? extractAsks(d.text) : []) {
           // Looked up only when a message may answer it, once.
@@ -50,7 +61,7 @@ export function rowsWithAnswers(events: { data: string; ts: number }[], closed?:
     } catch {
       // a malformed ask block: the message itself is never lost for it
     }
-    out.push({ d, at: e.ts, ...(answers ? { answers } : {}) })
+    out.push({ d, at: e.ts, ...(answers ? { answers } : {}), ...(heard && fromPerson(d) ? { heard } : {}) })
   }
   return out
 }

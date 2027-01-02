@@ -16,7 +16,7 @@
  *   a call is read from its words as before.
  */
 import { DONE_BY_TOOL, statusLine } from './conductor-state'
-import { fieldText, parseChoiceSpec, tooDeep } from './ask-block'
+import { cutFrom, fieldText, parseChoiceSpec, tooDeep } from './ask-block'
 import { askSig } from './ask-link'
 import { plainOf } from './ask-plain'
 import { describeWait, parseWait, type WaitSpec } from './agent-wait'
@@ -34,7 +34,9 @@ export interface StatusAsk {
   /** Stable only for the same proposed work, revision and target. */
   scope?: string
   question: string
-  options: { label: string; hint?: string }[]
+  options: { label: string; hint?: string; cut?: string }[]
+  /** What was shortened for display, for the risk check (`ChoiceSpec.cut`). */
+  cut?: string
   multiple?: boolean
   /** What the agent does once the person chose, in one line. */
   next?: string
@@ -89,26 +91,36 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
   if (o.withdraw_ask === true) out.withdraw_ask = true
   const a = o.ask as Record<string, unknown> | undefined
   if (a && typeof a === 'object' && Array.isArray(a.options)) {
-    const options = (a.options as unknown[])
+    const all = (a.options as unknown[])
       .map((x) =>
         typeof x === 'string'
-          ? { label: clip(x, 120) }
+          ? { label: clip(x, 120), ...cutFrom([x, clip(x, 120)]) }
           : x && typeof x === 'object'
             ? {
                 label: clip((x as { label?: unknown }).label, 120),
                 ...(clip((x as { hint?: unknown }).hint, 200)
                   ? { hint: clip((x as { hint?: unknown }).hint, 200) }
-                  : {})
+                  : {}),
+                ...cutFrom(
+                  [(x as { label?: unknown }).label, clip((x as { label?: unknown }).label, 120)],
+                  [(x as { hint?: unknown }).hint, clip((x as { hint?: unknown }).hint, 200)]
+                )
               }
             : { label: '' }
       )
-      .filter((x) => x.label)
-      .slice(0, 8)
+      .filter((x) => x.label) as StatusAsk['options']
+    const options = all.slice(0, 8)
     const question = clip(a.question, 400)
+    const gone = cutFrom(
+      [a.question, question],
+      [a.next, clip(a.next, 200)],
+      ...all.slice(8).map((x): [unknown, undefined] => [x.cut ?? `${x.label}\n${x.hint ?? ''}`, undefined])
+    )
     if (question && options.length) {
       out.ask = {
         question,
         options,
+        ...gone,
         ...(tooDeep(a) ? { unread: true as const } : fieldText(a.scope)?.trim() ? { scope: fieldText(a.scope) } : {}),
         ...(a.multiple === true ? { multiple: true } : {}),
         ...(clip(a.next, 200) ? { next: clip(a.next, 200) } : {}),
@@ -127,6 +139,7 @@ export function askBlockOf(ask: StatusAsk): string {
     ...(ask.next ? { next: ask.next } : {}),
     ...(ask.plain ? { plain: ask.plain } : {}),
     ...(ask.unread ? { unread: true } : {}),
+    ...(ask.cut ? { cut: ask.cut } : {}),
     multiple: !!ask.multiple,
     options: ask.options
   }

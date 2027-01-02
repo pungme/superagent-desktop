@@ -6724,10 +6724,13 @@ setAttachmentSink((chatId, text, paths) => {
  * What the person has written to Main lately, for the send guard, each pick or bare go with the agent
  * whose question it answered. Read from a wide tail: a busy turn of Main's tools pushed a "go" out of
  * the old 60 events. A tapped option or a quoted reply is a user message too; `guardSend` skips notices.
+ * `wordless`: a picture without words as well (`mergeGoOf`).
  */
-function personMessagesOf(mainChatId: string): PersonMessage[] {
-  const said = rowsWithAnswers(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId)).flatMap(({ d, at, answers }) =>
-    d.kind === 'user' && d.text ? [{ text: d.text, source: d.source, replyTo: d.replyTo, at, answers }] : []
+function personMessagesOf(mainChatId: string, wordless = false): PersonMessage[] {
+  const said = rowsWithAnswers(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId)).flatMap(({ d, at, answers, heard }) =>
+    d.kind === 'user' && (d.text || (wordless && (d.images?.length || d.replyTo?.text)))
+      ? [{ text: d.text ?? '', source: d.source, replyTo: d.replyTo, at, answers, heard }]
+      : []
   )
   return withRelayed(said, relayedWords.get(mainChatId) ?? [])
 }
@@ -7711,12 +7714,14 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         : { refused: WATCH_DENY_REASON, where }
     const key = MERGE_GO_USED + s.chatId
     const mainId = getConductor(getDb(), ws)?.chatId
-    const ref = `#${s.ticket ?? ''} ${nameOf(s) ?? ''} ${s.title ?? ''}`
+    // Its number and its ticket key, never its title: "Review of #777" is not #777.
+    const ticketKey = keyOf(s.chatId, s.title ?? '') ?? ''
+    const ref = `${s.ticket != null ? `#${s.ticket}` : ''} ${ticketKey}`.trim()
     const spent = mainId ? looseGo(mainId) : { at: 0, by: [] }
     const what = commits ? ` (${commits} commit${commits === 1 ? '' : 's'})` : ''
     const question = `Merge ${label} into ${where}${what}?`
     const go = mainId
-      ? mergeGoOf(personMessagesOf(mainId), ref, Number(kvGet(key) ?? 0), {
+      ? mergeGoOf(personMessagesOf(mainId, true), ref, Number(kvGet(key) ?? 0), {
           at: spent.at,
           others: spent.by.filter((id) => id !== s.chatId).length
         }, question)

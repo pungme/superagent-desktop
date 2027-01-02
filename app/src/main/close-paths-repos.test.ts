@@ -458,6 +458,35 @@ describe('merging needs the person\'s go', () => {
     expect(onMain(id)).toBe(true)
   })
 
+  // Check of 458b39b1, notes 1 and 2, and a picture without words.
+  it.each([
+    ['ok', 'I will hold #N until Anna has looked.'],
+    ['ok', 'Anna wants to look first.'],
+    ['Yes', '```ask\\n{"question":"Hold #N for now","options":[{"label":"Yes"},{"label":"No"}]}\\n```'],
+    ['', 'On it.']
+  ])('after the go, "%s" to other words of the Conductor asks again: %s', async (answer, before) => {
+    const id = ready('first')
+    const ago = (ms: number): number => Date.now() - ms
+    said('main', `merge #${num(id)}`, ago(9_000), 'user')
+    said('main', before.replaceAll('\\n', '\n').replace('#N', `#${num(id)}`), ago(8_000))
+    if (answer) said('main', answer, ago(7_000), 'user')
+    else h.events.get('main')!.push({ kind: 'user', ts: ago(7_000), data: JSON.stringify({ kind: 'user', text: '', images: [{ mediaType: 'image/png', size: 9 }] }) })
+    expect(await merge(id)).toMatch(/^Not merged/)
+    expect(onMain(id)).toBe(false)
+    said('main', `merge #${num(id)}`, ago(6_000), 'user')
+    said('main', 'thanks', ago(5_000), 'user')
+    expect(await merge(id)).toMatch(/^Merged/)
+  })
+
+  it('an order for the agent another one is titled after is not for that one', async () => {
+    const id = ready('first')
+    db().prepare("UPDATE chats SET title = 'Review of #777' WHERE id = ?").run(id)
+    said('main', 'merge #777', Date.now() - 9_000, 'user')
+    expect(await merge(id)).toMatch(/^Not merged/)
+    said('main', `merge #${num(id)}`, Date.now() - 8_000, 'user')
+    expect(await merge(id)).toMatch(/^Merged/)
+  })
+
   it('a go is for that agent, and for one merge', async () => {
     const [a, b] = [ready('first'), ready('second')]
     said('main', `merge #${num(a)}`, Date.now() - 8_000, 'user')

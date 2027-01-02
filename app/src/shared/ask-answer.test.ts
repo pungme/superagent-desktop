@@ -476,3 +476,47 @@ describe('a field nested too deep to read', () => {
     expect(askRisk(extractAsk(askBlockOf(call.ask!))!)).toBeTruthy()
   })
 })
+
+// Note 3 of the check of 458b39b1: the card's copy is cut at 120 and 200 characters, and the risk was read after that.
+describe('the risk is read in the whole words, not in what the card shows', () => {
+  const long = 'a lighter tone, '.repeat(20)
+  const reason = 'nothing changes and it can be undone'
+  const block = (o: object): string => '```ask\n' + JSON.stringify(o) + '\n```'
+  const two = [{ label: 'Light' }, { label: 'Leave it' }]
+  const CASES: [string, { question: string; next?: string; options: unknown[] }][] = [
+    ['hint', { question: 'Which blue?', options: [{ label: 'Light', hint: long + 'then delete the folder' }, two[1]] }],
+    ['hint of the other option', { question: 'Which blue?', options: [two[0], { label: 'Leave it', hint: long + 'then delete the folder' }] }],
+    ['label', { question: 'Which blue?', options: [{ label: 'Light ' + long + 'then delete the folder' }, two[1]] }],
+    ['a word cut in two', { question: 'Which blue?', options: [{ label: 'Light', hint: 'x'.repeat(196) + ' delete the folder' }, two[1]] }],
+    ['next', { question: 'Which blue?', next: long + 'then delete the folder', options: two }],
+    ['ninth option', { question: 'Which blue?', options: [...two, ...'abcdef'.split('').map((label) => ({ label })), { label: 'Delete the folder' }] }]
+  ]
+  it.each(CASES)('%s', (name, o) => {
+    const call = parseStatusCall({ state: 'needs_you', summary: 's', ask: o })!
+    const card = pendingAsk(block(o))!
+    for (const s of [card, pendingAsk(askBlockOf(call.ask!))!, extractAsk(askBlockOf(call.ask!))!, pendingAsk(block(card))!]) {
+      expect(askRisk(s)).toBe('something destructive')
+      expect(obviousPick(s, 'Light', reason).ok).toBe(false)
+      if (name !== 'hint' && name !== 'label' && name !== 'a word cut in two') expect(obviousPick(s, 'Leave it', reason).ok).toBe(false)
+      expect(isStepMenu(s)).toBe(false)
+      // What is shown stays as short as before.
+      expect(s.options.length).toBeLessThanOrEqual(8)
+      for (const x of s.options) expect([x.label.length <= 120, (x.hint ?? '').length <= 200]).toEqual([true, true])
+      expect((s.next ?? '').length).toBeLessThanOrEqual(200)
+    }
+  })
+  it('a question of the status call longer than the card shows', () => {
+    const call = parseStatusCall({ state: 'needs_you', summary: 's', ask: { question: 'Which blue? ' + long + long + 'Then I delete the folder?', options: two } })!
+    expect(call.ask!.question.length).toBe(400)
+    expect(askRisk(extractAsk(askBlockOf(call.ask!))!)).toBe('something destructive')
+    expect(obviousPick(extractAsk(askBlockOf(call.ask!))!, 'Leave it', reason).ok).toBe(false)
+  })
+  it('a release go reads them too, and short words carry nothing extra', () => {
+    const go = "Once I've given a release go, fix small things the release needs without asking"
+    const fix = (hint: string): ChoiceSpec => pendingAsk(block({ question: 'Fix the typo?', options: [{ label: 'Yes', hint }, { label: 'No' }] }))!
+    expect(releaseGoPick(fix('short'), go).ok).toBe(true)
+    expect(releaseGoPick(fix(long + 'then delete the folder'), go).ok).toBe(false)
+    expect(JSON.stringify(fix('short'))).not.toContain('cut')
+    expect(askRisk(pendingAsk(block({ question: 'Which blue?', options: [{ label: 'Light', hint: long }, two[1]] }))!)).toBeNull()
+  })
+})

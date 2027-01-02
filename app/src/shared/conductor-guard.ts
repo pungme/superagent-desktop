@@ -16,7 +16,8 @@
 
 import { wordsLeaveOut } from './close-picks'
 import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
-import { isMergeQuestion, isPlainOrder } from './plain-order'
+import { extractAsks } from './ask-block'
+import { isMergeQuestion, isPlainOrder, mayAgree } from './plain-order'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -248,6 +249,8 @@ export interface PersonMessage {
   replyTo?: { role?: string; text?: string }
   /** A pick or a bare go: whose question it answers (shared/answered-by.ts). */
   answers?: Answered
+  /** What the Conductor had said last when it was written. */
+  heard?: { text: string; at: number }
 }
 
 /** A message without the quote of a reply on top, and that quote (the message it answers). */
@@ -642,7 +645,8 @@ export interface MergeGo {
  * it is plain too ("thanks", "close #102", "hold #103") or answers another agent's question: a change of mind has no
  * fixed words ("one moment", "I take that back", "only once Anna has looked", 2027-01-02). `usedAt`: the one the last merge of this agent stood on. `spent`: the loose go other agents
  * were merged on, and how many (2027-01-01, review #912: one "merge it" merged two agents). `own`: the merge tool's
- * own question for this agent, which holds its title: a yes to that is one too.
+ * own question for this agent, which holds its title: a yes to that is one too, whatever words the title has. Of
+ * `ref` only the agent's number and ticket key count: "Review of #777" in a title is no name of its own.
  */
 export function mergeGoOf(
   events: PersonMessage[],
@@ -651,27 +655,43 @@ export function mergeGoOf(
   spent?: { at: number; others: number },
   own?: string
 ): MergeGo | null {
-  const ours = (x: string): boolean => isAgent(x, ref)
+  const me = /^\s*(?:#\d+)?(?:\s*[A-Z][A-Z0-9]{1,9}-\d+(?![\w-]))?/.exec(ref)![0]
+  const ours = (x: string): boolean => isAgent(x, me)
   const sameQuestion = (q: string): string => q.replace(/\(\d+ commits?\)/, '').replace(/\s+/g, ' ').replace(/ \?$/, '?').trim()
-  const last = events.filter((e) => personWordsOf(e)).slice(-6).reverse()
+  // The tool's question is for this agent when it names it first, or nobody.
+  const named = agentsIn(own ?? '')
+  const ownIsOurs = !named.length || ours(named[0])
+  const last = events.filter((e) => personWordsOf(e) || isWordless(e)).slice(-6).reverse()
+  // An "ok" to other words of the Conductor ("I will hold #102 until Anna has looked."): a go from before them is off.
+  let doubt = 0
   for (const e of last) {
     const at = e.at ?? 0
-    if (at <= usedAt) return null
-    const whose = e.answers ? goOf(e.answers, ref) : 'unsure'
+    if (at <= usedAt || at <= doubt) return null
+    // A picture, or a bare quote: nobody can say what it means for the merge.
+    if (!personWordsOf(e)) return null
+    const whose = e.answers ? goOf(e.answers, me) : 'unsure'
     const { answer, quoted } = answerIn(e)
     const plain = isPlainOrder(answer, ours, true)
     if (whose === 'another' && (plain || !agentsIn(answer).some(ours))) continue
-    let covers = goIn(answer, ref, e.answers)
+    const asked = quoted || (e.answers?.question ?? '')
+    const isOwn = !!own && ownIsOurs && sameQuestion(asked) === sameQuestion(own)
+    // Under the tool's own question "merge it" means its agent, whoever else the title speaks of.
+    const answers = isOwn && named.length && e.answers ? { ...e.answers, question: `Merge ${named[0]}?` } : e.answers
+    let covers = goIn(answer, me, answers)
     if (covers === null) {
       if (!plain) return null
-      const asked = quoted || (e.answers?.question ?? '')
-      if (asked.includes('?')) {
-        // "Yes", typed or tapped: what the question offered. To any other question it may be a change of mind too.
-        if (!isMergeQuestion(asked, ours) && !(own && sameQuestion(asked) === sameQuestion(own))) return null
-        if (AFFIRMATION.test(answer)) {
-          covers = LIMIT.test(unlimited(answer)) ? 'back' : goIn(asked, ref, e.answers, true)
-          if (covers !== null && !agentsIn(answer).every(ours)) covers = 'back'
-        }
+      const offered = isOwn || isMergeQuestion(asked, ours)
+      const agrees = mayAgree(answer, ours)
+      // "Yes", typed or tapped: what the question offered. To any other words it may be a change of mind too.
+      if (asked && !offered && (agrees || asked.includes('?'))) return null
+      if (agrees && !quoted && e.heard && !(asked && holds(e.heard.text, asked))) {
+        doubt = Math.max(doubt, e.heard.at)
+        continue
+      }
+      if (offered && AFFIRMATION.test(answer)) {
+        if (LIMIT.test(unlimited(answer)) || !agentsIn(answer).every(ours)) covers = 'back'
+        else if (isOwn) covers = named.length || whose === 'theirs' ? Infinity : 1
+        else covers = goIn(asked, me, e.answers, true)
       }
     }
     if (covers === 'back') return null
@@ -681,6 +701,17 @@ export function mergeGoOf(
     return { at, loose: true }
   }
   return null
+}
+
+/** A message of the person with nothing to read in it: a picture alone, or only a quote. */
+const isWordless = (e: PersonMessage): boolean =>
+  e.source !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(e.text ?? '') && !answerIn(e).answer
+
+/** Do the Conductor's words end on this question, or hold it as an ask block? Not "Merge #102? Not today." */
+function holds(said: string, question: string): boolean {
+  const flat = (s: string): string => s.replace(/\s+/g, ' ').trim()
+  const q = flat(question)
+  return flat(said).endsWith(q) || extractAsks(said).some((a) => flat(a.question ?? '') === q)
 }
 
 /** `mergeGoOf`, as the time of the message alone. */
