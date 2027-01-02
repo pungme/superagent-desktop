@@ -53,7 +53,7 @@ test('real data: delete one agent from its card', async () => {
   const outMain = join(__dirname, '..', 'out', 'main')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), join(outMain, 'quiet.cjs'))
   const app = await electron.launch({
-    args: ['--force-device-scale-factor=2', join(outMain, 'quiet.cjs')],
+    args: ['--use-mock-keychain', '--password-store=basic', '--force-device-scale-factor=2', join(outMain, 'quiet.cjs')],
     env: {
       ...process.env,
       COVE_USER_DATA: data,

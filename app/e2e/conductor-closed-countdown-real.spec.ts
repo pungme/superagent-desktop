@@ -41,7 +41,7 @@ test('real data: closed agents say when they are deleted', async () => {
   const entry = join(APP_OUT, 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
   const app = await electron.launch({
-    args: [entry],
+    args: ['--use-mock-keychain', '--password-store=basic', entry],
     env: {
       ...process.env,
       COVE_E2E_QUIET: '1',

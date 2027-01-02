@@ -116,6 +116,42 @@ const UNDER_WAY = new RegExp(
 export const isUnderWay = (said: string, isOurs: (agent: string) => boolean): boolean =>
   said.length <= MAX && UNDER_WAY.test(readable(said, isOurs))
 
+const STATE = String.raw`(?:ready|done|finished|merged|landed|in|live|green|red|closed|released|open|running|working|waiting|blocked|stuck|paused|stopped|on hold|in review|up to date|fertig|bereit)`
+/** One whole sentence that only reports on other agents: "#103 is ready.", "Merged #103 into main.", "I will hold #103 until Anna has looked." */
+const OTHERS_ONLY = new RegExp(
+  String.raw`^(?:${OTHERS}(?: (?:is|are|was|were|has been|have been|ist|sind)(?: (?:already|now|still|not|not yet|also|all))* ${STATE}(?: ${MAIN})?| (?:asks?|has a question|have questions|fragt))|(?:(?:i|we) (?:have |just |have just )?|i've )?(?:merged|landed|closed|released|stopped|started|paused) ${OTHERS}(?: ${MAIN})?|(?:(?:i|we) (?:will |am |are )?|i'll |i'm )?(?:hold|holding) ${OTHERS}(?: for now)?(?: (?:until|till) \p{L}+ (?:has|have) (?:looked|answered|finished|checked it|reviewed it|approved it))?)[ .!:]*$`,
+  'u'
+)
+
+/** Does a sentence of the Conductor speak of other agents only, and say nothing that puts this one behind them? Else it may ("only #103", "#103 first"). */
+export function isAboutOthers(said: string, isOurs: (agent: string) => boolean): boolean {
+  if (said.length > MAX) return false
+  const text = readable(said.replace(/[*_`]|^\s*[-•]\s+/g, ''), isOurs)
+  return text.includes('@o') && !text.includes('@u') && (OTHERS_ONLY.test(text) || MERGE_QUESTION.test(text))
+}
+
+const NEXT_STEP = new RegExp(String.raw`^(?:then )?(?:i |i will |i'll )?(?:${ORDER})(?: and close (?:it|@o))?[ .!]*$`, 'u')
+const DECLINES = /^(?:no|nope|nein|not yet|not now|noch nicht|cancel)[ .!]*$/
+/** A commit, a version or a number, each whole: any run with a digit in it let "header-parked-v2" and JSON without spaces through (check of 3fdc1457). */
+const REVISION_WORD =
+  /^(?:commits?|branch|version|build|main|master|@o|(?=[a-f]*\d)[\da-f]{7,40}|v?\d+(?:\.\d+)*(?:-(?:alpha|beta|rc)\.?\d+)?)$/
+
+/** Word by word, never one pattern over the whole text: "1.2.3.4 1.2.3.4 …" could be cut up in so many ways that it took seconds (check of 0604ef0d). */
+function isRevision(text: string): boolean {
+  const words = text.split(/[ ,;:()→]+/).flatMap((w) => w.replace(/^\.+|\.+$/g, '') || [])
+  return /^[^ .,;:()→]/.test(text) && words.every((w) => REVISION_WORD.test(w))
+}
+
+/** "No", "Not yet": nothing but a no. */
+export const isPlainNo = (said: string): boolean => DECLINES.test(said.toLowerCase().trim())
+
+/** A short text of another agent's ask block (`scope`, `next`, a button, a hint) that plainly means that agent's merge, a no, or a revision. */
+export function isPlainBlockText(said: string, isOurs: (agent: string) => boolean): boolean {
+  if (said.length > MAX) return false
+  const text = readable(said, isOurs)
+  return !text.includes('@u') && (!text || DECLINES.test(text) || isRevision(text) || NEXT_STEP.test(text) || isPlainOrder(said, isOurs, true))
+}
+
 /**
  * `isOurs`: whether a name ("#102", "WD-231") is the agent asked about. `yes`: the words answer a question that
  * held the order ("ok, and tell me when it is done"), so nothing has to wait for one in them.

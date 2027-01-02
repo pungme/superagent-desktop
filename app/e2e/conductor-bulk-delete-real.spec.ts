@@ -34,7 +34,7 @@ test('real data: delete all closed agents with one confirmation, undo, then dele
   writeFileSync(join(fake, 'claude'), FAKE)
   chmodSync(join(fake, 'claude'), 0o755)
   const app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: ['--use-mock-keychain', '--password-store=basic', join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
       COVE_USER_DATA: work,

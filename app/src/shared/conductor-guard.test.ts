@@ -1,3 +1,4 @@
+import { rowsWithAnswers } from '../main/pending-person-messages'
 import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
@@ -379,8 +380,8 @@ describe('the go to merge one agent (mergeGoAt)', () => {
   })
   it('an answer to another agent leaves the go standing, unless it speaks of this one', () => {
     const other = (text: string): PersonMessage => ({ text, answers: { agent: '#103', question: 'Merge #103 into main?', binds: true } })
-    for (const t of ['Not yet', 'yes', 'Merge it', 'No, Anna first']) expect(at('merge #102', other(t)), t).toBe(1)
-    for (const t of ['No, and not #102 either', 'Merge #103 before #102']) expect(at('merge #102', other(t)), t).toBeNull()
+    for (const t of ['Not yet', 'No', 'yes', 'Merge it']) expect(at('merge #102', other(t)), t).toBe(1)
+    for (const t of ['No, and not #102 either', 'Merge #103 before #102', 'No, Anna first']) expect(at('merge #102', other(t)), t).toBeNull()
   })
   it('a yes is a go only when its whole question is "shall I merge it?"', () => {
     const q = (question: string, text = 'yes', agent: string | null = '#102'): PersonMessage => ({ text, answers: { agent, question, ...(agent ? { binds: true as const } : {}) } })
@@ -454,14 +455,90 @@ describe('the go to merge one agent (mergeGoAt)', () => {
       }
     })
     it.each(NEUTRAL)('"%s" after words that do not: the go stands', (t) => {
-      for (const said of ['On it.', 'On it, merging #102 now.', 'Ok, I am merging #102 into main now.', 'I will hold #103 until Anna has looked.', 'Anna found a bug in #103.',
-        '#103 asks:\n```ask\n{"question":"Which blue?","agent":103,"options":[{"label":"Light"},{"label":"Dark"}]}\n```'])
+      for (const said of ['On it.', 'On it, merging #102 now.', 'Ok, I am merging #102 into main now.', 'I will hold #103 until Anna has looked.', '#103 is ready.', 'Merged #103 into main.', '- **#103** is in review.\n- #104 is done.',
+        '#103 asks:\n```ask\n{"question":"Merge #103?","agent":103,"options":[{"label":"Merge #103"},{"label":"Not yet"}]}\n```'])
         expect(after(row(t, { heard: { text: said, at: 2 } })), said).toEqual({ at: 1, loose: false })
+    })
+    // Finding 1 of the check of 525e2c67: an answer about the other agent passed over these.
+    describe('a hold, or "only the other one", whatever the person answers', () => {
+      const talk = (said: string, answer: string, more: string[] = []): unknown => {
+        const all: [string, string][] = [['user', 'merge #102'], ['assistant', said], ['user', answer], ...more.map((t): [string, string] => ['user', t])]
+        const rows = rowsWithAnswers(all.map(([kind, text], i) => ({ ts: (i + 1) * 1000, data: JSON.stringify({ kind, text }) })))
+        return mergeGoOf(rows.filter((r) => r.d.kind === 'user').map(({ d, at, answers, heard, told }) => ({ text: d.text!, at, answers, heard, told })), REF)
+      }
+      it.each([
+        'I will merge only #777 for now.', '#777 first, then the rest.', 'On hold.', 'I will hold that one.', '#777 is ready. Merge both?', 'Starting with #777.', '#777 has priority.', '#777 is next.', 'I merge #777 today.',
+        'Let me do #777.', 'I take #777 now and look at the sidebar later.', 'Merge only #777 for now?', 'Merge #777 first?', 'I will hold it. Merge #777?', '#777 is ready. The sidebar one waits. Merge #777?',
+        'Nur #777 heute.', '#777 is ready, that one waits.', 'I will hold #777 and the sidebar one.', 'I will hold it.\n```ask\n{"question":"Merge #777?","agent":777,"options":[{"label":"Yes"},{"label":"No"}]}\n```',
+        '```ask\n{"question":"Merge only #777 for now?","agent":777,"options":[{"label":"Yes"},{"label":"No"}]}\n```'
+      ])('%s', (said) => {
+        for (const answer of ['ok', 'yes', 'Yes', 'thanks', '👍', 'merge #777', 'close #778', 'hold #777', 'continue']) {
+          expect(talk(said, answer), answer).toBeNull()
+          expect(talk(said, answer, ['merge #102']), answer).toEqual({ at: 4000, loose: false })
+        }
+      })
+      it.each(['#777 is ready. Merge #777?', 'Merge #777 into main (3 commits)?', '#777 is ready. Merge it?', '```ask\n{"question":"Merge #777?","agent":777,"options":[{"label":"Yes"},{"label":"No"}]}\n```'])(
+        "another agent's question leaves the go standing: %s", (said) => expect(talk(said, 'yes')).toEqual({ at: 1000, loose: false })
+      )
+      // Findings 1 and 2 of the check of f45f316c: free words behind "until", and a yes to a question that holds the rest back.
+      it.each([
+        'I will hold #777 until Anna has looked at both.', 'I will hold #777 until tomorrow and the header one as well.', 'I will hold #777 until Anna has looked and do the same with the header agent.',
+        'I will hold #777 till Monday like the rest.', 'I will hold #777 until everyone has looked.', 'Holding #777 until the beta is out and everything else with it.', 'I will hold #777 until the freeze is over (that means every merge)',
+        'Merge #777 and wait with the header agent?', 'Keep the header one back and merge #777?', 'Shall I do #777 today and the header tomorrow?', 'Start with #777?', 'Soll #777 vor dem Header rein?', '#777 asks: Which blue?'
+      ])('%s', (said) => {
+        for (const answer of ['ok', 'yes', 'thanks', 'hold #777', 'merge #777']) {
+          expect(talk(said, answer), answer).toBeNull()
+          expect(talk(said, answer, ['merge #102']), answer).toEqual({ at: 4000, loose: false })
+        }
+      })
+      it('a yes to such a question on a card older than the go', () => {
+        const yes = (question: string): unknown => mergeGoOf([{ text: 'merge #102', at: 1 }, { text: 'yes', at: 2, answers: { agent: '#777', question, binds: true } }], REF)
+        expect(yes('Merge #777 and wait with the header agent?')).toBeNull()
+        expect(yes('Merge #777?')).toEqual({ at: 1, loose: false })
+      })
+      // Finding 3: every text of an ask block counts.
+      const YN = [{ label: 'Yes' }, { label: 'No' }]
+      const asks = (more: object, answer = 'Yes'): unknown => talk('```ask\n' + JSON.stringify({ question: 'Merge #777 into main?', agent: 777, options: YN, ...more }) + '\n```', answer)
+      it.each([
+        ['scope', { scope: 'only this one, the header one waits' }], ['scope without a known word', { scope: 'the header agent is parked' }], ['next', { next: 'The header one waits until tomorrow' }],
+        ['hint', { options: [{ label: 'Yes', hint: 'the rest waits' }, { label: 'No' }] }], ['label', { options: [{ label: 'Yes' }, { label: 'Yes, and park the header one' }] }],
+        ['plain words', { plain: 'The header one is held back.' }], ['another field', { note: 'header parked' }], ['an object', { scope: { header: 'parked' } }], ['question', { question: 'Merge #777 and hold the header one?' }],
+        ['another question', { question: 'Which blue?' }], ['this agent named', { scope: '#102 waits' }]
+      ])('a hold in the block: %s', (_name, more) => {
+        for (const answer of ['Yes', 'ok', 'thanks']) expect(asks(more, answer), answer).toBeNull()
+      })
+      // Finding 1 of the check of 3fdc1457: a hold in one run with a digit in it, as other readers pass unknown fields on.
+      it.each([
+        'header-parked-v2', 'header/on-hold/2', 'header2later', 'nur-diese-1', '1st', 'v2(header_waits)', 'commit 1a2b3c4-header-waits', '{"header2":"parked"}', '{"v2":["header","waits"]}', '{"header":{"state":"parked","n":1}}', '{"header":"parked","commit":"1a2b3c4"}', '["header-parked",1]'
+      ])('a hold in one run: %s', (held) => {
+        const json = held.startsWith('{') ? [JSON.parse(held) as object] : []
+        for (const more of [{ scope: held }, { next: held }, { cut: held }, { note: held }, { options: [{ label: 'Yes', hint: held }, { label: 'No' }] }, { options: [{ label: 'Yes', cut: held }, { label: 'No' }] }, { options: [{ label: 'Yes' }, { label: held }] }, ...json, ...json.map((scope) => ({ scope }))])
+          for (const answer of ['Yes', 'thanks']) expect(asks(more, answer), JSON.stringify(more) + answer).toBeNull()
+      })
+      it('a button that holds the rest back, on a card older than the go', () => {
+        const older = (label: string): unknown => {
+          const card = '```ask\n' + JSON.stringify({ question: 'Merge #777 into main?', agent: 777, options: [{ label }, { label: 'Both' }] }) + '\n```'
+          const rows = rowsWithAnswers([['assistant', card], ['user', 'merge #102'], ['user', label]].map(([kind, text], i) => ({ ts: (i + 1) * 1000, data: JSON.stringify({ kind, text }) })))
+          return mergeGoOf(rows.filter((r) => r.d.kind === 'user').map(({ d, at, answers, heard, told }) => ({ text: d.text!, at, answers, heard, told })), REF)
+        }
+        for (const t of ['Header waits', 'Header later', '#777 today, header tomorrow', 'Park the header agent', 'Only #777']) expect(older(t), t).toBeNull()
+        for (const t of ['Yes', 'Merge #777', 'Not yet', 'No']) expect(older(t), t).toEqual({ at: 2000, loose: false })
+      })
+      it('a plain block leaves the go standing', () => {
+        for (const more of [{}, { scope: 'commit 1a2b3c4' }, { scope: 'branch main, version v2.1.40-beta.3, build 12' }, { next: 'I merge it into main.' }, { options: [{ label: 'Merge #777' }, { label: 'Not yet' }] }])
+          for (const answer of ['ok', 'thanks', 'hold #778']) expect(asks(more, answer), JSON.stringify(more) + answer).toEqual({ at: 1000, loose: false })
+      })
+      it('the person puts the rest off in the answer', () => {
+        for (const t of ['yes, only that one for now', 'yes, the others later', 'yes, just that one', 'yes but nothing else today', 'ja, sonst nichts']) expect(talk('Merge #777?', t), t).toBeNull()
+      })
     })
     it("an answer to another agent's question does not pass over a hold in the same words", () => {
       const light = (text: string): unknown => after(row('Light', { answers: { agent: '#103', question: 'Which blue?', binds: true }, heard: { text, at: 2 } }))
       expect(light(`${HOLD} #103 asks: Which blue?`)).toBeNull()
-      expect(light('#103 asks: Which blue?')).toEqual({ at: 1, loose: false })
+      // Only a merge question of another agent is known to be harmless.
+      expect(light('#103 asks: Which blue?')).toBeNull()
+      // A button that is no plain answer may hold the rest back, whatever stands above it.
+      expect(light('#103 is ready.')).toBeNull()
     })
     it('the merge question itself, heard as text or as a block', () => {
       const q = 'Merge #102 into main (3 commits)?'
