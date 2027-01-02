@@ -44,6 +44,9 @@ const DELETE = 'deleting data'
  */
 const LEAD = String.raw`(?:^|(?<=^\s*(?:[-*•]|\d+[.)])\s+)|(?<=[.!?:;,(]\s*)|(?<=\b(?:then|and|please|now|to|also|just|so|first|next|finally|can you|could you|you|it should|you should|you must|you'll|go ahead and)\s+))`
 
+/** Every strict pattern starts with a word. Looked at first, or `LEAD` reads a long run of spaces again at each of them (20,000 took most of a minute). */
+const STARTS = String.raw`(?=\w)`
+
 /** Strict patterns: an act asked for, not a word mentioned. */
 const RAW: [RegExp, string][] = [
   // "cut a quick beta", "publish a new release", "ship the beta", "tag a release candidate"
@@ -134,7 +137,7 @@ const RAW: [RegExp, string][] = [
 
 /** Every strict pattern, anchored where an instruction can start (case-insensitive, multi-line). */
 const STRICT: [RegExp, string][] = [
-  ...RAW.map(([re, what]): [RegExp, string] => [new RegExp(LEAD + re.source, 'im'), what]),
+  ...RAW.map(([re, what]): [RegExp, string] => [new RegExp(STARTS + LEAD + re.source, 'im'), what]),
   // SQL is a request wherever it stands.
   [/\bDELETE FROM\b|\bDROP (?:TABLE|DATABASE)\b|\bTRUNCATE TABLE\b/, DELETE]
 ]

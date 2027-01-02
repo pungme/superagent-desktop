@@ -133,8 +133,14 @@ export function isAboutOthers(said: string, isOurs: (agent: string) => boolean):
 const NEXT_STEP = new RegExp(String.raw`^(?:then )?(?:i |i will |i'll )?(?:${ORDER})(?: and close (?:it|@o))?[ .!]*$`, 'u')
 const DECLINES = /^(?:no|nope|nein|not yet|not now|noch nicht|cancel)[ .!]*$/
 /** A commit, a version or a number, each whole: any run with a digit in it let "header-parked-v2" and JSON without spaces through (check of 3fdc1457). */
-const REVISION =
-  /^(?:(?:commits?|branch|version|build|main|master|@o|(?=[a-f]*\d)[\da-f]{7,40}|v?\d+(?:\.\d+)*(?:-(?:alpha|beta|rc)\.?\d+)?)(?=$|[ .,;:()@→])[ .,;:()@→]*)+$/
+const REVISION_WORD =
+  /^(?:commits?|branch|version|build|main|master|@o|(?=[a-f]*\d)[\da-f]{7,40}|v?\d+(?:\.\d+)*(?:-(?:alpha|beta|rc)\.?\d+)?)$/
+
+/** Word by word, never one pattern over the whole text: "1.2.3.4 1.2.3.4 …" could be cut up in so many ways that it took seconds (check of 0604ef0d). */
+function isRevision(text: string): boolean {
+  const words = text.split(/[ ,;:()→]+/).flatMap((w) => w.replace(/^\.+|\.+$/g, '') || [])
+  return /^[^ .,;:()→]/.test(text) && words.every((w) => REVISION_WORD.test(w))
+}
 
 /** "No", "Not yet": nothing but a no. */
 export const isPlainNo = (said: string): boolean => DECLINES.test(said.toLowerCase().trim())
@@ -143,7 +149,7 @@ export const isPlainNo = (said: string): boolean => DECLINES.test(said.toLowerCa
 export function isPlainBlockText(said: string, isOurs: (agent: string) => boolean): boolean {
   if (said.length > MAX) return false
   const text = readable(said, isOurs)
-  return !text.includes('@u') && (!text || DECLINES.test(text) || REVISION.test(text) || NEXT_STEP.test(text) || isPlainOrder(said, isOurs, true))
+  return !text.includes('@u') && (!text || DECLINES.test(text) || isRevision(text) || NEXT_STEP.test(text) || isPlainOrder(said, isOurs, true))
 }
 
 /**
