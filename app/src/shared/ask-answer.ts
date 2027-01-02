@@ -255,6 +255,9 @@ const RISK: [string, RegExp][] = [
   ]
 ]
 
+/** A field nobody could read (`ChoiceSpec.unread`) may hold any of them. */
+const UNREAD = 'something that could not be read'
+
 /** The first risk category an ask touches (its scope counts: the person may not have read it), or null when none of its words does. */
 export function askRisk(spec: ChoiceSpec): string | null {
   const parts = [
@@ -264,7 +267,7 @@ export function askRisk(spec: ChoiceSpec): string | null {
     ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
   ]
   // The words inside a field that is JSON only when its text alone shows none: they never rename a risk found without them.
-  return firstRisk(parts.join('\n')) ?? firstRisk(parts.map(jsonWords).join('\n'))
+  return firstRisk(parts.join('\n')) ?? firstRisk(parts.map(jsonWords).join('\n')) ?? (spec.unread ? UNREAD : null)
 }
 
 function firstRisk(all: string): string | null {
@@ -338,6 +341,7 @@ export function releaseGoPick(
   basisText: string
 ): { ok: true; label: string } | { ok: false; why: string } {
   if (!isReleaseGoRule(basisText)) return { ok: false, why: 'the saved decision is no release go' }
+  if (spec.unread) return { ok: false, why: `this question holds ${UNREAD}` }
   const parts = [
     spec.scope ?? '',
     spec.question ?? '',
@@ -411,6 +415,7 @@ export function obviousPick(
   const own = askRisk({ options: [opt] })
   if (own) return { ok: false, why: `the option itself touches ${own}: only the person answers it` }
   if (!askRisk(spec)) return { ok: true, label: opt.label }
+  if (spec.unread) return { ok: false, why: `this question holds ${UNREAD}: only the person answers it` }
   if (!INACTION.test(opt.label))
     return {
       ok: false,

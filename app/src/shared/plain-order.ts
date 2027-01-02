@@ -66,7 +66,11 @@ const PHRASES: Phrase[] = [
   phrase(String.raw`(?<!@[uo] )(?:release|ship|deploy) ${IT}`, { side: 'after' }),
   // "Merge #102 first", not "merge #102, stop #103 first".
   phrase('(?<=(?:@u|it|this|that) )first', { side: 'after' }),
-  phrase('then|dann|afterwards', { side: 'after' }),
+  // Only before what comes next: "merge #102 afterwards" can mean "not yet".
+  phrase(
+    String.raw`(?:then|dann|afterwards)(?= (?:(?:please|just|also|bitte) )?(?:close|archive|schließe?|merge|land|release|ship|deploy|cut|publish|start|stop|hold|pause|resume|continue|carry on|go on|move on|wait|keep|leave|tell|let|ping|notify|message|text|update|report|sag|gib|don't|do not)(?![\p{L}\p{N}_'-]))`,
+    { side: 'after' }
+  ),
   phrase(MAIN, { side: 'after' }),
   phrase(String.raw`(?<!@[uo] )(?:continue with|start|go on with|move on to) the next(?: one| agent| ticket)?|continue|carry on`, { side: 'after' }),
   phrase(String.raw`(?:cut|release|ship|publish) (?:a |the |another )?(?:new |next )?(?:beta|release|version|build)(?:[ .]\d{1,4}(?:\.\d{1,4}){0,3})?`, { side: 'after' }),
@@ -74,22 +78,40 @@ const PHRASES: Phrase[] = [
 ]
 const BETWEEN = /(?:[ .,!;:–—-]|\p{Extended_Pictographic}(?<=[👍👌🙏🚀🎉✅])[\u{1F3FB}-\u{1F3FF}\uFE0F]?)+/uy
 
-/**
- * `isOurs`: whether a name ("#102", "WD-231") is the agent asked about. `yes`: the words answer a question that
- * held the order ("ok, and tell me when it is done"), so nothing has to wait for one in them.
- */
-export function isPlainOrder(words: string, isOurs: (agent: string) => boolean, yes = false): boolean {
-  if (words.length > MAX) return false
+/** The words as the phrases read them: lower case, names as `@u` / `@o`, a new line as a stop. */
+function readable(words: string, isOurs: (agent: string) => boolean): string {
   let text = words.replace(/@/g, '§')
   const names = agentsIn(text).sort((a, b) => b.length - a.length)
   for (const n of names) text = text.replace(new RegExp(String.raw`(?<![\w-])${n}(?![\w-])`, 'g'), isOurs(n) ? '@u' : '@o')
-  text = text
+  return text
     .toLowerCase()
     .replace(/[‘’]/g, "'")
     .replace(/\bdont\b/g, "don't")
     .trim()
     .replace(/\s*\n\s*/g, ' ; ')
     .replace(/\s+/g, ' ')
+}
+
+const MERGE_QUESTION = new RegExp(
+  String.raw`^(?:(?:shall|should|can|may) i |(?:do you )?want me to |(?:is it )?ok(?:ay)? to )?(?:(?:now|please) )?(?:${ORDER})(?: now)?(?: and close (?:it|them|@[uo]|the agents?))?(?: \(\d+ commits?\))?\?$`,
+  'u'
+)
+
+/**
+ * Is a question, whole, nothing but "shall I merge it?" ("Merge #102 into main (3 commits)?")? Only then is a yes
+ * to it a go: "Is it risky to merge #102?" and "Should Anna merge #102?" hold the same words (2027-01-02).
+ */
+export function isMergeQuestion(question: string, isOurs: (agent: string) => boolean): boolean {
+  return question.length <= MAX && MERGE_QUESTION.test(readable(question, isOurs))
+}
+
+/**
+ * `isOurs`: whether a name ("#102", "WD-231") is the agent asked about. `yes`: the words answer a question that
+ * held the order ("ok, and tell me when it is done"), so nothing has to wait for one in them.
+ */
+export function isPlainOrder(words: string, isOurs: (agent: string) => boolean, yes = false): boolean {
+  if (words.length > MAX) return false
+  const text = readable(words, isOurs)
   // "merge #102 …": trailing off is not a plain order.
   if (/\.\s?\./.test(text)) return false
   let at = 0

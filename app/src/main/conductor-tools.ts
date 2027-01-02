@@ -7713,11 +7713,13 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
     const mainId = getConductor(getDb(), ws)?.chatId
     const ref = `#${s.ticket ?? ''} ${nameOf(s) ?? ''} ${s.title ?? ''}`
     const spent = mainId ? looseGo(mainId) : { at: 0, by: [] }
+    const what = commits ? ` (${commits} commit${commits === 1 ? '' : 's'})` : ''
+    const question = `Merge ${label} into ${where}${what}?`
     const go = mainId
       ? mergeGoOf(personMessagesOf(mainId), ref, Number(kvGet(key) ?? 0), {
           at: spent.at,
           others: spent.by.filter((id) => id !== s.chatId).length
-        })
+        }, question)
       : null
     if (go && mainId) {
       const take = (by: string[]): void => kvSet(MERGE_GO_LOOSE + mainId, JSON.stringify({ at: go.at, by }))
@@ -7733,14 +7735,13 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         }
       }
     }
-    const what = commits ? ` (${commits} commit${commits === 1 ? '' : 's'})` : ''
     const ask = {
-      question: `Merge ${label} into ${where}${what}?`,
+      question,
       multiple: false,
       options: [{ label: `Merge ${s.ticket != null ? `#${s.ticket}` : 'it'}` }, { label: 'Not yet' }]
     }
     return {
-      refused: `Merging needs the person's own go for this agent, and their messages here hold none that is clearly for it and still stands (a go covers one agent and one merge; a later "stop" or "wait" takes it back). Next: ask them exactly this, as an ask block, and only after their yes call this again:\n${JSON.stringify(ask)}`,
+      refused: `Merging needs the person's own go for this agent, and their messages here hold none that is clearly for it and still stands (a go covers one agent and one merge; anything unclear they write after it takes it back). Next: ask them exactly this, as an ask block, and only after their yes call this again:\n${JSON.stringify(ask)}`,
       where
     }
   }

@@ -16,6 +16,8 @@ export interface ChoiceSpec {
   next?: string
   /** A technical question in plain words, by the agent itself (ask-plain.ts): read it with `plainOf`. */
   plain?: string
+  /** A field was nested too deep to read and was left out: never harmless (`askRisk`). */
+  unread?: true
 }
 
 export const ASK_RE = /```ask\s*\n([\s\S]*?)```/g
@@ -57,6 +59,19 @@ function stable(v: unknown): string {
   return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stable(o[k])}`).join(',')}}`
 }
 
+/** Deeper than anybody writes; some thousand levels more and reading it runs out of stack. */
+const TOO_DEEP = 200
+
+/** Is a value nested deeper than `TOO_DEEP`? Without recursion, which is what such a value breaks. */
+export function tooDeep(v: unknown): boolean {
+  let level: unknown[] = [v]
+  for (let depth = 0; level.length; depth++) {
+    if (depth > TOO_DEEP) return true
+    level = level.flatMap((x) => (x && typeof x === 'object' ? Object.values(x) : []))
+  }
+  return false
+}
+
 /** A field of an ask block as text: words as they are, anything else an agent wrote there as its JSON; undefined when there is none. */
 export function fieldText(v: unknown): string | undefined {
   if (v == null || v === '') return undefined
@@ -94,19 +109,30 @@ const asWritten = (_key: string, v: unknown, at?: { source?: string }): unknown 
  * A parsed block with every field a reader draws or compares as text. An agent once wrote
  * `"scope": {"commit": …}`: drawn as it was, it took the whole conversation down (2027-01-02). It is never
  * dropped, the answer stays tied to it. Options that say nothing are left out; null when none is left.
+ * Only a field nested too deep to read is left out, and the question then says so (`unread`).
  */
 export function textSpec(value: unknown): ChoiceSpec | null {
   if (!value || typeof value !== 'object') return null
+  let unread = false
+  const read = <T>(v: T): T | undefined => (tooDeep(v) ? ((unread = true), undefined) : v)
+  const shallow = (o: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(o).filter(([, v]) => v === undefined || read(v) !== undefined))
   const { question, scope, next, options, ...rest } = value as Record<string, unknown>
   if (!Array.isArray(options)) return null
   const said = options.flatMap((o: unknown) => {
     const { label, hint, ...more } = (o && typeof o === 'object' && !Array.isArray(o) ? o : { label: o }) as Record<string, unknown>
-    const [l, h] = [fieldText(label), fieldText(hint)]
-    return l?.trim() ? [{ ...more, label: l, ...(h ? { hint: h } : {}) }] : []
+    const [l, h] = [fieldText(read(label)), fieldText(read(hint))]
+    return l?.trim() ? [{ ...shallow(more), label: l, ...(h ? { hint: h } : {}) }] : []
   })
   if (!said.length) return null
-  const text = { question: fieldText(question), scope: fieldText(scope), next: fieldText(next) }
-  return { ...rest, ...Object.fromEntries(Object.entries(text).filter(([, t]) => t !== undefined)), options: said } as ChoiceSpec
+  const text = { question: fieldText(read(question)), scope: fieldText(read(scope)), next: fieldText(read(next)) }
+  const more = shallow(rest)
+  return {
+    ...more,
+    ...Object.fromEntries(Object.entries(text).filter(([, t]) => t !== undefined)),
+    options: said,
+    ...(unread ? { unread: true } : {})
+  } as ChoiceSpec
 }
 
 export function parseChoiceSpec(source: string): ChoiceSpec | null {
@@ -117,7 +143,7 @@ export function parseChoiceSpec(source: string): ChoiceSpec | null {
   for (const candidate of candidates) {
     try {
       const read = JSON.parse(candidate)
-      const scoped = read?.scope != null && typeof read.scope !== 'string' ? JSON.parse(candidate, asWritten).scope : read?.scope
+      const scoped = read?.scope != null && typeof read.scope !== 'string' && !tooDeep(read) ? JSON.parse(candidate, asWritten).scope : read?.scope
       const value = textSpec(read && typeof read === 'object' ? { ...read, scope: scoped } : read)
       if (value) {
         // Cleaned here, so that no reader and no phone ever gets it as the agent wrote it.
@@ -189,6 +215,7 @@ export function pendingAsk(text: string): ChoiceSpec | null {
     multiple: !!ask.multiple,
     ...(next ? { next } : {}),
     ...(ask.plain ? { plain: ask.plain } : {}),
+    ...(ask.unread ? { unread: true as const } : {}),
     options: ask.options
       .filter((o) => o && typeof o.label === 'string')
       .slice(0, 8)

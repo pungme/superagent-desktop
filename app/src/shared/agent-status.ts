@@ -16,7 +16,7 @@
  *   a call is read from its words as before.
  */
 import { DONE_BY_TOOL, statusLine } from './conductor-state'
-import { fieldText, parseChoiceSpec } from './ask-block'
+import { fieldText, parseChoiceSpec, tooDeep } from './ask-block'
 import { askSig } from './ask-link'
 import { plainOf } from './ask-plain'
 import { describeWait, parseWait, type WaitSpec } from './agent-wait'
@@ -40,6 +40,8 @@ export interface StatusAsk {
   next?: string
   /** A technical question in plain words (shared/ask-plain.ts). */
   plain?: string
+  /** A field was nested too deep to read (`ChoiceSpec.unread`). */
+  unread?: true
 }
 
 export interface AgentStatusCall {
@@ -107,7 +109,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
       out.ask = {
         question,
         options,
-        ...(fieldText(a.scope)?.trim() ? { scope: fieldText(a.scope) } : {}),
+        ...(tooDeep(a) ? { unread: true as const } : fieldText(a.scope)?.trim() ? { scope: fieldText(a.scope) } : {}),
         ...(a.multiple === true ? { multiple: true } : {}),
         ...(clip(a.next, 200) ? { next: clip(a.next, 200) } : {}),
         ...(plainOf({ plain: a.plain, question }) ? { plain: plainOf({ plain: a.plain, question }) } : {})
@@ -124,6 +126,7 @@ export function askBlockOf(ask: StatusAsk): string {
     ...(ask.scope ? { scope: ask.scope } : {}),
     ...(ask.next ? { next: ask.next } : {}),
     ...(ask.plain ? { plain: ask.plain } : {}),
+    ...(ask.unread ? { unread: true } : {}),
     multiple: !!ask.multiple,
     options: ask.options
   }
