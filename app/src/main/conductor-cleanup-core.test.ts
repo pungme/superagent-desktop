@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { execFileSync } from 'child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -32,6 +33,8 @@ vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 import { removeCopy } from './chat-copy'
 import { settleForClose } from './close-guard-core'
 import {
+  applyBulk,
+  planBulk,
   applyCleanup,
   applyFolderCleanup,
   planFolders,
@@ -850,5 +853,63 @@ describe('a folder another chat works in', () => {
     expect(await discardAgent(db, a, deps())).toEqual({ ok: true })
     expect(deleted).toContain(a)
     safe(wt)
+  })
+})
+
+describe('a folder that could not be read is never cleaned up (2027-01-01)', () => {
+  beforeEach(() => void db.exec('ALTER TABLE chats ADD COLUMN claudeSessionId TEXT'))
+  const flag = (id: string): void => {
+    db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)')
+    db.prepare('INSERT INTO kv VALUES (?, ?)').run(`closeGuard.unread:${id}`, '1')
+  }
+  const breakIt = (name: string): void =>
+    rmSync(join(proj, '.git', 'worktrees', name), { recursive: true })
+
+  it('the scheduled clean-up, Discard and a ticked delete all leave it on disk', async () => {
+    const wt = worktree('unread', true)
+    const id = agent(wt)
+    breakIt('unread')
+    expect((await run()).removed).toEqual([])
+    const plan = await planBulk(db, 'w1', { kind: 'chats', ids: [id] } as never, deps())
+    expect(plan.items[0]).toMatchObject({ outcome: 'tick', hasFolder: false, folderStays: 'unknown' })
+    expect((await applyBulk(db, 'w1', [id], new Set(), deps())).kept.map((k) => k.reason)).toEqual(['unknown'])
+    expect((await applyBulk(db, 'w1', [id], new Set([id]), deps())).removed.map((r) => r.chatId)).toEqual([id])
+    const other = agent(wt)
+    expect(await discardAgent(db, other, deps())).toEqual({ ok: true })
+    expect(removed).toEqual([])
+    expect(existsSync(join(wt, 'unread.txt'))).toBe(true)
+    expect(git(proj, 'branch', '--list', 'unread')).toContain('unread')
+  })
+
+  it('closed unread, readable later: kept and flagged while it holds work, gone once it is clean', async () => {
+    const wt = worktree('later', true)
+    const id = agent(wt)
+    flag(id)
+    expect((await run()).removed).toEqual([])
+    expect((await applyFolderCleanup(db, null, deps(), null)).cleaned).toEqual([])
+    const plan = await planBulk(db, 'w1', { kind: 'chats', ids: [id] } as never, deps())
+    expect(plan.items[0]).toMatchObject({ outcome: 'tick', reason: 'unmerged' })
+    expect(existsSync(join(wt, 'later.txt'))).toBe(true)
+    git(proj, 'merge', '-q', 'later')
+    expect((await run()).removed.map((r) => r.chatId)).toEqual([id])
+    expect(existsSync(wt)).toBe(false)
+  })
+
+  it('a copy of several repositories that cannot be listed is unknown, not empty', async () => {
+    const several = join(root, 'several')
+    const copy = join(several, '.worktrees', 'wt-x')
+    mkdirSync(copy, { recursive: true })
+    db.prepare("UPDATE workspaces SET path = ? WHERE id = 'w1'").run(several)
+    agent(copy)
+    if (process.platform === 'win32' || process.getuid?.() === 0) return
+    chmodSync(copy, 0o000)
+    try {
+      expect((await run()).removed).toEqual([])
+      expect(existsSync(copy)).toBe(true)
+    } finally {
+      chmodSync(copy, 0o755)
+    }
+    // Readable and only links: nothing in it is the agent's, so it goes.
+    expect((await run()).removed).toHaveLength(1)
   })
 })

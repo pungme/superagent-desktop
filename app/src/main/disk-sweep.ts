@@ -6,7 +6,7 @@ import os from 'os'
 import { basename, dirname, join } from 'path'
 import { listSessions } from './agent'
 import { kvGet, kvSet, getFullTree, listAllChats, agentFolderOwners } from './store'
-import { isRepoSet, setMembers } from './repo-set'
+import { hasLostRepos, isRepoSet, setMembers } from './repo-set'
 import {
   buildOutputIn,
   buildShape,
@@ -445,6 +445,8 @@ async function sweepLeftovers(now: number, ps: string): Promise<{ bytes: number;
       const mine = owners.filter((c) => c.cwd === wt)
       if (mine.some((c) => live.has(c.id) || c.conductorClosedAt == null)) continue
       if (usedInProcess(wt, ps)) continue
+      // Nobody can read it, so nobody can say what is only build output there.
+      if (isRepoSet(wt) && hasLostRepos(wt)) continue
       for (const b of await buildOutputIn(wt, 5)) {
         if (!leftoverStale(b, ps, now)) continue
         await remove(b.path, [wt], () => buildShape(b.path) !== null)

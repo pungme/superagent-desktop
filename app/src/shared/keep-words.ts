@@ -2,6 +2,9 @@
 export const clashWords = (place: string): string =>
   `These changes clash with ${place} as it is now: the same lines were changed there, by other work or by an earlier Keep from this chat.`
 
+/** A repository in the copy that git cannot answer for (main/repo-set.ts `lostRepos`). */
+export const UNREAD_REPO = 'its copy could not be read, so nothing was merged.'
+
 /**
  * A Conductor's merge that did not go through, where the reason alone would mislead: 'late' did land, and
  * 'nested' names the folder. Null for the others.
@@ -14,7 +17,7 @@ export function mergeWords(r: {
 }): string | null {
   if (r.reason === 'late')
     return "Its changes are in the project, but more was written in the agent's folder meanwhile, and that part is still only there. Merge again to add it."
-  return r.reason === 'nested' ? keepErrorText(r.reason, r.detail, r) : null
+  return r.reason === 'nested' || r.detail === UNREAD_REPO ? keepErrorText(r.reason, r.detail, r) : null
 }
 
 export function keepErrorText(

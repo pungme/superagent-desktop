@@ -14,7 +14,8 @@
  * themselves, and the version bump is what releases.
  */
 
-import { agentsIn, agentsOf, goOf, type Answered } from './answered-by'
+import { wordsLeaveOut } from './close-picks'
+import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -239,11 +240,25 @@ const QUOTE_HEAD = /^\s*>\s*Replying to (?:my|your) earlier message[^\n]*\n((?:>
 
 export interface PersonMessage {
   text: string
+  /** When it was written (`mergeGoAt`). */
+  at?: number
   source?: string
   /** The message this one answers (a quoted reply, or the question of the ask tapped). */
   replyTo?: { role?: string; text?: string }
   /** A pick or a bare go: whose question it answers (shared/answered-by.ts). */
   answers?: Answered
+}
+
+/** A message without the quote of a reply on top, and that quote (the message it answers). */
+function answerIn(m: PersonMessage): { answer: string; quoted: string } {
+  let answer = m.text ?? ''
+  let quoted = m.replyTo?.text ?? ''
+  const head = QUOTE_HEAD.exec(answer)
+  if (head) {
+    answer = answer.slice(head[0].length)
+    if (!quoted) quoted = head[1].replace(/^>\s?/gm, '').replace(/^"|"\s*$/g, '')
+  }
+  return { answer: answer.trim(), quoted: quoted.replace(/\s+/g, ' ').trim() }
 }
 
 /**
@@ -257,15 +272,7 @@ export function personWordsOf(m: PersonMessage): string | null {
   const raw = m.text ?? ''
   if (!raw.trim() || m.source === 'superagent' || /^\s*\[(?:Superagent|Conductor)\]/.test(raw))
     return null
-  let answer = raw
-  let quoted = m.replyTo?.text ?? ''
-  const head = QUOTE_HEAD.exec(raw)
-  if (head) {
-    answer = raw.slice(head[0].length)
-    if (!quoted) quoted = head[1].replace(/^>\s?/gm, '').replace(/^"|"\s*$/g, '')
-  }
-  answer = answer.trim()
-  quoted = quoted.replace(/\s+/g, ' ').trim()
+  const { answer, quoted } = answerIn(m)
   if (answer && quoted.includes('?') && AFFIRMATION.test(answer) && answer.length <= 200)
     return `${answer}\n${quoted}`
   return answer || null
@@ -451,3 +458,134 @@ export function guardSend(
     .join('; ')
   return { verdict: { ...verdict, why: refusalText(verdict.match, all, `and the person has given no go for that here: ${whose}`) }, counted }
 }
+
+/** "merge it", "merge #102 into main", "push that to main", "land it": an order, not the noun ("the merge", "a merge conflict"). */
+const MERGE_ORDER =
+  /(?<!\b(?:a|an|the|this|that|no|any|each|every|last|next|before|after|until|when|auto)[\s-])\bmerge\b(?![\s-]+(?:conflicts?|requests?|commits?|base|button|tool|queue|rules?|words?)\b)|\bpush\b[^.\n]{0,30}\b(?:main|master)\b|\bland\s+(?:it|this|that|them|these|both|all|#\d+)\b/i
+const NO_MERGE =
+  /\b(?:do not|don'?t|dont|never|without|must not|no need to|not|no|stop|nobody|no[ -]one|none|nothing|cannot|(?:can|won|must|should|would|need)(?:n'?t|'t))\b[^.,;\n]*?\b(?:merg\w*|land\w*|push\w*)\b[^.,;\n]*/gi
+/** "stop", "wait", "hold on", "not yet", "cancel": an earlier go is off. "Stop asking" and "the cancel button" are not that. */
+const HOLD =
+  /\b(?:stop|wait|hold|cancel)\b(?![\s-]+(?:button|link|icon|key|label|option|dialog)s?\b)(?!\s+(?!merg|land|push|releas|ship)\w+ing\b)|\bcancel(?:led|ed)\b|\bnot\s+(?:yet|now)\b|\bnever\s?mind\b|\bforget\s+(?:it|that|about)\b|^\s*(?:no|nope|nein|later)\s*[.!]*\s*$/i
+const NOT_HELD =
+  /\b(?:don'?t|dont|do not|no need to|can'?t|cannot|without|never)\s+(?:wait(?:ing)?|hold(?:ing)?|stop(?:ping)?|cancel(?:l?ing)?)\b/gi
+/** "why did it merge?", "is #5 merged?": asking about one is no order. "can you merge it?" is. */
+const ASKS_ABOUT = /^\s*(?:why|how|what|who|when|where|which|did|does|do|is|are|was|were|has|have|should)\b[^\n]*\?/i
+/** "merge them all", "merge and release everything": plainly more than one agent. Not "merge these changes". */
+const SEVERAL_ORDER =
+  /\b(?:merge|land|push)\s+(?:(?:and|then|also|now|just|please|up|the|release|ship|deploy|close|push|land)\s+)*(?:(both|them both|(?:these |those |the )?two)|them|these|those|all|everything|each|every\w*)\b(?!\s+of\s+(?:it|this|that)\b)(?!\s+(?:\w+\s+)?(?:changes?|commits?|work|edits?|files?)\b)/i
+const ASIDE = /\b(?:instead of|rather than)\b[^.;?\n]*/gi
+
+/** Sentences, then their parts: "stop, wait", "merge #102 but hold #103". A list of agents stays together. */
+const partsOf = (text: string, question: boolean): string[] =>
+  text
+    .split(/(?<=[.!?;])\s+|\n+/)
+    .filter((s) => (question ? s.trim().endsWith('?') && !/\bor\b/i.test(s) : !ASKS_ABOUT.test(s)))
+    .flatMap((s) =>
+      s.split(
+        /,\s*(?!(?:and\s+|&\s*)?(?:#?\d|[A-Z][A-Z0-9]{1,9}-\d))|(?<!\b(?:merge|land|push|ship|release|stop|wait|hold|cancel))\s+(?:and|but|then)\s+(?=(?:then\s+|please\s+|just\s+)?(?:merge|land|push|ship|release|wait|stop|hold|cancel|leave|keep|don't|dont|do not)\b)/
+      )
+    )
+    .filter((s) => s.trim())
+
+/** "merge #103 instead of #102", "merge them all except #102": #102 is named to be left out. */
+function leavesOut(text: string, agent: string): boolean {
+  if (agentsIn(text).includes(agent) && !agentsIn(text.replace(ASIDE, ' ')).includes(agent)) return true
+  return agent.startsWith('#') && wordsLeaveOut(text, Number(agent.slice(1)))
+}
+
+/**
+ * What some words of the person say about merging one agent (`ref`): `back` (no, or cannot be told), the
+ * number of agents the go covers, or null (nothing about it). Words that are tied to this agent, by its
+ * number or by the question they answer, cover it whatever else they cover (Infinity), and so does "merge
+ * them all". "Merge it" that nothing ties to one agent covers one, whichever comes first; when it was said
+ * of several ("#102 and #103 are ready" / "merge it") nobody can say which, so the person is asked.
+ */
+function goIn(text: string, ref: string, answers: Answered | undefined, question = false): number | 'back' | null {
+  const isOurs = (x: string): boolean => isAgent(x, ref)
+  const all = agentsIn(text)
+  if (!question && all.some((x) => isOurs(x) && leavesOut(text, x))) return 'back'
+  const positive = all.filter((x) => !leavesOut(text, x))
+  let out: number | 'back' | null = null
+  for (const part of partsOf(text, question)) {
+    const names = agentsIn(part)
+    const named = names.some(isOurs)
+    const beside = named && names.filter(isOurs).every((x) => spokenBeside(part, x))
+    const against = question ? [] : (part.match(NO_MERGE) ?? [])
+    const held =
+      (HOLD.test(part.replace(NOT_HELD, ' ')) && (!names.length || (named && !beside))) ||
+      against.some((s) => !agentsIn(s).length || agentsIn(s).some(isOurs))
+    if (held) {
+      out = 'back'
+      continue
+    }
+    const said = part.replace(NO_MERGE, ' . ')
+    // "Release #102" lands it first; a release that names nobody is not about this agent.
+    if (!MERGE_ORDER.test(said) && !(named && personAsked(said).has(RELEASE))) continue
+    const others = names.filter((x) => !isOurs(x) && !leavesOut(text, x))
+    if (named) {
+      if (!beside) out = Infinity
+      continue
+    }
+    if (others.length) continue
+    // "Wait … merge it": which of the two holds, and for whom, is not for code to say.
+    if (out === 'back') continue
+    const many = SEVERAL_ORDER.exec(said)
+    if (names.length && !many) continue
+    if (answers && goOf(answers, ref) === 'theirs') {
+      out = Infinity
+      continue
+    }
+    const about = positive.length ? positive : agentsIn(answers?.question ?? '')
+    if (about.length || answers?.agent) {
+      if (!about.some(isOurs)) continue
+      out = many || (about.every(isOurs) && !answers?.agent) ? Infinity : 'back'
+    } else out = many ? (many[1] ? 2 : Infinity) : 1
+  }
+  return out
+}
+
+/** The go a merge stands on. `loose`: tied to no agent, so the first merges use it up (`spent`). */
+export interface MergeGo {
+  at: number
+  loose: boolean
+}
+
+/**
+ * When the person gave the go to merge THIS agent's work (`ref`: "#796 WD-231"), or null. Read from their last
+ * messages in the Conductor: an order to merge, or a pick or a yes to a question that offered it. Stricter
+ * than `guardSend`, since here it happens at once: a go for another agent, one that names only others, and a
+ * question about a merge are none; "don't merge", "stop" and "wait" take an earlier one back; and a go
+ * merges once. `usedAt`: the one the last merge of this agent stood on. `spent`: the loose go other agents
+ * were merged on, and how many (2027-01-01, review #912: one "merge it" merged two agents).
+ */
+export function mergeGoOf(
+  events: PersonMessage[],
+  ref: string,
+  usedAt = 0,
+  spent?: { at: number; others: number }
+): MergeGo | null {
+  const last = events.filter((e) => personWordsOf(e)).slice(-6).reverse()
+  for (const e of last) {
+    const at = e.at ?? 0
+    if (at <= usedAt) return null
+    const whose = e.answers ? goOf(e.answers, ref) : 'unsure'
+    if (whose === 'another') continue
+    const { answer, quoted } = answerIn(e)
+    let covers = goIn(answer, ref, e.answers)
+    // "Yes", typed: what the question offered.
+    const asked = quoted || (e.answers?.question ?? '')
+    if (covers === null && asked.includes('?') && AFFIRMATION.test(answer) && answer.length <= 200)
+      covers = goIn(asked, ref, e.answers, true)
+    if (covers === 'back') return null
+    if (covers === null || whose === 'nobody') continue
+    if (covers === Infinity) return { at, loose: false }
+    if (spent && (at < spent.at || (at === spent.at && spent.others >= covers))) return null
+    return { at, loose: true }
+  }
+  return null
+}
+
+/** `mergeGoOf`, as the time of the message alone. */
+export const mergeGoAt = (events: PersonMessage[], ref: string, usedAt = 0): number | null =>
+  mergeGoOf(events, ref, usedAt)?.at ?? null

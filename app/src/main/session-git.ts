@@ -90,14 +90,18 @@ export function gitSpawnCount(): number {
   return spawned
 }
 
-function git(cwd: string, args: string[]): Promise<string | null> {
+/** `cutOff` is told when git gave no answer of its own (out of time, could not start): worth another try. */
+function git(cwd: string, args: string[], timeout = 8000, cutOff?: () => void): Promise<string | null> {
   spawned++
   return new Promise((resolve) => {
     execGit(
       'git',
       ['-C', cwd, ...args],
-      { timeout: 8000, maxBuffer: 4 * 1024 * 1024, env: READ_ENV },
-      (err, out) => resolve(err ? null : out)
+      { timeout, maxBuffer: 4 * 1024 * 1024, env: READ_ENV },
+      (err, out) => {
+        if (err && typeof err.code !== 'number') cutOff?.()
+        resolve(err ? null : out)
+      }
     )
   })
 }
@@ -437,7 +441,11 @@ async function countUnmerged(
 }
 
 async function read(cwd: string): Promise<GitFacts> {
-  const head = await git(cwd, ['status', '--porcelain=v2', '--branch'])
+  const look = ['status', '--porcelain=v2', '--branch']
+  let late = false
+  let head = await git(cwd, look, 8000, () => (late = true))
+  // A busy Mac: once more with more time. A folder git has refused gets no second look.
+  if (head === null && late) head = await git(cwd, look, 30_000)
   if (head === null) return {}
   let branch: string | undefined
   let headOid = ''

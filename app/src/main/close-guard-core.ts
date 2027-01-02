@@ -1,12 +1,15 @@
 import { linkPathAsync } from './platform-shell'
 import { execGit } from './git-read'
 import { existsSync, lstatSync, readdirSync } from 'fs'
+import { setTimeout as sleep } from 'timers/promises'
 import { copyFile, mkdir, readlink, rename, rm, writeFile, readFile } from 'fs/promises'
 import { basename, dirname, join, resolve, sep, isAbsolute } from 'path'
-import { isRepoSet, setMembers } from './repo-set'
+import { isRepoSet, lostRepos, readSetMembers, reposBeside, setMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
+  basesOf,
   isMerged,
+  isPushed,
   ignoreFromAgents,
   keepOutOfGit,
   looseUnsaved,
@@ -17,7 +20,7 @@ import {
   writeSavedMarker,
   fingerprint
 } from './conductor-cleanup-core'
-import { basesOf, contentOnMain, mainCheckoutOf, rescueBranch } from './conductor-triage-core'
+import { contentOnMain, mainCheckoutOf, rescueBranch } from './conductor-triage-core'
 import { hasOwnCommits } from './own-commits'
 import { unsavedIgnored } from '../shared/conductor-cleanup'
 import { rescueName } from '../shared/conductor-triage'
@@ -190,7 +193,7 @@ async function look(path: string, reviewer = false): Promise<Look> {
   const m = await isMerged(path)
   if (m === null) throw new CannotTell('unreadable')
   const merged =
-    m || (reviewer && !(await hasOwnCommits(path, await basesOf(path)))) || (await contentOnMain(path))
+    m || (reviewer && !(await hasOwnCommits(path, (await basesOf(path)) ?? []))) || (await contentOnMain(path))
   return { tracked, untracked, ignored, merged }
 }
 
@@ -531,12 +534,28 @@ async function settleMember(
   if (again.tracked.length || leftover.length || again.ignored.length) throw new CannotTell('left-dirty')
 }
 
+/** A look that could not read the folder is repeated after these pauses (a busy Mac, git's own lock). */
+const LOOK_AGAIN_MS = [400, 1500]
+
+/** `settleOnce`, and again when the folder could not be read. */
+export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promise<CloseSettle> {
+  let s = await settleOnce(t, opts)
+  for (const ms of LOOK_AGAIN_MS) {
+    if (s.why !== 'unreadable') break
+    await sleep(ms)
+    const { acted, details } = s
+    s = await settleOnce(t, opts)
+    if (acted) s = { ...s, acted, details: [...details, ...s.details] }
+  }
+  return s
+}
+
 /**
  * Settles one agent's folder before an automatic close. 'close' when nothing would be lost now (also
  * after saving), 'ask' when it could not tell, 'keep' when this instance may not write and something
  * needs saving.
  */
-export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promise<CloseSettle> {
+async function settleOnce(t: CloseTarget, opts: CloseOptions): Promise<CloseSettle> {
   const ok = (words: string, details: string[] = [], acted = false): CloseSettle => ({
     verdict: 'close',
     words,
@@ -572,16 +591,21 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
   }
   try {
     const set = isRepoSet(cwd)
-    const members = set ? setMembers(cwd) : [{ name: '', path: cwd }]
-    if (!members.length) throw new CannotTell('unreadable')
+    // None: it holds only links, so it changed nothing (worktrees it never touched become links again).
+    const members = set ? readSetMembers(cwd) : [{ name: '', path: cwd }]
+    if (!members || (set && lostRepos(cwd) === null)) throw new CannotTell('unreadable')
+    const beside = set ? reposBeside(cwd) : []
     if (opts.strict) {
-      const kept = await keptWork(members, t.reviewer)
+      const kept = await keptWork(members, beside, t.reviewer)
       if (kept) return kept
-    }
+    } else for (const r of beside) await readable(r.path)
     for (const m of members) await settleMember(t, m.name, m.path, rescueDir, opts, tally)
     if (set) {
       // Loose things at the top of a copy of several repos: kept in its .superagent.
-      const loose = looseUnsaved(cwd)
+      // A repository beside them was looked at above; a close leaves it where it is.
+      const stays = new Set(opts.strict ? beside.map((r) => r.name) : [])
+      const looseNow = (): string[] => looseUnsaved(cwd).filter((n) => !stays.has(n))
+      const loose = looseNow()
       if (loose.length) {
         tally.acted = true
         for (const n of loose) tally.details.push(`Loose: ${n}`)
@@ -591,7 +615,7 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
           } catch {
             throw new CannotTell('save-failed')
           }
-          if (looseUnsaved(cwd).length) throw new CannotTell('left-dirty')
+          if (looseNow().length) throw new CannotTell('left-dirty')
         }
         tally.moved += loose.length
       }
@@ -601,6 +625,7 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
     const more = e instanceof CannotTell ? e.detail : String(e)
     return {
       verdict: 'ask',
+      why,
       words: `It stays open: ${askWords(why)}.`,
       details: [...tally.details, `Why: ${why}`, ...(more ? [`Because: ${more}`] : [])],
       acted: tally.acted
@@ -617,20 +642,74 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
 }
 
 
-/** The strict look over all repos of a folder: 'keep' with the words when real work of its own is left. */
+const cannotRead = (e: unknown): boolean => !(e instanceof CannotTell) || e.why === 'unreadable'
+
+/** Throws only when the repository cannot be read. */
+async function readable(path: string): Promise<void> {
+  await changesOf(path).catch((e: unknown) => {
+    if (cannotRead(e)) throw e
+  })
+}
+
+/** What a repository the agent made itself holds: there is no checkout of the project's to compare it with. */
+async function looseWork(path: string): Promise<{ files: number; unmerged: boolean }> {
+  const l = await changesOf(path)
+  const files = [...l.tracked, ...l.untracked.filter((u) => leftoverKind(u, false) !== 'junk')].length
+  // A worktree of a real repository: that one's main says it. A clone's own main holds its commits whatever
+  // became of them, so there the remote says it; one without a remote has nowhere to land.
+  if (lstatSync(join(path, '.git')).isFile()) return { files, unmerged: !(await look(path)).merged }
+  const remotes = await git(path, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes'])
+  const pushed = remotes.code !== 0 ? null : !remotes.out.trim() || (await isPushed(path))
+  if (pushed === null) throw new CannotTell('unreadable')
+  return { files, unmerged: !pushed }
+}
+
+/**
+ * The strict look over all repos of a folder: 'keep' with the words when real work of its own is left.
+ * One that cannot be read never hides what another holds, nor its own edits when git could still list those.
+ */
 async function keptWork(
   members: { name: string; path: string }[],
+  beside: { name: string; path: string }[],
   reviewer: boolean
 ): Promise<CloseSettle | null> {
   const unsaved: { name: string; n: number }[] = []
   const unmerged: { name: string; n: number }[] = []
-  for (const m of members) {
-    const w = await ownWork(m.path, reviewer)
-    if (w.files) unsaved.push({ name: m.name, n: w.files })
-    if (w.unmerged) unmerged.push({ name: m.name, n: 0 })
+  let unread: unknown = null
+  const add = async (
+    name: string,
+    work: () => Promise<{ files: number; unmerged: boolean }>,
+    edits: () => Promise<number>
+  ): Promise<void> => {
+    let w: { files: number; unmerged: boolean }
+    try {
+      w = await work()
+    } catch (e) {
+      if (!cannotRead(e)) throw e
+      unread ??= e
+      w = {
+        files: await edits().catch((again: unknown) => {
+          if (!cannotRead(again)) throw again
+          return 0
+        }),
+        unmerged: false
+      }
+    }
+    if (w.files) unsaved.push({ name, n: w.files })
+    if (w.unmerged) unmerged.push({ name, n: 0 })
   }
+  for (const m of members)
+    await add(m.name, () => ownWork(m.path, reviewer), async () => (await uncommittedWork(m.path)).length)
+  for (const r of beside)
+    await add(r.name, () => looseWork(r.path), async () => {
+      const l = await changesOf(r.path)
+      return l.tracked.length + l.untracked.length
+    })
   const kind: KeptKind | null = unsaved.length ? 'unsaved' : unmerged.length ? 'unmerged' : null
-  if (!kind) return null
+  if (!kind) {
+    if (unread) throw unread
+    return null
+  }
   const repos = kind === 'unsaved' ? unsaved : unmerged
   return {
     verdict: 'keep',
@@ -638,6 +717,7 @@ async function keptWork(
     kinds: [...(unsaved.length ? (['unsaved'] as const) : []), ...(unmerged.length ? (['unmerged'] as const) : [])],
     words: notFinishedWords(kind, keptReason(kind, repos)),
     details: repos.map((r) => `${kind}: ${r.name || 'folder'}${r.n ? ` (${r.n} files)` : ''}`),
-    acted: false
+    acted: false,
+    ...(unread ? { unread: true } : {})
   }
 }

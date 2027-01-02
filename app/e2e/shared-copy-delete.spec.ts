@@ -50,12 +50,13 @@ test('deleting one of two chats in a folder keeps the folder and the other oneâ€
     writeFileSync(file, 'only here\n')
     return { at, file }
   }
-  const [byRow, byMenu, byBranch, byAgent, byUnsure] = [
+  const [byRow, byMenu, byBranch, byAgent, byUnsure, byBroken] = [
     'row',
     'menu',
     'branch',
     'agent',
-    'unsure'
+    'unsure',
+    'broken'
   ].map(copy)
   const loop = join(root, 'loop')
   symlinkSync(loop, loop)
@@ -94,7 +95,8 @@ test('deleting one of two chats in a folder keeps the folder and the other oneâ€
           menu: await chat('Tidy the footer', at.byMenu),
           archived: await chat('Old notes', at.byBranch),
           agent: await chat('Check the invoices', at.byAgent),
-          unsure: await chat('Sort the photos', at.byUnsure)
+          unsure: await chat('Sort the photos', at.byUnsure),
+          broken: await chat('Rename the buttons', at.byBroken)
         }
         await chat('Update the prices', `${at.byMenu}/`)
         await chat('Invoice wording', at.byAgent)
@@ -102,7 +104,7 @@ test('deleting one of two chats in a folder keeps the folder and the other oneâ€
         await window.cove.conductorEnable(ws, [ids.agent, ids.unsure])
         return ids
       },
-      { byRow: byRow.at, byMenu: byMenu.at, byBranch: byBranch.at, byAgent: byAgent.at, byUnsure: byUnsure.at }
+      { byRow: byRow.at, byMenu: byMenu.at, byBranch: byBranch.at, byAgent: byAgent.at, byUnsure: byUnsure.at, byBroken: byBroken.at }
     )
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
@@ -207,6 +209,16 @@ test('deleting one of two chats in a folder keeps the folder and the other oneâ€
     await send('chat:delete', { chatId: m.staying, workspaceId: m.ws })
     await expect.poll(() => has(m.staying)).toBe(false)
     expect(existsSync(byRow.at)).toBe(false)
+
+    // A folder git cannot read (its index is broken) is not clean: the question says that it stays, and it does.
+    writeFileSync(join(proj, '.git', 'worktrees', 'broken', 'index'), 'garbage')
+    await send('chat:delete', { chatId: m.broken, workspaceId: m.ws })
+    await expect.poll(() => has(m.broken)).toBe(false)
+    expect((await said()).at(-1)).toBe(
+      'Delete "Rename the buttons"?\n\nThe conversation cannot be brought back. Its folder could not be read, so the folder and its branch stay as they are.'
+    )
+    safe(byBroken)
+    expect(git('branch', '--list', 'broken')).toContain('broken')
 
     // A chat whose folder cannot be read: nobody knows who works where, so the folder stays, and the dialog says so.
     await page.evaluate(

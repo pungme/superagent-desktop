@@ -168,7 +168,8 @@ export function reposOf(projectPath: string): string[] {
 /**
  * `git worktree prune` in every repo of the project: drops git's records of worktrees whose folder is
  * gone (removed by hand, by an agent, by an older cleanup). Never a folder, a branch or a commit.
- * Returns how many records went.
+ * Returns how many records went. Not in a repo with a record whose folder is still there and only lost its
+ * `.git` file: that record (its index, its newest commits) is all that is left to read the folder with.
  */
 export async function pruneRepos(
   projectPath: string,
@@ -183,6 +184,15 @@ export async function pruneRepos(
     }
     const before = await count()
     if (before == null) continue
+    const all = await git(repo, ['worktree', 'list', '--porcelain'])
+    const lost = all.out.split('\n\n').flatMap((w) => {
+      const at = /^worktree (.+)$/m.exec(w)?.[1]
+      return at && /^prunable/m.test(w) && existsSync(at) ? [at] : []
+    })
+    if (all.code !== 0 || lost.length) {
+      log?.(`sweep: pruned nothing in ${repo}: ${lost.join(', ') || 'git could not list its worktrees'} cannot be read`)
+      continue
+    }
     if ((await git(repo, ['worktree', 'prune'])).code !== 0) continue
     const gone = before - ((await count()) ?? before)
     if (gone > 0) log?.(`sweep: pruned ${gone} stale worktree record(s) in ${repo}`)
