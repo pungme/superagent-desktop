@@ -520,9 +520,9 @@ function Body({
               <>
                 <span className="dec-soft">This window does not have the whole request. Deny it, and it can ask again.</span>
                 <span className="dec-sp" />
-                <button className="easy-guard-deny" onClick={() => resolve(a.requestId, false, false)}>
-                  Deny
-                </button>
+                <span className="perm-btns">
+                  <button onClick={() => resolve(a.requestId, false, false)}>Deny</button>
+                </span>
               </>
             )}
             {there && <PermissionButtons testid="approval-strip" openOnly onAllow={onInspect} onDeny={onInspect} onInspect={onInspect} />}
@@ -569,7 +569,8 @@ export function agentLabel(s: Pick<ConductorSession, 'title' | 'ticket' | 'key'>
 
 const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-function Answered({ s, more, onNext }: { s: Settled; more: boolean; onNext: () => void }): React.JSX.Element {
+/** The line that takes the buttons' place once it is over. */
+export function Answered({ s, more, onNext }: { s: Settled; more: boolean; onNext: () => void }): React.JSX.Element {
   const by = s.by === 'phone' ? 'On your phone, ' : s.by === 'here' ? 'You, ' : ''
   return (
     <div className="dec-sent" role="status" data-testid="decision-answered">
@@ -582,9 +583,11 @@ function Answered({ s, more, onNext }: { s: Settled; more: boolean; onNext: () =
       <span className="dec-sp" />
       {/* Never slid away under the pointer when it was answered elsewhere. */}
       {s.by !== 'here' && s.by !== 'auto' && (
-        <button className="easy-guard-deny" onClick={onNext} data-testid="decision-next">
-          {more ? 'Next' : 'Close'}
-        </button>
+        <span className="perm-btns">
+          <button onClick={onNext} data-testid="decision-next">
+            {more ? 'Next' : 'Close'}
+          </button>
+        </span>
       )}
     </div>
   )
