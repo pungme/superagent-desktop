@@ -13,7 +13,7 @@ export const PERSON_ONLY =
 
 /** Whether only the person can settle it, also when a field is JSON (`jsonWords`). */
 export function personOnly(spec: ChoiceSpec): boolean {
-  const parts = [spec.question ?? '', spec.next ?? '', ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])]
+  const parts = [spec.question ?? '', spec.next ?? '', spec.cut ?? '', ...spec.options.flatMap((o) => [o.label, o.hint ?? '', o.cut ?? ''])]
   return PERSON_ONLY.test(parts.join(' ')) || PERSON_ONLY.test(parts.map(jsonWords).join('\n'))
 }
 

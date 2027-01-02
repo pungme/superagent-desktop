@@ -417,6 +417,70 @@ describe('the go to merge one agent (mergeGoAt)', () => {
     expect(yes(own, 'yes, but Anna first')).toBeNull()
     expect(yes(own.replace('Merge', 'Should Anna merge'))).toBeNull()
   })
+  // Notes 1, 2, 4 and the picture of the check of 458b39b1.
+  describe('an "ok" counts only under a plain merge question', () => {
+    const HOLD = 'I will hold #102 until Anna has looked.'
+    const row = (text: string, o: Partial<PersonMessage> = {}): PersonMessage => ({ text, at: 3, ...o })
+    const after = (m: PersonMessage): unknown => mergeGoOf([{ text: 'merge #102', at: 1 }, m], REF)
+    const AGREES = ['ok', 'Yes', 'yes please', 'go ahead', 'sure, thanks', '👍', 'please', 'continue', 'perfect', 'looks good', 'ja', 'klar', 'ok, hold #103', 'do it', 'now', '#102', '.']
+    it.each(AGREES)('%s', (t) => {
+      // Tied to the words, quoting them, or only said after them; with a "?" or without.
+      for (const said of [HOLD, 'Hold #102 for now', 'Anna wants to look first.', 'OK to leave #102 alone for now', 'Shall Anna look first?', 'On it.']) {
+        expect(after(row(t, { answers: { agent: null, question: said } })), said).toBeNull()
+        expect(after(row(t, { answers: { agent: '#102', question: said, binds: true } })), said).toBeNull()
+        expect(after(row(t, { replyTo: { role: 'assistant', text: said } })), said).toBeNull()
+        expect(after(row(t, { heard: { text: said, at: 2 } })), said).toBeNull()
+        // The question of an older card, while other words came since.
+        expect(after(row(t, { answers: { agent: null, question: 'Merge #102 into main?' }, heard: { text: said, at: 2 } })), said).toBeNull()
+      }
+    })
+    it('said before the go, those words do not touch it', () => {
+      expect(mergeGoOf([{ text: 'merge #102', at: 2 }, { text: 'ok', at: 3, heard: { text: HOLD, at: 1 } }], REF)).toEqual({ at: 2, loose: false })
+    })
+    it('thanks, and an order of its own, agree to nothing', () => {
+      for (const t of ['thanks', 'danke 👍', 'hold #103', 'please hold #103', 'close #102', "don't wait", 'stop asking', 'merge #103 and close #104'])
+        expect(after(row(t, { heard: { text: HOLD, at: 2 } })), t).toEqual({ at: 1, loose: false })
+    })
+    it('the merge question itself, heard as text or as a block', () => {
+      const q = 'Merge #102 into main (3 commits)?'
+      for (const text of [q, `All green. ${q}`, '```ask\n' + JSON.stringify({ question: q, options: [{ label: 'Yes' }, { label: 'No' }] }) + '\n```'])
+        expect(mergeGoOf([row('yes', { answers: { agent: '#102', question: q, binds: true }, heard: { text, at: 2 } })], REF)).toEqual({ at: 3, loose: false })
+      for (const text of [`${q} Not today.`, `${q} Yes means no.`])
+        expect(mergeGoOf([row('yes', { answers: { agent: '#102', question: q, binds: true }, heard: { text, at: 2 } })], REF)).toBeNull()
+    })
+  })
+  it('the title of an agent gives it no other name', () => {
+    for (const ref of ['#102 Review of #777', '#102 WD-231 Review of #777 and WD-777']) {
+      for (const t of ['merge #777', 'merge WD-777', 'merge #777 into main and close it']) expect(mergeGoAt([{ text: t, at: 1 }], ref), t).toBeNull()
+      expect(mergeGoAt([{ text: 'merge #102', at: 1 }], ref)).toBe(1)
+      expect(mergeGoAt([{ text: 'merge #102', at: 1 }, { text: 'hold #777', at: 2 }], ref)).toBe(1)
+    }
+    expect(mergeGoAt([{ text: 'merge WD-231', at: 1 }], '#102 WD-231 Review of #777')).toBe(1)
+  })
+  it.each(['Light or dark mode', "Don't merge twice", 'Stop the header', 'Wait for the login', 'Show it tomorrow', 'Why does it crash? Fix it', 'Review of #777', 'Merge button (3 commits)', 'nothing, a test', 'Ask before closing', 'Blue. Green', 'Login…'])(
+    "a typed yes to the tool's own question works whatever the title says: %s",
+    (title) => {
+      const q = `Merge #102 WD-231: ${title} into the main branch (2 commits)?`
+      const said = (text: string, question = q, own = q, agent: string | null = null): unknown => mergeGoOf([{ text, at: 1, answers: { agent, question } }], REF, 0, undefined, own)
+      for (const t of ['yes', 'Yes', 'ok, thanks', 'go ahead', 'Merge it', 'Merge #102']) expect(said(t), t).toEqual({ at: 1, loose: false })
+      // Only that very question, and only a plain yes.
+      for (const t of ['yes, but Anna first', 'yes tomorrow', 'not yet', 'yes, #103']) expect(said(t), t).toBeNull()
+      for (const other of [`Should Anna ${q}`, `${q} Yes means no.`, q.replace('Merge', "Don't merge"), q.replace('#102', '#103')]) expect(said('yes', other), other).toBeNull()
+      // The question of another agent is no go for this one.
+      expect(said('yes', q.replace('#102 WD-231', '#103'), q.replace('#102 WD-231', '#103'))).toBeNull()
+      // By its title alone it covers one merge, and none when the title names somebody else.
+      const bare = `Merge ${title} into the main branch?`
+      expect(said('yes', bare, bare)).toEqual(title.includes('#777') ? null : { at: 1, loose: true })
+    }
+  )
+  it('a picture or a quote without words after the go asks again; a notice does not', () => {
+    const after = (m: PersonMessage): number | null => at('merge #102', m)
+    expect(after({ text: '' })).toBeNull()
+    expect(after({ text: '', replyTo: { role: 'assistant', text: 'I will merge #102 now.' } })).toBeNull()
+    expect(after({ text: '', source: 'superagent' })).toBe(1)
+    expect(after({ text: '[Superagent] #103 went idle', source: 'superagent' })).toBe(1)
+    expect(at('merge #102', { text: '' }, 'merge #102')).toBe(3)
+  })
   it('"then", "dann" and "afterwards" count only before what comes next', () => {
     for (const t of ['merge #102 then', 'merge #102, then.', 'merge #102 dann', 'merge #102 afterwards', 'merge #102 afterwards, thanks', 'merge #102 then please', 'merge #102 dann\ndanke', 'merge #102 and then']) {
       expect(at(t), t).toBeNull()

@@ -9,7 +9,7 @@ export interface ChoiceSpec {
   /** Exact work revision, commit/version and target. Change it when the proposed work changes. */
   scope?: string
   multiple?: boolean
-  options: { label: string; hint?: string }[]
+  options: { label: string; hint?: string; cut?: string }[]
   /** What the agent does after the choice, in one line ("After you choose, it runs the capture
    *  pass"): from the block's own `next`, else the sentence right before the block. Shown on the
    *  Conductor card and sent to the phone with the question. */
@@ -18,6 +18,8 @@ export interface ChoiceSpec {
   plain?: string
   /** A field was nested too deep to read and was left out: never harmless (`askRisk`). */
   unread?: true
+  /** Words that were shortened or left out for display, whole (an option has its own): only the risk check reads them. */
+  cut?: string
 }
 
 export const ASK_RE = /```ask\s*\n([\s\S]*?)```/g
@@ -57,6 +59,13 @@ function stable(v: unknown): string {
   if (!v || typeof v !== 'object') return JSON.stringify(v)
   const o = v as Record<string, unknown>
   return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stable(o[k])}`).join(',')}}`
+}
+
+/** `cut` for words shown shorter than they are; nothing when all of them are shown. */
+export function cutFrom(...pairs: [whole: unknown, shown: string | undefined][]): { cut?: string } {
+  const flat = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
+  const gone = pairs.filter(([whole, shown]) => flat(whole).length > flat(shown).length || (flat(whole) !== flat(shown) && /…$/.test(shown ?? '')))
+  return gone.length ? { cut: gone.map(([whole]) => whole).join('\n') } : {}
 }
 
 /** Deeper than anybody writes; some thousand levels more and reading it runs out of stack. */
@@ -122,11 +131,13 @@ export function textSpec(value: unknown): ChoiceSpec | null {
   const said = options.flatMap((o: unknown) => {
     const { label, hint, ...more } = (o && typeof o === 'object' && !Array.isArray(o) ? o : { label: o }) as Record<string, unknown>
     const [l, h] = [fieldText(read(label)), fieldText(read(hint))]
-    return l?.trim() ? [{ ...shallow(more), label: l, ...(h ? { hint: h } : {}) }] : []
+    const { cut, ...others } = shallow(more)
+    const c = fieldText(cut)
+    return l?.trim() ? [{ ...others, label: l, ...(h ? { hint: h } : {}), ...(c ? { cut: c } : {}) }] : []
   })
   if (!said.length) return null
-  const text = { question: fieldText(read(question)), scope: fieldText(read(scope)), next: fieldText(read(next)) }
-  const more = shallow(rest)
+  const text = { question: fieldText(read(question)), scope: fieldText(read(scope)), next: fieldText(read(next)), cut: fieldText(read(rest.cut)) }
+  const { cut: _cut, ...more } = shallow(rest)
   return {
     ...more,
     ...Object.fromEntries(Object.entries(text).filter(([, t]) => t !== undefined)),
@@ -209,20 +220,25 @@ export function pendingAsk(text: string): ChoiceSpec | null {
     const options = ask.options.filter((o) => o && typeof o.label === 'string')
     return { ...ask, multiple: !!ask.multiple, options }
   }
-  const next = nextLine(text, ask)
+  const whole = nextLine(text, ask)
+  const next = whole && whole.length > 200 ? whole.slice(0, 197).trimEnd() + '…' : whole
+  const valid = ask.options.filter((o) => o && typeof o.label === 'string')
+  // The options that are not shown count too: what the question offers is risky or not as the agent wrote it.
+  const hidden = valid.slice(8).flatMap((o): [unknown, undefined][] => [[o.label, undefined], [o.hint, undefined], [o.cut, undefined]])
+  const cut = [ask.cut, cutFrom([whole, next], ...hidden).cut].filter(Boolean).join('\n')
   return {
     question: ask.question,
     multiple: !!ask.multiple,
     ...(next ? { next } : {}),
     ...(ask.plain ? { plain: ask.plain } : {}),
     ...(ask.unread ? { unread: true as const } : {}),
-    options: ask.options
-      .filter((o) => o && typeof o.label === 'string')
-      .slice(0, 8)
-      .map((o) => ({
-        label: o.label.slice(0, 120),
-        ...(o.hint ? { hint: String(o.hint).slice(0, 200) } : {})
-      }))
+    ...(cut ? { cut } : {}),
+    options: valid.slice(0, 8).map((o) => {
+      const label = o.label.slice(0, 120)
+      const hint = o.hint ? String(o.hint).slice(0, 200) : undefined
+      const gone = [o.cut, cutFrom([o.label, label], [o.hint, hint]).cut].filter(Boolean).join('\n')
+      return { label, ...(hint ? { hint } : {}), ...(gone ? { cut: gone } : {}) }
+    })
   }
 }
 
@@ -268,8 +284,7 @@ export function endsOnQuestion(text: string): string | null {
  */
 function nextLine(text: string, ask: ChoiceSpec): string | undefined {
   const own = typeof ask.next === 'string' ? ask.next.replace(/\s+/g, ' ').trim() : ''
-  const cut = (t: string): string => (t.length > 200 ? t.slice(0, 197).trimEnd() + '…' : t)
-  if (own) return cut(own)
+  if (own) return own
   const m = new RegExp(ASK_RE.source, 'g')
   let at = -1
   let r: RegExpExecArray | null
@@ -295,5 +310,5 @@ function nextLine(text: string, ask: ChoiceSpec): string | undefined {
   if (last.length < 12 || last.endsWith('?')) return undefined
   const q = (ask.question ?? '').toLowerCase()
   if (q && (last.toLowerCase().includes(q) || q.includes(last.toLowerCase()))) return undefined
-  return cut(last)
+  return last
 }

@@ -255,17 +255,21 @@ const RISK: [string, RegExp][] = [
   ]
 ]
 
+const shownWords = (spec: ChoiceSpec): string[] => [
+  spec.scope ?? '',
+  spec.question ?? '',
+  spec.next ?? '',
+  ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
+]
+/** What the shown words leave out (`ChoiceSpec.cut`). */
+const cutWords = (spec: ChoiceSpec): string[] => [spec.cut ?? '', ...spec.options.map((o) => o.cut ?? '')]
+
 /** A field nobody could read (`ChoiceSpec.unread`) may hold any of them. */
 const UNREAD = 'something that could not be read'
 
 /** The first risk category an ask touches (its scope counts: the person may not have read it), or null when none of its words does. */
 export function askRisk(spec: ChoiceSpec): string | null {
-  const parts = [
-    spec.scope ?? '',
-    spec.question ?? '',
-    spec.next ?? '',
-    ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
-  ]
+  const parts = [...shownWords(spec), ...cutWords(spec)]
   // The words inside a field that is JSON only when its text alone shows none: they never rename a risk found without them.
   return firstRisk(parts.join('\n')) ?? firstRisk(parts.map(jsonWords).join('\n')) ?? (spec.unread ? UNREAD : null)
 }
@@ -342,14 +346,10 @@ export function releaseGoPick(
 ): { ok: true; label: string } | { ok: false; why: string } {
   if (!isReleaseGoRule(basisText)) return { ok: false, why: 'the saved decision is no release go' }
   if (spec.unread) return { ok: false, why: `this question holds ${UNREAD}` }
-  const parts = [
-    spec.scope ?? '',
-    spec.question ?? '',
-    spec.next ?? '',
-    ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
-  ]
+  const parts = shownWords(spec)
   const all = parts.join('\n')
-  if (NOT_COVERED.test(all) || NOT_COVERED.test(parts.map(jsonWords).join('\n')))
+  const whole = [...parts, ...cutWords(spec)]
+  if (NOT_COVERED.test(whole.join('\n')) || NOT_COVERED.test(whole.map(jsonWords).join('\n')))
     return {
       ok: false,
       why: 'the release go does not cover this (another release, scope or a hard class)'
@@ -421,7 +421,7 @@ export function obviousPick(
       ok: false,
       why: 'the ask touches a risky class and the pick is not a do-nothing option'
     }
-  const q = [spec.question ?? '', spec.scope ?? '', spec.next ?? '']
+  const q = [spec.question ?? '', spec.scope ?? '', spec.next ?? '', spec.cut ?? '']
   for (const t of q) {
     const r = [firstRisk(t), firstRisk(jsonWords(t))].find((x) => x && QUESTION_FLOOR.has(x))
     if (r)

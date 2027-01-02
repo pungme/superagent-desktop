@@ -34,6 +34,8 @@ interface Phrase {
   side?: 'after' | 'before'
   order?: true
   asks?: true
+  /** An order of its own beside the merge ("hold #103"). */
+  other?: true
 }
 /** A phrase, as a whole: nothing of a longer word. */
 const phrase = (body: string, more: Omit<Phrase, 're'> = {}): Phrase => ({
@@ -59,9 +61,9 @@ const PHRASES: Phrase[] = [
   // "#102: merge it"; also the answer "yes, #102".
   phrase(String.raw`${KIND}@u`),
   // Other orders beside it. "Close #103, then merge #102" makes one wait for the other: no plain order.
-  phrase(String.raw`(?<!@[uo] )(?:close|archive|schließe?)(?: (?:${LIST}|${IT}|(?:the |this |that )?(?:agent|chat|session)s?))?`, { side: 'after' }),
-  phrase(String.raw`(?<!@[uo] )close ${OTHERS}`),
-  phrase(String.raw`(?<!@[uo] )(?:start|stop|hold|hold off on|pause|resume|continue with|wait with|keep|leave|(?:don't|do not) (?:merge|land|close|release|touch|start)) ${OTHERS}(?: open| alone| running)?`),
+  phrase(String.raw`(?<!@[uo] )(?:close|archive|schließe?)(?: (?:${LIST}|${IT}|(?:the |this |that )?(?:agent|chat|session)s?))?`, { side: 'after', other: true }),
+  phrase(String.raw`(?<!@[uo] )close ${OTHERS}`, { other: true }),
+  phrase(String.raw`(?<!@[uo] )(?:start|stop|hold|hold off on|pause|resume|continue with|wait with|keep|leave|(?:don't|do not) (?:merge|land|close|release|touch|start)) ${OTHERS}(?: open| alone| running)?`, { other: true }),
   phrase(String.raw`(?:but )?(?:not|except(?: for)?|instead of|nicht|außer|statt) ${OTHERS}`),
   phrase(String.raw`(?<!@[uo] )(?:release|ship|deploy) ${IT}`, { side: 'after' }),
   // "Merge #102 first", not "merge #102, stop #103 first".
@@ -73,7 +75,7 @@ const PHRASES: Phrase[] = [
   ),
   phrase(MAIN, { side: 'after' }),
   phrase(String.raw`(?<!@[uo] )(?:continue with|start|go on with|move on to) the next(?: one| agent| ticket)?|continue|carry on`, { side: 'after' }),
-  phrase(String.raw`(?:cut|release|ship|publish) (?:a |the |another )?(?:new |next )?(?:beta|release|version|build)(?:[ .]\d{1,4}(?:\.\d{1,4}){0,3})?`, { side: 'after' }),
+  phrase(String.raw`(?:cut|release|ship|publish) (?:a |the |another )?(?:new |next )?(?:beta|release|version|build)(?:[ .]\d{1,4}(?:\.\d{1,4}){0,3})?`, { side: 'after', other: true }),
   phrase(String.raw`${TELL}(?: ${WHEN})?`, { side: 'after' })
 ]
 const BETWEEN = /(?:[ .,!;:–—-]|\p{Extended_Pictographic}(?<=[👍👌🙏🚀🎉✅])[\u{1F3FB}-\u{1F3FF}\uFE0F]?)+/uy
@@ -109,11 +111,30 @@ export function isMergeQuestion(question: string, isOurs: (agent: string) => boo
  * `isOurs`: whether a name ("#102", "WD-231") is the agent asked about. `yes`: the words answer a question that
  * held the order ("ok, and tell me when it is done"), so nothing has to wait for one in them.
  */
-export function isPlainOrder(words: string, isOurs: (agent: string) => boolean, yes = false): boolean {
-  if (words.length > MAX) return false
+export const isPlainOrder = (words: string, isOurs: (agent: string) => boolean, yes = false): boolean =>
+  phrasesIn(words, isOurs, yes) !== null
+
+const THANKS = /^(?:thanks|thank you|thx|cheers|danke|hey|hi|and|und|&|don't wait|stop asking.*|(?:don't|do not) ask.*)$/
+const FILLER = /^(?:please|pls|plz|bitte|now|jetzt|just|also|too|auch|einfach)$/
+
+/**
+ * May plain words (`isPlainOrder`) agree to what was said before them ("ok", "go ahead", "👍", "please", "continue")?
+ * Not when they only thank, or order something of their own ("please hold #103"). "Ok, hold #103" may.
+ */
+export function mayAgree(words: string, isOurs: (agent: string) => boolean): boolean {
+  const said = phrasesIn(words, isOurs, true)
+  if (!said?.length) return true
+  const own = said.some((x) => x.other)
+  return said.some((x) => !x.other && !THANKS.test(x.text) && !(own && FILLER.test(x.text)))
+}
+
+/** The phrases that use up the whole message, or null when something is left over. */
+function phrasesIn(words: string, isOurs: (agent: string) => boolean, yes: boolean): { text: string; other: boolean }[] | null {
+  if (words.length > MAX) return null
+  const found: { text: string; other: boolean }[] = []
   const text = readable(words, isOurs)
   // "merge #102 …": trailing off is not a plain order.
-  if (/\.\s?\./.test(text)) return false
+  if (/\.\s?\./.test(text)) return null
   let at = 0
   let ordered = false
   let asks = false
@@ -125,7 +146,7 @@ export function isPlainOrder(words: string, isOurs: (agent: string) => boolean, 
     }
     if (text[at] === '?') {
       // "Can you merge it?" is an order, "merge it?" is a question.
-      if (!asks) return false
+      if (!asks) return null
       asks = false
       at++
       continue
@@ -135,11 +156,12 @@ export function isPlainOrder(words: string, isOurs: (agent: string) => boolean, 
       p.re.lastIndex = at
       return p.re.test(text)
     })
-    if (!hit) return false
+    if (!hit) return null
     const said = text.slice(at, hit.re.lastIndex)
     if (hit.order && (said.includes('@u') || !said.includes('@o'))) ordered = true
     if (hit.asks) asks = true
+    found.push({ text: said, other: !!hit.other || (!!hit.order && said.includes('@o') && !said.includes('@u')) })
     at = hit.re.lastIndex
   }
-  return true
+  return found
 }
