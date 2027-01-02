@@ -44,7 +44,7 @@ export interface WorkFacts {
    * online until `until`: the last word on a card (`end`) leaves it out. An older phone ignores it.
    */
   mac?: WorkMac
-  /** Where the agents run and where somebody waits, as they add up to the two numbers above. Never a reason to push. */
+  /** Where the agents run and where somebody waits, as they add up to the two numbers above. Only its steps are a reason to push (`moreGapMs`), never its CPU. */
   by?: WorkBy
 }
 
@@ -334,6 +334,10 @@ const short = (t: string): string => {
 /** The summary without what changes by itself as time goes on. */
 const toldOf = (m?: WorkMore): string =>
   JSON.stringify({ ...m, finished: undefined, rows: m?.rows?.map((r) => ({ ...r, c: undefined })) })
+
+/** The steps each project on the card has done. In the order of their ids: that two change places is no news. */
+const stepsOf = (b?: WorkBy): string =>
+  JSON.stringify((b?.list ?? []).filter((p) => p.t !== undefined).map((p) => [p.id, p.d, p.t]).sort((x, y) => (x[0]! < y[0]! ? -1 : 1)))
 
 /** What one phone may be told: titles only by its person's choice. */
 export function forPhone(f: WorkFacts, titles: boolean | undefined): WorkFacts {
@@ -888,7 +892,7 @@ export class WorkActivity {
         )
       // "Finished" or "Nothing running", and who waits: the words at the top, so like a number.
       const rested = !!r.sent && JSON.stringify(r.sent.rest) !== JSON.stringify(facts.rest)
-      const told = !!r.sent && toldOf(r.sent.more) !== toldOf(facts.more)
+      const told = !!r.sent && (toldOf(r.sent.more) !== toldOf(facts.more) || stepsOf(r.sent.by) !== stepsOf(facts.by))
       // The charger in or out, or running low. At priority 5: no budget, and every later word carries it too.
       const power = !!r.sent && powerOf(r.sent) !== powerOf(facts)
       if (

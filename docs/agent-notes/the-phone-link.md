@@ -284,7 +284,8 @@ Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps wh
 - An older phone ignores `more`; an older Mac never sends it. Both then show the small card.
 - `WorkFacts.by` is for the card's project icons: up to four `{ id, n, q }` (at work, waiting), who waits first, then the
   busiest, and `more` for the rest. They add up to the card's two numbers; `''` is chats outside any project. Ids and counts only, never
-  a name or a picture: those are the phone's own. A change in it alone sends nothing. Fixture `work-activity-projects.json`.
+  a name or a picture: those are the phone's own. Of a change in it alone only the steps (`d`, `t`; `stepsOf`) are news: one push a
+  minute at most, priority 5. Its CPU (`c`), and the order of the list, send nothing. Fixture `work-activity-projects.json`.
 - Shared fixture: `work-activity-more.json` (superagent-ios has a copy).
 
 ### A card that starts while the app is closed (`workActivity: 2`)

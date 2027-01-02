@@ -633,11 +633,15 @@ describe('what counts as working', () => {
       expect(byProject(none).list).toEqual([{ id: 'w', n: 1, q: 0 }])
     })
     const card = (titles: boolean) => {
-      const s = { now: T, c: 10, sent: [] as WorkPush[] }
+      const s = { now: T, c: 10, d: 1, flip: false, sent: [] as WorkPush[] }
       const w = new WorkActivity({
         count: () => ({ needsYou: 0, working: 2, ready: 0, chat: 'a' }),
         items: () => ['a', 'b'].map((chat) => ({ chat, project: 'p', title: chat, state: 'work', at: T }) as WorkItem),
-        by: () => byProject(new Map([['p', { n: 2, q: 0, d: 1, t: 4 }]]), () => s.c),
+        by: () => {
+          const all: [string, { n: number; q: number; d?: number; t?: number }][] = [['p', { n: 2, q: 0, d: s.d, t: 4 }], ['o', { n: 1, q: 0 }]]
+          const by = byProject(new Map(all), () => s.c)
+          return s.flip ? { ...by, list: by.list.reverse() } : by
+        },
         battery: () => null,
         cpu: () => 40,
         cpuOf: () => s.c,
@@ -662,9 +666,29 @@ describe('what counts as working', () => {
       }
       expect(pushes(true)).toBe(pushes(false))
     })
+    it.each([false, true])('a step done is told within a minute, quietly, and never more often (titles %s)', (titles) => {
+      const { s, w, said } = card(titles)
+      s.d = 2
+      for (let t = 5000; t < WORK.moreGapMs; t += 5000) (s.now += 5000), w.look()
+      expect(s.sent).toHaveLength(1)
+      s.now += 5000
+      w.look()
+      expect(s.sent).toHaveLength(2)
+      expect(s.sent[1].priority).toBe(5)
+      expect(said(-1).by!.list[0]).toMatchObject({ d: 2, t: 4 })
+      // Another step at every look, for an hour: one a minute.
+      for (let i = 0; i < 720; i++) (s.now += 5000), (s.d = i % 4), w.look()
+      expect(s.sent.length).toBeLessThanOrEqual(62)
+      expect(s.sent.slice(1).every((p) => p.priority === 5)).toBe(true)
+    })
+    it('the same steps in another order are no news', () => {
+      const { s, w } = card(false)
+      for (let i = 0; i < 47; i++) (s.now += 5000), (s.flip = !s.flip), (s.c = i), w.look()
+      expect(s.sent).toHaveLength(1)
+    })
     it('sealed, and gone where nobody would correct it: a start, the last word, before a sleep', () => {
       const { s, w, said } = card(true)
-      expect(said(0)).toMatchObject({ by: { tap: true, list: [{ c: 10, d: 1, t: 4 }] }, more: { rows: [{ c: 10 }, { c: 10 }] } })
+      expect(said(0)).toMatchObject({ by: { tap: true, list: [{ c: 10, d: 1, t: 4 }, { c: 10 }] }, more: { rows: [{ c: 10 }, { c: 10 }] } })
       expect(JSON.stringify(s.sent)).not.toMatch(/"(by|c|d|t|tap)"/)
       const start = startPush({ device: 'p1', token: phone.token, env: phone.env, key: phone.key, id: 'k' }, said(0))
       const first = openWork(key, (start.payload.aps as unknown as { 'content-state': { sealed: string } })['content-state'].sealed)!
@@ -672,7 +696,7 @@ describe('what counts as working', () => {
       const last = openWork(key, (end.payload.aps as unknown as { 'content-state': { sealed: string } })['content-state'].sealed)!
       w.leaving()
       for (const f of [first, last, said(-1)]) {
-        expect(f.by!.list).toEqual([{ id: 'p', n: 2, q: 0, d: 1, t: 4 }])
+        expect(f.by!.list).toEqual([{ id: 'p', n: 2, q: 0, d: 1, t: 4 }, { id: 'o', n: 1, q: 0 }])
         expect(JSON.stringify(f)).not.toContain('"c":')
       }
     })
