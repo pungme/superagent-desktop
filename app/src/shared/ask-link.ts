@@ -6,7 +6,7 @@
  * second answer. Pure rules: the key of a question, which agent's ask a relayed copy is, what a copy
  * shows, and whether a click may still answer. main/ask-ledger.ts keeps the records.
  */
-import { extractAsk, type ChoiceSpec } from './ask-block'
+import { extractAsk, parseChoiceSpec, type ChoiceSpec } from './ask-block'
 
 /** Lowercase, plain spaces, no quotes or markdown: how two copies of one sentence compare. */
 export function norm(s: string | undefined): string {
@@ -79,15 +79,10 @@ export function withAskRef(text: string, ticket: number | null): string {
   let m: RegExpExecArray | null
   while ((m = re.exec(text))) last = m
   if (!last) return text
-  let obj: Record<string, unknown>
-  try {
-    obj = JSON.parse(last[1])
-  } catch {
-    return text
-  }
-  if (!obj || !Array.isArray(obj.options)) return text
-  const spec = obj as unknown as ChoiceSpec
-  const tagged = { ...obj, agent: ticket, ask: askRef(ticket, spec) }
+  // Read as every other reader does: the reference and the copy must name the same question.
+  const spec = parseChoiceSpec(last[1])
+  if (!spec) return text
+  const tagged = { ...spec, agent: ticket, ask: askRef(ticket, spec) }
   return (
     text.slice(0, last.index) +
     '```ask\n' +

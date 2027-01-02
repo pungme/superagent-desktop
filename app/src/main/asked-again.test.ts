@@ -258,3 +258,19 @@ it.each([
   await turn(a, block(scope, q, labels))
   expect(await now(a)).toEqual(ASKED)
 })
+
+it('a stored question whose scope is an object is asked, drawn as text and answered for that scope', async () => {
+  const q = (scope: object): string => 'Ready.\n\n```ask\n' + JSON.stringify({ question: 'Which header?', scope, options: [{ label: 'Short' }, { label: 'Tall' }] }) + '\n```'
+  const a = fresh()
+  const scope = { commit: '1a2b3c4', target: 'the test site' }
+  await turn(a, q(scope))
+  const open = tools.pendingAskOf(a)!
+  expect(open.scope).toBe('{"commit":"1a2b3c4","target":"the test site"}')
+  const { askRequest } = await import('./asks')
+  // Sent back with the scope as the object it was, its keys turned round.
+  const req = askRequest({ chatId: a, at: null, open: true, spec: { ...open, scope: { target: scope.target, commit: scope.commit } } })!
+  expect(req.spec.scope).toBe(open.scope)
+  const other = askRequest({ chatId: a, at: null, open: true, spec: { ...open, scope: { ...scope, commit: 'fffffff' } } })!
+  expect((await ledger.answer(other, 'Short', { via: 'card', deliver: true })).ok).toBe(false)
+  expect((await ledger.answer(req, 'Short', { via: 'card', deliver: true })).ok).toBe(true)
+})

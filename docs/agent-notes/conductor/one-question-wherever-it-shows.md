@@ -14,3 +14,10 @@ Asked again word for word while still open, it stays one question, waiting since
 `pendingAsk` must pass a scoped block on whole; a phone that drops the scope is matched by its words, never when two scopes share them (`whole`).
 A go that names versions must name every version the brief releases (`releasedVersions`). Tests: `main/asked-again.test.ts` (real store),
 `main/ask-ledger.test.ts`.
+
+**Every field of an ask block is text** (2027-01-02: `"scope": {"commit": …}` ended the whole conversation, "could not be drawn"). An agent can
+write any JSON there. `textSpec` / `fieldText` (shared/ask-block.ts) make the question, scope, `next`, labels and hints text: a string stays as it
+is, anything else is its JSON with sorted keys, so two scopes stay two and key order does not matter. Never parse a block yourself and never drop a
+scope that is not text: read it with `parseChoiceSpec`, or pass what a window or a phone sends through `textSpec`. Blocks are stored as written and
+read again each time, so old ones are covered. Tests: `shared/ask-block.test.ts`, `main/asked-again.test.ts`; `e2e/ask-odd-fields-real.spec.ts`
+(COVE_PERF_DATA, DECISIONS_SHOTS).

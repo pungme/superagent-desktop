@@ -16,7 +16,7 @@
  *   a call is read from its words as before.
  */
 import { DONE_BY_TOOL, statusLine } from './conductor-state'
-import { parseChoiceSpec } from './ask-block'
+import { fieldText, parseChoiceSpec } from './ask-block'
 import { askSig } from './ask-link'
 import { plainOf } from './ask-plain'
 import { describeWait, parseWait, type WaitSpec } from './agent-wait'
@@ -107,7 +107,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
       out.ask = {
         question,
         options,
-        ...(typeof a.scope === 'string' && a.scope.trim() ? { scope: a.scope } : {}),
+        ...(fieldText(a.scope)?.trim() ? { scope: fieldText(a.scope) } : {}),
         ...(a.multiple === true ? { multiple: true } : {}),
         ...(clip(a.next, 200) ? { next: clip(a.next, 200) } : {}),
         ...(plainOf({ plain: a.plain, question }) ? { plain: plainOf({ plain: a.plain, question }) } : {})

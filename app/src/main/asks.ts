@@ -5,7 +5,7 @@
  * only way a click answers: claimed first, so a stale copy never sends a second answer).
  */
 import { ipcMain } from 'electron'
-import { type ChoiceSpec } from '../shared/ask-block'
+import { textSpec, type ChoiceSpec } from '../shared/ask-block'
 import { askThread, type AskVia, type ThreadRow } from '../shared/ask-link'
 import { answerLine } from '../shared/decisions'
 import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
@@ -167,32 +167,16 @@ export function forgetAsksOf(chatId: string): void {
 }
 
 function spec(v: unknown): ChoiceSpec | null {
-  if (!v || typeof v !== 'object') return null
-  const o = v as {
-    scope?: unknown
-    next?: unknown
-    question?: unknown
-    multiple?: unknown
-    options?: unknown
-    agent?: unknown
-    ask?: unknown
-  }
-  if (!Array.isArray(o.options) || !o.options.length) return null
+  // A scope that came back as no text (a window or phone that read the block itself) still names its question.
+  const o = textSpec(v) as (ChoiceSpec & { agent?: unknown; ask?: unknown }) | null
+  if (!o) return null
   const options = o.options
-    .filter(
-      (x): x is { label: string; hint?: string } =>
-        !!x && typeof (x as { label?: unknown }).label === 'string' && !!(x as { label: string }).label.trim()
-    )
     .slice(0, 12)
-    .map((x) => ({
-      label: String(x.label).slice(0, 300),
-      ...(x.hint ? { hint: String(x.hint).slice(0, 400) } : {})
-    }))
-  if (!options.length) return null
+    .map((x) => ({ label: x.label.slice(0, 300), ...(x.hint ? { hint: x.hint.slice(0, 400) } : {}) }))
   return {
-    ...(typeof o.question === 'string' ? { question: o.question.slice(0, 2000) } : {}),
-    ...(typeof o.scope === 'string' ? { scope: o.scope } : {}),
-    ...(typeof o.next === 'string' ? { next: o.next } : {}),
+    ...(o.question ? { question: o.question.slice(0, 2000) } : {}),
+    ...(o.scope ? { scope: o.scope } : {}),
+    ...(o.next ? { next: o.next } : {}),
     multiple: o.multiple === true,
     options,
     ...(typeof o.agent === 'number' || typeof o.agent === 'string' ? { agent: o.agent } : {}),

@@ -49,6 +49,43 @@ function closeTruncatedJson(source: string): string | null {
   return source + stack.reverse().join('')
 }
 
+/** Text that is the same whatever order an object's keys were written in, and different for any other value. */
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
+  if (!v || typeof v !== 'object') return JSON.stringify(v)
+  const o = v as Record<string, unknown>
+  return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stable(o[k])}`).join(',')}}`
+}
+
+/** A field of an ask block as text: words as they are, anything else an agent wrote there as its JSON; undefined when there is none. */
+export function fieldText(v: unknown): string | undefined {
+  if (v == null || v === '') return undefined
+  return typeof v === 'string' ? v : stable(v)
+}
+
+/** A number as it was written: 1.10 and 1.1 are two versions, and a long one loses its last digits when read. */
+const asWritten = (_key: string, v: unknown, at?: { source?: string }): unknown =>
+  typeof v === 'number' && at?.source ? at.source : v
+
+/**
+ * A parsed block with every field a reader draws or compares as text. An agent once wrote
+ * `"scope": {"commit": …}`: drawn as it was, it took the whole conversation down (2027-01-02). It is never
+ * dropped, the answer stays tied to it. Options that say nothing are left out; null when none is left.
+ */
+export function textSpec(value: unknown): ChoiceSpec | null {
+  if (!value || typeof value !== 'object') return null
+  const { question, scope, next, options, ...rest } = value as Record<string, unknown>
+  if (!Array.isArray(options)) return null
+  const said = options.flatMap((o: unknown) => {
+    const { label, hint, ...more } = (o && typeof o === 'object' && !Array.isArray(o) ? o : { label: o }) as Record<string, unknown>
+    const [l, h] = [fieldText(label), fieldText(hint)]
+    return l?.trim() ? [{ ...more, label: l, ...(h ? { hint: h } : {}) }] : []
+  })
+  if (!said.length) return null
+  const text = { question: fieldText(question), scope: fieldText(scope), next: fieldText(next) }
+  return { ...rest, ...Object.fromEntries(Object.entries(text).filter(([, t]) => t !== undefined)), options: said } as ChoiceSpec
+}
+
 export function parseChoiceSpec(source: string): ChoiceSpec | null {
   const trimmed = source.trim()
   const candidates = [trimmed, closeTruncatedJson(trimmed)].filter(
@@ -56,13 +93,15 @@ export function parseChoiceSpec(source: string): ChoiceSpec | null {
   )
   for (const candidate of candidates) {
     try {
-      const value = JSON.parse(candidate)
-      if (value && Array.isArray(value.options) && value.options.length) {
+      const read = JSON.parse(candidate)
+      const scoped = read?.scope != null && typeof read.scope !== 'string' ? JSON.parse(candidate, asWritten).scope : read?.scope
+      const value = textSpec(read && typeof read === 'object' ? { ...read, scope: scoped } : read)
+      if (value) {
         // Cleaned here, so that no reader and no phone ever gets it as the agent wrote it.
         const plain = plainOf(value)
         if (plain) value.plain = plain
         else delete value.plain
-        return value as ChoiceSpec
+        return value
       }
     } catch {
       // Try the narrowly repaired candidate, if one exists.
