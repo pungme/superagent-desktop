@@ -63,6 +63,29 @@ export function fieldText(v: unknown): string | undefined {
   return typeof v === 'string' ? v : stable(v)
 }
 
+const ESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
+
+/**
+ * The words in a field that is JSON (`fieldText`), for a check that looks for words: there a line break is the letters
+ * \n stuck to the next word ("build\ndelete"), and marks or a code name's joints stand between others. Read IN ADDITION
+ * to the field as it is, never instead: it only finds more. '' for a field that is plain words. Never shown or compared.
+ */
+export function jsonWords(text: string | undefined): string {
+  if (!text || !/^\s*[{[]/.test(text)) return ''
+  const forms: string[] = []
+  // A text inside may be JSON itself, escaped once more.
+  for (let t = text, level = 0; level < 4; level++) {
+    const read = t.replace(/\\(?:u([\da-fA-F]{4})|(.))/g, (_all, hex?: string, c?: string) =>
+      hex ? String.fromCharCode(parseInt(hex, 16)) : (ESCAPES[c!] ?? c!)
+    )
+    const bare = read.replace(/[\s"{}[\],:]+/g, ' ')
+    forms.push(read, bare, bare.replace(/_+/g, ' ').replace(/(\p{Ll}|\d)(?=\p{Lu})/gu, '$1 '))
+    if (read === t) break
+    t = read
+  }
+  return forms.join('\n')
+}
+
 /** A number as it was written: 1.10 and 1.1 are two versions, and a long one loses its last digits when read. */
 const asWritten = (_key: string, v: unknown, at?: { source?: string }): unknown =>
   typeof v === 'number' && at?.source ? at.source : v

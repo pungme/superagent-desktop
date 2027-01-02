@@ -14,7 +14,7 @@
  * Background: 2026-12-01 #124 answered its own "OK to switch the Wi-Fi to DHCP?" and changed the
  * network. A permission prompt is never an ask block and is never answered through this.
  */
-import type { ChoiceSpec } from './ask-block'
+import { jsonWords, type ChoiceSpec } from './ask-block'
 import { norm } from './ask-link'
 
 export type Pick = { ok: true; labels: string[] } | { ok: false; why: string }
@@ -263,7 +263,11 @@ export function askRisk(spec: ChoiceSpec): string | null {
     spec.next ?? '',
     ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
   ]
-  const all = parts.join('\n')
+  // The words inside a field that is JSON only when its text alone shows none: they never rename a risk found without them.
+  return firstRisk(parts.join('\n')) ?? firstRisk(parts.map(jsonWords).join('\n'))
+}
+
+function firstRisk(all: string): string | null {
   // Also with "o" + two dots written as one letter: only ever in addition.
   const joined = all.normalize('NFC')
   for (const [name, re] of RISK) if (re.test(all) || re.test(joined)) return name
@@ -334,13 +338,14 @@ export function releaseGoPick(
   basisText: string
 ): { ok: true; label: string } | { ok: false; why: string } {
   if (!isReleaseGoRule(basisText)) return { ok: false, why: 'the saved decision is no release go' }
-  const all = [
+  const parts = [
     spec.scope ?? '',
     spec.question ?? '',
     spec.next ?? '',
     ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
-  ].join('\n')
-  if (NOT_COVERED.test(all))
+  ]
+  const all = parts.join('\n')
+  if (NOT_COVERED.test(all) || NOT_COVERED.test(parts.map(jsonWords).join('\n')))
     return {
       ok: false,
       why: 'the release go does not cover this (another release, scope or a hard class)'
@@ -386,11 +391,6 @@ const QUESTION_FLOOR = new Set([
   'a permission'
 ])
 
-/** The first risk class named by one piece of text. */
-function riskOfText(text: string): string | null {
-  return askRisk({ question: text, options: [{ label: 'x' }] })
-}
-
 /**
  * An obvious answer: the Conductor recommends one option and says why. Only the PICK is checked
  * (its own label and hint), plus the question for the hard floor, never the other options: in
@@ -408,7 +408,7 @@ export function obviousPick(
     return { ok: false, why: 'say in one line why the answer is obvious' }
   const opt = spec.options.find((o) => norm(o.label) === norm(pick))
   if (!opt) return { ok: false, why: "the recommended option is not one of the ask's options" }
-  const own = riskOfText(`${opt.label}\n${opt.hint ?? ''}`)
+  const own = askRisk({ options: [opt] })
   if (own) return { ok: false, why: `the option itself touches ${own}: only the person answers it` }
   if (!askRisk(spec)) return { ok: true, label: opt.label }
   if (!INACTION.test(opt.label))
@@ -418,8 +418,8 @@ export function obviousPick(
     }
   const q = [spec.question ?? '', spec.scope ?? '', spec.next ?? '']
   for (const t of q) {
-    const r = riskOfText(t)
-    if (r && QUESTION_FLOOR.has(r))
+    const r = [firstRisk(t), firstRisk(jsonWords(t))].find((x) => x && QUESTION_FLOOR.has(x))
+    if (r)
       return { ok: false, why: `this question touches ${r}: only the person answers it` }
   }
   return { ok: true, label: opt.label }

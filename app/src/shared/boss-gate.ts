@@ -16,7 +16,7 @@ import { isActTool } from './act-now'
 import { extractAsk } from './ask-block'
 import { askRisk } from './ask-answer'
 import { IN_DECISION_CARD } from './decisions'
-import { PERSON_ONLY, isStepMenu } from './settle-first'
+import { isStepMenu, personOnly } from './settle-first'
 
 const STOP = new Set(
   'a an the and or to of in on for it is are was be do does did you your i me my we us this that these those can could please pls plz just now again so at as with from by but not no yes ok okay what why how when where who which there here have has had will would should lets let me u r'.split(
@@ -256,7 +256,7 @@ export function relayOnlyNote(
   if (spec) {
     if (!selfAnswer) return ''
     if (askRisk(spec)) return ''
-    if (PERSON_ONLY.test([spec.question, ...spec.options.map((o) => `${o.label} ${o.hint ?? ''}`)].join(' '))) return ''
+    if (personOnly({ ...spec, next: undefined })) return ''
     return 'YOU PASSED A LOW-RISK QUESTION ON TO THE PERSON: that turn answered an agent that stopped, and put its question to them as buttons without answering it. Nothing in it is a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential or setting, so it is yours: if you would write "I\'d leave it" or recommend one option yourself, answer it now with conductor_answer_ask (mode "self", basis "obvious" or the saved decision) and tell the person in ONE line what you decided. Keep the buttons only if it is a real choice of taste or scope that only they can make.'
   }
   if (SETTLED_WORDS.test(said)) return ''

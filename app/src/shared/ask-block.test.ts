@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { buildManifest, type ConductorSession } from './conductor'
-import { clipTail, extractAsk, forConductor, pendingAsk, withoutAsk } from './ask-block'
+import { clipTail, extractAsk, forConductor, jsonWords, pendingAsk, withoutAsk } from './ask-block'
 import { askKey, askRef, askSig, askThread, matchRelayed, withAskRef } from './ask-link'
 import { parseStatusCall } from './agent-status'
 
@@ -177,5 +177,19 @@ describe('a field that is no text is still drawn, compared and sent as text', ()
   it('a status call keeps such a scope too', () => {
     const ask = { question: 'Which?', scope: { b: 1, a: 2 }, options: [{ label: 'A' }, { label: 'B' }] }
     expect(parseStatusCall({ state: 'needs_you', summary: 's', ask })?.ask?.scope).toBe('{"a":2,"b":1}')
+  })
+})
+
+describe('jsonWords: the words in a field that is JSON', () => {
+  it('reads escapes as what they stand for', () => {
+    expect(jsonWords('{"a\\tb":"c\\u0041\\nd"}')).toContain('{"a\tb":"cA\nd"}')
+    expect(jsonWords('["C:\\\\new"]')).toContain('["C:\\new"]')
+    expect(jsonWords('{"git_push":"autoDeploy"}')).toContain('git push auto Deploy')
+  })
+  it('leaves plain words alone, and ends on any text', () => {
+    for (const t of [undefined, '', 'build\\ndelete', 'C:\\new [x]', '7']) expect(jsonWords(t)).toBe('')
+    const at = Date.now()
+    jsonWords('[' + '\\'.repeat(200_000) + '{"'.repeat(100_000))
+    expect(Date.now() - at).toBeLessThan(2000)
   })
 })

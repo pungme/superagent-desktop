@@ -21,3 +21,5 @@ is, anything else is its JSON with sorted keys, so two scopes stay two and key o
 scope that is not text: read it with `parseChoiceSpec`, or pass what a window or a phone sends through `textSpec`. Blocks are stored as written and
 read again each time, so old ones are covered. Tests: `shared/ask-block.test.ts`, `main/asked-again.test.ts`; `e2e/ask-odd-fields-real.spec.ts`
 (COVE_PERF_DATA, DECISIONS_SHOTS).
+A check that looks for words in a question (`askRisk`, `releaseGoPick`, `personOnly`) reads such a field a second time through `jsonWords`, in
+addition to the text: in JSON a line break is `\n` stuck to the next word, so "build\ndelete" showed no risk. A new word check does the same.

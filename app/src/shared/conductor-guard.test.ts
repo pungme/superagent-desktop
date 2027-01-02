@@ -214,7 +214,7 @@ describe('the go to merge one agent (mergeGoAt)', () => {
   const at = (...texts: (string | Omit<PersonMessage, 'at'>)[]): number | null =>
     mergeGoAt(texts.map((t, i) => ({ ...(typeof t === 'string' ? { text: t } : t), at: i + 1 })), REF)
   it.each([
-    'merge it', 'merge #102', 'Merge #102 into main', 'yes, merge WD-231', 'push #102 to main', 'can you merge it?', 'merge everything that is done',
+    'merge it', 'merge #102', 'Merge #102 into main', 'yes, merge WD-231', 'push #102 to main', 'can you merge it?',
     'merge #102, not #103', 'land it', 'release #102', 'Merge and close #102', "don't wait, merge it"
   ])('yes: %s', (t) => expect(at(t)).toBe(1))
   it.each([
@@ -239,7 +239,7 @@ describe('the go to merge one agent (mergeGoAt)', () => {
     'nobody should merge #102', 'cancel, merge #103 instead of #102', 'merge #103 after #102', '#102 is done, merge #103', 'merge them all except #102',
     'stop, wait', 'merge it, wait, no', 'hold on, merge it', "you can't merge #102", '#102 and #103 look good, merge it', 'wait for CI on #102'
   ])('no go for #102: %s', (t) => expect(at(t)).toBeNull())
-  it.each(['stop asking, merge it', 'hold on, merge #102 now', 'merge #102 and wait with #103', 'cancel, merge #102 instead of #103', 'merge them all except #103'])(
+  it.each(['stop asking, merge it', 'merge #102 and wait with #103', 'merge #102 instead of #103', 'merge them all except #103'])(
     'a go for #102: %s',
     (t) => expect(at(t)).toBe(1)
   )
@@ -266,7 +266,7 @@ describe('the go to merge one agent (mergeGoAt)', () => {
     expect(go('merge it', 1)).toBeNull()
     expect(go('merge both', 1)).toEqual({ at: 5, loose: true })
     expect(go('merge both', 2)).toBeNull()
-    for (const t of ['merge them all', 'merge and release everything', 'merge everything that is done'])
+    for (const t of ['merge them all', 'merge and release everything'])
       expect(go(t, 7)).toEqual({ at: 5, loose: false })
     expect(go('merge all of it', 1)).toBeNull()
     expect(go('merge it', 0, '#102 and #103 are ready.')).toBeNull()
@@ -306,9 +306,14 @@ describe('the go to merge one agent (mergeGoAt)', () => {
   })
   it.each([
     'merge it', 'merge #102 and close it', 'merge them all', 'yes, merge it', 'can you merge it?', 'could you merge #102 please?', 'merge it now', 'I want you to merge #102',
-    'merge it and tell me when it is done', 'merge #102 and let me know if it fails', 'merge it, if it fails ping me', 'merge #102, once it is merged start #103', 'merge it as soon as possible',
-    'merge it even if CI is red', 'merge #102 first', 'merge it after all', 'merge #102 once again', 'merge #102 before you merge #103', 'merge #102 before the beta', 'I looked at it. Merge it',
-    'I tested it after the update, merge it', 'fix the typo and merge it', 'merge #102, and ask me before you merge #103', 'merge #102 nach main', 'ja, merge #102 bitte'
+    'merge it and tell me when it is done', 'merge #102 and let me know if it fails', 'merge it as soon as possible',
+    'merge #102 first', 'merge #102 once again', 'I looked at it. Merge it',
+    // The 25 of the re-check of 1a28050e (those not above).
+    'Merge #102 please', 'ok merge #102', 'go ahead and merge #102', 'merge #102 right now', 'merge #102 now, thanks', 'please merge #102 into main', 'merge #102 and release it', 'land #102',
+    'yes merge', 'merge #102, looks good', 'looks good to me, merge it', 'tests pass, merge it', 'merge #102. Then close it.', 'merge #102 and then start #103', 'merge #102 when you can',
+    'bitte merge #102', 'merge #102 jetzt', 'ja merge it', 'merge them all now', 'I checked it, merge #102', 'squash and merge #102', 'merge #102 already', 'merge #102!!',
+    'Merge and close the agent', "#102: merge it", '#102 is ready, merge it', "don't merge #103, merge #102", 'you can merge #102', 'Merge #102.\nThanks 👍', 'merge #102 and #103 into the main branch',
+    'merge #102 and cut a beta', 'merge #102 und sag mir bescheid', 'passt, merge #102 und schließe es', 'merge #102\nhold #103', 'merge #102 nach main', 'ja, merge #102 bitte'
   ])('a plain order stays a go: %s', (t) => expect(at(t)).toBe(1))
   it.each([
     'ask me before you merge #103', 'show me #103 before you merge it', "I'll merge #103 myself", 'merge #103 tomorrow', 'tell me when you merge it', 'see you tomorrow',
@@ -323,6 +328,53 @@ describe('the go to merge one agent (mergeGoAt)', () => {
     for (const t of ['yes', 'yes, do it', 'ok, and tell me when it is done']) expect(yes(t)).toBe(1)
     for (const t of ['yes, tomorrow', 'ok once the tests pass', 'yes, but ask me before', 'yes, after the beta', 'Merge after the beta']) expect(yes(t)).toBeNull()
     expect(yes('yes', 'Merge #102 after the beta?')).toBeNull()
+  })
+  // 2027-01-02, re-check of 1a28050e: only a message that is a plain order from end to end is a go (`isPlainOrder`).
+  it.each([
+    'Merge #102. Only when I say so.', 'Merge #102. But only after the beta.', 'Ask me first. Then merge #102.', 'check with me first, then merge #102', 'merge #102? ask me', 'merge #102 is off',
+    'Anna will merge #102', 'frag mich vorher, dann merge #102', 'merge #102 nur mit meinem OK', 'avoid merging #102', 'avoid merging it',
+    'Merge #102.\nOnly when I say so.', 'Merge #102\n\nBut the beta goes out first', 'Merge #102. Thanks. Ah, Anna wants to see it.', 'Merge #102 now. Or rather Monday.', 'Merge #102! The beta has to be out though.',
+    'I am still testing. Merge #102.', 'Wait for Anna\nMerge #102', 'merge #102?', 'merge it, ok?', 'merge #102...', 'merge #102 (after the beta)', 'merge #102 into the beta branch', 'merge main into #102',
+    'merge #103 first, then merge #102', 'close #103, then merge #102', 'tell me when it is done, then merge #102', '"merge #102"', 'great merge of #102', '#102 is not ready', 'merge #102 and', 'mergé #102',
+    "don't merge #103 and #102", 'hold #103 and #102', 'merge #103, not #102', 'merge #102 tell me when you are ready', 'merge #102 if possible', 'merge #102 ✋', 'merge #102 ❌', 'tell me then can I merge it?',
+    'Merge #102. Aber nur wenn Anna ok sagt.', 'Merge #102.\nErst am Montag.', 'Zeig mir erst die Bilder. Dann merge #102.', 'Anna soll #102 mergen', 'merge #102 vielleicht', 'merge #102, oder?', 'bitte #102 nicht mergen',
+    'merge #102, stop #103 first', 'close #102, merge them all', 'merge #103, #102 looks good', 'merge them all, keep #102', 'can you merge #102? no',
+    'Merge #102. Ich sage wann.', 'Kein Merge von #102', 'merge #102 sobald die Tests durch sind', 'merge #102 gegen Abend'
+  ])('not plain from end to end, so no go and an earlier one is off: %s', (t) => {
+    expect(at(t)).toBeNull()
+    expect(at('merge #102', t)).toBeNull()
+    expect(at('merge it', t)).toBeNull()
+    for (const binds of [true, undefined])
+      expect(at({ text: t, answers: { agent: '#102', question: 'Merge #102 into main?', ...(binds ? { binds } : {}) } })).toBeNull()
+  })
+  it('plain orders the code cannot tell from a limit lead to a question', () => {
+    for (const t of ['merge everything that is done', 'only merge #102', 'hold on, merge #102 now', 'fix the typo and merge it', 'merge #102, once it is merged start #103', 'merge it even if CI is red', 'merge #102 before the beta', 'merge #102, and ask me before you merge #103', 'merge 102'])
+      expect(at(t), t).toBeNull()
+  })
+  it('a yes counts only when it is plain too, and its question offers the merge', () => {
+    const yes = (text: string, question = 'Merge #102 into main (1 commit)?'): number | null =>
+      at({ text, answers: { agent: '#102', question, binds: true } })
+    for (const t of ['Yes', 'yes please', 'ok 👍', 'go ahead', 'yes, #102', 'sure, thanks', 'yes, looks good']) expect(yes(t), t).toBe(1)
+    for (const t of ['yes. Anna has to see it', 'ok\nI will say when', 'yes, #103', 'yes?', 'ja, aber Anna zuerst', 'go and ask Anna', 'yes and no']) expect(yes(t), t).toBeNull()
+    for (const q of ["Don't merge #102, and I'll merge it later?", "Not sure and I'll merge #102?", 'Keep #102 and never merge it?']) expect(yes('yes', q), q).toBeNull()
+  })
+  it('later words about something else leave a go standing', () => {
+    for (const t of ['continue', 'the landing page looks wrong', 'push notifications do not arrive', 'who made #103?', 'close #102', 'release a beta', 'look at the merge conflict in #103'])
+      expect(at('merge #102', t), t).toBe(1)
+  })
+  it('50 KB of repeated words are read at once', () => {
+    const bits = ['tell me then ', 'merge it, ', "don't ", 'ask me ', 'i will ', 'merge #102 and ', '#102, ', '@', 'if it ', '\n', '> ', 'not merge ', '. ', ' ', '👍', 'push ', 'yes ']
+    const long = (b: string): string => b.repeat(Math.ceil(50_000 / b.length))
+    const t0 = performance.now()
+    for (const b of bits) {
+      expect(at(long(b)), b).toBeNull()
+      expect(at(`merge #102 ${long(b)}x`), b).toBeNull()
+      // Just under the caps, where every pattern runs.
+      for (const n of [590, 1990]) at(long(b).slice(0, n), { text: 'yes', answers: { agent: '#102', question: `${long(b).slice(0, n)}?` } })
+      expect(at({ text: 'yes', answers: { agent: '#102', question: `${long(b)}?` } }), b).toBeNull()
+    }
+    // 102 readings; each was up to 16 s.
+    expect(performance.now() - t0).toBeLessThan(3000)
   })
   it('is used up by the merge it was given for', () => {
     const said = [{ text: 'merge #102', at: 5 }]
