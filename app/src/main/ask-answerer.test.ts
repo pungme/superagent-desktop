@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { ChoiceSpec } from '../shared/ask-block'
-import { askRef, settledLine } from '../shared/ask-link'
+import { askRef, askSig, settledLine } from '../shared/ask-link'
 import { IN_DECISION_CARD } from '../shared/decisions'
 import { createAskLedger, type LedgerData } from './ask-ledger'
 import { SELF_OFF, createAnswerer, type AnswerDeps } from './ask-answerer'
@@ -439,6 +439,13 @@ describe('self: a saved decision settles a low-risk question', () => {
     // the agent asks the same thing once more, later
     ;({ answerer, ledger } = build())
     selfLog = [{ at: ASKED - 1000, sig: ledgerSig() }]
+    expect((await run()).ok).toBe(false)
+    // Also with another scope, or with none where there was one: the agent writes it.
+    open = { ...RERUN, scope: 'commit 1a2b3c4' }
+    expect((await run()).ok).toBe(false)
+    selfLog = [{ at: ASKED - 1000, sig: askSig({ ...RERUN, scope: 'commit 1a2b3c5' }) }]
+    expect((await run()).ok).toBe(false)
+    open = RERUN
     expect((await run()).ok).toBe(false)
     selfLog = [
       { at: t - 1000, sig: 'a' },

@@ -10,6 +10,7 @@ import {
   askSig,
   mayAnswer,
   parseAskRef,
+  sameWords,
   settledLine,
   sigHash,
   type AskView
@@ -214,7 +215,8 @@ export function createAnswerer(d: AnswerDeps): {
         seenAfterAsk: seen != null && seen > t.at,
         mentionedAfterAsk: i.mentioned,
         recentSelf: log.filter((x) => now - x.at < 3600_000).length,
-        askedAgain: !!last && last.sig === sig && t.at > last.at
+        // Another scope does not make it a new question here: the agent writes the scope.
+        askedAgain: !!last && sameWords(last.sig, t.spec) && t.at > last.at
       })
       if (!decision.ok) return no(decision.why)
       const sent = await d.answer(i.agent.chatId, t.spec, decision.label, {
