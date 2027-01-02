@@ -5,11 +5,17 @@
  * and boss-gate.ts; the safety floor (askRisk) is never loosened here: a risky ask is always the person's.
  */
 import { askRisk } from './ask-answer'
-import type { ChoiceSpec } from './ask-block'
+import { jsonWords, type ChoiceSpec } from './ask-block'
 
 /** Questions only the person can settle by being there: a click, a sign-in, a code, a device. */
 export const PERSON_ONLY =
   /\b(?:click|tap|sign[- ]?in|log[- ]?in|password|captcha|cloudflare|checkbox|passkey|one-time|code|your (?:phone|device|screen|mac))\b/i
+
+/** Whether only the person can settle it, also when a field is JSON (`jsonWords`). */
+export function personOnly(spec: ChoiceSpec): boolean {
+  const parts = [spec.question ?? '', spec.next ?? '', ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])]
+  return PERSON_ONLY.test(parts.join(' ')) || PERSON_ONLY.test(parts.map(jsonWords).join('\n'))
+}
 
 /** An option that names a step the Conductor could simply take ("Start the review", "Yes, run it"). */
 const STEP_LABEL = /^\s*(?:yes\b|go ahead|do it|start|run|send|build|fix|review|verify|continue|carry on|proceed|ship it|kick off|begin)/i
@@ -22,8 +28,7 @@ const STEP_QUESTION = /\b(?:want me to|shall i|should i|should we|go ahead|ok to
  */
 export function isStepMenu(spec: ChoiceSpec): boolean {
   if (askRisk(spec)) return false
-  const all = [spec.question ?? '', spec.next ?? '', ...spec.options.map((o) => `${o.label} ${o.hint ?? ''}`)].join(' ')
-  if (PERSON_ONLY.test(all)) return false
+  if (personOnly(spec)) return false
   const q = (spec.question ?? '').replace(/^[^:]{0,60}:\s*/, '')
   return STEP_QUESTION.test(q) || spec.options.some((o) => STEP_LABEL.test(o.label))
 }

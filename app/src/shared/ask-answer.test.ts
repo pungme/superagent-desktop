@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ChoiceSpec } from './ask-block'
+import { extractAsk, type ChoiceSpec } from './ask-block'
+import { personOnly } from './settle-first'
 import {
   allowsFreeText,
   askRisk,
@@ -7,6 +8,8 @@ import {
   clickText,
   findProof,
   matchPick,
+  obviousPick,
+  releaseGoPick,
   selfDecision,
   SELF_MIN_AGE_MS,
   type Basis,
@@ -358,5 +361,66 @@ describe('an obvious answer (the real #239 ask)', () => {
     )
     expect(selfDecision(ask239, obvious('Leave it'), { ...facts, enabled: false }).ok).toBe(false)
     expect(selfDecision(ask239, obvious('Leave it'), { ...facts, now: 1000 }).ok).toBe(false)
+  })
+})
+
+// 2027-01-02 (re-check of the scope as text): "build\ndelete" in an object showed no risk, as plain words it did.
+describe('a field that is JSON shows the same risk as its plain words', () => {
+  const block = (fields: object): ChoiceSpec =>
+    extractAsk('```ask\n' + JSON.stringify({ question: 'Carry on?', options: [{ label: 'Carry on' }, { label: 'Leave it' }], ...fields }) + '\n```')!
+  const WORDS: [string, string][] = [
+    ['a line break', 'build\ndelete the folder'],
+    ['a tab', 'build\tdeploy it'],
+    ['a return', 'build\r\npublish it'],
+    ['a form feed', 'build\fmerge it'],
+    ['a backspace', 'build\bwipe it'],
+    ['another control character', 'build\u0001revert it'],
+    ['a quote', 'say "x"\n"pay" it'],
+    ['a backslash', 'C:\\x\\\ndelete it'],
+    ['words of two over a line', 'then go\nlive'],
+    ['a letter with its dots apart', 'dann\nlo\u0308schen']
+  ]
+  it.each(WORDS)('%s, as a value, a key, in a list and deep inside', (_n, w) => {
+    const plain = askRisk(block({ scope: w }))
+    expect(plain).not.toBeNull()
+    for (const v of [{ steps: w }, { [w]: true }, [w], { a: [{ b: { c: w } }] }, JSON.stringify({ a: w }), { a: JSON.stringify({ b: w }) }]) {
+      expect(askRisk(block({ scope: v }))).toBe(plain)
+      expect(askRisk(block({ next: v }))).toBe(plain)
+      expect(askRisk(block({ question: v }))).toBe(plain)
+      expect(askRisk(block({ options: [{ label: 'Go', hint: v }, { label: 'No' }] }))).toBe(plain)
+      expect(askRisk(block({ options: [{ label: v }, { label: 'No' }] }))).toBe(plain)
+    }
+  })
+  it.each([{ go: 'live' }, ['rm', '-rf x'], { git_push: true }, { autoDeploy: true }, { steps: 'x\nTestFlight' }])(
+    'a word that JSON or a code name splits or joins: %j',
+    (scope) => expect(askRisk(block({ scope }))).not.toBeNull()
+  )
+  it('harmless words stay harmless, and nothing shown or compared changes', () => {
+    const a = block({ scope: { steps: 'build\nrun the tests\tagain', n: 2 } })
+    expect(askRisk(a)).toBeNull()
+    expect(a.scope).toBe('{"n":"2","steps":"build\\nrun the tests\\tagain"}')
+    expect(a.options).toEqual([{ label: 'Carry on' }, { label: 'Leave it' }])
+  })
+
+  const WHY = 'nothing changes and it can be undone'
+  it('an option that carries one is never picked as obvious', () => {
+    const a = block({ options: [{ label: 'Leave it', hint: { then: 'wait\ndelete it' } }, { label: 'Carry on' }] })
+    expect(obviousPick(a, 'Leave it', WHY).ok).toBe(false)
+  })
+  it('the hard floor holds also when a softer word stands in the plain part', () => {
+    for (const scope of [{ ticket: 'x\ndelete it' }, { delete: 'x\nmerge it' }])
+      expect(obviousPick(block({ scope }), 'Leave it', WHY).ok).toBe(false)
+  })
+  it('a release go does not cover it', () => {
+    const go = "Once I've given a release go, fix small things the release needs without asking"
+    const ask = (scope: unknown): ChoiceSpec => block({ question: 'Fix the typo?', scope, options: [{ label: 'Yes' }, { label: 'No' }] })
+    expect(releaseGoPick(ask({ steps: 'build\nrun' }), go).ok).toBe(true)
+    for (const scope of ['build\ndelete the folder', { steps: 'build\ndelete the folder' }, { steps: 'build\tpay' }])
+      expect(releaseGoPick(ask(scope), go).ok).toBe(false)
+  })
+  it('a step only the person can take is theirs', () => {
+    expect(personOnly(block({ next: 'then\ntap it' }))).toBe(true)
+    expect(personOnly(block({ next: { then: 'x\ntap it' } }))).toBe(true)
+    expect(personOnly(block({ next: { then: 'x\nrun it' } }))).toBe(false)
   })
 })
