@@ -16,6 +16,7 @@
 
 import { wordsLeaveOut } from './close-picks'
 import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
+import { isPlainOrder } from './plain-order'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -474,9 +475,10 @@ const ASKS_ABOUT = /^\s*(?:why|how|what|who|when|where|which|did|does|do|is|are|
 /** "can I merge it?", "shall we merge it?": no order either, though "can I look before you merge it?" takes one back. */
 const WONDERS = /^\s*(?:(?:can|could|may|might)\s+(?:i|we)|shall)\b[^\n]*\?/i
 
-// What limits an order (2027-01-02, review of a2a12741: "ask me before you merge #102" counted as the go). Code
-// cannot tell when a condition is met, so a limited order is no go and the person is asked when the time comes.
-// German too: "merge" is the same word there. In doubt it is a limit: one question too many is the safe side.
+// What takes an earlier go back, and what limits an order (2027-01-02, review of a2a12741: "ask me before you merge
+// #102" counted as the go). Code cannot tell when a condition is met, so a limited order is no go and the person is
+// asked when the time comes. German too. These lists are never complete, so they only ever take a go away: what
+// gives one is `isPlainOrder`.
 /** "ask me before …", "show me first", "check with me first", "always ask me". */
 const ASK_FIRST =
   /\b(?:ask|show|tell|ping|call|warn|notify|inform|wait for|(?:check|talk|speak|confirm|discuss|clear)\b[^.;\n]*?\b(?:with|to)|run\b[^.;\n]*?\bby)\s+(?:me|us)\b(?:\s+first\b|[^.;\n]*\b(?:before|beforehand|upfront|every time|each time|always)\b|[^.;\n]*\bfirst\s*(?:please|pls)?[\s.!?]*$)|\bask\s+(?:first|before)\b|\bneed(?:s)?\s+(?:my (?:ok|okay|approval|go|review)|to\b[^.;\n]*\bfirst\s*[.!]*$)|\b(?:first|always)\s+(?:ask|show|tell|check with|ping)\s+(?:me|us)\b|\b(?:frag|zeig|sag|gib)\w*\b[^.;\n]*\b(?:mich|mir|uns)\b[^.;\n]*\b(?:vorher|zuerst|erst|bevor|davor)\b/i
@@ -497,10 +499,13 @@ const NO_LIMIT =
 /** What is to happen after the merge: "and tell me when it is done", "once merged start #103", "if it fails ping me". */
 const REPORT_BACK =
   /(?:^|\b(?:and|then)\s+)\s*(?:(?:can|could|will) you\s+)?(?:please\s+)?(?:(?:tell|ping|notify|message|text|show|update)\s+(?:me|us)|let\s+(?:me|us)\s+know)\b(?![^.;\n]*\b(?:before|first|beforehand)\b)[^.;\n]*/gi
-const AFTERWARDS =
-  /^\s*(?:(?:and|then)\s+)*(?:(?:when|once|after|as soon as)\s+(?:(?:it|that|this|you|all|is|are|has|have|been|it's|that's|you're|#\d+)\s+)*(?:done|merged|finished|landed|in)\s+\S|if\s+(?:it|that|this|anything|something)\s+(?:fails|breaks|goes wrong|clashes|conflicts)\b)/i
-const SHOW_THEN = /\b(?:ask|show|tell|let)\s+(?:me|us)\b[^.;\n]*\bthen\b[^.;\n]*\b(?:merge|land|push)\b/i
 const unlimited = (s: string): string => s.replace(REPORT_BACK, ' ').replace(NO_LIMIT, ' ')
+
+/** About a merge, in any form ("avoid merging it"), not "the merge conflict". */
+const MERGE_TALK =
+  /\bmerg\w*(?![\s-]+(?:conflicts?|requests?|commits?|base|button|tool|queue|rules?|words?)\b)|\blanding\s+(?:it|this|that|them|#\d)|\bpush\w*\b[^.\n]{0,30}\b(?:main|master)\b/i
+/** Longer than any order; it may hold one, and a limit to it, so it counts as unclear. Also keeps the reading quick. */
+const TOO_LONG = 2000
 
 /** "merge them all", "merge and release everything": plainly more than one agent. Not "merge these changes". */
 const SEVERAL_ORDER =
@@ -533,24 +538,46 @@ function leavesOut(text: string, agent: string): boolean {
  * them all". "Merge it" that nothing ties to one agent covers one, whichever comes first; when it was said
  * of several ("#102 and #103 are ready" / "merge it") nobody can say which, so the person is asked. An order
  * with a limit ("when I say so", "tomorrow", "once the tests pass") is `back` too, and so is "ask me first".
+ *
+ * A go is given only by a message that is a plain order from end to end (`isPlainOrder`). Any other that speaks
+ * of this agent, or of merging without naming another, is `back`.
  */
 function goIn(words: string, ref: string, answers: Answered | undefined, question = false): number | 'back' | null {
+  if (words.length > TOO_LONG) return 'back'
+  const out = readGo(words, ref, answers, question)
+  if (question || out === 'back') return out
+  const isOurs = (x: string): boolean => isAgent(x, ref)
+  if (out !== null) return isPlainOrder(words, isOurs) ? out : 'back'
+  // "Close #102", after "merge #102": nothing against it.
+  if (isPlainOrder(words, isOurs, true)) return null
+  const unclear = words.split(/(?<=[.!?;])\s+|\n+/).some((s) => {
+    if (ASKS_ABOUT.test(s) || WONDERS.test(s)) return false
+    const names = agentsIn(s)
+    return names.length ? names.some(isOurs) : MERGE_TALK.test(/\bthen\b/i.test(s) ? s : s.replace(REPORT_BACK, ' '))
+  })
+  return unclear ? 'back' : null
+}
+
+/** `goIn`, word by word: whom an order covers, and what plainly takes one back. */
+function readGo(words: string, ref: string, answers: Answered | undefined, question: boolean): number | 'back' | null {
   // The phone types ’ for '.
   const text = words.replace(/[‘’]/g, "'")
   const isOurs = (x: string): boolean => isAgent(x, ref)
   const all = agentsIn(text)
   if (!question && all.some((x) => isOurs(x) && leavesOut(text, x))) return 'back'
   const positive = all.filter((x) => !leavesOut(text, x))
+  // "Don't merge #102, and I'll merge it later?": a yes to that is no go.
+  const refused = (s: string): boolean => {
+    const no = s.search(new RegExp(NO_MERGE.source, 'i'))
+    return no >= 0 && no < s.search(MERGE_ORDER)
+  }
+  if (question && text.split(/(?<=[.!?;])\s+|\n+/).some((s) => s.trim().endsWith('?') && refused(s))) return 'back'
   let out: number | 'back' | null = null
   for (const parts of partsOf(question ? text.replace(/\([^)]*\)/g, ' ') : text, question)) {
     const sentence = parts.join(', ')
     const wonders = !question && WONDERS.test(sentence)
     const inSentence = agentsIn(sentence)
     const aboutUs = !inSentence.length || inSentence.some(isOurs)
-    if (!question && aboutUs && SHOW_THEN.test(sentence)) {
-      out = 'back'
-      continue
-    }
     let limited = false
     let ordered = false
     for (const part of parts) {
@@ -576,7 +603,7 @@ function goIn(words: string, ref: string, answers: Answered | undefined, questio
       // "Release #102" lands it first; a release that names nobody is not about this agent.
       if (!MERGE_ORDER.test(said) && !(named && personAsked(said).has(RELEASE))) {
         // "When I say so, merge it" / "merge it, but only after the beta".
-        if (!ONLY_LIMIT.test(unlimited(part)) || (ordered && AFTERWARDS.test(part))) continue
+        if (!ONLY_LIMIT.test(unlimited(part))) continue
         limited = true
         if (ordered || (aboutUs && sentence.trim() === text.trim() && parts.length === 1 && text.trim().split(/\s+/).length <= 6))
           out = 'back'
@@ -642,9 +669,12 @@ export function mergeGoOf(
     let covers = goIn(answer, ref, e.answers)
     // "Yes", typed: what the question offered.
     const asked = quoted || (e.answers?.question ?? '')
-    if (covers === null && asked.includes('?') && AFFIRMATION.test(answer) && answer.length <= 200)
+    if (covers === null && asked.includes('?') && AFFIRMATION.test(answer) && answer.length <= 200) {
       // "Yes, tomorrow", "ok once the tests pass".
       covers = LIMIT.test(unlimited(answer)) ? 'back' : goIn(asked, ref, e.answers, true)
+      const ours = (x: string): boolean => isAgent(x, ref)
+      if (covers !== null && !(agentsIn(answer).every(ours) && isPlainOrder(answer, ours, true))) covers = 'back'
+    }
     if (covers === 'back') return null
     if (covers === null || whose === 'nobody') continue
     if (covers === Infinity) return { at, loose: false }
