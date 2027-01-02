@@ -149,6 +149,15 @@ describe('askRisk: what is never answered for the person', () => {
   ])('%s is refused', (q, a, b) => {
     expect(askRisk(ask(q, a, b))).not.toBeNull()
   })
+  // 2027-01-01 (review of the plain summaries): words it did not know. Found in any part of the ask.
+  it.each(['Truncate it', 'rm -rf build', 'Terminate them', 'Make the repo public', 'Alte Exporte löschen', 'Heute veröffentlichen', 'Jetzt bezahlen', 'An alle verschicken', 'This cannot be undone'])(
+    '%s is risky wherever it stands',
+    (w) => {
+      expect(askRisk(ask(w, 'A', 'B'))).not.toBeNull()
+      expect(askRisk(ask('Which?', 'A', w))).not.toBeNull()
+      expect(askRisk({ ...ask('Which?', 'A', 'B'), next: w })).not.toBeNull()
+    }
+  )
   it('a plain low-risk question passes', () => {
     expect(askRisk(RERUN)).toBeNull()
     expect(askRisk(THEME)).toBeNull()

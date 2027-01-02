@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { GuardrailAsk } from '../../../preload'
 import { agentRef, agentTopic, humanApproval, titleWithoutKey, type ConductorSession } from '../../../shared/conductor'
 import { isKeyTool, kindWord, kindsLine, openIds, type Decision, type Settled } from '../../../shared/decisions'
+import { plainOf } from '../../../shared/ask-plain'
 import type { ApprovalAction } from '../lib/approval-keys'
 import { hintOf } from '../lib/approval-keys'
 import { requestKey } from '../lib/card-answer'
@@ -14,12 +15,14 @@ import { useStore } from '../state'
 import { AgentIcon } from './AgentIcon'
 import { AgentRef } from './AgentRef'
 import { CommandPreview, GuardNote, HeldNote, TurnTrust } from './ApprovalAsk'
-import { AskImages } from './AskImages'
+import { AskImages, AskOptionImage } from './AskImages'
+import { isTall, type AskImage } from '../../../shared/agent-images'
 import { AutoAllowStripButton } from './AutoAllow'
-import { LinkText, LinkedChoices } from './Choices'
+import { LinkText, LinkedChoices, type OptionMedia } from './Choices'
 import { BrowserAsk, HandoffAsk, LoginAsk } from './GuardAsks'
 import { KeyCard, KeyUseCard } from './KeyCard'
 import { PermissionButtons } from './PermissionButtons'
+import { PlainQuestion } from './PlainQuestion'
 import './decision-card.css'
 
 /**
@@ -346,6 +349,24 @@ export function DecisionCard({
   )
 }
 
+/** The question's pictures: each with its option where every option has one, the others above the question. */
+function pictures(all: AskImage[], onOpen: (src: string) => void): { media?: React.ReactNode; optionMedia?: OptionMedia } {
+  const above = all.filter((im) => im.option === undefined)
+  const own = all.filter((im) => im.option !== undefined)
+  return {
+    media: above.length ? <AskImages images={above} hold onOpen={onOpen} /> : undefined,
+    optionMedia: own.length
+      ? {
+          tall: own.some(isTall),
+          of: (i) => {
+            const im = own.find((x) => x.option === i)
+            return im && <AskOptionImage key={im.src} im={im} onOpen={onOpen} />
+          }
+        }
+      : undefined
+  }
+}
+
 function Body({
   d,
   ask,
@@ -383,8 +404,20 @@ function Body({
   const known = useStore((s) => s.guardrailAsksKnown)
   const resolve = useStore((s) => s.resolveGuardrailAsk)
   const who = <Who d={d} />
+  // As they were when the question came on screen: a file changed or gone since gives no tile another height.
+  const [first] = useState(d.askImages)
+  const srcs = (l?: AskImage[]): string => (l ?? []).map((im) => im.src).join('\n')
+  const shown = (srcs(first) === srcs(d.askImages) ? first : d.askImages) ?? []
   if (d.ask && !d.approval) {
     const spec = d.ask
+    const plain = plainOf(spec)
+    const head = plain && (
+      <PlainQuestion
+        plain={plain}
+        question={spec.question!}
+        by={d.main ? 'the Conductor' : 'the agent'}
+      />
+    )
     return (
       <div data-testid="conductor-card-ask" data-agent-off="" data-agent-pending="">
         <div className="dec-who">
@@ -397,11 +430,12 @@ function Body({
         <div className="dec-ask">
           {done ? (
             // Over, whoever ended it: the question, and nothing left to press.
-            spec.question && (
+            head ||
+            (spec.question && (
               <p className="dec-was">
                 <LinkText text={spec.question} />
               </p>
-            )
+            ))
           ) : (
             <LinkedChoices
               key={d.id}
@@ -415,7 +449,8 @@ function Body({
                 if (!d.main) announceQuestionSent({ chatId: d.chatId, key: requestKey({ ask: spec })!, text })
               }}
               onFailed={(why) => decisions.failed(workspaceId, d.id, why)}
-              media={d.askImages?.length ? <AskImages images={d.askImages} onOpen={onImage} /> : undefined}
+              head={head}
+              {...pictures(shown, onImage)}
             />
           )}
           {!done && failed && (

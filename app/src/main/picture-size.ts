@@ -1,4 +1,4 @@
-import { constants, promises as fsp } from 'fs'
+import { closeSync, constants, openSync, promises as fsp, readSync, statSync } from 'fs'
 
 /** As much of the file as is read. */
 const HEAD = 65536
@@ -85,4 +85,44 @@ async function look(path: string): Promise<PictureLook> {
   } finally {
     await f?.close().catch(() => undefined)
   }
+}
+
+/** Above this a picture is not decoded, for the window or the phone: a screenshot is far smaller. */
+export const PICTURE_MAX_BYTES = 40_000_000
+
+/** Sizes already read, by path, and the file they were read from. What could not be read is tried again after a while. */
+const known = new Map<string, { at: number; file: string; size: { w: number; h: number } | null }>()
+const AGAIN_MS = 30_000
+const MAX_KNOWN = 500
+
+/**
+ * The same size at once, for what is sent with a question: a preview that changed its height later would move the
+ * options from under the pointer. Each picture's head is read once, and again when the file was replaced; one that has
+ * gone keeps the size it had. Not from another disk: a dead network one would hold the whole app.
+ */
+export function pictureSizeNow(path: string): { w: number; h: number } | null {
+  if (/^\/(?:Volumes|Network|net)\//.test(path)) return null
+  const hit = known.get(path)
+  let file = ''
+  let size: { w: number; h: number } | null = null
+  let fd = -1
+  try {
+    const st = statSync(path)
+    file = `${st.mtimeMs}:${st.size}`
+    if (hit?.file === file && (hit.size || Date.now() - hit.at < AGAIN_MS)) return hit.size
+    if (st.isFile()) {
+      fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+      const head = Buffer.alloc(HEAD)
+      size = sizeFromHeader(head.subarray(0, readSync(fd, head, 0, HEAD, 0)))
+    }
+  } catch {
+    // gone or not readable: drawn with the size it had, or without one
+    if (!file) return hit?.size ?? null
+  } finally {
+    if (fd >= 0) closeSync(fd)
+  }
+  known.delete(path)
+  known.set(path, { at: Date.now(), file, size })
+  if (known.size > MAX_KNOWN) known.delete(known.keys().next().value!)
+  return size
 }

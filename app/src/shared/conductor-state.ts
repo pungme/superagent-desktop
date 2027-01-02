@@ -43,6 +43,7 @@ export type AgentState =
 export type ReplyState = 'needs-you' | 'waiting' | 'ready' | 'idle' | 'done' | 'later'
 
 import { endsOnQuestion } from './ask-block'
+import { PLAIN_RULE } from './ask-plain'
 import { NO_SELF_ANSWER_RULE } from './awaits-person'
 import { parseVerdict } from './conductor-review'
 import { reviewWhy } from './review-words'
@@ -69,7 +70,9 @@ export const STATE_RULES_VERSION = 13
  * anything").
  */
 export const ASK_RULE =
-  'When you need a decision, a go or an answer from the person, end your message with an ```ask block (JSON: {"question": "...", "scope": "the exact commit or version, target and action", "next": "what you will do once they choose, one line", "multiple": false, "options": [{"label": "...", "hint": "..."}]}) with 2-4 clickable options, the one you recommend first; the person can always type their own answer beside them. Give the same ask in your agent_status call. Keep the scope word for word when you ask the same thing again and change it when the commit, version, target or action changes: an answer covers that scope only. A choice holds up only the work that depends on it: carry on with the rest that is approved. They answer from the Conductor list or their phone without opening your chat, so the question must say exactly what you want from them. Only an ask block reaches the person as something to answer: a question in plain text is not shown to them as one, and you wait for nothing. For a permission just run the tool: the person answers it on the approval card. When nothing needs them, ask nothing. If you hold the person\'s go for a release, do NOT ask about a small fix that release needs (a syntax slip, a missing brace, a re-run, a flaky test, a setting they already okayed): make the fix, carry on, and report it afterwards. Ask only for a new or second release, a change of scope, or anything destructive, mail, tickets, payments or credentials. ' +
+  'When you need a decision, a go or an answer from the person, end your message with an ```ask block (JSON: {"question": "...", "scope": "the exact commit or version, target and action", "next": "what you will do once they choose, one line", "multiple": false, "options": [{"label": "...", "hint": "..."}]}) with 2-4 clickable options, the one you recommend first; the person can always type their own answer beside them. Give the same ask in your agent_status call. Keep the scope word for word when you ask the same thing again and change it when the commit, version, target or action changes: an answer covers that scope only. A choice holds up only the work that depends on it: carry on with the rest that is approved. They answer from the Conductor list or their phone without opening your chat, so the question must say exactly what you want from them. A question about something visual carries its pictures in the same message. Only an ask block reaches the person as something to answer: a question in plain text is not shown to them as one, and you wait for nothing. For a permission just run the tool: the person answers it on the approval card. When nothing needs them, ask nothing. If you hold the person\'s go for a release, do NOT ask about a small fix that release needs (a syntax slip, a missing brace, a re-run, a flaky test, a setting they already okayed): make the fix, carry on, and report it afterwards. Ask only for a new or second release, a change of scope, or anything destructive, mail, tickets, payments or credentials. ' +
+  PLAIN_RULE +
+  ' ' +
   NO_SELF_ANSWER_RULE
 
 function plain(text: string): string {

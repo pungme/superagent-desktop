@@ -32,14 +32,26 @@ export function ChoicesAnswered({ text }: { text: string }): React.JSX.Element {
   )
 }
 
+/** The picture over each option; `tall`: they are phone screens or sheets, so more fit side by side. */
+export interface OptionMedia {
+  of: (index: number) => React.ReactNode
+  tall: boolean
+}
+
 export function Choices({
   spec,
   onAnswer,
   other,
-  media
+  media,
+  head,
+  optionMedia
 }: {
+  /** Drawn where the question stands, with the question in it (PlainQuestion). */
+  head?: React.ReactNode
   /** What goes above the question: the pictures the agent showed with it (AskImages). */
   media?: React.ReactNode
+  /** Each option's own picture (AskOptionImages): it stands over its button, and never answers. */
+  optionMedia?: OptionMedia
   /** Offer an "Other…" free-text answer under the options (used where there is no composer). */
   other?: boolean
   spec: ChoiceSpec
@@ -81,37 +93,48 @@ export function Choices({
 
   return (
     <div
-      className="easy-choices"
+      className={`easy-choices${optionMedia ? ' with-pics' : ''}`}
       role="group"
       aria-label={spec.question || 'Choices'}
       data-agent-off=""
       data-agent-pending=""
     >
       {media}
-      {spec.question && (
-        <div className="easy-choices-q">
-          <LinkText text={spec.question} />
-        </div>
-      )}
-      {spec.scope && <div className="easy-choices-scope">For: {spec.scope}</div>}
-      <div className="easy-choices-opts">
-        {spec.options.map((o) => (
-          <button
-            key={o.label}
-            className={`easy-choice ${multiple && picked.has(o.label) ? 'on' : ''}`}
-            onClick={() => {
-              if (multiple) toggle(o.label)
-              else {
-                setAnswered(o.label)
-                onAnswer(o.label, spec.question)
-              }
-            }}
-          >
-            {multiple && <span className="easy-choice-box">{picked.has(o.label) ? '☑' : '☐'}</span>}
-            <span className="easy-choice-label">{o.label}</span>
-            {o.hint && <span className="easy-choice-hint">{o.hint}</span>}
-          </button>
+      {head ??
+        (spec.question && (
+          <div className="easy-choices-q">
+            <LinkText text={spec.question} />
+          </div>
         ))}
+      {spec.scope && <div className="easy-choices-scope">For: {spec.scope}</div>}
+      <div className={optsClass(spec, optionMedia)}>
+        {spec.options.map((o, i) => {
+          const button = (
+            <button
+              key={o.label}
+              className={`easy-choice ${multiple && picked.has(o.label) ? 'on' : ''}`}
+              onClick={() => {
+                if (multiple) toggle(o.label)
+                else {
+                  setAnswered(o.label)
+                  onAnswer(o.label, spec.question)
+                }
+              }}
+            >
+              {multiple && <span className="easy-choice-box">{picked.has(o.label) ? '☑' : '☐'}</span>}
+              <span className="easy-choice-label">{o.label}</span>
+              {o.hint && <span className="easy-choice-hint">{o.hint}</span>}
+            </button>
+          )
+          return optionMedia ? (
+            <div key={o.label} className="easy-choice-cell">
+              {optionMedia.of(i)}
+              {button}
+            </div>
+          ) : (
+            button
+          )
+        })}
         {other && !otherOpen && (
           <button
             className="easy-choice easy-choice-other"
@@ -163,6 +186,9 @@ export function Choices({
     </div>
   )
 }
+
+const optsClass = (spec: ChoiceSpec, pics?: OptionMedia): string =>
+  `easy-choices-opts${pics ? ` pics n${spec.options.length}${pics.tall ? ' tall' : ''}` : ''}`
 
 /**
  * A question that is no longer open, wherever it was settled (shared/ask-link.ts): the options
@@ -249,9 +275,14 @@ export function LinkedChoices({
   onAnswer,
   onSent,
   onFailed,
-  media
+  media,
+  head,
+  optionMedia
 }: {
   req: AskReq
+  /** In the question's place while it is open. */
+  head?: React.ReactNode
+  optionMedia?: OptionMedia
   /** The pictures the agent showed with the question, drawn above it in every state. */
   media?: React.ReactNode
   via: AskVia
@@ -291,6 +322,8 @@ export function LinkedChoices({
         spec={req.spec}
         other={other}
         media={media}
+        head={head}
+        optionMedia={optionMedia}
         onAnswer={(text, question) => {
           setError(null)
           void window.cove

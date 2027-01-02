@@ -380,6 +380,8 @@ export interface ThreadAsk {
   closed?: 'answer' | 'superseded' | 'resolved'
   /** When it closed: the time of the message that closed it. */
   closedAt?: number
+  /** The person asked something back instead of answering: put again, it is still the same question. */
+  askedBack?: true
 }
 
 /**
@@ -475,9 +477,37 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
         // "gone", never a made-up choice.
         open.closed = 'resolved'
         open.closedAt = r.at
+        if (isQuestionBack(said)) open.askedBack = true
         open = null
       }
     }
+  }
+  return out
+}
+
+/** `askSig`, for a copy that went through agent_status too: that one cuts long words (`parseStatusCall`). */
+const cutSig = (s: ChoiceSpec): string =>
+  askSig({
+    question: norm(s.question).slice(0, 380),
+    options: s.options.map((o) => ({ label: norm(o.label).slice(0, 110) }))
+  })
+
+/**
+ * The messages that put a chat's last question, newest first: that one, and the ones before it that asked the very
+ * same with nothing settled in between. 2027-01-01: a report with its pictures and its question, the same question in
+ * agent_status, then a closing line. The call is folded into that last line (`foldStatusRows`), so the question stood
+ * there again, without the pictures. An answer, a withdrawal or another question in between ends it: an older
+ * picture is never shown with a question it was not shown for (2026-12-01).
+ */
+export function askedIn(thread: readonly ThreadAsk[]): string[] {
+  const last = thread[thread.length - 1]
+  if (!last) return []
+  const out = [last.text]
+  const sig = cutSig(last.spec)
+  for (let i = thread.length - 2; i >= 0; i--) {
+    const t = thread[i]
+    if ((t.closed !== 'superseded' && !t.askedBack) || cutSig(t.spec) !== sig) break
+    out.push(t.text)
   }
   return out
 }

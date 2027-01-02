@@ -2,6 +2,8 @@
  * The ```ask block: clickable options an agent ends a message with. Pure helpers shared by the
  * renderer (chat, the agent inspector), main (what the Conductor reads) and tests.
  */
+import { plainOf } from './ask-plain'
+
 export interface ChoiceSpec {
   question?: string
   /** Exact work revision, commit/version and target. Change it when the proposed work changes. */
@@ -12,6 +14,8 @@ export interface ChoiceSpec {
    *  pass"): from the block's own `next`, else the sentence right before the block. Shown on the
    *  Conductor card and sent to the phone with the question. */
   next?: string
+  /** A technical question in plain words, by the agent itself (ask-plain.ts): read it with `plainOf`. */
+  plain?: string
 }
 
 export const ASK_RE = /```ask\s*\n([\s\S]*?)```/g
@@ -54,6 +58,10 @@ export function parseChoiceSpec(source: string): ChoiceSpec | null {
     try {
       const value = JSON.parse(candidate)
       if (value && Array.isArray(value.options) && value.options.length) {
+        // Cleaned here, so that no reader and no phone ever gets it as the agent wrote it.
+        const plain = plainOf(value)
+        if (plain) value.plain = plain
+        else delete value.plain
         return value as ChoiceSpec
       }
     } catch {
@@ -118,6 +126,7 @@ export function pendingAsk(text: string): ChoiceSpec | null {
     question: ask.question,
     multiple: !!ask.multiple,
     ...(next ? { next } : {}),
+    ...(ask.plain ? { plain: ask.plain } : {}),
     options: ask.options
       .filter((o) => o && typeof o.label === 'string')
       .slice(0, 8)

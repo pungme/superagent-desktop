@@ -16,6 +16,9 @@
  *   a call is read from its words as before.
  */
 import { DONE_BY_TOOL, statusLine } from './conductor-state'
+import { parseChoiceSpec } from './ask-block'
+import { askSig } from './ask-link'
+import { plainOf } from './ask-plain'
 import { describeWait, parseWait, type WaitSpec } from './agent-wait'
 
 export type StatusState = 'done' | 'needs_you' | 'waiting_on' | 'ready_to_check' | 'working'
@@ -35,6 +38,8 @@ export interface StatusAsk {
   multiple?: boolean
   /** What the agent does once the person chose, in one line. */
   next?: string
+  /** A technical question in plain words (shared/ask-plain.ts). */
+  plain?: string
 }
 
 export interface AgentStatusCall {
@@ -104,7 +109,8 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
         options,
         ...(typeof a.scope === 'string' && a.scope.trim() ? { scope: a.scope } : {}),
         ...(a.multiple === true ? { multiple: true } : {}),
-        ...(clip(a.next, 200) ? { next: clip(a.next, 200) } : {})
+        ...(clip(a.next, 200) ? { next: clip(a.next, 200) } : {}),
+        ...(plainOf({ plain: a.plain, question }) ? { plain: plainOf({ plain: a.plain, question }) } : {})
       }
     }
   }
@@ -117,6 +123,7 @@ export function askBlockOf(ask: StatusAsk): string {
     question: ask.question,
     ...(ask.scope ? { scope: ask.scope } : {}),
     ...(ask.next ? { next: ask.next } : {}),
+    ...(ask.plain ? { plain: ask.plain } : {}),
     multiple: !!ask.multiple,
     options: ask.options
   }
@@ -161,6 +168,21 @@ function withoutStatusLine(text: string): string {
   return lines.join('\n').replace(/\s+$/, '')
 }
 
+/** The reply's own last block takes the summary the call gives for the same question, when it has none. */
+function withPlain(text: string, ask: StatusAsk | undefined): string {
+  if (!ask?.plain) return text
+  const last = [...text.matchAll(/```ask\s*\n([\s\S]*?)```/g)].pop()
+  const own = last && parseChoiceSpec(last[1])
+  if (!last || !own || plainOf(own) || askSig(own) !== askSig(ask)) return text
+  return (
+    text.slice(0, last.index) +
+    '```ask\n' +
+    JSON.stringify({ ...own, plain: ask.plain }) +
+    '\n```' +
+    text.slice(last.index + last[0].length)
+  )
+}
+
 /**
  * A turn's last reply with its `agent_status` call folded in: the call's ask as an ```ask block (when
  * the reply has none of its own) and the call's state as the status line (the reply's own status
@@ -178,7 +200,7 @@ export function withStatus(text: string, call: AgentStatusCall | null | undefine
       .replace(/```ask\s*\n[\s\S]*?```/g, '')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
-  const parts = [body.trim()]
+  const parts = [hasAsk ? withPlain(body, call.ask).trim() : body.trim()]
   if (call.ask && !hasAsk) parts.push(askBlockOf(call.ask))
   // A withdrawn ask (and not replaced by a new one) closes the earlier question for every reader.
   if (call.withdraw_ask && !call.ask) parts.push(ASK_WITHDRAWN)

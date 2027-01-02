@@ -4,6 +4,7 @@
  * the plan is in .superagent/cto-mode/plan.md.
  */
 
+import type { AskImage } from './agent-images'
 import { queryWords, wordsScore } from './agent-fuzzy'
 import { WORKING_RULES_PROMPT } from './conductor-capacity'
 import { WHO_BUILDS_RULE } from './who-builds'
@@ -11,6 +12,7 @@ import type { ReviewInfo } from './conductor-review'
 import { isMinorOpen, isReplaced, isUntested, reviewedLabel, reviewOutcome } from './review-words'
 import type { ChoiceSpec } from './ask-block'
 import { askRef } from './ask-link'
+import { PLAIN_RULE } from './ask-plain'
 import { STATE_WORD, waitPhrase, withoutWaitKind, type AgentState } from './conductor-state'
 import type { AgentProgress } from './agent-progress'
 import type { RunningItem } from './running-mini'
@@ -128,7 +130,7 @@ export interface ConductorSession {
    * after shots), in the order it wrote them, with the alt text it gave. Shown inside the question
    * so the person can judge them while answering. Absent when the question has none.
    */
-  askImages?: { src: string; alt?: string }[]
+  askImages?: AskImage[]
   /** When the message with the question was written (ms): the oldest question comes first. */
   askAt?: number
   branch?: string
@@ -755,6 +757,8 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'fenced ```ask block holding one JSON object: {"question": string, "multiple": boolean, ' +
       '"options": [{"label": string, "hint"?: string}]}. Two to four short labels, the best one ' +
       'first, a hint saying what each choice leads to, and "multiple": true when several can apply. ' +
+      PLAIN_RULE +
+      ' ' +
       'A message that ends in "I can rename it … if you like" or "want me to…?" is a bug: a clear, ' +
       'reversible step (a rename, reopening a session, routing a follow-up) is simply done and ' +
       'reported ("Renamed it \'MOFF Screener\'"), and only a real decision gets an ask block.',

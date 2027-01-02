@@ -119,6 +119,7 @@ import { playingInput } from '../keyboard-owner'
 import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
+import { PICTURE_MAX_BYTES } from '../picture-size'
 import { FOLDER_STAYED } from '../../shared/folder-stays'
 import { copyKind, copyStaysNow, copyUse, cutChatBranch, removeAndSay } from '../chat-copy'
 import { deleteSettled, isBeingDeleted, stopAndWait } from '../chat-stop'
@@ -1034,20 +1035,26 @@ export async function handleRpc(
       case 'conductor.image': {
         const p = conductorImage.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
-        const { conductorStateFor } = await import('../conductor-tools')
+        const { conductorStateFor, decisionsFor } = await import('../conductor-tools')
         const session = conductorStateFor(p.data.workspaceId)?.sessions.find(
           (x) => x.chatId === p.data.chatId
         )
         // Its pictures: the ones it made lately, and the ones shown with its open question.
         const mine =
           session?.images?.includes(p.data.path) ||
-          session?.askImages?.some((im) => im.src === p.data.path)
+          session?.askImages?.some((im) => im.src === p.data.path) ||
+          // The Conductor's own question: it is no agent, and stands in the list all the same.
+          decisionsFor(p.data.workspaceId)?.open.some(
+            (d) => d.main && d.chatId === p.data.chatId && d.askImages?.some((im) => im.src === p.data.path)
+          )
         if (!mine) return fail('not-found', 'not one of its pictures')
         if (!IMAGE_TYPES[extname(p.data.path).toLowerCase()])
           return fail('not-found', 'that picture is not on this Mac')
         // Its file gone (the agent's worktree cleaned up): the copy kept when it was reported.
         const file = existsSync(p.data.path) ? p.data.path : keptShownImage(p.data.path)
         if (!file) return fail('not-found', 'that picture is not on this Mac')
+        // The window's own limit: it is decoded on the main thread.
+        if (statSync(file).size > PICTURE_MAX_BYTES) return fail('not-found', 'that picture is too large to send')
         return { ok: true, result: readForPhone(file, p.data.path) }
       }
       case 'conductor.merge': {

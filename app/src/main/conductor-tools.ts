@@ -267,8 +267,11 @@ import type { WireAutoAllowRule } from '../shared/companion-protocol'
 import type { MoveResult } from './account-move'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
-import { askScope, askSig, askThread, withAskRef } from '../shared/ask-link'
-import { askImagesIn, imagesInText, imagesInTexts, type AskImage } from '../shared/agent-images'
+import { looksTechnical, PLAIN_MAX, PLAIN_MISSING } from '../shared/ask-plain'
+import { askedIn, askScope, askSig, askThread, withAskRef } from '../shared/ask-link'
+import { askImagesIn, imagesInText, imagesInTexts, isWebPicture, withOptions, type AskImage } from '../shared/agent-images'
+import { localImagePath } from './picture-path'
+import { pictureSizeNow } from './picture-size'
 import {
   passOutcome,
   pickReadyBatch,
@@ -4808,7 +4811,7 @@ function askEntry(chatId: string): {
   let images: AskImage[] | undefined
   let askAt: number | undefined
   try {
-    let asking = ''
+    let asking: string[] = []
     // The agent's open question by the one rule (shared/ask-link.ts `askThread`): a follow-up or a
     // question back from the person leaves it open (2026-12-01 #109: "what are the 27 columns?"
     // was taken as its answer). A newer ask, a pick, a recorded click / "Other…" or the agent
@@ -4827,16 +4830,23 @@ function askEntry(chatId: string): {
     if (last && !last.closed && !askLedger.answeredRecord(chatId, last.spec, last.at)) {
       ask = pendingAsk(last.text) ?? undefined
       if (ask) {
-        asking = last.text
+        asking = askedIn(thread)
         askAt = thread[first].at
       }
     }
     if (ask) {
-      // Only the pictures of the message that asks: never the agent's older ones (2026-12-01, #233).
+      // Only the pictures of the message that asks: never the agent's older ones (2026-12-01, #233). Put again
+      // without any, it keeps those it was asked with (`askedIn`).
       const cwd = getChat(chatId)?.cwd
-      const found = askImagesIn(asking).map((im) =>
-        cwd && !/^(https?:|file:|~\/|\/)/i.test(im.src) ? { ...im, src: resolve(cwd, im.src) } : im
-      )
+      let found: AskImage[] = []
+      for (const text of asking) if ((found = askImagesIn(text)).length) break
+      // None from the web: neither the card nor the phone can show one.
+      found = withOptions(found.filter((im) => !isWebPicture(im.src)), ask.options).map((im) => {
+        const src = cwd && !/^(https?:|file:|~\/|\/)/i.test(im.src) ? resolve(cwd, im.src) : im.src
+        const file = localImagePath(im.src, cwd ?? undefined)
+        const size = file ? pictureSizeNow(file) : null
+        return { ...im, src, ...(size ?? {}) }
+      })
       images = found.length ? found : undefined
     }
   } catch {
@@ -7462,6 +7472,8 @@ export function digest(chatId: string, turns: number): string {
  */
 /** Worker chats that called agent_todos in this run, so agent_status can remind the ones that did not. */
 const todosKept = new Set<string>()
+/** The question each worker was last reminded of: it looked technical and had no plain words. */
+const plainAsked = new Map<string, string>()
 
 export function registerWorkerTools(server: McpServer, ctx: { chatId: string | null }): void {
   if (!ctx.chatId) return
@@ -7520,7 +7532,12 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
               .max(4)
               .describe('2-4 choices, the one you recommend first'),
             multiple: z.boolean().optional().describe('Several may be picked together'),
-            next: z.string().max(200).optional().describe('What you will do once they choose, one line')
+            next: z.string().max(200).optional().describe('What you will do once they choose, one line'),
+            // No limit here: too long is cut (`plainOf`), it never fails the whole call.
+            plain: z
+              .string()
+              .optional()
+              .describe(`At most ${PLAIN_MAX} characters. Only for a technical question: one to three short sentences for somebody who does not read code`)
           })
           .optional()
           .describe('For needs_you: the question the person answers with one click'),
@@ -7553,6 +7570,14 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
         return said(
           'Recorded, but with no ask the person has nothing to click: it shows as waiting for their answer. Call agent_status again with an ask (question and 2-4 options) if you need a decision.'
         )
+      if (call.state === 'needs_you' && call.ask && !call.ask.plain && looksTechnical(call.ask)) {
+        // Once for a question: what the agent makes of it is its own call.
+        const sig = askSig(call.ask)
+        if (plainAsked.get(ctx.chatId!) !== sig) {
+          plainAsked.set(ctx.chatId!, sig)
+          return said(PLAIN_MISSING)
+        }
+      }
       const noList = todosKept.has(ctx.chatId!)
         ? ''
         : ' You kept no to-do list: for your next piece of work, call agent_todos at the start and keep it current.'

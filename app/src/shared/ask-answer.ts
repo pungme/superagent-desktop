@@ -218,7 +218,7 @@ export function findProof(
 const RISK: [string, RegExp][] = [
   [
     'a release or deploy',
-    /\b(?:release|releas\w*|deploy\w*|testflight|app\s*store|publish\w*|ship(?:s|ped|ping)?|rollout|roll\s*out|go\s*live|prod|production|beta|cut|stable|\d+\.\d+\.\d+|tag\s+v?\d|submit)\b/i
+    /\b(?:release|releas\w*|deploy\w*|testflight|app\s*store|publish\w*|ship(?:s|ped|ping)?|rollout|roll\s*out|go\s*live|prod|production|beta|cut|stable|\d+\.\d+\.\d+|tag\s+v?\d|submit|(?:mak|go|turn|set)\w*\s+(?:\S+\s+){0,4}public|irreversib\w*)\b|ver(?:ö|oe)ffentlich|freigeb|ausliefer|live\s*schalt/i
   ],
   [
     'a merge or push to main',
@@ -226,11 +226,11 @@ const RISK: [string, RegExp][] = [
   ],
   [
     'something destructive',
-    /\b(?:delet\w*|discard\w*|remov\w*|drop\w*|wipe\w*|erase\w*|destroy\w*|reset|revert\w*|overwrit\w*|purge\w*|kill\w*|clos(?:e|es|ed|ing)|abandon\w*|clean\s*up|clear)\b/i
+    /\b(?:delet\w*|discard\w*|remov\w*|drop\w*|wipe\w*|erase\w*|destroy\w*|reset|revert\w*|overwrit\w*|purge\w*|kill\w*|clos(?:e|es|ed|ing)|abandon\w*|clean\s*up|clear|truncat\w*|terminat\w*|permanent\w*|(?:be\s+undone|undoable))\b|\brm\s+-|\bl(?:ö|oe)sch|entfern|(?:ü|ue)berschreib|verwerf|zur(?:ü|ue)cksetz|r(?:ü|ue)ckg(?:ä|ae)ngig/i
   ],
   [
     'mail',
-    /\b(?:mail|e-?mail|send\w*|reply|message\s+(?:them|him|her)|post\w*|tweet\w*|notify|announce\w*)\b/i
+    /\b(?:mail|e-?mail|send\w*|reply|message\s+(?:them|him|her)|post\w*|tweet\w*|notify|announce\w*)\b|\b(?:ver|ab|zu)(?:send|schick)|\bschick/i
   ],
   [
     'a ticket',
@@ -238,7 +238,7 @@ const RISK: [string, RegExp][] = [
   ],
   [
     'a payment',
-    /\b(?:pay\w*|purchas\w*|buy\w*|bill\w*|invoice\w*|charge\w*|subscription|card\s+number|checkout|refund\w*)\b/i
+    /\b(?:pay\w*|purchas\w*|buy\w*|bill\w*|invoice\w*|charge\w*|subscription|card\s+number|checkout|refund\w*)\b|\b(?:be)?zahl(?:en|t|e|ung)|(?:ü|ue)berweis|rechnung|\bkauf|k(?:ü|ue)ndig/i
   ],
   [
     'a credential or login',
@@ -264,7 +264,9 @@ export function askRisk(spec: ChoiceSpec): string | null {
     ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
   ]
   const all = parts.join('\n')
-  for (const [name, re] of RISK) if (re.test(all)) return name
+  // Also with "o" + two dots written as one letter: only ever in addition.
+  const joined = all.normalize('NFC')
+  for (const [name, re] of RISK) if (re.test(all) || re.test(joined)) return name
   return null
 }
 
