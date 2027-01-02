@@ -119,7 +119,7 @@ export const isUnderWay = (said: string, isOurs: (agent: string) => boolean): bo
 const STATE = String.raw`(?:ready|done|finished|merged|landed|in|live|green|red|closed|released|open|running|working|waiting|blocked|stuck|paused|stopped|on hold|in review|up to date|fertig|bereit)`
 /** One whole sentence that only reports on other agents: "#103 is ready.", "Merged #103 into main.", "I will hold #103 until Anna has looked." */
 const OTHERS_ONLY = new RegExp(
-  String.raw`^(?:${OTHERS}(?: (?:is|are|was|were|has been|have been|ist|sind)(?: (?:already|now|still|not|not yet|also|all))* ${STATE}(?: ${MAIN})?| (?:asks?|has a question|have questions|fragt))|(?:(?:i|we) (?:have |just |have just )?|i've )?(?:merged|landed|closed|released|stopped|started|paused) ${OTHERS}(?: ${MAIN})?|(?:(?:i|we) (?:will |am |are )?|i'll |i'm )?(?:hold|holding) ${OTHERS}(?: for now)?(?: (?:until|till) [^,;@–—-]*?)?)[ .!:]*$`,
+  String.raw`^(?:${OTHERS}(?: (?:is|are|was|were|has been|have been|ist|sind)(?: (?:already|now|still|not|not yet|also|all))* ${STATE}(?: ${MAIN})?| (?:asks?|has a question|have questions|fragt))|(?:(?:i|we) (?:have |just |have just )?|i've )?(?:merged|landed|closed|released|stopped|started|paused) ${OTHERS}(?: ${MAIN})?|(?:(?:i|we) (?:will |am |are )?|i'll |i'm )?(?:hold|holding) ${OTHERS}(?: for now)?(?: (?:until|till) \p{L}+ (?:has|have) (?:looked|answered|finished|checked it|reviewed it|approved it))?)[ .!:]*$`,
   'u'
 )
 
@@ -128,6 +128,17 @@ export function isAboutOthers(said: string, isOurs: (agent: string) => boolean):
   if (said.length > MAX) return false
   const text = readable(said.replace(/[*_`]|^\s*[-•]\s+/g, ''), isOurs)
   return text.includes('@o') && !text.includes('@u') && (OTHERS_ONLY.test(text) || MERGE_QUESTION.test(text))
+}
+
+const NEXT_STEP = new RegExp(String.raw`^(?:then )?(?:i |i will |i'll )?(?:${ORDER})(?: and close (?:it|@o))?[ .!]*$`, 'u')
+const DECLINES = /^(?:no|nope|nein|not yet|not now|noch nicht|cancel)[ .!]*$/
+const REVISION = /^(?:(?:commit|commits|branch|version|build|main|master|@o|\S*\d\S*)[ .,;:()@→-]*)+$/
+
+/** A short text of another agent's ask block (`scope`, `next`, a button, a hint) that plainly means that agent's merge, a no, or a revision. */
+export function isPlainBlockText(said: string, isOurs: (agent: string) => boolean): boolean {
+  if (said.length > MAX) return false
+  const text = readable(said, isOurs)
+  return !text.includes('@u') && (!text || DECLINES.test(text) || REVISION.test(text) || NEXT_STEP.test(text) || isPlainOrder(said, isOurs, true))
 }
 
 /**

@@ -17,7 +17,7 @@
 import { wordsLeaveOut } from './close-picks'
 import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
 import { extractAsks, withoutAsk } from './ask-block'
-import { isAboutOthers, isMergeQuestion, isPlainOrder, isUnderWay, mayAgree } from './plain-order'
+import { isAboutOthers, isMergeQuestion, isPlainBlockText, isPlainOrder, isUnderWay, mayAgree } from './plain-order'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -678,8 +678,11 @@ export function mergeGoOf(
     const told = e.told ?? (e.heard ? [e.heard] : [])
     const held = Math.max(0, ...told.filter((t) => mayHold(t.text, ours, whose === 'another' ? e.answers?.question : undefined)).map((t) => t.at))
     if (whose === 'another' && (plain || !agentsIn(answer).some(ours))) {
-      // "Yes, only that one for now": the person puts the rest off themselves.
-      if (!plain && /\b(?:only|rest|remaining|others?|nur|andere\w*)\b/i.test(answer)) return null
+      // "Yes, only that one for now", "yes, but nothing else today": the person puts the rest off themselves.
+      if (!plain && (AFFIRMATION.test(answer) || /^\s*(?:ja|jo|jep|klar)\b|\b(?:only|rest|remaining|others?|nur|andere\w*)\b/i.test(answer))) return null
+      // "Merge #777 and wait with the header agent?" / "yes", also on an older card.
+      const question = e.answers?.question ?? ''
+      if (plain && question && mayHold(question, ours, question)) return null
       doubt = Math.max(doubt, held)
       continue
     }
@@ -728,26 +731,34 @@ const OF_THE_REST =
  * May these words of the Conductor hold this agent's merge back? Told from whom they are about, not from how
  * they say it (2027-01-02: "I will hold #102 until Anna has looked." / "thanks" merged). Every sentence has to be
  * known as harmless: it only says it is being done ("On it."), it only reports on other agents (`isAboutOthers`), or it
- * is the question of another agent that the person answered (`answered`). Anything else may mean this one too:
+ * is a plain merge question of another agent that the person answered (`answered`). An ask block is read whole, by the same rule. Anything else may mean this one too:
  * "I will merge only #777 for now." / "ok" merged #102 (check of 525e2c67). Never add a wording of a hold here.
  */
 function mayHold(said: string, ours: (agent: string) => boolean, answered: string | undefined): boolean {
   const blocks = extractAsks(said).map((a) => a as typeof a & { agent?: unknown; ask?: unknown })
-  const namesOf = (a: (typeof blocks)[number]): string[] => [
-    ...agentsIn(JSON.stringify(a)),
-    ...[a.agent, String(a.ask ?? '').split('/')[0]].flatMap((n) => (/^#?\d{1,6}$/.test(String(n ?? '').trim()) ? [`#${String(n).trim().replace('#', '')}`] : []))
-  ]
   const prose = withoutAsk(said)
-  const flat = (t: string): string => t.replace(/\s+/g, ' ').trim()
-  const theirs = (s: string): boolean => /\?\W*$/.test(s) && flat(answered ?? '').includes(flat(s)) && !OF_THE_REST.test(s)
   if (isUnderWay(prose, ours) && !blocks.length) return false
-  if (agentsIn(said).some(ours) || blocks.some((a) => namesOf(a).some(ours))) return true
-  const sentences = prose.split(/(?<=[.!?;:])\s+|\n+/).filter((s) => /[\p{L}\p{N}]/u.test(s))
+  if (agentsIn(said).some(ours)) return true
+  const flat = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  const harmless = (s: string, theirs: boolean): boolean =>
+    isUnderWay(s, ours) || (!OF_THE_REST.test(s) && (isAboutOthers(s, ours) || (theirs && isMergeQuestion(s, ours))))
   return (
-    sentences.some((s) => !isUnderWay(s, ours) && !isAboutOthers(s, ours) && !theirs(s)) ||
-    blocks.some((a) => !namesOf(a).length || OF_THE_REST.test(`${a.question ?? ''}\n${a.next ?? ''}`))
+    sentencesOf(prose).some((s) => !harmless(s, flat(answered ?? '').includes(flat(s)))) ||
+    blocks.some((a) => {
+      const { question, options, agent, ask, multiple: _multiple, ...rest } = a
+      const owners = [agent, String(ask ?? '').split('/')[0]].flatMap((n) => /^#?(\d{1,6})$/.exec(String(n ?? '').trim())?.[1] ?? []).map((n) => `#${n}`)
+      if (owners.some(ours) || !(owners.length || agentsIn(JSON.stringify(a)).length)) return true
+      // All of it is read, as strictly as a sentence: a scope, a hint or a button can hold the rest back too.
+      const more = [...Object.values(rest), ...options.flatMap((o) => Object.values(o))].filter((v) => v != null && v !== '')
+      return (
+        sentencesOf(question ?? '').some((s) => !harmless(s, true)) ||
+        more.some((v) => typeof v !== 'string' || sentencesOf(v).some((s) => !harmless(s, true) && (OF_THE_REST.test(s) || !isPlainBlockText(s, ours))))
+      )
+    })
   )
 }
+
+const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?;:])\s+|\n+/).filter((s) => /[\p{L}\p{N}]/u.test(s))
 
 /** Do the Conductor's words end on this question, or hold it as an ask block? Not "Merge #102? Not today." */
 function holds(said: string, question: string): boolean {
