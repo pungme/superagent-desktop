@@ -485,12 +485,13 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
   return out
 }
 
-/** `askSig`, for a copy that went through agent_status too: that one cuts long words (`parseStatusCall`). */
+/** `askSig`, for a copy that went through agent_status too: that one cuts long words (`parseStatusCall`).
+ *  The scope is never cut: the same words about another commit, version or target are another question. */
 const cutSig = (s: ChoiceSpec): string =>
-  askSig({
+  `${wordsSig({
     question: norm(s.question).slice(0, 380),
     options: s.options.map((o) => ({ label: norm(o.label).slice(0, 110) }))
-  })
+  })}|scope:${s.scope ?? ''}`
 
 /**
  * The messages that put a chat's last question, newest first: that one, and the ones before it that asked the very
