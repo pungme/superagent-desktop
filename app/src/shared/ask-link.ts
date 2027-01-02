@@ -33,6 +33,12 @@ export function askSig(spec: ChoiceSpec): string {
   return spec.scope ? `${wordsSig(spec)}|scope:${askScope(spec)}` : wordsSig(spec)
 }
 
+/** Whether a kept signature is of a question with these words, whatever its scope was. */
+export function sameWords(sig: string, spec: ChoiceSpec): boolean {
+  const words = wordsSig(spec)
+  return sig === words || sig.startsWith(`${words}|scope:`)
+}
+
 /** Where a question lives: a chat and its signature. */
 export function askKey(chatId: string, spec: ChoiceSpec): string {
   if (!spec.scope) return `${chatId}#${askSig(spec)}`

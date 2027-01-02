@@ -16,6 +16,9 @@ export interface ChoiceSpec {
   next?: string
   /** A technical question in plain words, by the agent itself (ask-plain.ts): read it with `plainOf`. */
   plain?: string
+  /** Words of the message that belong to the question and are not shown with it: read by the risk checks only, never
+   *  drawn and no part of its identity. */
+  cut?: string
 }
 
 export const ASK_RE = /```ask\s*\n([\s\S]*?)```/g
@@ -105,7 +108,7 @@ export function textSpec(value: unknown): ChoiceSpec | null {
     return l?.trim() ? [{ ...more, label: l, ...(h ? { hint: h } : {}) }] : []
   })
   if (!said.length) return null
-  const text = { question: fieldText(question), scope: fieldText(scope), next: fieldText(next) }
+  const text = { question: fieldText(question), scope: fieldText(scope), next: fieldText(next), cut: fieldText(rest.cut) }
   return { ...rest, ...Object.fromEntries(Object.entries(text).filter(([, t]) => t !== undefined)), options: said } as ChoiceSpec
 }
 
@@ -181,7 +184,9 @@ export function pendingAsk(text: string): ChoiceSpec | null {
   // With a scope the block is the question's identity (shared/ask-link.ts `askSig`): passed on as it was written.
   if (ask.scope) {
     const options = ask.options.filter((o) => o && typeof o.label === 'string')
-    return { ...ask, multiple: !!ask.multiple, options }
+    // The sentence before the block is no part of it, but it says what comes next: the risk checks read it all the same.
+    const cut = [ask.cut, ask.next ? undefined : nextLine(text, ask)].filter(Boolean).join('\n')
+    return { ...ask, multiple: !!ask.multiple, ...(cut ? { cut } : {}), options }
   }
   const next = nextLine(text, ask)
   return {

@@ -261,6 +261,7 @@ export function askRisk(spec: ChoiceSpec): string | null {
     spec.scope ?? '',
     spec.question ?? '',
     spec.next ?? '',
+    spec.cut ?? '',
     ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
   ]
   // The words inside a field that is JSON only when its text alone shows none: they never rename a risk found without them.
@@ -329,9 +330,33 @@ const SMALL_FIX =
 const NOT_COVERED =
   /(?:\b(?:second|another|new|extra|additional|next|different|more)\s+(?:stable\s+|beta\s+)?(?:release|version|build)|\bscope\b|\bdelet\w*|\bdiscard\w*|\bforce[- ]push|\bwipe\w*|\bdestroy\w*|\bmail\b|\be-?mail\b|\bticket\w*|\bpay\w*|\binvoice\w*|\bcredential\w*|\bpassword\w*|\blog\s*in\b|\blogin\b|\btestflight\b|\bapp\s*store\b)/i
 
+/** A step that puts something out, in words `RISK` does not know. */
+const RELEASE_STEP =
+  /\b(?:(?:re|pre|un)-?(?:deploy|releas|publish)\w*|launch\w*|upload\w*|promot\w*|distribut\w*|(?:app|play|web)?stores?|live|(?:put|push|get|go|send|bring|roll)\w*\s+(?:\S+\s+){0,4}(?:out|users|everyone|testers))\b|ausroll|roll\w*\s+(?:\S+\s+){0,4}aus\b|hochlad|(?:l(?:ä|ae)dt|lade)\s+(?:\S+\s+){0,4}hoch/i
+
+/**
+ * What a saved release go leaves to the person: whatever is risky in any part of the question, so a deploy, a
+ * release or a merge too. Out of it stay only the words of a small fix itself: a block "never closed", a file
+ * called main.css, and a setting the question itself says they already okayed.
+ */
+function goRisk(parts: string[], question: string): string | null {
+  const okayed = /already\s+okayed/i.test(question)
+  const read = (t: string): string => {
+    const u = t.replace(/\b(?:never|not)\s+closed\b|\bmain\.(?:css|html|json|m?[jt]sx?|py|go|rs|swift|ya?ml)\b/gi, ' ')
+    return okayed ? u.replace(/\bsettings?\b/gi, ' ') : u
+  }
+  for (const all of [parts.map(read).join('\n'), parts.map((p) => read(jsonWords(p))).join('\n')]) {
+    const risk = firstRisk(all) ?? (RELEASE_STEP.test(all.normalize('NFC')) ? 'a release or deploy' : null)
+    if (risk) return risk
+  }
+  return null
+}
+
 /**
  * Under a saved release go: an ask that only concerns a small fix the release needs is answered
- * "yes" (the option that does it). Returns the label, or why not.
+ * "yes" (the option that does it). Returns the label, or why not. Only the QUESTION can say it is a small fix: the
+ * person reads that. Every other word the agent writes (scope, next, labels, hints) can only keep it for the person
+ * (2027-01-02: "Deploy it to production?" with "fix the typo" in its scope was answered "Yes").
  */
 export function releaseGoPick(
   spec: ChoiceSpec,
@@ -342,6 +367,7 @@ export function releaseGoPick(
     spec.scope ?? '',
     spec.question ?? '',
     spec.next ?? '',
+    spec.cut ?? '',
     ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
   ]
   const all = parts.join('\n')
@@ -350,7 +376,9 @@ export function releaseGoPick(
       ok: false,
       why: 'the release go does not cover this (another release, scope or a hard class)'
     }
-  if (!SMALL_FIX.test(all)) return { ok: false, why: 'this is not a small fix the release needs' }
+  const risk = goRisk(parts, spec.question ?? '')
+  if (risk) return { ok: false, why: `the release go covers only the small fix, and this question touches ${risk}` }
+  if (!SMALL_FIX.test(spec.question ?? '')) return { ok: false, why: 'this is not a small fix the release needs' }
   const yes = spec.options.filter((o) =>
     /^\s*(?:yes|ok|okay|fix|go ahead|do it|proceed)\b/i.test(o.label)
   )
@@ -416,7 +444,7 @@ export function obviousPick(
       ok: false,
       why: 'the ask touches a risky class and the pick is not a do-nothing option'
     }
-  const q = [spec.question ?? '', spec.scope ?? '', spec.next ?? '']
+  const q = [spec.question ?? '', spec.scope ?? '', spec.next ?? '', spec.cut ?? '']
   for (const t of q) {
     const r = [firstRisk(t), firstRisk(jsonWords(t))].find((x) => x && QUESTION_FLOOR.has(x))
     if (r)
