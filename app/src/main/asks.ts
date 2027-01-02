@@ -177,6 +177,7 @@ function spec(v: unknown): ChoiceSpec | null {
     ...(o.question ? { question: o.question.slice(0, 2000) } : {}),
     ...(o.scope ? { scope: o.scope } : {}),
     ...(o.next ? { next: o.next } : {}),
+    ...(o.unread ? { unread: true } : {}),
     multiple: o.multiple === true,
     options,
     ...(typeof o.agent === 'number' || typeof o.agent === 'string' ? { agent: o.agent } : {}),

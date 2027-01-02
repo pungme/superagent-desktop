@@ -16,7 +16,7 @@
 
 import { wordsLeaveOut } from './close-picks'
 import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
-import { isPlainOrder } from './plain-order'
+import { isMergeQuestion, isPlainOrder } from './plain-order'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -501,9 +501,6 @@ const REPORT_BACK =
   /(?:^|\b(?:and|then)\s+)\s*(?:(?:can|could|will) you\s+)?(?:please\s+)?(?:(?:tell|ping|notify|message|text|show|update)\s+(?:me|us)|let\s+(?:me|us)\s+know)\b(?![^.;\n]*\b(?:before|first|beforehand)\b)[^.;\n]*/gi
 const unlimited = (s: string): string => s.replace(REPORT_BACK, ' ').replace(NO_LIMIT, ' ')
 
-/** About a merge, in any form ("avoid merging it"), not "the merge conflict". */
-const MERGE_TALK =
-  /\bmerg\w*(?![\s-]+(?:conflicts?|requests?|commits?|base|button|tool|queue|rules?|words?)\b)|\blanding\s+(?:it|this|that|them|#\d)|\bpush\w*\b[^.\n]{0,30}\b(?:main|master)\b/i
 /** Longer than any order; it may hold one, and a limit to it, so it counts as unclear. Also keeps the reading quick. */
 const TOO_LONG = 2000
 
@@ -539,8 +536,7 @@ function leavesOut(text: string, agent: string): boolean {
  * of several ("#102 and #103 are ready" / "merge it") nobody can say which, so the person is asked. An order
  * with a limit ("when I say so", "tomorrow", "once the tests pass") is `back` too, and so is "ask me first".
  *
- * A go is given only by a message that is a plain order from end to end (`isPlainOrder`). Any other that speaks
- * of this agent, or of merging without naming another, is `back`.
+ * A go is given only by a message that is a plain order from end to end (`isPlainOrder`).
  */
 function goIn(words: string, ref: string, answers: Answered | undefined, question = false): number | 'back' | null {
   if (words.length > TOO_LONG) return 'back'
@@ -548,14 +544,7 @@ function goIn(words: string, ref: string, answers: Answered | undefined, questio
   if (question || out === 'back') return out
   const isOurs = (x: string): boolean => isAgent(x, ref)
   if (out !== null) return isPlainOrder(words, isOurs) ? out : 'back'
-  // "Close #102", after "merge #102": nothing against it.
-  if (isPlainOrder(words, isOurs, true)) return null
-  const unclear = words.split(/(?<=[.!?;])\s+|\n+/).some((s) => {
-    if (ASKS_ABOUT.test(s) || WONDERS.test(s)) return false
-    const names = agentsIn(s)
-    return names.length ? names.some(isOurs) : MERGE_TALK.test(/\bthen\b/i.test(s) ? s : s.replace(REPORT_BACK, ' '))
-  })
-  return unclear ? 'back' : null
+  return null
 }
 
 /** `goIn`, word by word: whom an order covers, and what plainly takes one back. */
@@ -649,31 +638,41 @@ export interface MergeGo {
  * When the person gave the go to merge THIS agent's work (`ref`: "#796 WD-231"), or null. Read from their last
  * messages in the Conductor: an order to merge, or a pick or a yes to a question that offered it. Stricter
  * than `guardSend`, since here it happens at once: a go for another agent, one that names only others, and a
- * question about a merge are none; "don't merge", "stop", "wait" and "ask me first" take an earlier one back; and a go
- * merges once. `usedAt`: the one the last merge of this agent stood on. `spent`: the loose go other agents
- * were merged on, and how many (2027-01-01, review #912: one "merge it" merged two agents).
+ * question about a merge are none; and a go merges once. Anything the person writes after it takes it back, unless
+ * it is plain too ("thanks", "close #102", "hold #103") or answers another agent's question: a change of mind has no
+ * fixed words ("one moment", "I take that back", "only once Anna has looked", 2027-01-02). `usedAt`: the one the last merge of this agent stood on. `spent`: the loose go other agents
+ * were merged on, and how many (2027-01-01, review #912: one "merge it" merged two agents). `own`: the merge tool's
+ * own question for this agent, which holds its title: a yes to that is one too.
  */
 export function mergeGoOf(
   events: PersonMessage[],
   ref: string,
   usedAt = 0,
-  spent?: { at: number; others: number }
+  spent?: { at: number; others: number },
+  own?: string
 ): MergeGo | null {
+  const ours = (x: string): boolean => isAgent(x, ref)
+  const sameQuestion = (q: string): string => q.replace(/\(\d+ commits?\)/, '').replace(/\s+/g, ' ').replace(/ \?$/, '?').trim()
   const last = events.filter((e) => personWordsOf(e)).slice(-6).reverse()
   for (const e of last) {
     const at = e.at ?? 0
     if (at <= usedAt) return null
     const whose = e.answers ? goOf(e.answers, ref) : 'unsure'
-    if (whose === 'another') continue
     const { answer, quoted } = answerIn(e)
+    const plain = isPlainOrder(answer, ours, true)
+    if (whose === 'another' && (plain || !agentsIn(answer).some(ours))) continue
     let covers = goIn(answer, ref, e.answers)
-    // "Yes", typed: what the question offered.
-    const asked = quoted || (e.answers?.question ?? '')
-    if (covers === null && asked.includes('?') && AFFIRMATION.test(answer) && answer.length <= 200) {
-      // "Yes, tomorrow", "ok once the tests pass".
-      covers = LIMIT.test(unlimited(answer)) ? 'back' : goIn(asked, ref, e.answers, true)
-      const ours = (x: string): boolean => isAgent(x, ref)
-      if (covers !== null && !(agentsIn(answer).every(ours) && isPlainOrder(answer, ours, true))) covers = 'back'
+    if (covers === null) {
+      if (!plain) return null
+      const asked = quoted || (e.answers?.question ?? '')
+      if (asked.includes('?')) {
+        // "Yes", typed or tapped: what the question offered. To any other question it may be a change of mind too.
+        if (!isMergeQuestion(asked, ours) && !(own && sameQuestion(asked) === sameQuestion(own))) return null
+        if (AFFIRMATION.test(answer)) {
+          covers = LIMIT.test(unlimited(answer)) ? 'back' : goIn(asked, ref, e.answers, true)
+          if (covers !== null && !agentsIn(answer).every(ours)) covers = 'back'
+        }
+      }
     }
     if (covers === 'back') return null
     if (covers === null || whose === 'nobody') continue

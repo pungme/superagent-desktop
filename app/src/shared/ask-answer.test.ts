@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { extractAsk, type ChoiceSpec } from './ask-block'
-import { personOnly } from './settle-first'
+import { askBlockOf, parseStatusCall } from './agent-status'
+import { extractAsk, pendingAsk, type ChoiceSpec } from './ask-block'
+import { isStepMenu, personOnly } from './settle-first'
 import {
   allowsFreeText,
   askRisk,
@@ -422,5 +423,56 @@ describe('a field that is JSON shows the same risk as its plain words', () => {
     expect(personOnly(block({ next: 'then\ntap it' }))).toBe(true)
     expect(personOnly(block({ next: { then: 'x\ntap it' } }))).toBe(true)
     expect(personOnly(block({ next: { then: 'x\nrun it' } }))).toBe(false)
+  })
+})
+
+// Note D of the re-check of b09d8538: nested some thousand levels deep, a field took the whole question with it.
+describe('a field nested too deep to read', () => {
+  const ask = (fields: string, hint = '"x"'): string =>
+    `I need you.\n\`\`\`ask\n{${fields}"options":[{"label":"Fix it","hint":${hint}},{"label":"Leave it"}]}\n\`\`\``
+  const deep = (n: number): string => '{"a":'.repeat(n) + '1' + '}'.repeat(n)
+  const list = (n: number): string => '['.repeat(n) + ']'.repeat(n)
+  const reason = 'nothing changes and it can be undone'
+  it.each([300, 2000, 20_000])('%i levels: the field goes, the question stays and is never harmless', (n) => {
+    for (const d of [deep(n), list(n)])
+      for (const [f, text] of [
+        ['scope', ask(`"question":"Which blue?","scope":${d},`)],
+        ['next', ask(`"question":"Which blue?","next":${d},`)],
+        ['plain', ask(`"question":"Which blue?","plain":${d},`)],
+        ['extra', ask(`"question":"Which blue?","extra":${d},"scope":{"v":1.10},`)],
+        ['hint', ask('"question":"Which blue?",', d)],
+        ['question', ask(`"question":${d},`)]
+      ]) {
+        const spec = extractAsk(text)!
+        expect(spec, f).toMatchObject({ unread: true, options: [{ label: 'Fix it' }, { label: 'Leave it' }] })
+        if (f !== 'question') expect(spec.question).toBe('Which blue?')
+        if (f === 'hint') expect(spec.options[0]).not.toHaveProperty('hint')
+        else if (f !== 'extra') expect(spec).not.toHaveProperty(f)
+        // However it is passed on, as text or as the card's own copy.
+        for (const s of [spec, pendingAsk(text)!, extractAsk('```ask\n' + JSON.stringify(spec) + '\n```')!]) {
+          expect(askRisk(s), f).toBeTruthy()
+          for (const pick of ['Fix it', 'Leave it']) expect(obviousPick(s, pick, reason).ok, f).toBe(false)
+          expect(isStepMenu(s)).toBe(false)
+        }
+      }
+  })
+  it('a release go does not cover it, and a risk that can be read keeps its name', () => {
+    const go = "Once I've given a release go, fix small things the release needs without asking"
+    const fix = (extra: string): ChoiceSpec => extractAsk('```ask\n{"question":"Fix the typo?",' + extra + '"options":[{"label":"Yes"},{"label":"No"}]}\n```')!
+    expect(releaseGoPick(fix(''), go).ok).toBe(true)
+    expect(releaseGoPick(fix(`"scope":${deep(3000)},`), go).ok).toBe(false)
+    expect(askRisk(extractAsk(ask(`"question":"Delete the folder?","scope":${deep(3000)},`))!)).toBe('something destructive')
+  })
+  it('a label too deep leaves out that option; ordinary nesting is read as before', () => {
+    const odd = extractAsk('```ask\n{"question":"Which blue?","options":[{"label":' + deep(3000) + '},{"label":"Light"}]}\n```')
+    expect(odd).toMatchObject({ unread: true, options: [{ label: 'Light' }] })
+    const fine = extractAsk(ask(`"question":"Which blue?","scope":${deep(50)},`))!
+    expect(fine.unread).toBeUndefined()
+    // A number in a scope is kept as it was written, so as text.
+    expect(fine.scope).toBe(deep(50).replace('1', '"1"'))
+  })
+  it('the status call keeps it risky too', () => {
+    const call = parseStatusCall({ state: 'needs_you', summary: 's', ask: { question: 'Which blue?', scope: JSON.parse(deep(5000)), options: [{ label: 'A' }, { label: 'B' }] } })!
+    expect(askRisk(extractAsk(askBlockOf(call.ask!))!)).toBeTruthy()
   })
 })
