@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { AgentCpu, parseCpuProcs, type CpuProc } from './agent-cpu'
 
 const p = (pid: number, ppid: number, sec: number, start = 's'): CpuProc => ({ pid, ppid, sec, start })
@@ -74,22 +74,42 @@ describe('what each agent uses of the Mac', () => {
       { pid: 341, ppid: 1, sec: 86400 + 2 * 3600 + 3 * 60 + 4.5, start: 'Fri Jan  1 09:00:01 2027' }
     ])
   })
+  it('asked for the first time it looks twice, and has a number', async () => {
+    let t = 0
+    const m = new AgentCpu(() => new Map([['a', [10]]]), async () => [p(10, 1, (t += 1000) / 2000)], () => t, 1)
+    await m.fresh()
+    expect(m.percent('a')).toBe(50)
+  })
+  /** Against what the system counted for the same process, not against a speed: a busy Mac gives it little, or late. */
   it.runIf(process.platform === 'darwin')('a real process that keeps one core busy, started by another', async () => {
     const child = spawn('/bin/sh', ['-c', 'while :; do :; done & wait'], { detached: true })
+    /** CPU seconds of the two so far, read without the meter. */
+    const used = (): number =>
+      execFileSync('/bin/ps', ['-axo', 'pgid=,cputime='], { encoding: 'utf8' })
+        .split('\n')
+        .map((l) => l.trim().split(/\s+/))
+        .filter(([group]) => Number(group) === child.pid)
+        .reduce((sum, [, time]) => sum + time.split(':').reduce((a, x) => a * 60 + Number(x), 0), 0)
     try {
-      const m = new AgentCpu(() => new Map([['a', [child.pid!]]]), undefined, undefined, 1)
-      await m.fresh()
-      let c = m.percent('a')
-      // On a loaded Mac it may only just have begun.
-      if (!(c! > 10)) {
-        await new Promise((r) => setTimeout(r, 4100))
-        await m.look()
-        c = m.percent('a')
-      }
-      // All of one core, less when the Mac is busy. Its own process alone would be 0.
-      expect(c).toBeGreaterThan(10)
+      let now = 0
+      const m = new AgentCpu(() => new Map([['a', [child.pid!]]]), undefined, () => now, 1)
+      const first = [used(), 0]
+      await m.look()
+      first[1] = used()
+      // However long that takes: two seconds of work.
+      while (used() - first[1] < 2) await new Promise((r) => setTimeout(r, 100))
+      // By the meter's clock ten seconds later: one second of work is ten percent.
+      now = 10_000
+      const second = [used(), 0]
+      await m.look()
+      second[1] = used()
+      const c = m.percent('a')
+      // Both its looks fell between ours. Its own process alone, without the one it started, would be 0.
+      expect(c).toBeGreaterThanOrEqual((second[0] - first[1]) * 10 - 0.1)
+      expect(c).toBeLessThanOrEqual(Math.min(100, (second[1] - first[0]) * 10 + 0.1))
+      expect(c).toBeGreaterThan(19)
     } finally {
       process.kill(-child.pid!, 'SIGKILL')
     }
-  }, 15_000)
+  }, 60_000)
 })
