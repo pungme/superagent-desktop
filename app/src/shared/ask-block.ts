@@ -244,8 +244,7 @@ export function pendingAsk(text: string): ChoiceSpec | null {
   if (ask.scope) {
     const options = ask.options.filter((o) => o && typeof o.label === 'string')
     // The sentence before the block is no part of it, but it says what comes next: the risk checks read it all the same.
-    const cut = [ask.cut, ask.next ? undefined : nextLine(text, ask)].filter(Boolean).join('\n')
-    return { ...ask, multiple: !!ask.multiple, ...(cut ? { cut } : {}), options }
+    return { ...ask, multiple: !!ask.multiple, ...joinCut(ask.cut, ask.next ? undefined : nextLine(text, ask)), options }
   }
   const whole = nextLine(text, ask)
   const next = whole && whole.length > 200 ? whole.slice(0, 197).trimEnd() + '…' : whole
