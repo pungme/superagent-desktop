@@ -73,4 +73,27 @@ describe('words that are not shown, from both sources', () => {
     expect(s.options[0].cut).toContain('delete the folder')
     expect(releaseGoPick(s, GO).ok).toBe(false)
   })
+
+  // Glued on with a plain line break, a JSON text behind another one no longer starts as JSON, and its words are missed.
+  it.each([['deploy it to production', 'a release or deploy'], ['delete the folder', 'something destructive']])('each text stays one of its own, so JSON in any of them is read: %s', (step, risk) => {
+    const json = JSON.stringify({ steps: `x\n${step}` })
+    const options = [{ label: 'Yes, fix it' }, { label: 'No, wait' }]
+    for (const scope of [{}, { scope: 'commit 1a2b3c4' }])
+      for (const [name, text] of [
+        ['the sentence before the block, behind a cut', `Checked.\n\n${json}\n\n${block(ask({ ...scope, cut: 'harmless' }))}`],
+        ['a cut, before the sentence', `All checked.\n\n${block(ask({ ...scope, cut: json }))}`],
+        ['both', `Checked.\n\n${json}\n\n${block(ask({ ...scope, cut: `harmless ${json}` }))}`],
+        ['a hint behind a cut label', block(ask({ ...scope, options: [{ label: 'Yes, fix it ' + long, hint: JSON.stringify({ a: long, steps: `x\n${step}` }) }, options[1]] }))]
+      ]) {
+        const s = pendingAsk(text)!
+        for (const spec of [s, pendingAsk(block(s))!]) {
+          expect(askRisk(spec), name).toBe(risk)
+          expect(releaseGoPick(spec, GO).ok, name).toBe(false)
+          expect(byItself(spec), name).toBe(false)
+          expect(isStepMenu(spec), name).toBe(false)
+          if (name !== 'a hint behind a cut label')
+            expect(selfDecision(spec, { kind: 'obvious', text: 'nothing changes and it can be undone', ref: 'x', pick: 'No, wait' }, facts).ok, name).toBe(false)
+        }
+      }
+  })
 })
