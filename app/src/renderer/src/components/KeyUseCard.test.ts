@@ -80,6 +80,21 @@ describe('the key card', () => {
     expect(button(html, 'key-use-once')).toContain('Show all of the command first')
     expect(button(html, 'key-use-hour')).toContain('Show all of the command first')
   })
+  it('the reason is on the card itself, once, tied to every locked yes, with the button that opens the text', () => {
+    const html = draw(ask(Array.from({ length: 80 }, (_, i) => `word${i}`)))
+    expect(html.match(/See all of it before you allow\./g)).toHaveLength(1)
+    const id = /<span id="([^"]+)"[^>]*data-testid="key-use-gate-why"/.exec(html)![1]
+    for (const b of ['key-use-once', 'key-use-always', 'key-use-hour', 'key-use-more'])
+      expect(button(html, b)).toContain(`aria-describedby="${id}"`)
+    expect(html.match(/data-testid="key-use-more"/g)).toHaveLength(1)
+    expect(button(html, 'key-use-more')).not.toContain('disabled')
+    expect(button(html, 'key-use-deny')).not.toContain('aria-describedby')
+  })
+  it('a command that is whole on the card has no such line', () => {
+    const html = draw(ask(['x.py']))
+    expect(html).not.toContain('key-use-gate')
+    expect(button(html, 'key-use-once')).not.toContain('aria-describedby')
+  })
 })
 
 it('a yes is a press of the mouse: not Return or Space on the button, not a script', () => {

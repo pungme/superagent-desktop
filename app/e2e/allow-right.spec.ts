@@ -66,6 +66,8 @@ test('every card of a chat, Today and the clean-up agent', async () => {
     await page.locator(`.sidebar [data-chat-id="${chat}"], .sidebar [data-root-chat-id="${chat}"]`).first().click()
     const uses = [{ key: 'made-up key', as: 'env' as const, env: 'API_KEY' }]
     const found = [{ argv: ['node', '/p/release.js'], path: '/usr/local/bin/node' }]
+    // Cut short on the card ("why i cant allow here?", 2027-01-02): no yes yet, and the card says why.
+    const long = ['/usr/bin/curl', '-q', '-sS', '--max-time', '20', '--variable', '%STRIPE_KEY', ...Array.from({ length: 40 }, (_, i) => `--data=line-${i}`)]
     const asks: [string, object, RegExp[]][] = [
       ['command', { toolName: 'Bash', kind: 'guardrail', preview: 'git push origin main' }, [/^Deny/, /^Allow for this turn$/, /^Allow\s*⌘/]],
       ['permission', { toolName: 'Bash', kind: 'permission', why: 'A made-up reason.', preview: 'npm run build' }, [/^Deny/, /^Allow\s*⌘/]],
@@ -76,6 +78,16 @@ test('every card of a chat, Today and the clean-up agent', async () => {
           kind: 'login',
           preview: 'Use the key “made-up key” in:\nnode /p/release.js\n\nRuns in /p',
           card: { note: 'n', says: 'Release the next version', always: 'Always note', hour: 'Hour note', short: shortUse(uses, found, '/p', { home: '/Users/x', code: true, always: 'script', hour: true }) }
+        },
+        [/^Deny$/, /^Always allow$/, /^Allow for 1 hour$/, /^Allow once$/]
+      ],
+      [
+        'key-locked',
+        {
+          toolName: 'mcp__cove-browser__run_with_key',
+          kind: 'login',
+          preview: `Use the key “made-up key” in:\n${long.join(' ')}\n\nRuns in an empty folder`,
+          card: { note: 'n', says: 'See which orders are open', always: 'Always note', hour: 'Hour note', short: shortUse([{ key: 'made-up key', as: 'env', env: 'STRIPE_KEY' }], [{ argv: long, path: long[0] }], null, { home: '/Users/x', code: false, always: 'program', hour: true }) }
         },
         [/^Deny$/, /^Always allow$/, /^Allow for 1 hour$/, /^Allow once$/]
       ],
@@ -92,7 +104,19 @@ test('every card of a chat, Today and the clean-up agent', async () => {
       await look(name, card)
       await size(760)
       await yesIsRight(row, words, `${name}, narrow`)
-      if (name === 'key' || name === 'command') await look(`${name}-narrow`, card)
+      if (name.startsWith('key') || name === 'command') await look(`${name}-narrow`, card)
+      if (name.startsWith('key')) {
+        // As narrow as the person's: two rows of two, each answer as wide as the others, Allow once still the last.
+        await card.evaluate((el) => ((el as HTMLElement).style.width = '418px'))
+        await page.waitForTimeout(350)
+        await yesIsRight(row, words, `${name}, two rows`)
+        if (!BEFORE) {
+          const at = await row.locator('button').evaluateAll((l) => l.map((b) => b.getBoundingClientRect()).map((r) => [Math.round(r.width), Math.round(r.top)]))
+          expect(new Set(at.map(([w]) => w)).size).toBe(1)
+          expect([at[0][1], at[2][1]]).toEqual([at[1][1], at[3][1]])
+        }
+        await look(`${name}-two-rows`, card)
+      }
       await size(1440)
       await send('guardrail:resolved', { requestId: name })
       await expect(card).toHaveCount(0)

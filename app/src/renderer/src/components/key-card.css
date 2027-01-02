@@ -309,6 +309,73 @@
 .key-use .easy-guard-actions button {
   padding: 5px 11px;
 }
+/* Why there is no yes yet, right over the answers. As tall without its button, and it keeps that place when it goes:
+   no answer moves at the moment the yes lights up. */
+.key-gate {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 27px;
+  margin-top: 7px;
+  font-size: 12px;
+  line-height: 17px;
+}
+.key-gate-open {
+  flex: none;
+  padding: 4px 11px;
+  border: 1px solid var(--k-soft);
+  border-radius: 8px;
+  background: var(--k-field);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.key-gate-open:hover {
+  background: var(--k-what);
+}
+.key-use .key-gate + .easy-guard-actions {
+  padding-top: 5px;
+}
+/* All four answers on a card too narrow for one row: two and two, as wide as each other. Deny first, Allow once last. */
+.key-card.key-use {
+  container-type: inline-size;
+}
+@container (max-width: 404px) {
+  /* Its words take two lines beside the button. */
+  .key-gate {
+    min-height: 34px;
+  }
+  .key-use .easy-guard-actions:has(.easy-guard-once + .easy-guard-once):not([hidden]) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .easy-guard-actions:has(.easy-guard-once + .easy-guard-once) .easy-guard-spacer {
+    display: none;
+  }
+}
+/* A very low window: the command needs the room. */
+@media (max-height: 560px) {
+  .key-gate {
+    min-height: 21px;
+    margin-top: 3px;
+  }
+  .key-gate-open {
+    padding: 1px 11px;
+  }
+  .key-use .key-what {
+    margin-top: 4px;
+    padding-block: 4px;
+  }
+  .key-use .key-warns p {
+    margin-top: 3px;
+  }
+  .key-use .key-warns p + p {
+    margin-top: 1px;
+  }
+}
 /* The half second a new card takes no yes is not shown as switched off. */
 .key-use.seen .easy-guard-actions button:disabled {
   opacity: 1;

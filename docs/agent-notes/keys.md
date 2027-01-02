@@ -185,3 +185,13 @@ The App Store Connect key of the Builds page is in `own-keys.vault` (`main/own-k
 deletes it; no agent tool sees it. Its text is hidden in what agents read, like the others. A file of its own because an app from before
 writes keys.vault without what it does not know.
 The scrub knows only vaults that were opened: `restoreKeyAsks` opens this one at every start, and a damaged one may not stop that.
+
+## Why there is no yes yet (2027-01-02, "why i cant allow here?")
+
+A command cut short on the card greys every yes until its end was in view, and only a tooltip said so. Now one row right
+over the answers (`.key-gate`) says it: "See all of it before you allow." with the button **Show all of the command**, then
+"Scroll to the end of the command to allow.", then nothing. The button only opens the text: it is no answer and no look at
+the end. It stands on the left, over Deny, and the row keeps its place when its words go, so no Allow lands under the
+pointer. The greyed answers point at the line (`aria-describedby`); opened by a key, the keyboard goes on in the text. Four
+answers on a narrow card stand two and two. In a window under 560 px the row and the gaps are smaller: the command needs
+the room (`decisions-real.spec.ts`, 500 px). Tests `KeyUseCard.dom.test.ts`, `KeyUseCard.test.ts`, `allow-right.spec.ts`.

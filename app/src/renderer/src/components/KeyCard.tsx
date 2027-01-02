@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { GuardrailAsk } from '../../../preload'
 import type { KeyAskView, KeyCheck, KeyItemView, ShortRows } from '../../../shared/keys'
 import { CLICK_HELP, isPointerClick } from '../lib/key-use'
@@ -391,6 +391,12 @@ export function KeyUseCard({
   const [below, setBelow] = useState(false)
   const [settled, setSettled] = useState(false)
   const [help, setHelp] = useState(false)
+  /** The line over the buttons was needed: its place stays when it goes, so nothing moves under the pointer. */
+  const [gated, setGated] = useState(!!short?.cut)
+  const gateId = useId()
+  const scroll = useRef<HTMLDivElement>(null)
+  /** Opened by a key: the button is gone then, and the keyboard goes on in the text it opened. */
+  const byKey = useRef(false)
   const body = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
   const place = useRef<{ x: number; y: number; since: number } | null>(null)
@@ -432,11 +438,16 @@ export function KeyUseCard({
         pre.bottom - 17 >= Math.max(...cut.map((r) => r.top), 0) - 2
       setBelow(!there)
       if (there) setSeen(true)
+      else setGated(true)
     }
     look()
     const t = setInterval(look, 100)
     return () => clearInterval(t)
   }, [seen, whole])
+  useEffect(() => {
+    if (open && byKey.current) scroll.current?.focus({ preventScroll: true })
+    byKey.current = false
+  }, [open])
   const yes = (e: React.MouseEvent, how?: 'always' | 'hour'): void => {
     e.stopPropagation()
     if (!isPointerClick({ isTrusted: e.nativeEvent.isTrusted, detail: e.detail })) {
@@ -478,7 +489,12 @@ export function KeyUseCard({
         {/* The end that must be seen before a yes: with "Runs in …" under the command, that line. */}
         <div className="key-what">
           {/* Opened, everything scrolls in this one box, a whole number of lines tall. */}
-          <div className={open ? 'key-scroll' : undefined} data-testid="key-use-scroll">
+          <div
+            ref={scroll}
+            className={open ? 'key-scroll' : undefined}
+            data-testid="key-use-scroll"
+            {...(open ? { tabIndex: 0, role: 'group', 'aria-label': 'The whole command' } : {})}
+          >
             {!open && short?.rows ? (
               <UseRows rows={short.rows} />
             ) : (
@@ -505,20 +521,19 @@ export function KeyUseCard({
         <div className="key-warns">
           <p className={short.code ? 'code' : ''} data-testid="key-use-warn">
             {short.warn}{' '}
-            <button
-              type="button"
-              className="key-details"
-              aria-expanded={open}
-              data-testid="key-use-more"
-              onClick={(e) => {
-                e.stopPropagation()
-                setOpen(!open)
-              }}
-            >
-              {open ? 'Less' : whole || seen ? 'Details' : 'Show all of the command'}
-            </button>
-            {below && !seen && (
-              <span data-testid="key-use-scroll-hint"> · Scroll to its end to allow.</span>
+            {(whole || seen) && (
+              <button
+                type="button"
+                className="key-details"
+                aria-expanded={open}
+                data-testid="key-use-more"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setOpen(!open)
+                }}
+              >
+                {open ? 'Less' : 'Details'}
+              </button>
             )}
           </p>
           {ask.why && <p data-testid="key-use-why">{ask.why}</p>}
@@ -533,6 +548,30 @@ export function KeyUseCard({
         <p className="key-help" role="status" data-testid="key-use-help">
           {CLICK_HELP}
         </p>
+      )}
+      {/* Why there is no yes yet, and the one step to it. The button only opens the text. It stands on the left, over
+          Deny: never where an Allow is. */}
+      {gated && !answered && (
+        <div className="key-gate" data-testid="key-use-gate">
+          {locked && !whole && (
+            <button
+              type="button"
+              className="key-gate-open"
+              data-testid="key-use-more"
+              aria-describedby={gateId}
+              onClick={(e) => {
+                e.stopPropagation()
+                byKey.current = e.detail === 0
+                setOpen(true)
+              }}
+            >
+              Show all of the command
+            </button>
+          )}
+          <span id={gateId} role="status" data-testid={locked && whole ? 'key-use-scroll-hint' : 'key-use-gate-why'}>
+            {!locked ? '' : whole ? 'Scroll to the end of the command to allow.' : 'See all of it before you allow.'}
+          </span>
+        </div>
       )}
       {answered}
       <div className="easy-guard-actions" ref={bar} hidden={!!answered}>
@@ -557,6 +596,7 @@ export function KeyUseCard({
                   data-testid="key-use-always"
                   disabled={!settled || !seen}
                   title={wait}
+                  aria-describedby={locked ? gateId : undefined}
                   onClick={(e) => yes(e, 'always')}
                 >
                   Always allow
@@ -568,6 +608,7 @@ export function KeyUseCard({
                   data-testid="key-use-hour"
                   disabled={!settled || !seen}
                   title={wait}
+                  aria-describedby={locked ? gateId : undefined}
                   onClick={(e) => yes(e, 'hour')}
                 >
                   Allow for 1 hour
@@ -581,6 +622,7 @@ export function KeyUseCard({
               data-testid="key-use-once"
               disabled={!settled || !seen}
               title={wait}
+                  aria-describedby={locked ? gateId : undefined}
               onClick={(e) => yes(e)}
             >
               Allow once
