@@ -116,6 +116,20 @@ const UNDER_WAY = new RegExp(
 export const isUnderWay = (said: string, isOurs: (agent: string) => boolean): boolean =>
   said.length <= MAX && UNDER_WAY.test(readable(said, isOurs))
 
+const STATE = String.raw`(?:ready|done|finished|merged|landed|in|live|green|red|closed|released|open|running|working|waiting|blocked|stuck|paused|stopped|on hold|in review|up to date|fertig|bereit)`
+/** One whole sentence that only reports on other agents: "#103 is ready.", "Merged #103 into main.", "I will hold #103 until Anna has looked." */
+const OTHERS_ONLY = new RegExp(
+  String.raw`^(?:${OTHERS}(?: (?:is|are|was|were|has been|have been|ist|sind)(?: (?:already|now|still|not|not yet|also|all))* ${STATE}(?: ${MAIN})?| (?:asks?|has a question|have questions|fragt))|(?:(?:i|we) (?:have |just |have just )?|i've )?(?:merged|landed|closed|released|stopped|started|paused) ${OTHERS}(?: ${MAIN})?|(?:(?:i|we) (?:will |am |are )?|i'll |i'm )?(?:hold|holding) ${OTHERS}(?: for now)?(?: (?:until|till) [^,;@–—-]*?)?)[ .!:]*$`,
+  'u'
+)
+
+/** Does a sentence of the Conductor speak of other agents only, and say nothing that puts this one behind them? Else it may ("only #103", "#103 first"). */
+export function isAboutOthers(said: string, isOurs: (agent: string) => boolean): boolean {
+  if (said.length > MAX) return false
+  const text = readable(said.replace(/[*_`]|^\s*[-•]\s+/g, ''), isOurs)
+  return text.includes('@o') && !text.includes('@u') && (OTHERS_ONLY.test(text) || MERGE_QUESTION.test(text))
+}
+
 /**
  * `isOurs`: whether a name ("#102", "WD-231") is the agent asked about. `yes`: the words answer a question that
  * held the order ("ok, and tell me when it is done"), so nothing has to wait for one in them.

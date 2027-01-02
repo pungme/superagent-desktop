@@ -465,6 +465,10 @@ describe('merging needs the person\'s go', () => {
     ['Yes', '```ask\\n{"question":"Hold #N for now","options":[{"label":"Yes"},{"label":"No"}]}\\n```'],
     ['thanks', 'I will hold #N until Anna has looked.'],
     ['hold #99', 'I will hold #N until Anna has looked.|On it.'],
+    ['ok', 'I will merge only #777 for now.'],
+    ['yes', '#777 first, then the rest.'],
+    ['merge #777', 'On hold.'],
+    ['close #778', 'I will hold that one.'],
     ['', 'On it.']
   ])('after the go, "%s" to other words of the Conductor asks again: %s', async (answer, before) => {
     const id = ready('first')

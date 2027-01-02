@@ -17,7 +17,7 @@
 import { wordsLeaveOut } from './close-picks'
 import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
 import { extractAsks, withoutAsk } from './ask-block'
-import { isMergeQuestion, isPlainOrder, isUnderWay, mayAgree } from './plain-order'
+import { isAboutOthers, isMergeQuestion, isPlainOrder, isUnderWay, mayAgree } from './plain-order'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -676,8 +676,10 @@ export function mergeGoOf(
     const plain = isPlainOrder(answer, ours, true)
     // Words that may hold this agent back need a fresh go, whatever the person says to them ("thanks", "hold #103").
     const told = e.told ?? (e.heard ? [e.heard] : [])
-    const held = Math.max(0, ...told.filter((t) => mayHold(t.text, ours, whose === 'another')).map((t) => t.at))
+    const held = Math.max(0, ...told.filter((t) => mayHold(t.text, ours, whose === 'another' ? e.answers?.question : undefined)).map((t) => t.at))
     if (whose === 'another' && (plain || !agentsIn(answer).some(ours))) {
+      // "Yes, only that one for now": the person puts the rest off themselves.
+      if (!plain && /\b(?:only|rest|remaining|others?|nur|andere\w*)\b/i.test(answer)) return null
       doubt = Math.max(doubt, held)
       continue
     }
@@ -724,24 +726,26 @@ const OF_THE_REST =
 
 /**
  * May these words of the Conductor hold this agent's merge back? Told from whom they are about, not from how
- * they say it (2027-01-02: "I will hold #102 until Anna has looked." / "thanks" merged): they name this agent, or
- * a sentence names nobody and so may mean it. Not when they only say it is being done ("On it."), nor when they
- * are about other agents only. `namedOnly`: the person answered another agent's question, only the name counts.
+ * they say it (2027-01-02: "I will hold #102 until Anna has looked." / "thanks" merged). Every sentence has to be
+ * known as harmless: it only says it is being done ("On it."), it only reports on other agents (`isAboutOthers`), or it
+ * is the question of another agent that the person answered (`answered`). Anything else may mean this one too:
+ * "I will merge only #777 for now." / "ok" merged #102 (check of 525e2c67). Never add a wording of a hold here.
  */
-function mayHold(said: string, ours: (agent: string) => boolean, namedOnly: boolean): boolean {
+function mayHold(said: string, ours: (agent: string) => boolean, answered: string | undefined): boolean {
   const blocks = extractAsks(said).map((a) => a as typeof a & { agent?: unknown; ask?: unknown })
   const namesOf = (a: (typeof blocks)[number]): string[] => [
     ...agentsIn(JSON.stringify(a)),
     ...[a.agent, String(a.ask ?? '').split('/')[0]].flatMap((n) => (/^#?\d{1,6}$/.test(String(n ?? '').trim()) ? [`#${String(n).trim().replace('#', '')}`] : []))
   ]
   const prose = withoutAsk(said)
+  const flat = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  const theirs = (s: string): boolean => /\?\W*$/.test(s) && flat(answered ?? '').includes(flat(s)) && !OF_THE_REST.test(s)
   if (isUnderWay(prose, ours) && !blocks.length) return false
   if (agentsIn(said).some(ours) || blocks.some((a) => namesOf(a).some(ours))) return true
-  if (namedOnly) return false
   const sentences = prose.split(/(?<=[.!?;:])\s+|\n+/).filter((s) => /[\p{L}\p{N}]/u.test(s))
   return (
-    sentences.some((s) => !isUnderWay(s, ours) && (!agentsIn(s).length || OF_THE_REST.test(s))) ||
-    blocks.some((a) => !namesOf(a).length)
+    sentences.some((s) => !isUnderWay(s, ours) && !isAboutOthers(s, ours) && !theirs(s)) ||
+    blocks.some((a) => !namesOf(a).length || OF_THE_REST.test(`${a.question ?? ''}\n${a.next ?? ''}`))
   )
 }
 

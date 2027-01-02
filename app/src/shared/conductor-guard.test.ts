@@ -1,3 +1,4 @@
+import { rowsWithAnswers } from '../main/pending-person-messages'
 import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
@@ -454,9 +455,34 @@ describe('the go to merge one agent (mergeGoAt)', () => {
       }
     })
     it.each(NEUTRAL)('"%s" after words that do not: the go stands', (t) => {
-      for (const said of ['On it.', 'On it, merging #102 now.', 'Ok, I am merging #102 into main now.', 'I will hold #103 until Anna has looked.', 'Anna found a bug in #103.',
+      for (const said of ['On it.', 'On it, merging #102 now.', 'Ok, I am merging #102 into main now.', 'I will hold #103 until Anna has looked.', '#103 is ready.', 'Merged #103 into main.', '- **#103** is in review.\n- #104 is done.',
         '#103 asks:\n```ask\n{"question":"Which blue?","agent":103,"options":[{"label":"Light"},{"label":"Dark"}]}\n```'])
         expect(after(row(t, { heard: { text: said, at: 2 } })), said).toEqual({ at: 1, loose: false })
+    })
+    // Finding 1 of the check of 525e2c67: an answer about the other agent passed over these.
+    describe('a hold, or "only the other one", whatever the person answers', () => {
+      const talk = (said: string, answer: string, more: string[] = []): unknown => {
+        const all: [string, string][] = [['user', 'merge #102'], ['assistant', said], ['user', answer], ...more.map((t): [string, string] => ['user', t])]
+        const rows = rowsWithAnswers(all.map(([kind, text], i) => ({ ts: (i + 1) * 1000, data: JSON.stringify({ kind, text }) })))
+        return mergeGoOf(rows.filter((r) => r.d.kind === 'user').map(({ d, at, answers, heard, told }) => ({ text: d.text!, at, answers, heard, told })), REF)
+      }
+      it.each([
+        'I will merge only #777 for now.', '#777 first, then the rest.', 'On hold.', 'I will hold that one.', '#777 is ready. Merge both?', 'Starting with #777.', '#777 has priority.', '#777 is next.', 'I merge #777 today.',
+        'Let me do #777.', 'I take #777 now and look at the sidebar later.', 'Merge only #777 for now?', 'Merge #777 first?', 'I will hold it. Merge #777?', '#777 is ready. The sidebar one waits. Merge #777?',
+        'Nur #777 heute.', '#777 is ready, that one waits.', 'I will hold #777 and the sidebar one.', 'I will hold it.\n```ask\n{"question":"Merge #777?","agent":777,"options":[{"label":"Yes"},{"label":"No"}]}\n```',
+        '```ask\n{"question":"Merge only #777 for now?","agent":777,"options":[{"label":"Yes"},{"label":"No"}]}\n```'
+      ])('%s', (said) => {
+        for (const answer of ['ok', 'yes', 'Yes', 'thanks', '👍', 'merge #777', 'close #778', 'hold #777', 'continue']) {
+          expect(talk(said, answer), answer).toBeNull()
+          expect(talk(said, answer, ['merge #102']), answer).toEqual({ at: 4000, loose: false })
+        }
+      })
+      it.each(['#777 is ready. Merge #777?', 'Merge #777 into main (3 commits)?', '#777 asks: Which blue?', '```ask\n{"question":"Merge #777?","agent":777,"options":[{"label":"Yes"},{"label":"No"}]}\n```'])(
+        "another agent's question leaves the go standing: %s", (said) => expect(talk(said, 'yes')).toEqual({ at: 1000, loose: false })
+      )
+      it('the person puts the rest off in the answer', () => {
+        for (const t of ['yes, only that one for now', 'yes, the others later']) expect(talk('Merge #777?', t), t).toBeNull()
+      })
     })
     it("an answer to another agent's question does not pass over a hold in the same words", () => {
       const light = (text: string): unknown => after(row('Light', { answers: { agent: '#103', question: 'Which blue?', binds: true }, heard: { text, at: 2 } }))
