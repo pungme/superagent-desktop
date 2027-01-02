@@ -457,7 +457,7 @@ describe('Live Activity from the Mac', () => {
     expect(sealWork(key, f).length).toBe(blob.length)
   })
 
-  it.each(['work-activity', 'work-activity-more', 'work-activity-rest', 'work-activity-mac', 'work-activity-cpu', 'work-activity-words', 'work-activity-projects'])(
+  it.each(['work-activity', 'work-activity-more', 'work-activity-rest', 'work-activity-mac', 'work-activity-cpu', 'work-activity-words', 'work-activity-projects', 'work-activity-conductors'])(
     'the fixture the phone opens too: %s',
     (name) => {
       const v = JSON.parse(
@@ -585,7 +585,8 @@ describe('what counts as working', () => {
         count: () => ({ needsYou: 9999, working: 9999, ready: 9999, done: 999, total: 999, chat: uuid(1), request: 'gate-' + uuid(2) }),
         items: () => Array.from({ length: n }, (_, i) => ({ chat: uuid(i), project: uuid(i % projects), title, state: i % 2 ? 'ask' : 'work', done: 999, total: 999 }) as WorkItem),
         needs: () => Array.from({ length: 9 }, (_, i) => ({ chat: uuid(i), project: uuid(i % projects), title, kind: i % 2 ? 'question' : 'permission', at: T }) as WorkNeed),
-        by: () => byProject(new Map(Array.from({ length: projects }, (_, i) => [uuid(i), { n: 9999, q: 9999 }]))),
+        by: () => byProject(new Map(Array.from({ length: projects }, (_, i) => [uuid(i), { n: 9999, q: 9999, d: 9998, t: 9999 }])), () => 99.9),
+        cpuOf: () => 99.9,
         battery: () => ({ percent: 100, pluggedIn: false }),
         cpu: () => 100,
         push: (x) => !!sent.push(x),
@@ -612,6 +613,69 @@ describe('what counts as working', () => {
     console.info('largest', { raw: Math.max(...all.map((x) => x.raw)), push: all[0].push, start: all[0].start, off: off[0] })
     expect(all[0].push).toBeLessThan(4096)
     expect(all[0].start).toBeLessThan(4096)
+  })
+  describe('each Conductor: its steps and its share of the Mac', () => {
+    const agents = [
+      { chatId: 'a', title: 'A', state: 'working', done: 3, total: 7 },
+      { chatId: 'b', title: 'B', state: 'working' }, // keeps no list
+      { chatId: 'c', title: 'C', state: 'needs-you', done: 5, total: 5 },
+      { chatId: 'd', title: 'D', state: 'working', done: 9, total: 4 } // cannot be true
+    ]
+    it('the steps of those that keep a list, and none made up', () => {
+      const by = new Map()
+      const items: WorkItem[] = []
+      countWork(tools(agents, { working: 3 }, [{ chatId: 'c', title: 'C', kind: 'question', at: T }]), items, [], by)
+      expect(byProject(by, () => 12.5).list).toEqual([{ id: 'w', n: 3, q: 1, d: 8, t: 12, c: 12.5 }])
+      // Who waits keeps its list too.
+      expect(items.find((i) => i.chat === 'c')).toMatchObject({ state: 'ask', done: 5, total: 5 })
+      const none = new Map()
+      countWork(tools([agents[1]], { working: 1 }), [], [], none)
+      expect(byProject(none).list).toEqual([{ id: 'w', n: 1, q: 0 }])
+    })
+    const card = (titles: boolean) => {
+      const s = { now: T, c: 10, sent: [] as WorkPush[] }
+      const w = new WorkActivity({
+        count: () => ({ needsYou: 0, working: 2, ready: 0, chat: 'a' }),
+        items: () => ['a', 'b'].map((chat) => ({ chat, project: 'p', title: chat, state: 'work', at: T }) as WorkItem),
+        by: () => byProject(new Map([['p', { n: 2, q: 0, d: 1, t: 4 }]]), () => s.c),
+        battery: () => null,
+        cpu: () => 40,
+        cpuOf: () => s.c,
+        push: (x) => !!s.sent.push(x),
+        paired: () => true,
+        save: () => undefined,
+        now: () => s.now
+      })
+      w.register({ ...phone, titles })
+      const said = (i: number) => openWork(key, (s.sent.at(i)!.payload.aps as unknown as { 'content-state': { sealed: string } })['content-state'].sealed)!
+      return { s, w, said }
+    }
+    it.each([false, true])('two hours of CPU that never rests: not one push more (titles %s)', (titles) => {
+      const pushes = (moves: boolean): number => {
+        const { s, w } = card(titles)
+        for (let t = 0; t < 1440; t++) {
+          s.now += 5000
+          if (moves) s.c = (s.c * 7 + 3) % 100
+          w.look()
+        }
+        return s.sent.length
+      }
+      expect(pushes(true)).toBe(pushes(false))
+    })
+    it('sealed, and gone where nobody would correct it: a start, the last word, before a sleep', () => {
+      const { s, w, said } = card(true)
+      expect(said(0)).toMatchObject({ by: { tap: true, list: [{ c: 10, d: 1, t: 4 }] }, more: { rows: [{ c: 10 }, { c: 10 }] } })
+      expect(JSON.stringify(s.sent)).not.toMatch(/"(by|c|d|t|tap)"/)
+      const start = startPush({ device: 'p1', token: phone.token, env: phone.env, key: phone.key, id: 'k' }, said(0))
+      const first = openWork(key, (start.payload.aps as unknown as { 'content-state': { sealed: string } })['content-state'].sealed)!
+      const end = workPush(phone as never, said(0), 'end', 10)
+      const last = openWork(key, (end.payload.aps as unknown as { 'content-state': { sealed: string } })['content-state'].sealed)!
+      w.leaving()
+      for (const f of [first, last, said(-1)]) {
+        expect(f.by!.list).toEqual([{ id: 'p', n: 2, q: 0, d: 1, t: 4 }])
+        expect(JSON.stringify(f)).not.toContain('"c":')
+      }
+    })
   })
   it('two permissions of one chat are two', () => {
     h.busy = [['solo', 'x']]
@@ -1782,6 +1846,21 @@ describe('on this Mac', () => {
     expect(await facts()).toMatchObject({ working: 1, mac: { cpu: 42 } })
     h.busy = []
     expect((await facts()).mac).not.toHaveProperty('cpu')
+    h.cpu = undefined
+  })
+
+  it('a tap is told every session, an incognito chat never, and no percent where none is known', async () => {
+    h.busy = [['one', 'x'], ['main', 'w'], ['hidden', 'x']]
+    h.secret.add('hidden')
+    h.cpu = 30
+    const got = (await workActivityRpc('activity.sessions', {}, 'p1')) as unknown as { result: Record<string, unknown> }
+    expect(got.result).toMatchObject({ working: 1, needsYou: 0, cpu: 30, projects: [{ id: 'x', n: 1, q: 0 }] })
+    expect(got.result.sessions).toMatchObject([
+      { chat: 'one', project: 'x', title: 'Title of one', state: 'work' },
+      { chat: 'main', project: 'w', title: 'Conductor', main: true }
+    ])
+    expect(JSON.stringify(got)).not.toMatch(/hidden|"c":/)
+    h.busy = []
     h.cpu = undefined
   })
 

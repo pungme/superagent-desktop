@@ -50,22 +50,53 @@ export interface WorkFacts {
 
 /**
  * The projects that matter most, by id: the phone has their pictures and names itself, so neither travels.
- * `n` agents at work, `q` things that wait for the person.
  */
 export interface WorkBy {
-  list: { id: string; n: number; q: number }[]
+  list: WorkProject[]
   /** How many more projects there are. */
   more: number
+  /** This Mac has the list of every session that a tap opens (`activity.sessions`). */
+  tap?: true
 }
+/** One project: what its Conductor has under way. */
+export interface WorkProject {
+  id: string
+  /** Agents at work. */
+  n: number
+  /** Things that wait for the person. */
+  q: number
+  /** Steps done of all, of its agents at work or waiting that keep a list. Absent: none of them does. */
+  d?: number
+  t?: number
+  /** Percent of the whole Mac its agents' and its Conductor's processes use (agent-cpu.ts). Absent: not known. */
+  c?: number
+}
+/** Before the percent is there. */
+export type WorkCounts = Map<string, Omit<WorkProject, 'id'>>
 export const PROJECTS = 4
 
 /** Who waits for the person first, then the busiest, then always the same way round. */
-export function byProject(counts: Map<string, { n: number; q: number }>): WorkBy {
+export function byProject(counts: WorkCounts, cpu: (project: string) => number | undefined = () => undefined): WorkBy {
   const all = [...counts]
     .filter(([, c]) => c.n || c.q)
     .map(([id, c]) => ({ id, ...c }))
     .sort((a, b) => Number(!!b.q) - Number(!!a.q) || b.n - a.n || b.q - a.q || (a.id < b.id ? -1 : 1))
-  return { list: all.slice(0, PROJECTS), more: Math.max(0, all.length - PROJECTS) }
+  const list = all.slice(0, PROJECTS).map((p) => {
+    const c = cpu(p.id)
+    return { ...p, ...(c !== undefined ? { c } : {}) }
+  })
+  return { list, more: Math.max(0, all.length - PROJECTS), tap: true }
+}
+
+/** For a card nobody may correct any more, and for the last word before a sleep: nothing about the computer as it is now. */
+export function withoutComputer(f: WorkFacts): WorkFacts {
+  const plain = <T extends { c?: number }>(l: T[]): T[] => l.map((x) => ({ ...x, c: undefined }))
+  return {
+    ...f,
+    mac: undefined,
+    ...(f.by ? { by: { ...f.by, list: plain(f.by.list) } } : {}),
+    ...(f.more?.rows ? { more: { ...f.more, rows: plain(f.more.rows) } } : {})
+  }
 }
 
 export interface WorkMac {
@@ -128,6 +159,8 @@ export interface WorkRow {
   at?: number
   done?: number
   total?: number
+  /** As a project's. Never a reason to push. */
+  c?: number
 }
 
 /** One agent or chat that works or waits, as the Mac sees it now. Stays on the Mac. */
@@ -238,7 +271,7 @@ export class WorkSpans {
   }
 
   /** `needs`: everything that waits for the person. Without it the items stand for it. */
-  more(needs?: Pick<WorkNeed, 'kind' | 'at'>[]): WorkMore {
+  more(needs?: Pick<WorkNeed, 'kind' | 'at'>[], cpu?: (chat: string) => number | undefined): WorkMore {
     const here = [...this.seen.values()].filter((s) => s.gone === undefined)
     const of = (state: WorkItem['state']): typeof here =>
       here.filter((s) => s.item.state === state).sort((a, b) => a.at - b.at)
@@ -262,15 +295,16 @@ export class WorkSpans {
     const from = Math.max(this.from, now - (here.length ? HOUR : WORK.forgetMs))
     const again = new Set(here.map((s) => s.item.chat))
     const n = [...this.done].filter(([chat, at]) => at >= from && !again.has(chat)).length
-    const row = (s: (typeof here)[number]): WorkRow => ({
+    const row = (s: (typeof here)[number], c = cpu?.(s.item.chat)): WorkRow => ({
       title: short(s.item.title),
       state: s.item.state,
       ...(s.sure ? { at: s.at } : {}),
       ...(s.item.total && s.item.done !== undefined
         ? { done: s.item.done, total: s.item.total }
-        : {})
+        : {}),
+      ...(c !== undefined ? { c } : {})
     })
-    const rows = [...asks, ...work].slice(0, ROWS).map(row)
+    const rows = [...asks, ...work].slice(0, ROWS).map((s) => row(s))
     // At work again: once is enough.
     if (this.last && rows.length < ROWS && !here.some((s) => s.item.chat === this.last!.chat))
       rows.push({ title: short(this.last.title), state: 'done', at: this.last.at })
@@ -298,7 +332,8 @@ const short = (t: string): string => {
 }
 
 /** The summary without what changes by itself as time goes on. */
-const toldOf = (m?: WorkMore): string => JSON.stringify({ ...m, finished: undefined })
+const toldOf = (m?: WorkMore): string =>
+  JSON.stringify({ ...m, finished: undefined, rows: m?.rows?.map((r) => ({ ...r, c: undefined })) })
 
 /** What one phone may be told: titles only by its person's choice. */
 export function forPhone(f: WorkFacts, titles: boolean | undefined): WorkFacts {
@@ -469,7 +504,7 @@ export function workPush(
 ): WorkPush {
   const s = (ms: number): number => Math.floor(ms / 1000)
   // After this nobody corrects the card any more, and it may lie there for half an hour: nothing "online".
-  if (event === 'end') facts = { ...facts, mac: undefined }
+  if (event === 'end') facts = withoutComputer(facts)
   return {
     token: reg.token,
     env: reg.env,
@@ -499,7 +534,7 @@ const SWIFT_EPOCH = 978_307_200
 export function startPush(r: WorkStandby, facts: WorkFacts): WorkPush {
   const s = (ms: number): number => Math.floor(ms / 1000)
   // After a force quit nobody can follow this card: it ends as "Last seen", not as "Mac offline".
-  const first = { ...forPhone(facts, false), mac: undefined }
+  const first = withoutComputer(forPhone(facts, false))
   return {
     token: r.token,
     env: r.env,
@@ -534,6 +569,8 @@ export interface WorkActivityDeps {
   battery?(): WireBattery | null | undefined
   /** How busy the Mac is now, in percent; undefined: not known. */
   cpu?(): number | undefined
+  /** The share of it that is this chat's. */
+  cpuOf?(chat: string): number | undefined
   /** False when it could not leave (no relay link): it is tried again at the next look. */
   push(p: WorkPush): boolean
   /** Still paired? A removed phone hears nothing more. */
@@ -628,7 +665,7 @@ export class WorkActivity {
     const finished = !waits?.waits && this.spans.finished
     return {
       ...c,
-      ...(items ? { more: this.spans.more(this.d.needs?.()) } : {}),
+      ...(items ? { more: this.spans.more(this.d.needs?.(), this.d.cpuOf) } : {}),
       ...this.mac(c.working > 0),
       ...(this.d.by && (c.working || c.needsYou) ? { by: this.d.by() } : {}),
       at: now,
@@ -882,7 +919,7 @@ export class WorkActivity {
       if (!this.d.paired(r.device)) continue
       // What it last knew, not a fresh count: the agents are being stopped as this runs.
       const last = forPhone(r.sent ?? this.facts(), r.titles)
-      const facts: WorkFacts = { ...last, ...this.mac(), at: now, until: now + WORK.freshMs, away: true }
+      const facts: WorkFacts = { ...withoutComputer(last), ...this.mac(), at: now, until: now + WORK.freshMs, away: true }
       if (this.d.push(workPush(r, facts, 'update', 10))) {
         r.sent = facts
         r.sentAt = now

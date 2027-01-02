@@ -8,6 +8,7 @@ import { approvals } from '../pending-approvals'
 import { conductorChangedStamp } from '../util'
 import { freshBattery, latestBattery } from './battery'
 import { connLog } from './conn-log'
+import { AgentCpu } from './agent-cpu'
 import { macCpu } from './cpu'
 import { listDevices } from './devices'
 import { protect, unprotect } from './identity'
@@ -19,6 +20,7 @@ import {
   WORK,
   WorkActivity,
   type WorkCount,
+  type WorkCounts,
   type WorkItem,
   type WorkNeed,
   type WorkPush,
@@ -40,6 +42,37 @@ const SURE_MS = 60_000
 /** An open app draws its own card and asks again within this: until then the CPU is followed for it too. */
 const ASKED_MS = 90_000
 let askedAt = -Infinity
+
+/** Every chat with a process of its own. */
+let roots: () => Map<string, number[]> = () => new Map()
+const agentCpu = new AgentCpu(() => roots())
+/** What a project's Conductor and its agents use together. Undefined as long as one that works cannot be told. */
+function projectCpu(working: WorkItem[]): (project: string) => number | undefined {
+  const all = new Map<string, number | undefined>()
+  const add = (project: string, chat: string, needed: boolean): void => {
+    const c = agentCpu.percent(chat)
+    if (c === undefined && !needed) return
+    const sum = all.has(project) ? all.get(project) : 0
+    all.set(project, c === undefined || sum === undefined ? undefined : sum + c)
+  }
+  const done = new Set<string>()
+  for (const i of working) {
+    if (i.state !== 'work' || done.has(i.chat)) continue
+    done.add(i.chat)
+    add(i.project, i.chat, true)
+  }
+  // Between two turns an agent's processes may run on. Of an incognito chat nothing is said.
+  for (const chatId of roots().keys()) {
+    if (done.has(chatId) || isIncognitoChat(chatId)) continue
+    done.add(chatId)
+    const project = conductorOfWorker(getDb(), chatId)?.workspaceId ?? getChat(chatId)?.workspaceId ?? ''
+    add(project, chatId, false)
+  }
+  return (project) => {
+    const c = all.get(project)
+    return c === undefined ? undefined : Math.min(100, Math.round(c * 10) / 10)
+  }
+}
 
 type ConductorTools = typeof import('../conductor-tools')
 /** Large, and it imports the companion: loaded once, after it. Nothing is counted before. */
@@ -76,13 +109,21 @@ export function countWork(
   /** Filled with everything that waits for the person: as many as `needsYou` says, and what a tap opens. */
   needs: WorkNeed[] = [],
   /** Filled with both numbers by project ('' for chats outside any). */
-  by = new Map<string, { n: number; q: number }>()
+  by: WorkCounts = new Map()
 ): WorkCount {
   const c: WorkCount = { needsYou: 0, working: 0, ready: 0 }
   const add = (project: string, n: number, q: number): void => {
     const c = by.get(project) ?? { n: 0, q: 0 }
-    by.set(project, { n: c.n + n, q: c.q + q })
+    by.set(project, { ...c, n: c.n + n, q: c.q + q })
   }
+  /** One agent's own list. Without one it adds nothing: no step is made up. */
+  const addSteps = (project: string, done?: number, total?: number): void => {
+    if (!total || done === undefined || done < 0 || done > total) return
+    const c = by.get(project) ?? { n: 0, q: 0 }
+    by.set(project, { ...c, d: (c.d ?? 0) + done, t: (c.t ?? 0) + total })
+  }
+  /** Who waits for the person keeps its list too. */
+  const lists = new Map<string, { done?: number; total?: number }>()
   let waits = 0
   let checks = true
   let busy: { chat: string } | undefined
@@ -102,6 +143,8 @@ export function countWork(
       checks &&= !!tools.waitsForChecks?.(p.workspaceId)
     }
     for (const a of tools.agentsAtWork(p.workspaceId)) {
+      addSteps(p.workspaceId, a.done, a.total)
+      lists.set(a.chatId, { done: a.done, total: a.total })
       if (a.state !== 'working') continue
       items.push({
         chat: a.chatId,
@@ -162,6 +205,7 @@ export function countWork(
       project,
       title,
       state: 'ask',
+      ...lists.get(chat),
       ...(kind && kind !== 'signIn' ? { kind } : {}),
       at,
       ...(main ? { main } : {})
@@ -198,8 +242,11 @@ export function startWorkActivity(
   push: (p: WorkPush) => boolean,
   onLink: (f: () => void) => void = () => undefined,
   /** The app is on that phone's screen. */
-  open: (device: string) => boolean = () => false
+  open: (device: string) => boolean = () => false,
+  /** Every chat with an agent of its own running, and that agent's processes. */
+  processes?: () => Map<string, number[]>
 ): void {
+  if (processes) roots = processes
   if (work) return
   kvDel(OLD_KEY)
   conductor = import('../conductor-tools')
@@ -209,18 +256,19 @@ export function startWorkActivity(
   )
   let items: WorkItem[] = []
   let needs: WorkNeed[] = []
-  let by = new Map<string, { n: number; q: number }>()
+  let by: WorkCounts = new Map()
   noteStarted(Date.now())
   const w = (work = new WorkActivity(
     {
       count: () => countWork(tools!, (items = []), (needs = []), (by = new Map())),
       items: () => items,
       needs: () => needs,
-      by: () => byProject(by),
+      by: () => byProject(by, projectCpu(items)),
       finished: (chat, at) => tools!.finishedAt(chat, at),
       push,
       battery: latestBattery,
       cpu: () => macCpu.percent(),
+      cpuOf: (chat) => agentCpu.percent(chat),
       paired: (id) => listDevices().some((d) => d.id === id),
       open,
       save: (regs) => keep(KEY, regs),
@@ -239,7 +287,10 @@ export function startWorkActivity(
     const due = w.startDue()
     if (due && !wasDue) dirty = true
     wasDue = due
-    if (w.active || due || Math.abs(Date.now() - askedAt) < ASKED_MS) macCpu.look()
+    if (w.active || due || Math.abs(Date.now() - askedAt) < ASKED_MS) {
+      macCpu.look()
+      void agentCpu.look()
+    }
     if (!w.active && !due) return
     const s = conductorChangedStamp()
     const now = Date.now()
@@ -333,11 +384,11 @@ export async function workActivityRpc(
   await conductor?.catch(() => undefined)
   if (!work || !tools)
     return { ok: false, error: { code: 'unavailable', message: 'not ready yet' } }
-  if (!['activity.forget', 'activity.standby', 'activity.needs'].includes(method)) await freshBattery().catch(() => undefined)
+  if (!['activity.forget', 'activity.standby', 'activity.needs', 'activity.sessions'].includes(method)) await freshBattery().catch(() => undefined)
   switch (method) {
     case 'activity.facts':
       askedAt = Date.now()
-      await macCpu.fresh()
+      await Promise.all([macCpu.fresh(), agentCpu.fresh()])
       return {
         ok: true,
         result: forPhone(
@@ -350,6 +401,36 @@ export async function workActivityRpc(
       const needs: WorkNeed[] = []
       countWork(tools, [], needs)
       return { ok: true, result: { needs } }
+    }
+    // Every session behind the card's rows, with its steps and its share of the Mac. Over the encrypted link too.
+    case 'activity.sessions': {
+      askedAt = Date.now()
+      await Promise.all([macCpu.fresh(), agentCpu.fresh()])
+      const items: WorkItem[] = []
+      const by: WorkCounts = new Map()
+      const { needsYou, working } = countWork(tools, items, [], by)
+      const cpuOf = projectCpu(items)
+      const mac = macCpu.percent()
+      return {
+        ok: true,
+        result: {
+          at: Date.now(),
+          needsYou,
+          working,
+          ...(mac !== undefined ? { cpu: mac } : {}),
+          projects: [...by].filter(([, c]) => c.n || c.q).map(([id, c]) => ({ id, ...c, c: cpuOf(id) })),
+          sessions: items.map(({ chat, project, title, state, at, done, total, main }) => ({
+            chat,
+            project,
+            title: title.slice(0, 200),
+            state,
+            at,
+            ...(total && done !== undefined && done >= 0 && done <= total ? { done, total } : {}),
+            c: agentCpu.percent(chat),
+            ...(main ? { main } : {})
+          }))
+        }
+      }
     }
     case 'activity.register': {
       const p = registerParams.safeParse(params)

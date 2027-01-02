@@ -17,7 +17,7 @@ import { keepAwakeSetting, shouldStayAwake } from './keep-awake'
 import { browserBus, type BrowserPaneState } from '../browser'
 import { simBus, deviceLabel } from '../simulator'
 import { hookBus } from '../hooks'
-import { listSessions, findSessionByChat, suggestTitle } from '../agent'
+import { agentPidsOf, listSessions, findSessionByChat, suggestTitle } from '../agent'
 import {
   kvGet,
   kvSet,
@@ -226,7 +226,8 @@ export function startCompanion(): void {
   startWorkActivity(
     (p) => relay.push({ ...p }),
     (linked) => relay.on('state', ({ state }) => state === 'connected' && linked()),
-    (device) => [...conns.values()].some((c) => c.presenceActive && c.deviceId === device)
+    (device) => [...conns.values()].some((c) => c.presenceActive && c.deviceId === device),
+    () => new Map(listSessions().flatMap(({ chatId }) => (chatId ? [[chatId, agentPidsOf(chatId)] as const] : [])))
   )
   startReaper()
   // A phone, after its Face ID, let an agent use this Mac: say so here.
