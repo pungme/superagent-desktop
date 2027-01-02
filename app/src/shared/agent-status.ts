@@ -114,7 +114,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
     const gone = cutFrom(
       [a.question, question],
       [a.next, clip(a.next, 200)],
-      ...all.slice(8).map((x): [unknown, undefined] => [x.cut ?? `${x.label}\n${x.hint ?? ''}`, undefined])
+      ...all.slice(8).flatMap((x): [unknown, undefined][] => [[x.label, undefined], [x.hint, undefined], [x.cut, undefined]])
     )
     if (question && options.length) {
       out.ask = {

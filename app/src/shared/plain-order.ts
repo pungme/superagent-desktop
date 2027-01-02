@@ -107,6 +107,15 @@ export function isMergeQuestion(question: string, isOurs: (agent: string) => boo
   return question.length <= MAX && MERGE_QUESTION.test(readable(question, isOurs))
 }
 
+const UNDER_WAY = new RegExp(
+  String.raw`^(?:(?:on it|ok|okay|sure|will do|got it|understood|right away|now|alles klar|mach ich|(?:i am |i'm )?(?:merging|landing) (?:it|@u)(?: now)?(?: ${MAIN})?(?: now)?)(?:[ .,!;:–—-]+|$))+$`,
+  'u'
+)
+
+/** Words of the Conductor that say nothing but "it is being done": "On it, merging #102 now." */
+export const isUnderWay = (said: string, isOurs: (agent: string) => boolean): boolean =>
+  said.length <= MAX && UNDER_WAY.test(readable(said, isOurs))
+
 /**
  * `isOurs`: whether a name ("#102", "WD-231") is the agent asked about. `yes`: the words answer a question that
  * held the order ("ok, and tell me when it is done"), so nothing has to wait for one in them.

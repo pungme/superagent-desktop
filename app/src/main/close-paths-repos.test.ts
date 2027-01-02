@@ -463,18 +463,28 @@ describe('merging needs the person\'s go', () => {
     ['ok', 'I will hold #N until Anna has looked.'],
     ['ok', 'Anna wants to look first.'],
     ['Yes', '```ask\\n{"question":"Hold #N for now","options":[{"label":"Yes"},{"label":"No"}]}\\n```'],
+    ['thanks', 'I will hold #N until Anna has looked.'],
+    ['hold #99', 'I will hold #N until Anna has looked.|On it.'],
     ['', 'On it.']
   ])('after the go, "%s" to other words of the Conductor asks again: %s', async (answer, before) => {
     const id = ready('first')
     const ago = (ms: number): number => Date.now() - ms
     said('main', `merge #${num(id)}`, ago(9_000), 'user')
-    said('main', before.replaceAll('\\n', '\n').replace('#N', `#${num(id)}`), ago(8_000))
+    before.split('|').forEach((t, i) => said('main', t.replaceAll('\\n', '\n').replace('#N', `#${num(id)}`), ago(8_000 - i)))
     if (answer) said('main', answer, ago(7_000), 'user')
     else h.events.get('main')!.push({ kind: 'user', ts: ago(7_000), data: JSON.stringify({ kind: 'user', text: '', images: [{ mediaType: 'image/png', size: 9 }] }) })
     expect(await merge(id)).toMatch(/^Not merged/)
     expect(onMain(id)).toBe(false)
     said('main', `merge #${num(id)}`, ago(6_000), 'user')
     said('main', 'thanks', ago(5_000), 'user')
+    expect(await merge(id)).toMatch(/^Merged/)
+  })
+
+  it.each(['On it.', 'I will hold #99 until Anna has looked.'])('"thanks" after words that do not hold it back keeps the go: %s', async (before) => {
+    const id = ready('first')
+    said('main', `merge #${num(id)}`, Date.now() - 9_000, 'user')
+    said('main', before, Date.now() - 8_000)
+    said('main', 'thanks', Date.now() - 7_000, 'user')
     expect(await merge(id)).toMatch(/^Merged/)
   })
 
