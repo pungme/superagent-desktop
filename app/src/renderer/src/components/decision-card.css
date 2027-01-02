@@ -245,6 +245,9 @@ button.dec-n:hover,
 
 /* The decision itself. */
 .dec-pane {
+  /* What stands in it is placed from it, sliding in or still: without this the browser changes the reference to the
+     whole card the moment the slide ends. */
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;

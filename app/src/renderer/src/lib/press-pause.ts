@@ -38,7 +38,8 @@ export function usePressPause(what: string | null): {
   const [round, setRound] = useState(0)
   const [waiting, setWaiting] = useState(true)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const begin = useCallback(() => {
+  const frame = useRef(0)
+  const count = useCallback(() => {
     readyAt.current = performance.now() + PAUSE_MS
     downAt.current = null
     setWaiting(true)
@@ -46,16 +47,35 @@ export function usePressPause(what: string | null): {
     clearTimeout(timer.current)
     timer.current = setTimeout(() => setWaiting(false), PAUSE_MS)
   }, [])
+  const begin = useCallback(() => {
+    readyAt.current = Infinity
+    setWaiting(true)
+    clearTimeout(timer.current)
+    cancelAnimationFrame(frame.current)
+    // Counted from the frame that shows the card, not from when it was made: a window that hung in between let the
+    // pause run out unseen, and a press counted while the card was still sliding in.
+    frame.current = requestAnimationFrame(count)
+  }, [count])
+  /** Pressed too soon. Before the card was ever shown there is nothing to start again: it counts from there. */
+  const again = useCallback(() => {
+    if (readyAt.current !== Infinity) count()
+  }, [count])
   // Before it is painted: there is no frame in which the new card stands there and takes a press.
   useLayoutEffect(() => {
     if (what) begin()
   }, [what, begin])
-  useEffect(() => () => clearTimeout(timer.current), [])
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+      cancelAnimationFrame(frame.current)
+    },
+    []
+  )
   const ready = useCallback((): boolean => {
     if (performance.now() >= readyAt.current) return true
-    begin()
+    again()
     return false
-  }, [begin])
+  }, [again])
   return {
     waiting,
     round,
@@ -75,7 +95,7 @@ export function usePressPause(what: string | null): {
         if (ok) return
         e.preventDefault()
         e.stopPropagation()
-        begin()
+        again()
       },
       onSubmitCapture: (e) => {
         if (ready()) return

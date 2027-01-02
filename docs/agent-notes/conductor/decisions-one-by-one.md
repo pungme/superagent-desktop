@@ -47,3 +47,11 @@ The person, 2026-12-30: "these things, its always feel double that we ask 2 plac
 card (`IN_DECISION_CARD`, shared/decisions.ts; `shared/one-question.test.ts` refuses a text that has it relayed). A held
 request shows all its commands, on the card, on Today and in the agent's chat (`CommandPreview open`). With text around
 the key, "Runs in …" belongs to the end that must be seen (`data-key-end` on `.key-what`).
+
+**The pause counts from the frame that shows the card (2027-01-02, "the first option moves 37 px").** Measured in every
+frame: on screen no option moved 37 px. `offsetTop` is counted from `.dec-pane` while its slide (a transform) runs and
+from `.dec` after it, 37 px higher up; `.dec-pane` is `position: relative` now, one reference all along. What does move
+is the slide itself, 26 px sideways and 4 px up in 260 ms, inside the 700 ms pause. But the pause counted from the
+card's making: in a window that hung 900 ms just then it was over 15 ms after the card was first seen, with the slide
+still running. `usePressPause` starts it in the first frame, and until then no press counts.
+Test: `e2e/decision-still-real.spec.ts` (COVE_PERF_DATA; every frame, the window hung 0, 500 and 900 ms).
