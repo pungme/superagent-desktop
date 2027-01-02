@@ -71,7 +71,7 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
   }
   const launch = (extra: Record<string, string> = {}): Promise<ElectronApplication> =>
     electron.launch({
-      args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+      args: ['--use-mock-keychain', '--password-store=basic', join(__dirname, '..', 'out', 'main', 'index.js')],
       env: {
         ...process.env,
         COVE_USER_DATA: data,

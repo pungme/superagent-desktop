@@ -12,7 +12,7 @@ test("deleting a project's used chat asks, and Cancel keeps it", async () => {
   const proj = mkdtempSync(join(tmpdir(), 'cove-del-proj-'))
   writeFileSync(join(proj, 'README.md'), '# e2e project\n')
   const app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: ['--use-mock-keychain', '--password-store=basic', join(__dirname, '..', 'out', 'main', 'index.js')],
     env: { ...process.env, COVE_USER_DATA: data, COVE_E2E_PROJECT: proj, NODE_ENV: 'production' }
   })
   try {

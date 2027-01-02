@@ -64,7 +64,7 @@ test('deleting one of two chats in a folder keeps the folder and the other oneâ€
     expect(readFileSync(c.file, 'utf8')).toBe('only here\n')
 
   const app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: ['--use-mock-keychain', '--password-store=basic', join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
       HOME: home,
