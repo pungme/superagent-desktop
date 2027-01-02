@@ -59,7 +59,7 @@ test('real data: the cards, the setting and the list', async () => {
   const entry = join(process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'), 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
   const app = await electron.launch({
-    args: [entry],
+    args: ['--use-mock-keychain', '--password-store=basic', entry],
     env: {
       ...process.env, COVE_E2E_QUIET: '1', COVE_USER_DATA: data, NODE_ENV: 'production', HOME: fake,
       COVE_E2E_CLAUDE_BIN: join(fake, 'claude'), COVE_E2E_CODEX_BIN: join(fake, 'codex'), COVE_E2E_AGY_BIN: join(fake, 'agy'),

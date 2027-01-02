@@ -40,7 +40,9 @@ describe('a technical question in plain words', () => {
   })
 
   it('a block never hands on anything else under that name', () => {
-    for (const plain of [{ a: 1 }, 7, '', null]) expect(extractAsk(block({ ...Q, plain }))).toEqual(Q)
+    for (const plain of ['', null]) expect(extractAsk(block({ ...Q, plain }))).toEqual(Q)
+    // Not shown, but its words are kept for the risk checks.
+    for (const plain of [{ a: 1 }, 7]) expect(extractAsk(block({ ...Q, plain }))).toEqual({ ...Q, cut: JSON.stringify({ plain }) })
     expect(extractAsk(block({ ...Q, plain: 'a\u202eb' }))!.plain).toBe('ab')
   })
 
@@ -81,7 +83,11 @@ describe('a technical question in plain words', () => {
   })
   it('an agent that calls its question harmless changes nothing', () => {
     const said = { ...Q, plain: PLAIN, harmless: true }
-    expect(pendingAsk(block(said))).toEqual(pendingAsk(block({ ...Q, plain: PLAIN })))
+    // Its words are kept for the risk checks (`cut`), where they can only add a risk.
+    const { cut, ...rest } = pendingAsk(block(said))!
+    expect(cut).toBe('{"harmless":true}')
+    expect(rest).toEqual(pendingAsk(block({ ...Q, plain: PLAIN })))
+    expect(askRisk({ ...rest, cut })).toBe(askRisk(rest))
     const c = parseStatusCall({ state: 'needs_you', summary: 's', ask: said })!
     expect(c.ask).not.toHaveProperty('harmless')
   })

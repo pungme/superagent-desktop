@@ -465,6 +465,14 @@ describe('merging needs the person\'s go', () => {
     ['Yes', '```ask\\n{"question":"Hold #N for now","options":[{"label":"Yes"},{"label":"No"}]}\\n```'],
     ['thanks', 'I will hold #N until Anna has looked.'],
     ['hold #99', 'I will hold #N until Anna has looked.|On it.'],
+    ['ok', 'I will merge only #777 for now.'],
+    ['yes', '#777 first, then the rest.'],
+    ['merge #777', 'On hold.'],
+    ['close #778', 'I will hold that one.'],
+    ['thanks', 'I will hold #777 until Anna has looked at both.'],
+    ['Yes', '```ask\\n{"question":"Merge #777 into main?","scope":{"header2":"parked"},"options":[{"label":"Yes","hint":"header-parked-v2"},{"label":"No"}]}\\n```'],
+    ['yes', 'Merge #777 and wait with the header agent?'],
+    ['Yes', '```ask\\n{"question":"Merge #777 into main?","scope":"the header one waits","options":[{"label":"Yes"},{"label":"No"}]}\\n```'],
     ['', 'On it.']
   ])('after the go, "%s" to other words of the Conductor asks again: %s', async (answer, before) => {
     const id = ready('first')

@@ -17,7 +17,7 @@
 import { wordsLeaveOut } from './close-picks'
 import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
 import { extractAsks, withoutAsk } from './ask-block'
-import { isMergeQuestion, isPlainOrder, isUnderWay, mayAgree } from './plain-order'
+import { isAboutOthers, isMergeQuestion, isPlainBlockText, isPlainNo, isPlainOrder, isUnderWay, mayAgree } from './plain-order'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -43,6 +43,9 @@ const DELETE = 'deleting data'
  * in a list ("cut, tag or publish a release") or a narrative ("six agents … cut a release") is not.
  */
 const LEAD = String.raw`(?:^|(?<=^\s*(?:[-*•]|\d+[.)])\s+)|(?<=[.!?:;,(]\s*)|(?<=\b(?:then|and|please|now|to|also|just|so|first|next|finally|can you|could you|you|it should|you should|you must|you'll|go ahead and)\s+))`
+
+/** Every strict pattern starts with a word. Looked at first, or `LEAD` reads a long run of spaces again at each of them (20,000 took most of a minute). */
+const STARTS = String.raw`(?=\w)`
 
 /** Strict patterns: an act asked for, not a word mentioned. */
 const RAW: [RegExp, string][] = [
@@ -134,7 +137,7 @@ const RAW: [RegExp, string][] = [
 
 /** Every strict pattern, anchored where an instruction can start (case-insensitive, multi-line). */
 const STRICT: [RegExp, string][] = [
-  ...RAW.map(([re, what]): [RegExp, string] => [new RegExp(LEAD + re.source, 'im'), what]),
+  ...RAW.map(([re, what]): [RegExp, string] => [new RegExp(STARTS + LEAD + re.source, 'im'), what]),
   // SQL is a request wherever it stands.
   [/\bDELETE FROM\b|\bDROP (?:TABLE|DATABASE)\b|\bTRUNCATE TABLE\b/, DELETE]
 ]
@@ -676,8 +679,13 @@ export function mergeGoOf(
     const plain = isPlainOrder(answer, ours, true)
     // Words that may hold this agent back need a fresh go, whatever the person says to them ("thanks", "hold #103").
     const told = e.told ?? (e.heard ? [e.heard] : [])
-    const held = Math.max(0, ...told.filter((t) => mayHold(t.text, ours, whose === 'another')).map((t) => t.at))
+    const held = Math.max(0, ...told.filter((t) => mayHold(t.text, ours, whose === 'another' ? e.answers?.question : undefined)).map((t) => t.at))
     if (whose === 'another' && (plain || !agentsIn(answer).some(ours))) {
+      // Anything but a plain answer may put the rest off: "Yes, only that one", or the button "Header waits" (also on an older card).
+      if (!plain && !isPlainNo(answer)) return null
+      // "Merge #777 and wait with the header agent?" / "yes", also on an older card.
+      const question = e.answers?.question ?? ''
+      if (plain && question && mayHold(question, ours, question)) return null
       doubt = Math.max(doubt, held)
       continue
     }
@@ -724,26 +732,36 @@ const OF_THE_REST =
 
 /**
  * May these words of the Conductor hold this agent's merge back? Told from whom they are about, not from how
- * they say it (2027-01-02: "I will hold #102 until Anna has looked." / "thanks" merged): they name this agent, or
- * a sentence names nobody and so may mean it. Not when they only say it is being done ("On it."), nor when they
- * are about other agents only. `namedOnly`: the person answered another agent's question, only the name counts.
+ * they say it (2027-01-02: "I will hold #102 until Anna has looked." / "thanks" merged). Every sentence has to be
+ * known as harmless: it only says it is being done ("On it."), it only reports on other agents (`isAboutOthers`), or it
+ * is a plain merge question of another agent that the person answered (`answered`). An ask block is read whole, by the same rule. Anything else may mean this one too:
+ * "I will merge only #777 for now." / "ok" merged #102 (check of 525e2c67). Never add a wording of a hold here.
  */
-function mayHold(said: string, ours: (agent: string) => boolean, namedOnly: boolean): boolean {
+function mayHold(said: string, ours: (agent: string) => boolean, answered: string | undefined): boolean {
   const blocks = extractAsks(said).map((a) => a as typeof a & { agent?: unknown; ask?: unknown })
-  const namesOf = (a: (typeof blocks)[number]): string[] => [
-    ...agentsIn(JSON.stringify(a)),
-    ...[a.agent, String(a.ask ?? '').split('/')[0]].flatMap((n) => (/^#?\d{1,6}$/.test(String(n ?? '').trim()) ? [`#${String(n).trim().replace('#', '')}`] : []))
-  ]
   const prose = withoutAsk(said)
   if (isUnderWay(prose, ours) && !blocks.length) return false
-  if (agentsIn(said).some(ours) || blocks.some((a) => namesOf(a).some(ours))) return true
-  if (namedOnly) return false
-  const sentences = prose.split(/(?<=[.!?;:])\s+|\n+/).filter((s) => /[\p{L}\p{N}]/u.test(s))
+  if (agentsIn(said).some(ours)) return true
+  const flat = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  const harmless = (s: string, theirs: boolean): boolean =>
+    isUnderWay(s, ours) || (!OF_THE_REST.test(s) && (isAboutOthers(s, ours) || (theirs && isMergeQuestion(s, ours))))
   return (
-    sentences.some((s) => !isUnderWay(s, ours) && (!agentsIn(s).length || OF_THE_REST.test(s))) ||
-    blocks.some((a) => !namesOf(a).length)
+    sentencesOf(prose).some((s) => !harmless(s, flat(answered ?? '').includes(flat(s)))) ||
+    blocks.some((a) => {
+      const { question, options, agent, ask, multiple: _multiple, ...rest } = a
+      const owners = [agent, String(ask ?? '').split('/')[0]].flatMap((n) => /^#?(\d{1,6})$/.exec(String(n ?? '').trim())?.[1] ?? []).map((n) => `#${n}`)
+      if (owners.some(ours) || !(owners.length || agentsIn(JSON.stringify(a)).length)) return true
+      // All of it is read, as strictly as a sentence: a scope, a hint or a button can hold the rest back too.
+      const more = [...Object.values(rest), ...options.flatMap((o) => Object.values(o))].filter((v) => v != null && v !== '')
+      return (
+        sentencesOf(question ?? '').some((s) => !harmless(s, true)) ||
+        more.some((v) => typeof v !== 'string' || sentencesOf(v).some((s) => !harmless(s, true) && (OF_THE_REST.test(s) || !isPlainBlockText(s, ours))))
+      )
+    })
   )
 }
+
+const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?;:])\s+|\n+/).filter((s) => /[\p{L}\p{N}]/u.test(s))
 
 /** Do the Conductor's words end on this question, or hold it as an ask block? Not "Merge #102? Not today." */
 function holds(said: string, question: string): boolean {

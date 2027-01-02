@@ -2,7 +2,8 @@
  * A technical question in plain words (2027-01-01, "Summarise the decision to be made if its technical please").
  * The agent that asks writes it itself, as `plain` in its ask block: it knows what the choice means. The decision
  * card shows it first and ALWAYS the question as it was written under it. It is the agent's text, never
- * Superagent's, and information only: nothing reads it to answer, sort, name or judge a question.
+ * Superagent's, and information only: nothing reads it to answer, sort or name a question. The risk checks read it
+ * too, and it can only add a risk: a harmless summary never makes a risky question harmless.
  */
 import type { ChoiceSpec } from './ask-block'
 
@@ -23,7 +24,7 @@ function cutWhole(t: string, max: number): string {
 
 /**
  * The summary as it may be shown: one run of plain text with no control, invisible or direction-turning characters, and
- * at most PLAIN_MAX long; undefined when there is none. `parseChoiceSpec` and the card both read it with this.
+ * at most PLAIN_MAX long; undefined when there is none. `textSpec` and the card both read it with this.
  */
 export function plainOf(spec: { plain?: unknown; question?: unknown } | null | undefined): string | undefined {
   if (typeof spec?.plain !== 'string') return undefined
