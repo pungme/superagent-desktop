@@ -1,0 +1,32 @@
+{
+  "note": "A start push as the Mac sends it (made-up key and token). superagent-ios has a copy.",
+  "machineId": "mac-1",
+  "key": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+  "facts": {
+    "needsYou": 0,
+    "working": 2,
+    "ready": 1,
+    "chat": "chat-1",
+    "since": 1899999940000,
+    "at": 1900000000000,
+    "until": 1900000600000
+  },
+  "aps": {
+    "timestamp": 1900000000,
+    "event": "start",
+    "content-state": {
+      "sealed": "J9F2YbgwJO7B1ajuZlsR8pgC8FdltpC1iPBLQRp61iZDHZjf/DDg0Kj2cvX6uIB/dDc3pegVp/hm5UHSihcr1UJj5e2tThueKAqpWqDdsG3/GzE9w04gV+Ol380Sfz9LFuJv3QwIR2Km408/4EgPnoJYbBB7Oum/2YXg/i7d7vLRfxIA4Hu36HLs6K+T1K/DegVipdXxREaFqttx+AeDvx492/aUp6RVZyDwHB7inuKC5rvtn66QQbdu/NXVnlWYLzyYaA9pC+uHSwWJxrvzOACbMLglUugYaqlNOJPa/vdaGPeerSiaUajTh9Adjnunm9OdSildvnK34qhdmqxO2H337MoV0iPy4I0QNFrhiqQnPU10SoHHh1fCJ8E="
+    },
+    "stale-date": 1900000600,
+    "attributes-type": "WorkActivityAttributes",
+    "attributes": {
+      "ready": "start-key-1",
+      "startedAt": 921692800
+    },
+    "input-push-token": 1,
+    "alert": {
+      "title": "Superagent",
+      "body": "Open for the latest"
+    }
+  }
+}

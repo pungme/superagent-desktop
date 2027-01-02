@@ -859,7 +859,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const phone = new FakePhone(secret)
     await phone.connect()
     phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
-    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { workActivity: 1 } })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { workActivity: 2 } })
     const ask = async (method: string, params: unknown): Promise<ServerFrame> => {
       phone.send({ t: 'req', id: method, method, params })
       return phone.until((x) => x.t === 'res' && x.id === method)
@@ -1858,7 +1858,13 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await near.until((f) => f.t === 'draft')
     near.inbox.length = 0
     const kept = h.devices.get('iphone-1')!
+    const start = { token: 'ef'.repeat(40), env: 'production', id: 'k1', key: Buffer.alloc(32, 9).toString('base64') }
+    near.send({ t: 'req', id: 'wait', method: 'activity.standby', params: start })
+    expect(await near.until((f) => f.t === 'res' && f.id === 'wait')).toMatchObject({ ok: true })
+    expect(h.kv.get('companion.workActivityStart')).toBeTruthy()
+    near.inbox.length = 0
     revokePhone('iphone-1')
+    expect(h.kv.get('companion.workActivityStart')).toBe('') // the key of its next card, too
     // What happens on the Mac from now on is not told to it, and what it says is not heard.
     const before = h.sent.length
     h.agentBus.emit('user', {

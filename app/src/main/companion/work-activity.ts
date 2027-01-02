@@ -11,7 +11,7 @@ import type { WireBattery } from '../../shared/companion-protocol'
  *
  *   blob = base64( nonce(12, random) ‖ ciphertext ‖ tag(16) )   AES-256-GCM, AAD "sa-activity"
  *
- * Only counts, times, the Mac's battery and the ids a tap opens are in it: never a question or a command, and an agent's
+ * Only counts, times, the Mac's battery, project ids and the ids a tap opens are in it: never a question or a command, and an agent's
  * title only for a phone whose person turned titles on for the card (`titles` at registration).
  * The Swift side is Shared/WorkActivityAttributes.swift; both suites open the same fixture.
  */
@@ -44,11 +44,38 @@ export interface WorkFacts {
    * online until `until`: the last word on a card (`end`) leaves it out. An older phone ignores it.
    */
   mac?: WorkMac
+  /** Where the agents run and where somebody waits, as they add up to the two numbers above. Never a reason to push. */
+  by?: WorkBy
+}
+
+/**
+ * The projects that matter most, by id: the phone has their pictures and names itself, so neither travels.
+ * `n` agents at work, `q` things that wait for the person.
+ */
+export interface WorkBy {
+  list: { id: string; n: number; q: number }[]
+  /** How many more projects there are. */
+  more: number
+}
+export const PROJECTS = 4
+
+/** Who waits for the person first, then the busiest, then always the same way round. */
+export function byProject(counts: Map<string, { n: number; q: number }>): WorkBy {
+  const all = [...counts]
+    .filter(([, c]) => c.n || c.q)
+    .map(([id, c]) => ({ id, ...c }))
+    .sort((a, b) => Number(!!b.q) - Number(!!a.q) || b.n - a.n || b.q - a.q || (a.id < b.id ? -1 : 1))
+  return { list: all.slice(0, PROJECTS), more: Math.max(0, all.length - PROJECTS) }
 }
 
 export interface WorkMac {
   /** Absent: this Mac has none, or it was not read lately. */
   battery?: WireBattery
+  /**
+   * How busy it is, all cores together, 0 to 100: the average of the half minute before `at`. Only while something
+   * runs. It is never a reason to push: it goes along with what is sent anyway.
+   */
+  cpu?: number
 }
 
 /** At this percent without a charger the work may soon stop. The phone says "low" from the same number. */
@@ -77,12 +104,20 @@ export interface WorkMore {
   /** What waits for the person, when every one of them is known. */
   questions?: number
   permissions?: number
+  /** Accounts to sign in to again. With one of these the two above stay away: they would not add up to `needsYou`. */
+  signIns?: number
   /** Since when the first of them waits (ms). Absent when not known. */
   asked?: number
   /** Since when the one that is longest at work runs (ms). Absent when not known. */
   longest?: number
   /** When an agent last finished (ms): ready or done, or an ordinary chat whose turn ended by itself. */
   last?: number
+  /**
+   * How many agents and chats finished since `from` (ms), each once and only if it is not at work again. While something
+   * runs that is the last hour, or less when nobody watched for so long; when all is over, everything since the card's
+   * Mac began to watch. Never a reason to push.
+   */
+  finished?: { n: number; from: number }
   /** The few that matter most, only for a phone with titles on. */
   rows?: WorkRow[]
 }
@@ -110,7 +145,23 @@ export interface WorkItem {
   main?: true
 }
 
+/** One thing the person has to do, from the same list a tap opens. Stays on the Mac until a tap asks for it. */
+export interface WorkNeed {
+  chat: string
+  project: string
+  title: string
+  kind?: 'question' | 'permission' | 'signIn'
+  at?: number
+  /** As the phone's list of decisions names it. */
+  id?: string
+  request?: string
+  main?: true
+  /** A chat of its own, in no Conductor's list. */
+  plain?: true
+}
+
 export const ROWS = 3
+const HOUR = 3600_000
 const TITLE = 60
 
 /** Follows who works and who waits from look to look: since when, and who finished last. */
@@ -118,6 +169,9 @@ export class WorkSpans {
   /** `sure`: the time is known, not just that of the first look after a while. */
   private seen = new Map<string, { item: WorkItem; at: number; sure: boolean; gone?: number }>()
   private last: { at: number; chat: string; title: string } | undefined
+  /** Who finished when, since `from`. */
+  private done = new Map<string, number>()
+  private from = 0
   private looked: number | undefined
   /** How the last work of this stretch ended; several in one look count as one. */
   private ended: { at: number; chats: string[]; main: boolean; ok: boolean } | undefined
@@ -131,6 +185,8 @@ export class WorkSpans {
       this.seen.clear()
       this.last = undefined
       this.ended = undefined
+      this.done.clear()
+      this.from = now
     }
     // Work begins after a rest: how the time before ended says nothing about it.
     if (items.length && !this.seen.size) this.ended = undefined
@@ -152,6 +208,8 @@ export class WorkSpans {
       this.seen.delete(chat)
       // Off the list is also who waits for CI, was stopped or was closed.
       const ok = finished(chat, s.gone)
+      // The Conductor's own turns end all the time.
+      if (ok && s.item.state === 'work' && !s.item.main) this.done.set(chat, s.gone)
       if (ok && s.item.state === 'work' && s.gone >= (this.last?.at ?? 0))
         this.last = { at: s.gone, chat, title: s.item.title }
       this.end(chat, s.gone, !!s.item.main, ok)
@@ -179,7 +237,8 @@ export class WorkSpans {
     return !this.seen.size && !!this.ended?.ok
   }
 
-  more(): WorkMore {
+  /** `needs`: everything that waits for the person. Without it the items stand for it. */
+  more(needs?: Pick<WorkNeed, 'kind' | 'at'>[]): WorkMore {
     const here = [...this.seen.values()].filter((s) => s.gone === undefined)
     const of = (state: WorkItem['state']): typeof here =>
       here.filter((s) => s.item.state === state).sort((a, b) => a.at - b.at)
@@ -188,11 +247,21 @@ export class WorkSpans {
     // The first of them is only known when each one's time is.
     const first = (l: typeof here): number | undefined =>
       l.length && l.every((s) => s.sure) ? l[0].at : undefined
-    const asked = first(asks)
+    const waits: Pick<WorkNeed, 'kind' | 'at'>[] =
+      needs ?? asks.map((s) => ({ kind: s.item.kind, at: s.sure ? s.at : undefined }))
+    const asked =
+      waits.length && waits.every((n) => n.at !== undefined)
+        ? Math.min(...waits.map((n) => n.at!))
+        : undefined
     const longest = first(work)
-    const kinds = (k: WorkItem['kind']): number => asks.filter((s) => s.item.kind === k).length
+    const kinds = (k: WorkNeed['kind']): number => waits.filter((n) => n.kind === k).length
     const questions = kinds('question')
     const permissions = kinds('permission')
+    const signIns = kinds('signIn')
+    const now = this.looked ?? 0
+    const from = Math.max(this.from, now - (here.length ? HOUR : WORK.forgetMs))
+    const again = new Set(here.map((s) => s.item.chat))
+    const n = [...this.done].filter(([chat, at]) => at >= from && !again.has(chat)).length
     const row = (s: (typeof here)[number]): WorkRow => ({
       title: short(s.item.title),
       state: s.item.state,
@@ -207,16 +276,19 @@ export class WorkSpans {
       rows.push({ title: short(this.last.title), state: 'done', at: this.last.at })
     return {
       projects: new Set(work.map((s) => s.item.project).filter(Boolean)).size,
-      ...(asks.length && questions + permissions === asks.length ? { questions, permissions } : {}),
+      ...(waits.length && questions + permissions === waits.length ? { questions, permissions } : {}),
+      ...(signIns ? { signIns } : {}),
       ...(asked !== undefined ? { asked } : {}),
       ...(longest !== undefined ? { longest } : {}),
       ...(this.last ? { last: this.last.at } : {}),
+      ...(n ? { finished: { n, from } } : {}),
       rows
     }
   }
 }
 const short = (t: string): string => {
-  const c = [...t.replace(/\s+/g, ' ').trim()]
+  // Control characters and halves of a pair take six bytes each in JSON, and show nothing.
+  const c = [...t.replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim()]
   return c.length > TITLE
     ? c
         .slice(0, TITLE - 1)
@@ -224,6 +296,9 @@ const short = (t: string): string => {
         .trimEnd() + '…'
     : c.join('')
 }
+
+/** The summary without what changes by itself as time goes on. */
+const toldOf = (m?: WorkMore): string => JSON.stringify({ ...m, finished: undefined })
 
 /** What one phone may be told: titles only by its person's choice. */
 export function forPhone(f: WorkFacts, titles: boolean | undefined): WorkFacts {
@@ -252,14 +327,53 @@ export interface WorkRegistration {
   titles?: boolean
 }
 
+/**
+ * A phone whose app is closed and that wants a card when work begins (ActivityKit's push-to-start).
+ * A start push carries the card's attributes in the clear, so they never hold the key: the phone makes it
+ * beforehand, gives it here over the encrypted link, and keeps it where its card can read it. The push names `id`.
+ */
+export interface WorkStandby {
+  device: string
+  /** The push-to-start token: not a card's address. */
+  token: string
+  env: 'production' | 'sandbox'
+  /** What the phone calls the key. */
+  id: string
+  /** base64, 32 bytes */
+  key: string
+  /**
+   * A card that may be on the phone and whose address is not here, since then (ms): started by a push that nobody
+   * answered yet, or by the app just before it was left. Until it is heard of there is no other start.
+   */
+  card?: number
+  /** The person swiped the card of this run of work away (its `since`): no push brings it back. */
+  hold?: number
+  /** When the Mac first heard of that swipe (ms). */
+  heldAt?: number
+  /** No start before this (ms). */
+  quiet?: number
+  /** When the phone last spoke of it (ms). */
+  heard?: number
+}
+
+/** The same, and what only counts while Superagent runs. */
+type Waiting = WorkStandby & {
+  /** When the app was last on that phone's screen. */
+  seen?: number
+  /** A start of ours nobody answered yet; `again`: it was the second try. */
+  sent?: { at: number; again: boolean }
+}
+
 const AAD = Buffer.from('sa-activity', 'utf8')
 const PAD = 256
 /** With the summary: one size for one agent and for forty, and far below the 4 KB Apple allows. */
 const MORE_PAD = 1024
+/** With agents' titles (`rows`, also an empty list): they and the projects differ by more than a kilobyte. */
+const TITLES_PAD = 2048
 
 export function sealWork(key: Buffer, facts: WorkFacts, nonce: Buffer = randomBytes(12)): string {
   const raw = Buffer.from(JSON.stringify(facts), 'utf8')
-  const pad = facts.more ? MORE_PAD : PAD
+  const pad = facts.more?.rows ? TITLES_PAD : facts.more ? MORE_PAD : PAD
   const pt = Buffer.concat([
     raw,
     Buffer.alloc(Math.ceil(raw.length / pad) * pad - raw.length, 0x20)
@@ -310,6 +424,19 @@ export const WORK = {
   forgetMs: 8 * 3600_000,
   /** So the Mac ends it before that, with words that stay true on a card nothing can change any more. */
   endMs: 8 * 3600_000 - 5 * 60_000,
+  /** iOS has a budget for starts of its own (not documented; about ten in a row were reported). */
+  startGapMs: 10 * 60_000,
+  /**
+   * A card nobody answered for: eight hours until iOS ends it, four more until iOS takes it off the Lock Screen.
+   * After a force quit the app is not woken, so nobody could take the old one away.
+   */
+  unheardMs: 12 * 3600_000,
+  /** A phone that has not spoken for this long was perhaps removed while this Mac was off: no more starts for it. */
+  standbyMs: 3 * 24 * 3600_000,
+  /** How long a swipe counts when the work it was about has lost its name: `since` is new after a restart. */
+  holdMs: 2 * 3600_000,
+  /** Between the last word on a card after eight hours and the start of the next: pushes may overtake each other. */
+  againMs: 30_000,
   /** What left this shortly before a new relay link may have gone into the dead one. */
   lostMs: 2 * 60_000,
   /** A link that comes and goes repeats nothing more often than this. */
@@ -336,7 +463,9 @@ export function workPush(
   reg: WorkRegistration,
   facts: WorkFacts,
   event: 'update' | 'end',
-  priority: 5 | 10
+  priority: 5 | 10,
+  /** With `end`: off the Lock Screen at once, another card follows. */
+  replaced = false
 ): WorkPush {
   const s = (ms: number): number => Math.floor(ms / 1000)
   // After this nobody corrects the card any more, and it may lie there for half an hour: nothing "online".
@@ -352,7 +481,40 @@ export function workPush(
         event,
         'content-state': { sealed: sealWork(Buffer.from(reg.key, 'base64'), facts) },
         'stale-date': s(Math.max(facts.until, facts.at)),
-        ...(event === 'end' ? { 'dismissal-date': s(facts.at + WORK.keepEndedMs) } : {})
+        ...(event === 'end'
+          ? { 'dismissal-date': s(replaced ? facts.at - 60_000 : facts.at + WORK.keepEndedMs) }
+          : {})
+      }
+    }
+  }
+}
+
+/** Swift's default coding of a Date: seconds since 2001. */
+const SWIFT_EPOCH = 978_307_200
+
+/**
+ * The push that puts a card on the phone. Apple wants the attributes and an alert with it. Readable in it: that a
+ * card starts, times, and the name of a key. The alert says the same whatever runs, and makes no sound.
+ */
+export function startPush(r: WorkStandby, facts: WorkFacts): WorkPush {
+  const s = (ms: number): number => Math.floor(ms / 1000)
+  // After a force quit nobody can follow this card: it ends as "Last seen", not as "Mac offline".
+  const first = { ...forPhone(facts, false), mac: undefined }
+  return {
+    token: r.token,
+    env: r.env,
+    pushType: 'liveactivity',
+    priority: 10,
+    payload: {
+      aps: {
+        timestamp: s(facts.at),
+        event: 'start',
+        'content-state': { sealed: sealWork(Buffer.from(r.key, 'base64'), first) },
+        'stale-date': s(facts.until),
+        'attributes-type': 'WorkActivityAttributes',
+        attributes: { ready: r.id, startedAt: s(facts.at) - SWIFT_EPOCH },
+        'input-push-token': 1,
+        alert: { title: 'Superagent', body: 'Open for the latest' }
       }
     }
   }
@@ -362,15 +524,24 @@ export interface WorkActivityDeps {
   count(): WorkCount
   /** Who works and who waits, as of the last count(). */
   items?(): WorkItem[]
+  /** Everything that waits for the person, as of the last count(). */
+  needs?(): WorkNeed[]
+  /** Both by project, as of the last count(). */
+  by?(): WorkBy
   /** This chat stopped working then: did it finish (and not wait, fail, or get stopped or closed)? */
   finished?(chat: string, at: number): boolean
   /** The Mac's battery now; null: it has none; undefined: not known. Without this nothing is said of the Mac. */
   battery?(): WireBattery | null | undefined
+  /** How busy the Mac is now, in percent; undefined: not known. */
+  cpu?(): number | undefined
   /** False when it could not leave (no relay link): it is tried again at the next look. */
   push(p: WorkPush): boolean
   /** Still paired? A removed phone hears nothing more. */
   paired(device: string): boolean
+  /** The app is on this phone's screen: it starts its own card. */
+  open?(device: string): boolean
   save(regs: WorkRegistration[]): void
+  saveStandby?(regs: WorkStandby[]): void
   now?(): number
 }
 
@@ -380,6 +551,9 @@ export class WorkActivity {
     string,
     WorkRegistration & { sent?: WorkFacts; sentAt?: number; unsure?: boolean }
   >()
+  private waitingPhones = new Map<string, Waiting>()
+  /** When this run of Superagent began: a `since` from before it means nothing any more. */
+  private born: number
   private spans = new WorkSpans()
   private since: number | undefined
   private idleSince: number | undefined
@@ -396,27 +570,39 @@ export class WorkActivity {
 
   constructor(
     private d: WorkActivityDeps,
-    saved: WorkRegistration[] = []
+    saved: WorkRegistration[] = [],
+    standby: WorkStandby[] = []
   ) {
     this.now = d.now ?? Date.now
     for (const r of saved) this.regs.set(r.device, { ...r })
+    this.born = this.now()
+    for (const r of standby) if (d.paired(r.device)) this.waitingPhones.set(r.device, { ...r })
+    if (standby.length) this.saveStandby()
     // Just started: the agents that were cut off are only now being sent on.
-    if (saved.length) this.jumped()
+    if (saved.length || standby.length) this.jumped()
   }
 
   get active(): boolean {
     return this.regs.size > 0
   }
 
-  private mac(): Pick<WorkFacts, 'mac'> {
+  private mac(working = false): Pick<WorkFacts, 'mac'> {
     if (!this.d.battery) return {}
     const battery = this.d.battery()
-    return { mac: battery ? { battery } : {} }
+    const cpu = working ? this.d.cpu?.() : undefined
+    return { mac: { ...(battery ? { battery } : {}), ...(cpu !== undefined ? { cpu } : {}) } }
+  }
+
+  /** The clock was set back: a beginning or an end in the future is none. */
+  private notAhead(now: number): void {
+    if (this.since !== undefined && this.since > now) this.since = now
+    if (this.idleSince !== undefined && this.idleSince > now) this.idleSince = now
   }
 
   /** Something runs (or stopped): keeps "since when", card or not. */
   note(running: boolean): void {
     const now = this.now()
+    this.notAhead(now)
     if (running) {
       if (this.idleSince !== undefined && now - this.idleSince >= WORK.settleMs)
         this.since = undefined
@@ -442,8 +628,9 @@ export class WorkActivity {
     const finished = !waits?.waits && this.spans.finished
     return {
       ...c,
-      ...(items ? { more: this.spans.more() } : {}),
-      ...this.mac(),
+      ...(items ? { more: this.spans.more(this.d.needs?.()) } : {}),
+      ...this.mac(c.working > 0),
+      ...(this.d.by && (c.working || c.needsYou) ? { by: this.d.by() } : {}),
       at: now,
       until: now + WORK.freshMs,
       ...(c.working > 0 && this.since !== undefined ? { since: this.since } : {}),
@@ -464,6 +651,14 @@ export class WorkActivity {
   }
 
   register(r: Omit<WorkRegistration, 'at'>): void {
+    // The card is heard of: the next start is free once this one is over.
+    const waits = this.waitingPhones.get(r.device)
+    if (waits) {
+      delete waits.card
+      delete waits.sent
+      waits.heard = this.now()
+      this.saveStandby()
+    }
     const old = this.regs.get(r.device)
     // The phone says it again at every sync: the same card keeps its place.
     if (old && old.token === r.token && old.key === r.key && old.env === r.env) {
@@ -482,8 +677,111 @@ export class WorkActivity {
     this.look()
   }
 
-  /** Without a token: whatever card this phone had. With one: only that card. */
-  forget(device: string, token?: string): void {
+  /** The phone wants a card when work begins. It says this at every sync, and whether a card is there now. */
+  standby(r: WorkStandby): void {
+    if (!this.d.paired(r.device)) return
+    const now = this.now()
+    const old = this.waitingPhones.get(r.device)
+    this.waitingPhones.set(r.device, {
+      ...r,
+      // One that is followed already is not missing: its end is known here.
+      card:
+        r.card === undefined || this.regs.has(r.device) ? undefined : Math.min(r.card, now),
+      ...(old?.quiet !== undefined ? { quiet: old.quiet } : {}),
+      // The same swipe told again is not a new one.
+      ...(r.hold !== undefined
+        ? { heldAt: old?.hold === r.hold ? (old.heldAt ?? now) : now }
+        : {}),
+      heard: now,
+      // It speaks, so its app runs: a card it just started may not have its address yet.
+      seen: now
+    })
+    this.saveStandby()
+  }
+
+  /** Is there a phone to start a card on now? Asked every few seconds, so nothing is counted for it. */
+  startDue(): boolean {
+    return this.toStart().length > 0
+  }
+
+  /** The card of the work that runs now was swiped away. */
+  private held(r: WorkStandby, since = this.since): boolean {
+    if (r.hold === undefined) return false
+    if (r.hold === since) return true
+    // Swiped before a restart: it may well be the same work, so time decides.
+    return r.hold < this.born && this.now() - (r.heldAt ?? 0) < WORK.holdMs
+  }
+
+  /** Forgets phones that fell silent, and times that a clock set back has left in the future. */
+  private tidy(now: number): void {
+    if (this.awakeFrom > now + WORK.awakeMs) this.awakeFrom = 0
+    this.notAhead(now)
+    let changed = false
+    for (const r of [...this.waitingPhones.values()]) {
+      if (now - (r.heard ?? 0) >= WORK.standbyMs) {
+        this.waitingPhones.delete(r.device)
+        changed = true
+        continue
+      }
+      for (const k of ['heard', 'heldAt', 'card', 'seen'] as const) {
+        if (r[k] === undefined || r[k] <= now) continue
+        r[k] = now
+        changed = true
+      }
+      if (r.quiet !== undefined && r.quiet > now + WORK.startGapMs) {
+        delete r.quiet
+        changed = true
+      }
+    }
+    if (changed) this.saveStandby()
+  }
+
+  private toStart(): Waiting[] {
+    const now = this.now()
+    this.tidy(now)
+    const open = new Set<string>()
+    for (const r of this.waitingPhones.values()) {
+      if (!this.d.open?.(r.device)) continue
+      r.seen = now
+      open.add(r.device)
+    }
+    if (this.asleep || now < this.awakeFrom) return []
+    // Something runs, for longer than a short turn.
+    if (this.since === undefined || this.idleSince !== undefined) return []
+    if (now - this.since < WORK.settleMs) return []
+    const due: Waiting[] = []
+    for (const r of [...this.waitingPhones.values()]) {
+      if (this.regs.has(r.device) || open.has(r.device) || this.held(r)) continue
+      if (r.card !== undefined && now - r.card < WORK.unheardMs) continue
+      if (now - (r.seen ?? 0) < WORK.settleMs || now < (r.quiet ?? 0)) continue
+      if (this.d.paired(r.device)) due.push(r)
+      else this.forget(r.device, undefined, true)
+    }
+    return due
+  }
+
+  /** True when a start could not leave. */
+  private startCards(known?: WorkFacts): boolean {
+    let again = false
+    for (const r of this.toStart()) {
+      const facts = (known ??= this.facts())
+      // The count has the last word: what runs may only wait for the person.
+      if (!facts.working || this.held(r, facts.since)) continue
+      if (!this.d.push(startPush(r, facts))) {
+        again = true
+        continue
+      }
+      r.card = facts.at
+      r.sent = { at: facts.at, again: r.sent !== undefined }
+      r.quiet = facts.at + WORK.startGapMs
+      this.saveStandby()
+    }
+    return again
+  }
+
+  /** Without a token: whatever card this phone had. With one: only that card. `all`: and no new one either. */
+  forget(device: string, token?: string, all = false): void {
+    if (all && this.waitingPhones.delete(device)) this.saveStandby()
     const r = this.regs.get(device)
     if (!r || (token && r.token !== token)) return
     this.regs.delete(device)
@@ -492,7 +790,7 @@ export class WorkActivity {
 
   /** True when something is still to be said: look again soon. */
   look(): boolean {
-    if (!this.regs.size || this.asleep) return false
+    if (this.asleep || (!this.regs.size && !this.startDue())) return false
     const now = this.now()
     if (now < this.awakeFrom) return true
     let again = false
@@ -510,10 +808,14 @@ export class WorkActivity {
       const idleFor = facts.finishedAt === undefined ? 0 : now - facts.finishedAt
       if (age >= WORK.endMs) {
         const done = phase === 'finished' && idleFor >= WORK.settleMs
+        const waits = this.waitingPhones.get(r.device)
+        // Work goes on and the next card can be started from here: the two do not lie there together.
+        const next = !!waits && facts.working > 0 && !this.held(waits, facts.since)
         // `until: 0`: over on any clock, so the card reads "Last seen" from the start.
-        if (this.d.push(workPush(r, done ? facts : { ...facts, until: 0 }, 'end', 10)))
+        if (this.d.push(workPush(r, done ? facts : { ...facts, until: 0 }, 'end', 10, next))) {
+          if (next) waits.quiet = now + WORK.againMs
           this.forget(r.device)
-        else again = true
+        } else again = true
         continue
       }
       if (
@@ -549,7 +851,7 @@ export class WorkActivity {
         )
       // "Finished" or "Nothing running", and who waits: the words at the top, so like a number.
       const rested = !!r.sent && JSON.stringify(r.sent.rest) !== JSON.stringify(facts.rest)
-      const told = !!r.sent && JSON.stringify(r.sent.more) !== JSON.stringify(facts.more)
+      const told = !!r.sent && toldOf(r.sent.more) !== toldOf(facts.more)
       // The charger in or out, or running low. At priority 5: no budget, and every later word carries it too.
       const power = !!r.sent && powerOf(r.sent) !== powerOf(facts)
       if (
@@ -568,7 +870,7 @@ export class WorkActivity {
         r.unsure = false
       } else again = true
     }
-    return again
+    return this.startCards(all) || again
   }
 
   /** The Mac sleeps or Superagent quits: say so now, there is no later. */
@@ -598,6 +900,15 @@ export class WorkActivity {
   /** The relay link is new. After a sleep the first words went into the old, dead one: say them again. */
   linked(): void {
     const now = this.now()
+    // A start may have gone there too: free for one more, after the usual gap. If the first did arrive, the
+    // phone has answered by then.
+    let freed = false
+    for (const r of this.waitingPhones.values()) {
+      if (!r.sent || r.sent.again || r.card !== r.sent.at || now - r.sent.at >= WORK.lostMs) continue
+      delete r.card
+      freed = true
+    }
+    if (freed) this.saveStandby()
     if (now - this.linkedAt < WORK.relinkGapMs) return
     this.linkedAt = now
     for (const r of this.regs.values())
@@ -621,5 +932,28 @@ export class WorkActivity {
         ...(titles ? { titles } : {})
       }))
     )
+  }
+
+  /** The phone repeats itself at every sync: only what changed is written, and that it spoke once an hour. */
+  private savedStandby = ''
+  private saveStandby(): void {
+    const all: WorkStandby[] = [...this.waitingPhones.values()].map(
+      ({ device, token, env, id, key, card, hold, heldAt, quiet, heard }) => ({
+        device,
+        token,
+        env,
+        id,
+        key,
+        ...(card !== undefined ? { card } : {}),
+        ...(hold !== undefined ? { hold, heldAt } : {}),
+        ...(quiet !== undefined ? { quiet } : {}),
+        heard
+      })
+    )
+    const hour = (ms = 0): number => Math.floor(ms / 3600_000)
+    const text = JSON.stringify(all.map((r) => ({ ...r, heard: hour(r.heard) })))
+    if (text === this.savedStandby) return
+    this.savedStandby = text
+    this.d.saveStandby?.(all)
   }
 }

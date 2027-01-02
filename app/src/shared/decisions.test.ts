@@ -286,22 +286,29 @@ describe('what the Live Activity counts', () => {
 
   it.each(['waiting', 'idle', 'done', 'later'] as const)('a question of an agent marked %s, not by the person', (state) => {
     const all = [s(1, state, asks)]
-    expect(needsPerson(decisionFeed('main', all), all, never)).toEqual([{ chatId: 'c1' }])
+    expect(needsPerson(decisionFeed('main', all), all, never)).toMatchObject([{ chatId: 'c1', title: 'Agent 1', kind: 'question', at: 5 }])
   })
   it('not one of an agent the person put on Later, though it stands in the list', () => {
     const all = [s(1, 'later', asks), s(2, 'waiting', asks)]
     const f = decisionFeed('main', all)
     expect(phoneFeed(f).open).toHaveLength(2)
-    expect(needsPerson(f, all, (c) => c === 'c1')).toEqual([{ chatId: 'c2' }])
+    expect(needsPerson(f, all, (c) => c === 'c1').map((n) => n.chatId)).toEqual(['c2'])
   })
   it('the Conductor’s own question, every request with its id, and what stands still first', () => {
     const approval = { requestId: 'r1', toolName: 'Bash', preview: 'git push' }
     const all = [s(1, 'needs-you', asks), s(2, 'needs-you', { approval })]
     const f = decisionFeed('main', all, { ask: ask('Start the next one?'), at: 9 })
-    expect(needsPerson(f, all, never)).toEqual([{ chatId: 'c2', request: 'r1' }, { chatId: 'c1' }, { chatId: 'main' }])
+    const got = needsPerson(f, all, never)
+    expect(got).toMatchObject([
+      { chatId: 'c2', request: 'r1', kind: 'permission' },
+      { chatId: 'c1', kind: 'question' },
+      { chatId: 'main', kind: 'question', at: 9, main: true }
+    ])
+    // A tap finds them by the names the phone's list has.
+    expect(got.map((n) => n.id)).toEqual(phoneFeed(f).open.map((d) => d.id))
   })
   it('an agent that needs the person for something the list does not hold (a sign-in) counts as before', () => {
     const all = [s(1, 'needs-you', { signIn: { accountId: 'a', provider: 'claude', who: 'x', since: 1, chatId: 'c1' } }), s(2, 'done')]
-    expect(needsPerson(decisionFeed('main', all), all, never)).toEqual([{ chatId: 'c1' }])
+    expect(needsPerson(decisionFeed('main', all), all, never)).toEqual([{ chatId: 'c1', title: 'Agent 1', kind: 'signIn', at: 1 }])
   })
 })

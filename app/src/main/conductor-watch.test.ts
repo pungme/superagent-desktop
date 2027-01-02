@@ -93,7 +93,7 @@ describe('conductor: what the workers say without being asked', () => {
     expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'working' }])
     hookBus.emit('approval', { requestId: 'r1', sessionId: 'wk', toolName: 'Run', preview: 'Run: ls' })
     expect(agentsAtWork('w1')).toMatchObject([{ chatId: 'wk', state: 'needs-you', request: 'r1' }])
-    expect(needsThePerson('w1')).toEqual([{ chatId: 'wk', request: 'r1' }])
+    expect(needsThePerson('w1')).toMatchObject([{ chatId: 'wk', request: 'r1', kind: 'permission', at: promptSince('wk') }])
     expect(promptSince('wk')).toBeGreaterThan(Date.now() - 5000)
     hookBus.emit('approval-end', { requestId: 'r1' })
     expect(promptSince('wk')).toBeUndefined()

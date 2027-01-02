@@ -206,21 +206,53 @@ export function phoneFeed(feed: DecisionFeed): PhoneDecisions {
  * "finished" while a question is there. Left out on purpose: the question of an agent the PERSON put on Later (`later`):
  * they said "not now", and the Lock Screen keeps to it; the list still has it. A Later, Waiting or Not finished that the
  * Conductor or Superagent set is not theirs, and counts. An agent that needs the person for something the list does not
- * hold (an expired sign-in) counts too.
+ * hold (an expired sign-in) counts too. Each with what it is and since when, so the number and its parts come from this
+ * one list.
  */
 export function needsPerson(
   feed: DecisionFeed,
-  sessions: readonly Pick<ConductorSession, 'chatId' | 'state'>[],
+  sessions: readonly Pick<ConductorSession, 'chatId' | 'state' | 'title' | 'signIn'>[],
   later: (chatId: string) => boolean
-): { chatId: string; request?: string }[] {
+): PersonNeed[] {
   const listed = phoneFeed(feed).open
   const rest = sessions.filter((s) => s.state === 'needs-you' && !listed.some((d) => d.chatId === s.chatId))
   return [
     ...listed
       .filter((d) => !later(d.chatId))
-      .map((d) => ({ chatId: d.chatId, ...(d.approval ? { request: d.approval.requestId } : {}) })),
-    ...rest.map((s) => ({ chatId: s.chatId }))
+      .map((d): PersonNeed => {
+        const at = d.approval ? d.updatedAt : d.askAt
+        return {
+          chatId: d.chatId,
+          title: d.title,
+          id: d.id,
+          kind: d.approval ? 'permission' : 'question',
+          ...(d.approval ? { request: d.approval.requestId } : {}),
+          ...(at ? { at } : {}),
+          ...(d.main ? { main: true as const } : {})
+        }
+      }),
+    ...rest.map(
+      (s): PersonNeed => ({
+        chatId: s.chatId,
+        title: s.title,
+        ...(s.signIn ? { kind: 'signIn' as const, at: s.signIn.since } : {})
+      })
+    )
   ]
+}
+
+/** One thing that waits for the person. */
+export interface PersonNeed {
+  chatId: string
+  title: string
+  /** As the phone's list has it; absent for what the list does not hold. */
+  id?: string
+  kind?: 'question' | 'permission' | 'signIn'
+  request?: string
+  /** Since when, where that is known (ms). */
+  at?: number
+  /** The Conductor's own. */
+  main?: true
 }
 
 /** How a decision ended. `by`: here (this window), a phone, or nobody (it went away). */

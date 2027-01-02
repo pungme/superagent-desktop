@@ -296,7 +296,7 @@ import { keepRunCost, watchRunCosts } from './keep-run-cost'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
-import { PendingApprovals, type PendingApproval } from './pending-approvals'
+import { approvals, type PendingApproval } from './pending-approvals'
 import { accountForChat, isLimitReply, listAccounts, pickedByHand, accountSets, setFollowProbe } from './accounts'
 import { saidOfAnother, tookBack } from '../shared/person-intent'
 import { countSet } from './session-fields'
@@ -3052,9 +3052,6 @@ export async function considerCombined(
     // a check that cannot be asked for is asked at the next finish
   }
 }
-
-/** The permission prompts really waiting for the person (pending-approvals.ts). */
-const approvals = new PendingApprovals()
 
 /** The first sentence of a reply, without Markdown, as the one-line summary. */
 export function summaryOf(text: string): string {
@@ -9981,7 +9978,7 @@ import { jobFollowUps, staleTitleLines, taskKey, TASK_FOLLOWUPS_KEY, TITLE_ACK_K
 import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
-import { answerLine, answerWords, decisionFeed, didNotCount, type AnswerHow, isKeyTool, needsPerson, phoneFeed, type DecisionFeed, type PhoneDecisions } from '../shared/decisions'
+import { answerLine, answerWords, decisionFeed, didNotCount, type AnswerHow, isKeyTool, needsPerson, phoneFeed, type DecisionFeed, type PersonNeed, type PhoneDecisions } from '../shared/decisions'
 import { asksQuickReview, FULL_REVIEW_HINT, QUICK_SWITCH_TEXT, quickReviewNote } from '../shared/quick-review'
 import { PASSED_ON } from '../shared/quick-reply'
 import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
@@ -10103,7 +10100,10 @@ export function phoneDecisionsFor(workspaceId: string, state: ConductorState): P
 }
 
 /** Since when a chat's first open prompt waits (ms). */
-export const promptSince = (chatId: string): number | undefined => approvals.allOf(chatId)[0]?.at
+export const promptSince = (chatId: string): number | undefined => promptsOf(chatId)[0]?.at
+/** Every open prompt of a chat, the first one first. */
+export const promptsOf = (chatId: string): { request: string; at: number }[] =>
+  approvals.allOf(chatId).map((a) => ({ request: a.requestId, at: a.at }))
 
 /** Every agent that waits here waits for CI or a review, by the short reason its card gives. */
 export function waitsForChecks(workspaceId: string): boolean {
@@ -10138,9 +10138,6 @@ export function agentsAtWork(
   title: string
   state: AgentState
   request?: string
-  kind?: 'question' | 'permission'
-  /** Since when the person is waited for, where that is known (ms). */
-  askedAt?: number
   done?: number
   total?: number
 }[] {
@@ -10148,17 +10145,12 @@ export function agentsAtWork(
     const state = stateOfRow(r)
     if (state !== 'needs-you' && state !== 'working') return []
     const p = progress.progressOf(workspaceId, r.chatId, state)
-    const needs = state === 'needs-you'
-    const prompt = needs ? approvals.allOf(r.chatId)[0] : undefined
-    const asks = needs && !prompt && pendingAskOf(r.chatId) !== undefined
     return [
       {
         chatId: r.chatId,
         title: r.title,
         state,
         request: approvals.latest(r.chatId)?.requestId,
-        kind: prompt ? 'permission' : asks ? 'question' : undefined,
-        askedAt: prompt?.at ?? (asks ? askEntry(r.chatId).askAt : undefined),
         done: p?.done,
         total: p?.total
       }
@@ -10170,7 +10162,7 @@ export function agentsAtWork(
  * What needs the person in a project, for the Live Activity: what the phone's list holds (shared/decisions.ts
  * `needsPerson`), read without git or transcripts, as `agentsAtWork` is.
  */
-export function needsThePerson(workspaceId: string): { chatId: string; request?: string }[] {
+export function needsThePerson(workspaceId: string): PersonNeed[] {
   const info = getConductor(getDb(), workspaceId)
   if (!info) return []
   const later = new Set<string>()

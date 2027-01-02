@@ -451,7 +451,7 @@ export interface WireMachine {
    * `prompts.examples`. A phone with the hello cap 'prompts' hears `{t:'prompts', rev}` on a change.
    */
   promptLibrary?: number
-  /** 1: `activity.facts`, `activity.register`, `activity.forget` (main/companion/work-activity.ts). */
+  /** 1: `activity.facts`, `activity.register`, `activity.forget` (main/companion/work-activity.ts). 2: also `activity.standby`, a card started by a push, and `activity.forget` with `all`. */
   workActivity?: number
   /**
    * What this Mac answers of each phone work package (main/companion/<name>-rpc.ts), each with a
