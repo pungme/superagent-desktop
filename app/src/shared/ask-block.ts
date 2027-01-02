@@ -113,14 +113,18 @@ const ESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t:
  * The words in a field that is JSON (`fieldText`), for a check that looks for words: there a line break is the letters
  * \n stuck to the next word ("build\ndelete"), and marks or a code name's joints stand between others. Read IN ADDITION
  * to the field as it is, never instead: it only finds more. '' for a field that is plain words. Never shown or compared.
+ * Also JSON in the middle of a sentence, and a piece of it that kept only its escapes.
  */
 export function jsonWords(text: string | undefined): string {
   if (text?.includes(GAP)) return [jsonIn(text), ...text.split(GAP).map(jsonIn)].filter(Boolean).join('\n')
   return jsonIn(text)
 }
 
+/** A field that is JSON, or holds some: a bracket with a value behind it, or the letters of an escape. */
+const HOLDS_JSON = /^\s*[{[]|[{[]\s*(?:\\*"|[{[]|-?\d|true\b|false\b|null\b)|\\(?:[bfnrt]|u[\da-fA-F]{4})/
+
 function jsonIn(text: string | undefined): string {
-  if (!text || !/^\s*[{[]/.test(text)) return ''
+  if (!text || !HOLDS_JSON.test(text)) return ''
   const forms: string[] = []
   // A text inside may be JSON itself, escaped once more.
   for (let t = text, level = 0; level < 4; level++) {
@@ -128,7 +132,9 @@ function jsonIn(text: string | undefined): string {
       hex ? String.fromCharCode(parseInt(hex, 16)) : (ESCAPES[c!] ?? c!)
     )
     const bare = read.replace(/[\s"{}[\],:]+/g, ' ')
-    forms.push(read, bare, bare.replace(/_+/g, ' ').replace(/(\p{Ll}|\d)(?=\p{Lu})/gu, '$1 '))
+    // git_push, autoDeploy; then also changeTheDNSSettings and cut215.
+    const names = bare.replace(/_+/g, ' ').replace(/(\p{Ll}|\d)(?=\p{Lu})/gu, '$1 ')
+    forms.push(read, bare, names, names.replace(/(\p{Lu})(?=\p{Lu}\p{Ll})/gu, '$1 ').replace(/(\p{L})(?=\d)/gu, '$1 '))
     if (read === t) break
     t = read
   }

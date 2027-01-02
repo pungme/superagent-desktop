@@ -42,7 +42,7 @@ export interface StatusAsk {
   next?: string
   /** A technical question in plain words (shared/ask-plain.ts). */
   plain?: string
-  /** A field was nested too deep to read (`ChoiceSpec.unread`). */
+  /** A field was no text, or nested too deep to read (`ChoiceSpec.unread`). */
   unread?: true
 }
 
@@ -75,7 +75,8 @@ export function isStatusTool(name: string | undefined): boolean {
 const clip = (s: unknown, n: number): string =>
   typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : ''
 
-/** A call's input, checked and trimmed; null when it is not one. */
+/** A call's input, checked and trimmed; null when it is not one. A stored call is read with it once more (`statusOfRow`),
+ *  so what the first reading noted (`cut`, `unread`) is kept. */
 export function parseStatusCall(input: unknown): AgentStatusCall | null {
   if (!input || typeof input !== 'object') return null
   const o = input as Record<string, unknown>
@@ -91,6 +92,16 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
   if (o.withdraw_ask === true) out.withdraw_ask = true
   const a = o.ask as Record<string, unknown> | undefined
   if (a && typeof a === 'object' && Array.isArray(a.options)) {
+    // A field that is no text is not shown here: the question then says that not all of it was read.
+    const lost = (v: unknown): boolean => v != null && typeof v !== 'string'
+    const unread =
+      tooDeep(a) ||
+      (a.unread != null && a.unread !== false) ||
+      lost(a.next) ||
+      lost(a.cut) ||
+      (a.options as unknown[]).some((x) =>
+        x && typeof x === 'object' ? Array.isArray(x) || lost((x as { label?: unknown }).label) || lost((x as { hint?: unknown }).hint) || lost((x as { cut?: unknown }).cut) : lost(x)
+      )
     const all = (a.options as unknown[])
       .map((x) =>
         typeof x === 'string'
@@ -103,7 +114,8 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
                   : {}),
                 ...cutFrom(
                   [(x as { label?: unknown }).label, clip((x as { label?: unknown }).label, 120)],
-                  [(x as { hint?: unknown }).hint, clip((x as { hint?: unknown }).hint, 200)]
+                  [(x as { hint?: unknown }).hint, clip((x as { hint?: unknown }).hint, 200)],
+                  [(x as { cut?: unknown }).cut, undefined]
                 )
               }
             : { label: '' }
@@ -114,6 +126,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
     const gone = cutFrom(
       [a.question, question],
       [a.next, clip(a.next, 200)],
+      [a.cut, undefined],
       ...all.slice(8).flatMap((x): [unknown, undefined][] => [[x.label, undefined], [x.hint, undefined], [x.cut, undefined]])
     )
     if (question && options.length) {
@@ -121,7 +134,8 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
         question,
         options,
         ...gone,
-        ...(tooDeep(a) ? { unread: true as const } : fieldText(a.scope)?.trim() ? { scope: fieldText(a.scope) } : {}),
+        ...(unread ? { unread: true as const } : {}),
+        ...(!tooDeep(a.scope) && fieldText(a.scope)?.trim() ? { scope: fieldText(a.scope) } : {}),
         ...(a.multiple === true ? { multiple: true } : {}),
         ...(clip(a.next, 200) ? { next: clip(a.next, 200) } : {}),
         ...(plainOf({ plain: a.plain, question }) ? { plain: plainOf({ plain: a.plain, question }) } : {})

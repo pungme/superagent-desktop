@@ -5,8 +5,10 @@ import {
   STATUS_TOOL_RULE,
   DONE_BY_TOOL,
   foldStatusRows,
+  askBlockOf,
   parseStatusCall,
   statusLineOf,
+  statusOfRow,
   withStatus,
   withoutProtocol,
   type AgentStatusCall,
@@ -14,7 +16,8 @@ import {
 } from './agent-status'
 import { ASK_RULE, judgeReply, honestDone } from './conductor-state'
 import { finishKind } from './conductor-finish'
-import { pendingAsk } from './ask-block'
+import { askRisk, obviousPick } from './ask-answer'
+import { extractAsk, pendingAsk } from './ask-block'
 import { askThread } from './ask-link'
 import { awaitsPerson } from './awaits-person'
 import { VERIFY_BRIEF } from './conductor'
@@ -311,5 +314,51 @@ describe('protocol text is never drawn as the person’s words', () => {
     expect(withoutProtocol(t)).toBe(t)
     const code = 'Look:\n\n```\nAs in your brief: end with one status line\n\nx\n```'
     expect(withoutProtocol(code)).toBe(code)
+  })
+})
+
+describe('a status call with a field that is no text says that it was not read whole (2027-01-02)', () => {
+  const ask = (x: object, options: unknown[] = [{ label: 'Yes' }, { label: 'No' }]): unknown => ({ question: 'Fix the typo?', options, ...x })
+  const call = (a: unknown) => parseStatusCall({ state: 'needs_you', summary: 's', ask: a })!.ask!
+  it.each([
+    ['next', ask({ next: { note: 'deploy it to production' } })],
+    ['a hint', ask({}, [{ label: 'Yes', hint: { a: 'x' } }, { label: 'No' }])],
+    ['a hint that is a list', ask({}, [{ label: 'Yes' }, { label: 'No', hint: ['x'] }])],
+    ['a label', ask({}, [{ label: 'Yes' }, { label: 'No' }, { label: { a: 'Delete it' } }])],
+    ['an option', ask({}, [{ label: 'Yes' }, { label: 'No' }, ['Delete it']])],
+    ['a number', ask({}, [{ label: 'Yes' }, { label: 'No' }, 7])]
+  ])('%s', (_n, a) => {
+    expect(call(a).unread).toBe(true)
+    const card = pendingAsk(askBlockOf(call(a)))!
+    expect(askRisk(card)).not.toBeNull()
+    for (const pick of ['Yes', 'No']) expect(obviousPick(card, pick, 'it is clearly fine to do').ok).toBe(false)
+    // The choices that could be read are all still there.
+    expect(card.options.map((o) => o.label)).toEqual(['Yes', 'No'])
+  })
+  it('text, nothing and a scope that is an object are read whole', () => {
+    expect(call(ask({ next: 'Then I run the tests.' })).unread).toBeUndefined()
+    expect(call(ask({ next: null }, [{ label: 'Yes', hint: null }, { label: 'No' }])).unread).toBeUndefined()
+    expect(call(ask({ scope: { a: 1 } }))).toMatchObject({ scope: '{"a":1}' })
+    expect(call(ask({ scope: { a: 1 } })).unread).toBeUndefined()
+    expect(call(ask({ scope: { a: 1 }, next: {} }))).toMatchObject({ scope: '{"a":1}', unread: true })
+  })
+  it('a stored call read back keeps what was not read and what was cut', () => {
+    const LONG = 'a lighter tone, '.repeat(20) + 'then delete the folder'
+    const back = (a: unknown) => {
+      let c = parseStatusCall({ state: 'needs_you', summary: 's', ask: a })!
+      for (let i = 0; i < 3; i++) {
+        const again = statusOfRow({ kind: 'tool', data: JSON.stringify({ name: 'mcp__cove-browser__agent_status', agentStatus: c }) })!
+        expect(again).toEqual(c)
+        c = again
+      }
+      return pendingAsk(withStatus('Ready.', c))!
+    }
+    expect(askRisk(back(ask({ next: { note: 'deploy it' } })))).not.toBeNull()
+    expect(askRisk(back(ask({ next: LONG })))).toBe('something destructive')
+    expect(askRisk(back(ask({}, [{ label: 'Yes', hint: LONG }, { label: 'No' }])))).toBe('something destructive')
+    expect(askRisk(back(ask({}, [{ label: 'Yes', hint: LONG + JSON.stringify({ a: 'x\npay' }) }, { label: 'No' }])))).toBe('something destructive')
+    expect(askRisk(back(ask({}, [...'12345678'].map((n) => ({ label: `No ${n}` })).concat({ label: 'Delete it' }))))).toBe('something destructive')
+    expect(askRisk(back(ask({ scope: 'commit 1a2b3c4' })))).toBeNull()
+    expect(extractAsk(askBlockOf(call(ask({ cut: 'then delete it' }))))!.cut).toContain('delete it')
   })
 })

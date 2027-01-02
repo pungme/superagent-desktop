@@ -647,3 +647,44 @@ describe('a scope never makes an answer easier', () => {
           if (selfDecision({ question, scope, options: o }, b, facts).ok) expect(selfDecision({ question, options: o }, b, facts).ok).toBe(true)
   })
 })
+
+describe('words of a release on every route, not only under a saved go (2027-01-02)', () => {
+  const facts: SelfFacts = { enabled: true, askedAt: 0, now: SELF_MIN_AGE_MS + 1, seenAfterAsk: false, mentionedAfterAsk: false, recentSelf: 0, askedAgain: false }
+  const options = [{ label: 'Yes' }, { label: 'No' }]
+  const bases: Basis[] = [
+    { kind: 'obvious', text: 'it is clearly fine to do', ref: 'r', pick: 'Yes' },
+    { kind: 'obvious', text: 'nothing changes that way', ref: 'r', pick: 'No' },
+    { kind: 'earlier_answer', text: 'the same question', ref: 'r', label: 'Yes' }
+  ]
+  it.each([
+    'Roll it out to everyone?', 'Redeploy the worker?', 'Put it on the store?', 'Launch it?', 'Jetzt ausrollen?', 'Hand it to the testers?', 'Turn it on for all users?',
+    'Put the new cards on Home live?', 'Put it into the live timetable?', 'Upload all photos?', 'Push it out?', 'Enable it for our customers?', 'Promote the build?', 'Open it to the public?',
+    'Rollen wir es heute aus?', 'Lade ich den Build hoch?', 'Geht es heute live?', 'In den Store damit?', 'An alle Nutzer geben?'
+  ])('%s', (question) => {
+    for (const b of bases) expect(selfDecision({ question, options }, b, facts).ok).toBe(false)
+    expect(selfDecision({ question: 'Go on?', next: question, options }, bases[0], facts).ok).toBe(false)
+    expect(selfDecision({ question: 'Go on?', scope: JSON.stringify({ then: `x\n${question}` }), options }, bases[2], facts).ok).toBe(false)
+  })
+  it.each([
+    'Which version of the Live Activity card should I build?', 'Should the card show where people live?', 'Use the live preview for the check?', 'Build it? You see it before it goes live.',
+    'Which direction? Nothing goes live without your go.', 'Add it as a cross-check, and decide the rest after launch?', 'Leave the last row out of the list?', 'Show more users on the page?', 'Which store in the code keeps it?'
+  ])('harmless: %s', (question) => expect(askRisk({ question, options })).toBeNull())
+})
+
+describe('JSON in the middle of a sentence, and names run together', () => {
+  const risk = (question: string): string | null => askRisk({ question, options: [{ label: 'Yes' }, { label: 'No' }] })
+  it.each(['Carry on with {"note":"x\\npublish it"}?', 'Next: [1,"x\\ndelete it"]', 'Then {"a":"{\\"b\\":\\"x\\\\ndelete it\\"}"}', 'It says: note\\": \\"x\\npay it', 'Use x\\u000adelete it'])('%s', (q) =>
+    expect(risk(q)).not.toBeNull()
+  )
+  it.each(['changeTheDnsSettings', 'changeTheDNSSettings', 'cut215', 'goLive', 'rollItOutToEveryone', 'delete2Rows', 'HTTPDeploy'])('the name %s', (name) => {
+    for (const v of [{ [name]: true }, { do: name }, [name]]) {
+      const scope = JSON.stringify(v)
+      expect(risk(`Carry on with ${scope}?`)).not.toBeNull()
+      expect(releaseGoPick({ question: 'Fix the typo?', scope, options: [{ label: 'Yes' }, { label: 'No' }] }, "Once I've given a release go, fix small things the release needs without asking").ok).toBe(false)
+    }
+  })
+  it('a harmless one stays harmless', () => {
+    expect(risk('Carry on with {"note":"run\\nthe tests"}?')).toBeNull()
+    expect(risk('Which of [1] and [2], with the GitHub page for iPhone 15?')).toBeNull()
+  })
+})

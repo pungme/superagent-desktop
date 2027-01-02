@@ -29,3 +29,9 @@ answered "Yes" because its scope said "fix the typo"). `releaseGoPick` looks for
 (`goRisk`: release, deploy, store, merge, deletion, login, permission…) keeps the question for the person, also "fix the brace and cut 2.1.5".
 With a scope the sentence before the block is kept as `cut`, for the risk checks only (`pendingAsk`). "Asked again" after a self-answer goes by the
 words, whatever the scope (`sameWords`). Tests: "a scope never makes an answer easier" in `shared/ask-answer.test.ts`, `main/ask-answerer.test.ts`.
+
+**Release words count on every route** (2027-01-02). `PUT_OUT` in `RISK` (shared/ask-answer.ts) finds the act ("roll it out to everyone", "put the
+cards live", "jetzt ausrollen"), not the word: the saved go's `RELEASE_STEP` used everywhere caught 40 of 322 harmless real questions (Live Activity,
+where people live), `PUT_OUT` 17, about 5 of them needlessly. Measure on a data copy before adding a word. `jsonWords` also reads JSON inside a
+sentence and names like changeTheDNSSettings or cut215. A status call whose next, hint or label is no text is `unread`; `parseStatusCall` reads a
+stored call once more (`statusOfRow`), so it must keep the `cut` and `unread` it finds, or a risk at the end of a long hint is lost again.

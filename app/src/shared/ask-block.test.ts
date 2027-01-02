@@ -185,9 +185,12 @@ describe('jsonWords: the words in a field that is JSON', () => {
     expect(jsonWords('{"a\\tb":"c\\u0041\\nd"}')).toContain('{"a\tb":"cA\nd"}')
     expect(jsonWords('["C:\\\\new"]')).toContain('["C:\\new"]')
     expect(jsonWords('{"git_push":"autoDeploy"}')).toContain('git push auto Deploy')
+    expect(jsonWords('{"setDNSNow":"cut215"}')).toContain('set DNS Now cut 215')
+    expect(jsonWords('Then {"a":"b\\nc"}')).toContain('Then a b c')
+    expect(jsonWords('build\\ndelete')).toContain('build\ndelete')
   })
   it('leaves plain words alone, and ends on any text', () => {
-    for (const t of [undefined, '', 'build\\ndelete', 'C:\\new [x]', '7']) expect(jsonWords(t)).toBe('')
+    for (const t of [undefined, '', 'build, then delete', 'C:\\Users [x]', 'see {it}', '7']) expect(jsonWords(t)).toBe('')
     const at = Date.now()
     jsonWords('[' + '\\'.repeat(200_000) + '{"'.repeat(100_000))
     expect(Date.now() - at).toBeLessThan(2000)

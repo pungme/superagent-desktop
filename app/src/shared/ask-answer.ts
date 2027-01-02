@@ -215,11 +215,38 @@ export function findProof(
  * permissions. Read over the question, every option (label and hint) and the `next` line; one hit
  * anywhere refuses, because an option the person has not clearly allowed in advance is theirs.
  */
+/**
+ * The act of putting something out, in words that say nothing by themselves ("live", "out", "store", "users"): only
+ * together, on one line. Measured on the questions agents really asked (2027-01-02): "live" alone caught the Live
+ * Activity, a live page and where people live: 40 of 322 questions without a risk, this 17, most of them rightly. The
+ * saved go knows more words still (`RELEASE_STEP`).
+ */
+const PUT_OUT = new RegExp(
+  [
+    String.raw`\b(?:re|pre|un)-?(?:deploy|releas|publish)\w*`,
+    String.raw`(?<!\b(?:after|before|since|until)[ \t])\blaunch(?:es|ed|ing)?\b`,
+    String.raw`\b(?:upload(?:ing)?|promot(?:e|es|ing)|distribut(?:e|es|ing))\b`,
+    String.raw`\b(?:app|play|web)[ \t]*stores?\b`,
+    // put it on the store, roll it out, turn it on for all users, hand it to the testers
+    // Not the promise that it waits: "before it goes live", "nothing goes live without your go".
+    String.raw`(?<!\b(?:before[ \t]+(?:it|this|that|anything)|nothing)[ \t]+(?=goes[ \t]+live\b))\b(?:put|push|get|go|send|bring|roll|hand|give|turn|switch|open|enable|activate|take|make|set)(?:s|es|ing|ting|ning)?[ \t]+(?:[^\s.?!]+[ \t]+){0,12}?(?:live\b(?![ \t]+(?:activit|view|preview|photo|list))|(?:on|to|in|into)[ \t]+(?:the[ \t]+)?stores?\b|(?:to|for)[ \t]+(?:(?:all|the|our|every|real|more|beta)[ \t]+){0,3}(?:users?|everyone|everybody|testers?|customers?|public)\b)`,
+    String.raw`\b(?:roll|put|push|get|send|bring|go)(?:s|es|ing|ting)?[ \t]+(?:[^\s.?!]+[ \t]+){0,4}?out\b(?![ \t]+of\b)`,
+    'ausroll',
+    String.raw`\broll(?:e|en|t|st)?[ \t]+(?:[^\s.?!]+[ \t]+){0,5}?aus\b`,
+    'hochlad',
+    String.raw`\bl(?:ä|ae|a)d(?:e|en|t|st)?[ \t]+(?:[^\s.?!]+[ \t]+){0,5}?hoch\b`,
+    String.raw`\b(?:geh|stell|nehm|bring)\w*[ \t]+(?:[^\s.?!]+[ \t]+){0,5}?live\b|\blive[ \t]+(?:geh|stell|nehm|bring)`,
+    String.raw`\b(?:in|auf)[ \t]+(?:den|die)[ \t]+(?:app|play)?[ \t-]*stores?\b|\b(?:an|für|fuer)[ \t]+(?:alle|die)[ \t]+(?:nutzer|kunden|tester)`
+  ].join('|'),
+  'i'
+)
+
 const RISK: [string, RegExp][] = [
   [
     'a release or deploy',
     /\b(?:release|releas\w*|deploy\w*|testflight|app\s*store|publish\w*|ship(?:s|ped|ping)?|rollout|roll\s*out|go\s*live|prod|production|beta|cut|stable|\d+\.\d+\.\d+|tag\s+v?\d|submit|(?:mak|go|turn|set)\w*\s+(?:\S+\s+){0,4}public|irreversib\w*)\b|ver(?:ö|oe)ffentlich|freigeb|ausliefer|live\s*schalt/i
   ],
+  ['a release or deploy', PUT_OUT],
   [
     'a merge or push to main',
     /\b(?:merge\w*|push\w*|force|rebase|main|master|land\w*|fast-?forward)\b/i
