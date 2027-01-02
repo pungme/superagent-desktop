@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { buildManifest, type ConductorSession } from './conductor'
 import { clipTail, extractAsk, forConductor, jsonWords, OPTION_FIELDS, pendingAsk, QUESTION_FIELDS, shownHint, TOO_LONG, withoutAsk, type ChoiceSpec } from './ask-block'
 import { askKey, askRef, askSig, askThread, matchRelayed, withAskRef } from './ask-link'
-import { askBlockOf, parseStatusCall, type StatusAsk } from './agent-status'
+import { askBlockOf, parseStatusCall, withStatus, type StatusAsk } from './agent-status'
 import { askRisk, obviousPick, releaseGoPick } from './ask-answer'
 import { personOnly } from './settle-first'
 
@@ -220,6 +220,11 @@ describe('fields nobody reads: their words reach the risk checks and nothing els
   const RISKY: [string, Raw][] = [
     ['a description', onYes({ description: 'Deploys it' })],
     ['only its name', onYes({ autoDeploy: true })],
+    ['only a name, with null', onYes({ 'deploys it': null })],
+    ['only a name of the question, with null', { ...calm, 'deploys it': null }],
+    ['the summary', { ...calm, plain: 'Deploys it to everyone' }],
+    ['the end of a summary that is cut', { ...calm, plain: 'It is fine. '.repeat(50) + 'Then it deploys it.' }],
+    ['a summary that is no text', { ...calm, plain: { en: 'Deploys it' } }],
     ['a list', onYes({ steps: ['build', { then: 'x\ndelete the folder' }] })],
     ['a field of the question', { ...calm, details: 'Puts it live for all users' }],
     ['a field of the question on a choice', onYes({ next: 'Merge it' })],
@@ -251,6 +256,27 @@ describe('fields nobody reads: their words reach the risk checks and nothing els
       expect(spec).not.toHaveProperty('why')
     })
 
+    it(`${route}: a summary can only add a risk, and changes nothing else`, () => {
+      const plain = 'It changes one word.'
+      const spec = read({ ...calm, plain })
+      expect(spec).toEqual({ ...read(calm), plain })
+      expect(askSig(spec)).toBe(askSig(read(calm)))
+      expect(askRisk(spec)).toBeNull()
+      const risky = { ...calm, question: 'Deploy it?' }
+      expect(askRisk(read({ ...risky, plain }))).toBe(askRisk(read(risky)))
+      expect(personOnly(read({ ...calm, plain: 'You click it on your phone.' }))).toBe(true)
+      // Nor does a choice that does nothing settle it then.
+      expect(obviousPick(read({ ...calm, plain: 'Deploys it to everyone' }), 'No', 'Nothing has to change here').ok).toBe(false)
+      expect(read({ ...calm, plain: 'a '.repeat(TOO_LONG / 2 + 1) }).unread).toBe(true)
+      expect(read({ ...calm, plain: 'a '.repeat(TOO_LONG / 4) }).unread).toBeUndefined()
+    })
+
+    it(`${route}: a known field with null is no words`, () => {
+      const spec = read({ ...calm, multiple: null, plain: null, agent: null, ask: null, next: null, unread: null, cut: null })
+      expect(spec.cut).toBeUndefined()
+      expect(askRisk(spec)).toBeNull()
+    })
+
     it(`${route}: too deep is unread, and the words count towards the limit`, () => {
       let deep: unknown = 'x'
       for (let i = 0; i < 300; i++) deep = [deep]
@@ -260,6 +286,11 @@ describe('fields nobody reads: their words reach the risk checks and nothing els
       expect(read({ ...onYes({ a: half }), b: half }).unread).toBe(true)
     })
   }
+
+  it('a summary put into the block of the reply brings what is not shown of it', () => {
+    const c = parseStatusCall({ state: 'needs_you', summary: 's', ask: { ...calm, plain: 'It is fine. '.repeat(50) + 'Then it deploys it.' } })!
+    expect(askRisk(pendingAsk(withStatus(block(calm), c))!)).toBeTruthy()
+  })
 
   it('the fields the code writes itself are no words, however often a question is read', () => {
     const once = extractAsk(withAskRef(block({ ...calm, multiple: true, plain: 'It changes one word.', next: 'I fix it' }), 224))!

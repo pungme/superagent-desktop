@@ -16,7 +16,7 @@
  *   a call is read from its words as before.
  */
 import { DONE_BY_TOOL, statusLine } from './conductor-state'
-import { cutFrom, extraWords, fieldText, markLong, OPTION_FIELDS, parseChoiceSpec, QUESTION_FIELDS, tooDeep } from './ask-block'
+import { cutFrom, extraWords, fieldText, joinCut, markLong, OPTION_FIELDS, parseChoiceSpec, QUESTION_FIELDS, tooDeep } from './ask-block'
 import { askSig } from './ask-link'
 import { plainOf } from './ask-plain'
 import { describeWait, parseWait, type WaitSpec } from './agent-wait'
@@ -209,7 +209,8 @@ function withPlain(text: string, ask: StatusAsk | undefined): string {
   return (
     text.slice(0, last.index) +
     '```ask\n' +
-    JSON.stringify({ ...own, plain: ask.plain }) +
+    // With what is not shown of it, for the risk checks.
+    JSON.stringify({ ...own, plain: ask.plain, ...joinCut(own.cut, ask.cut), ...(ask.unread ? { unread: true } : {}) }) +
     '\n```' +
     text.slice(last.index + last[0].length)
   )

@@ -40,7 +40,9 @@ describe('a technical question in plain words', () => {
   })
 
   it('a block never hands on anything else under that name', () => {
-    for (const plain of [{ a: 1 }, 7, '', null]) expect(extractAsk(block({ ...Q, plain }))).toEqual(Q)
+    for (const plain of ['', null]) expect(extractAsk(block({ ...Q, plain }))).toEqual(Q)
+    // Not shown, but its words are kept for the risk checks.
+    for (const plain of [{ a: 1 }, 7]) expect(extractAsk(block({ ...Q, plain }))).toEqual({ ...Q, cut: JSON.stringify({ plain }) })
     expect(extractAsk(block({ ...Q, plain: 'a\u202eb' }))!.plain).toBe('ab')
   })
 

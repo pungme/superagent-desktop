@@ -14,7 +14,7 @@ export interface ChoiceSpec {
    *  pass"): from the block's own `next`, else the sentence right before the block. Shown on the
    *  Conductor card and sent to the phone with the question. */
   next?: string
-  /** A technical question in plain words, by the agent itself (ask-plain.ts): read it with `plainOf`. */
+  /** A technical question in plain words, by the agent itself (ask-plain.ts): read it with `plainOf`. What that shortens or drops is in `cut`. */
   plain?: string
   /** Not all of it was read: a field nested too deep, a choice without a label, or too much text (`tooLong`). Never harmless (`askRisk`). */
   unread?: true
@@ -67,7 +67,7 @@ function stable(v: unknown): string {
 const GAP = '\n\u2029\n'
 
 /** Several `cut`s as one, each still a text of its own. */
-const joinCut = (...parts: (string | undefined)[]): { cut?: string } => {
+export const joinCut = (...parts: (string | undefined)[]): { cut?: string } => {
   const cut = parts.filter(Boolean).join(GAP)
   return cut ? { cut } : {}
 }
@@ -104,16 +104,18 @@ export function tooDeep(v: unknown): boolean {
 /** More text than anybody puts in a question (the longest message kept so far has 41 KB); reading some MB for risky words holds the app up for seconds. */
 export const TOO_LONG = 100_000
 
+type Texts = Pick<ChoiceSpec, 'question' | 'scope' | 'next' | 'plain' | 'cut' | 'options'>
+
 /** Is there more text in a question than the risk checks read? All of it counts together, shown or not. */
-export function tooLong(spec: Pick<ChoiceSpec, 'question' | 'scope' | 'next' | 'cut' | 'options'>): boolean {
+export function tooLong(spec: Texts): boolean {
   let n = 0
-  for (const t of [spec.question, spec.scope, spec.next, spec.cut]) n += t?.length ?? 0
+  for (const t of [spec.question, spec.scope, spec.next, spec.plain, spec.cut]) n += t?.length ?? 0
   for (const o of spec.options) n += o.label.length + (o.hint?.length ?? 0) + (o.cut?.length ?? 0)
   return n > TOO_LONG
 }
 
 /** A question with too much text says so itself: it is never harmless because nobody read it. */
-export const markLong = <T extends Pick<ChoiceSpec, 'question' | 'scope' | 'next' | 'cut' | 'options' | 'unread'>>(spec: T): T =>
+export const markLong = <T extends Texts & Pick<ChoiceSpec, 'unread'>>(spec: T): T =>
   tooLong(spec) ? { ...spec, unread: true } : spec
 
 /** A field of an ask block as text: words as they are, anything else an agent wrote there as its JSON; undefined when there is none. */
@@ -122,7 +124,7 @@ export function fieldText(v: unknown): string | undefined {
   return typeof v === 'string' ? v : stable(v)
 }
 
-type Fields = Record<string, (v: unknown) => boolean>
+type Fields = Record<string, (v: unknown, of: object) => boolean>
 const ANY = (): boolean => true
 /**
  * The fields of a question the code reads or writes itself, each with the shape it has then. `agent` and `ask` are the
@@ -137,8 +139,8 @@ export const QUESTION_FIELDS: Fields = {
   cut: ANY,
   unread: ANY,
   multiple: (v) => typeof v === 'boolean',
-  // Information only, in whatever shape: nothing judges a question by it (ask-plain.ts).
-  plain: ANY,
+  // Read where it is shown; what is not shown of it counts as words.
+  plain: (v, of) => typeof v === 'string' && v.replace(/\s+/g, ' ').trim() === (plainOf(of) ?? ''),
   agent: (v) => typeof v === 'number' || (typeof v === 'string' && /^\s*#?\d{1,6}\s*$/.test(v)),
   ask: (v) => typeof v === 'string' && /^\s*#?\d{1,6}\/[0-9a-f]{8}\s*$/.test(v)
 }
@@ -153,7 +155,7 @@ export function extraWords(o: object, known: Fields, had?: unknown): string | un
   const held = `${GAP}${typeof had === 'string' ? had : ''}${GAP}`
   return joinCut(
     ...Object.entries(o)
-      .filter(([k, v]) => v != null && !(Object.hasOwn(known, k) && known[k](v)) && !tooDeep(v))
+      .filter(([k, v]) => v !== undefined && !(Object.hasOwn(known, k) && (v === null || known[k](v, o))) && !tooDeep(v))
       .map(([k, v]) => stable({ [k]: v }))
       .filter((t) => !held.includes(`${GAP}${t}${GAP}`))
   ).cut
@@ -221,12 +223,15 @@ export function textSpec(value: unknown): ChoiceSpec | null {
   if (!said.length) return null
   const text = { question: fieldText(read(question)), scope: fieldText(read(scope)), next: fieldText(read(next)) }
   const own = fieldText(read(rest.cut))
+  // Cleaned here, so that no reader and no phone ever gets it as the agent wrote it.
+  const plain = plainOf({ plain: rest.plain, question: text.question })
   // A known field stays as it is; one in a shape nobody reads also counts as words.
-  const more = Object.fromEntries(Object.entries(rest).filter(([k, v]) => read(v) !== undefined && k !== 'cut' && Object.hasOwn(QUESTION_FIELDS, k)))
+  const more = Object.fromEntries(Object.entries(rest).filter(([k, v]) => read(v) !== undefined && k !== 'cut' && k !== 'plain' && Object.hasOwn(QUESTION_FIELDS, k)))
   return markLong({
     ...more,
     ...Object.fromEntries(Object.entries(text).filter(([, t]) => t !== undefined)),
-    ...joinCut(own, extraWords(rest, QUESTION_FIELDS, own)),
+    ...(plain ? { plain } : {}),
+    ...joinCut(own, extraWords({ ...rest, question: text.question }, QUESTION_FIELDS, own)),
     options: said,
     ...(unread ? { unread: true } : {})
   } as ChoiceSpec)
@@ -242,13 +247,7 @@ export function parseChoiceSpec(source: string): ChoiceSpec | null {
       const read = JSON.parse(candidate)
       const scoped = read?.scope != null && typeof read.scope !== 'string' && !tooDeep(read) ? JSON.parse(candidate, asWritten).scope : read?.scope
       const value = textSpec(read && typeof read === 'object' ? { ...read, scope: scoped } : read)
-      if (value) {
-        // Cleaned here, so that no reader and no phone ever gets it as the agent wrote it.
-        const plain = plainOf(value)
-        if (plain) value.plain = plain
-        else delete value.plain
-        return value
-      }
+      if (value) return value
     } catch {
       // Try the narrowly repaired candidate, if one exists.
     }

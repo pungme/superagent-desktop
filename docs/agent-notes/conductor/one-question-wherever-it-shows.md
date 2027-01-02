@@ -37,6 +37,7 @@ sentence and names like changeTheDNSSettings or cut215. A status call whose next
 stored call once more (`statusOfRow`), so it must keep the `cut` and `unread` it finds, or a risk at the end of a long hint is lost again.
 A field nobody reads (`{"label":"Yes","description":"Deploys it"}`) is not passed on: its name and words go to `cut` in a block and in a call
 (`extraWords`). The fields the code knows are listed in `QUESTION_FIELDS` / `OPTION_FIELDS` (`shared/ask-block.ts`): add a new one there.
+The checks read `plain` too, and what `plainOf` shortens or drops of it goes to `cut`: it can add a risk, never take one away.
 `unread` is also set for a choice without a text label (`{"text":"Deploy it"}`) and for a question with more than `TOO_LONG` (100,000) characters in
 all, shown or not: the word checks do not read those at all (some MB held the window up for seconds), and not read is never harmless. Each of them
 asks `tooLong` itself, so a question made without the parser counts too. A new word check does the same.

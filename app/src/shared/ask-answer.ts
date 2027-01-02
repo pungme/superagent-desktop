@@ -288,8 +288,8 @@ const shownWords = (spec: ChoiceSpec): string[] => [
   spec.next ?? '',
   ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
 ]
-/** What the shown words leave out (`ChoiceSpec.cut`). */
-const cutWords = (spec: ChoiceSpec): string[] => [spec.cut ?? '', ...spec.options.map((o) => o.cut ?? '')]
+/** What the shown words leave out (`ChoiceSpec.cut`), and the agent's summary: each can only add a risk. */
+const cutWords = (spec: ChoiceSpec): string[] => [spec.cut ?? '', ...spec.options.map((o) => o.cut ?? ''), spec.plain ?? '']
 
 /** What nobody could read (`ChoiceSpec.unread`) may hold any of them; so may more text than is read here. */
 const UNREAD = 'something that could not be read'
@@ -475,7 +475,7 @@ export function obviousPick(
       why: 'the ask touches a risky class and the pick is not a do-nothing option'
     }
   // `cut` holds several texts: each kind of risk in it counts, or a softer word of one hides what another says.
-  const gone = [spec.cut ?? '', jsonWords(spec.cut)].map((t) => `${t}\n${t.normalize('NFC')}`).join('\n')
+  const gone = [spec.cut ?? '', jsonWords(spec.cut), spec.plain ?? '', jsonWords(spec.plain)].map((t) => `${t}\n${t.normalize('NFC')}`).join('\n')
   const hard = RISK.find(([name, re]) => QUESTION_FLOOR.has(name) && re.test(gone))
   if (hard) return { ok: false, why: `this question touches ${hard[0]}: only the person answers it` }
   const q = [spec.question ?? '', spec.scope ?? '', spec.next ?? '']
