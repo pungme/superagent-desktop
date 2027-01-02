@@ -11,6 +11,7 @@ import {
 import { Markdown } from '../components/Markdown'
 import { useArrivingText } from '../lib/use-arriving-text'
 import { splitAssistant, type ChoiceSpec } from '../components/assistantSegments'
+import { shownHint } from '../../../shared/ask-block'
 import { ProjectIcon } from '../components/ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import { dictationBusy, useDictation } from '../lib/dictation'
@@ -84,7 +85,7 @@ function Choices({
             className={`dot-choice ${on ? 'on' : ''}`}
             disabled={disabled}
             aria-pressed={spec.multiple ? on : undefined}
-            title={o.hint}
+            title={shownHint(o)}
             onClick={() =>
               spec.multiple
                 ? setPicked((p) => (on ? p.filter((x) => x !== o.label) : [...p, o.label]))
@@ -92,7 +93,7 @@ function Choices({
             }
           >
             <span>{o.label}</span>
-            {o.hint && <small>{o.hint}</small>}
+            {o.hint && <small>{shownHint(o)}</small>}
           </button>
         )
       })}

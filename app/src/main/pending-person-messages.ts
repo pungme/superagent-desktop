@@ -30,6 +30,8 @@ export interface SaidRow {
   answers?: Answered
   /** A message of the person: what Main had said last before it. */
   heard?: { text: string; at: number }
+  /** All of what Main said since the person's message before it. */
+  told?: { text: string; at: number }[]
 }
 
 /** Main's events, each message of the person with the question it answers (shared/answered-by.ts). */
@@ -38,6 +40,7 @@ export function rowsWithAnswers(events: { data: string; ts: number }[], closed?:
   const asks: PostedAsk[] = []
   let before: string | undefined
   let heard: SaidRow['heard']
+  let told: { text: string; at: number }[] = []
   for (const e of events) {
     let d: Row
     try {
@@ -51,6 +54,7 @@ export function rowsWithAnswers(events: { data: string; ts: number }[], closed?:
         // (A "[quiet]" answer to a heartbeat is never shown: the question above it is still the newest.)
         before = d.text.slice(0, 4000)
         heard = { text: d.text, at: e.ts }
+        told.push(heard)
         for (const a of asks) a.newest = false
         for (const spec of d.text.includes('```ask') ? extractAsks(d.text) : []) {
           // Looked up only when a message may answer it, once.
@@ -61,7 +65,8 @@ export function rowsWithAnswers(events: { data: string; ts: number }[], closed?:
     } catch {
       // a malformed ask block: the message itself is never lost for it
     }
-    out.push({ d, at: e.ts, ...(answers ? { answers } : {}), ...(heard && fromPerson(d) ? { heard } : {}) })
+    out.push({ d, at: e.ts, ...(answers ? { answers } : {}), ...(heard && fromPerson(d) ? { heard, told } : {}) })
+    if (fromPerson(d)) told = []
   }
   return out
 }

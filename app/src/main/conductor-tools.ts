@@ -6724,9 +6724,9 @@ setAttachmentSink((chatId, text, paths) => {
  * `wordless`: a picture without words as well (`mergeGoOf`).
  */
 function personMessagesOf(mainChatId: string, wordless = false): PersonMessage[] {
-  const said = rowsWithAnswers(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId)).flatMap(({ d, at, answers, heard }) =>
+  const said = rowsWithAnswers(tailChatEvents(mainChatId, 400), closedElsewhere(mainChatId)).flatMap(({ d, at, answers, heard, told }) =>
     d.kind === 'user' && (d.text || (wordless && (d.images?.length || d.replyTo?.text)))
-      ? [{ text: d.text ?? '', source: d.source, replyTo: d.replyTo, at, answers, heard }]
+      ? [{ text: d.text ?? '', source: d.source, replyTo: d.replyTo, at, answers, heard, told }]
       : []
   )
   return withRelayed(said, relayedWords.get(mainChatId) ?? [])

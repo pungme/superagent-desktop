@@ -16,8 +16,8 @@
 
 import { wordsLeaveOut } from './close-picks'
 import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
-import { extractAsks } from './ask-block'
-import { isMergeQuestion, isPlainOrder, mayAgree } from './plain-order'
+import { extractAsks, withoutAsk } from './ask-block'
+import { isMergeQuestion, isPlainOrder, isUnderWay, mayAgree } from './plain-order'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -251,6 +251,8 @@ export interface PersonMessage {
   answers?: Answered
   /** What the Conductor had said last when it was written. */
   heard?: { text: string; at: number }
+  /** All the Conductor had said since the person's message before it (`heard` is the last of them). */
+  told?: { text: string; at: number }[]
 }
 
 /** A message without the quote of a reply on top, and that quote (the message it answers). */
@@ -672,7 +674,13 @@ export function mergeGoOf(
     const whose = e.answers ? goOf(e.answers, me) : 'unsure'
     const { answer, quoted } = answerIn(e)
     const plain = isPlainOrder(answer, ours, true)
-    if (whose === 'another' && (plain || !agentsIn(answer).some(ours))) continue
+    // Words that may hold this agent back need a fresh go, whatever the person says to them ("thanks", "hold #103").
+    const told = e.told ?? (e.heard ? [e.heard] : [])
+    const held = Math.max(0, ...told.filter((t) => mayHold(t.text, ours, whose === 'another')).map((t) => t.at))
+    if (whose === 'another' && (plain || !agentsIn(answer).some(ours))) {
+      doubt = Math.max(doubt, held)
+      continue
+    }
     const asked = quoted || (e.answers?.question ?? '')
     const isOwn = !!own && ownIsOurs && sameQuestion(asked) === sameQuestion(own)
     // Under the tool's own question "merge it" means its agent, whoever else the title speaks of.
@@ -695,7 +703,10 @@ export function mergeGoOf(
       }
     }
     if (covers === 'back') return null
-    if (covers === null || whose === 'nobody') continue
+    if (covers === null || whose === 'nobody') {
+      doubt = Math.max(doubt, held)
+      continue
+    }
     if (covers === Infinity) return { at, loose: false }
     if (spent && (at < spent.at || (at === spent.at && spent.others >= covers))) return null
     return { at, loose: true }
@@ -706,6 +717,33 @@ export function mergeGoOf(
 /** A message of the person with nothing to read in it: a picture alone, or only a quote. */
 const isWordless = (e: PersonMessage): boolean =>
   e.source !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(e.text ?? '') && !answerIn(e).answer
+
+/** Words that name only another agent and still concern the rest: "I will merge only #103 for now", "#103 first", "I wait for #103". */
+const OF_THE_REST =
+  /\b(?:only|just|first|rest|remaining|others?|all|both|every\w*|nothing|anything|none|nobody|no one|instead|nur|erst|zuerst|alle\w*|beide\w*|andere\w*)\b|\b(?:after|until|till|before|once|when|if|unless|for|on|behind|than|nach|bis|bevor|vor|wenn|sobald|auf)\s+(?:the\s+)?(?:agent\s+|ticket\s+)?(?:#\d|[a-z][a-z0-9]{1,9}-\d)/i
+
+/**
+ * May these words of the Conductor hold this agent's merge back? Told from whom they are about, not from how
+ * they say it (2027-01-02: "I will hold #102 until Anna has looked." / "thanks" merged): they name this agent, or
+ * a sentence names nobody and so may mean it. Not when they only say it is being done ("On it."), nor when they
+ * are about other agents only. `namedOnly`: the person answered another agent's question, only the name counts.
+ */
+function mayHold(said: string, ours: (agent: string) => boolean, namedOnly: boolean): boolean {
+  const blocks = extractAsks(said).map((a) => a as typeof a & { agent?: unknown; ask?: unknown })
+  const namesOf = (a: (typeof blocks)[number]): string[] => [
+    ...agentsIn(JSON.stringify(a)),
+    ...[a.agent, String(a.ask ?? '').split('/')[0]].flatMap((n) => (/^#?\d{1,6}$/.test(String(n ?? '').trim()) ? [`#${String(n).trim().replace('#', '')}`] : []))
+  ]
+  const prose = withoutAsk(said)
+  if (isUnderWay(prose, ours) && !blocks.length) return false
+  if (agentsIn(said).some(ours) || blocks.some((a) => namesOf(a).some(ours))) return true
+  if (namedOnly) return false
+  const sentences = prose.split(/(?<=[.!?;:])\s+|\n+/).filter((s) => /[\p{L}\p{N}]/u.test(s))
+  return (
+    sentences.some((s) => !isUnderWay(s, ours) && (!agentsIn(s).length || OF_THE_REST.test(s))) ||
+    blocks.some((a) => !namesOf(a).length)
+  )
+}
 
 /** Do the Conductor's words end on this question, or hold it as an ask block? Not "Merge #102? Not today." */
 function holds(said: string, question: string): boolean {
