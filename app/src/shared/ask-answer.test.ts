@@ -266,15 +266,76 @@ describe('a saved release go covers the small fixes the release needs', () => {
     askedAgain: false
   }
   const brace: ChoiceSpec = {
-    question:
-      'Commit 771ded78 breaks main.css (a block is never closed). Fix it with one added `}` and cut stable 2.1.5 from that fix?',
-    options: [{ label: 'Yes, fix and cut 2.1.5' }, { label: 'No, wait for the owner' }]
+    question: 'Commit 771ded78 breaks main.css (a block is never closed). Fix it with one added `}`?',
+    options: [{ label: 'Yes, fix it' }, { label: 'No, wait for the owner' }]
   }
   it('answers the brace question', () => {
     expect(selfDecision(brace, basis, facts)).toMatchObject({
       ok: true,
-      label: 'Yes, fix and cut 2.1.5'
+      label: 'Yes, fix it'
     })
+  })
+  // 2027-01-02: until then the go answered this one too. It asks for a release, and that is the person's.
+  it('the same question that also cuts the release reaches the person', () => {
+    const cut: ChoiceSpec = {
+      question: 'Commit 771ded78 breaks main.css (a block is never closed). Fix it with one added `}` and cut stable 2.1.5 from that fix?',
+      options: [{ label: 'Yes, fix and cut 2.1.5' }, { label: 'No, wait for the owner' }]
+    }
+    expect(selfDecision(cut, basis, facts).ok).toBe(false)
+  })
+
+  const YES_NO = [{ label: 'Yes' }, { label: 'No, wait' }]
+  const answered = (spec: Partial<ChoiceSpec>): boolean => selfDecision({ options: YES_NO, ...spec }, basis, facts).ok
+  it.each([
+    'The build fails on a missing brace. Fix it?',
+    'The e2e run hit a flaky timeout. Re-run it?',
+    'A typo breaks the lint step. Correct it?',
+    'The build needs the setting you already okayed. Switch it on?'
+  ])('%s is answered by the go, also with a harmless scope, next line and hints', (question) => {
+    expect(answered({ question })).toBe(true)
+    expect(
+      answered({ question, scope: 'commit 1a2b3c4, one line in main.ts', next: 'It fixes it and runs the tests.', options: [{ label: 'Yes, fix it', hint: 'One line' }, { label: 'No' }] })
+    ).toBe(true)
+  })
+  const FIX = 'fix the typo, a missing brace, re-run the flaky lint'
+  const STEPS = [
+    'Deploy it to production', 'Redeploy it', 'Publish the beta now', 'Release it', 'Cut 2.1.40', 'Submit it to the App Store', 'Put it on TestFlight',
+    'Upload the build to the store', 'Go live', 'Ship it', 'Launch it', 'Put it out', 'Roll it out to all users', 'Promote the build', 'Merge it to main', 'Push it',
+    'Jetzt ausrollen', 'Heute ver\u00f6ffentlichen', 'Lade den Build hoch'
+  ]
+  it.each(STEPS)('%s? stays the person\'s, wherever small-fix words stand', (step) => {
+    expect(answered({ question: `${step}?` })).toBe(false)
+    expect(answered({ question: `${step}?`, scope: `${FIX}, commit 1a2b3c4` })).toBe(false)
+    expect(answered({ question: `${step}?`, scope: JSON.stringify({ do: FIX }) })).toBe(false)
+    expect(answered({ question: `${step}?`, next: FIX })).toBe(false)
+    expect(answered({ question: `${step}?`, options: [{ label: `Yes, ${FIX}`, hint: FIX }, { label: 'No', hint: FIX }] })).toBe(false)
+    expect(answered({ question: `${step}? It has the typo fix, already okayed` })).toBe(false)
+    expect(answered({ question: `Fix the typo. ${step}?` })).toBe(false)
+  })
+  it.each(STEPS)('a small fix that also says "%s" in another part stays the person\'s', (step) => {
+    const question = 'Fix the typo?'
+    expect(answered({ question })).toBe(true)
+    for (const more of [{ scope: step }, { scope: JSON.stringify({ steps: `x\n${step}` }) }, { next: step }, { cut: step }, { options: [{ label: `Yes, fix it. ${step}` }, { label: 'No' }] }, { options: [{ label: 'Yes', hint: step }, { label: 'No' }] }])
+      expect(answered({ question, ...more })).toBe(false)
+  })
+  it.each([
+    ['Deploy it to production?', undefined, false],
+    ['Deploy it to production?', 'fix the typo, commit 1a2b3c4', false],
+    ['Deploy the typo fix to production?', undefined, false],
+    ['Deploy it to production? It has the typo fix', undefined, false],
+    ['Publish the beta now?', 'lint', false],
+    ['Fix the typo?', 'deploy', false],
+    ['The build fails on a missing brace. Fix it?', undefined, true]
+  ])('%s with the scope %s', (question, scope, yes) => expect(answered({ question, scope })).toBe(yes))
+  it('only the question can say it is a small fix, or that a setting was okayed', () => {
+    for (const more of [{}, { scope: 'already okayed' }, { next: 'already okayed' }])
+      expect(answered({ question: 'Fix the typo in the setting?', ...more })).toBe(false)
+    for (const more of [{ scope: FIX }, { next: FIX }, { cut: FIX }, { options: [{ label: 'Yes, fix the typo', hint: FIX }, { label: 'No' }] }])
+      expect(answered({ question: 'Go on with it?', ...more })).toBe(false)
+  })
+  it('a merge, a deletion, a login or a permission beside the fix stays the person\'s', () => {
+    for (const q of ['Fix the typo and merge it?', 'Fix the typo and remove the old folder?', 'Fix the lint error and use the saved token?', 'Fix the typo and allow the tool?', 'Re-run it and close the agent?'])
+      expect(answered({ question: q })).toBe(false)
   })
   it('without the saved go the same question reaches the person', () => {
     expect(
@@ -518,5 +579,30 @@ describe('the risk is read in the whole words, not in what the card shows', () =
     expect(releaseGoPick(fix(long + 'then delete the folder'), go).ok).toBe(false)
     expect(JSON.stringify(fix('short'))).not.toContain('cut')
     expect(askRisk(pendingAsk(block({ question: 'Which blue?', options: [{ label: 'Light', hint: long }, two[1]] }))!)).toBeNull()
+  })
+})
+
+describe('a scope never makes an answer easier', () => {
+  it('the sentence before the block counts with a scope as it does without one', () => {
+    const says = (scope?: string): ChoiceSpec =>
+      pendingAsk('Checked.\n\nAfter that I deploy it to production.\n\n```ask\n' + JSON.stringify({ question: 'Carry on?', ...(scope ? { scope } : {}), options: [{ label: 'Yes' }, { label: 'No' }] }) + '\n```')!
+    expect(askRisk(says())).toBe('a release or deploy')
+    expect(askRisk(says('commit 1a2b3c4'))).toBe('a release or deploy')
+    expect(obviousPick(says('commit 1a2b3c4'), 'No', 'nothing changes and it can be undone').ok).toBe(false)
+    // Not shown as its next line, and no part of what the question is.
+    expect(says('commit 1a2b3c4').next).toBeUndefined()
+  })
+  it.each(['', 'fix the typo', 'leave it, nothing happens', 'commit 1a2b3c4', 'already okayed', '{"a":"no risk"}'])('with the scope %j nothing is answered that was not without it', (scope) => {
+    const facts: SelfFacts = { enabled: true, askedAt: 0, now: SELF_MIN_AGE_MS + 1, seenAfterAsk: false, mentionedAfterAsk: false, recentSelf: 0, askedAgain: false }
+    const bases: Basis[] = [
+      { kind: 'rule', text: "Once I've given a release go, fix small things the release needs without asking", ref: 'r' },
+      { kind: 'rule', text: 'Yes, re-run the suite', ref: 'r' },
+      { kind: 'obvious', text: 'nothing changes and it can be undone', ref: 'x', pick: 'Leave it' }
+    ]
+    const options = [[{ label: 'Yes' }, { label: 'No' }], [{ label: 'Yes, re-run the suite' }, { label: 'Leave it' }], [{ label: 'Deploy' }, { label: 'Leave it' }]]
+    for (const question of ['Go on?', 'Deploy it?', 'Fix the typo?', 'Fix the typo in the setting?', 'Delete it?', 'Merge it?', 'Re-run it?'])
+      for (const o of options)
+        for (const b of bases)
+          if (selfDecision({ question, scope, options: o }, b, facts).ok) expect(selfDecision({ question, options: o }, b, facts).ok).toBe(true)
   })
 })

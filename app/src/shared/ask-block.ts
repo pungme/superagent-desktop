@@ -18,7 +18,9 @@ export interface ChoiceSpec {
   plain?: string
   /** A field was nested too deep to read and was left out: never harmless (`askRisk`). */
   unread?: true
-  /** Words that were shortened or left out for display, whole (an option has its own): only the risk check reads them. */
+  /** Words that belong to the question and are not shown with it: what was shortened or left out for display, whole (an
+   *  option has its own), and the sentence before a block with a scope. Read by the risk checks only, never drawn and no
+   *  part of its identity. Every source is added to the others; an agent's own `cut` never replaces them. */
   cut?: string
 }
 
@@ -218,7 +220,9 @@ export function pendingAsk(text: string): ChoiceSpec | null {
   // With a scope the block is the question's identity (shared/ask-link.ts `askSig`): passed on as it was written.
   if (ask.scope) {
     const options = ask.options.filter((o) => o && typeof o.label === 'string')
-    return { ...ask, multiple: !!ask.multiple, options }
+    // The sentence before the block is no part of it, but it says what comes next: the risk checks read it all the same.
+    const cut = [ask.cut, ask.next ? undefined : nextLine(text, ask)].filter(Boolean).join('\n')
+    return { ...ask, multiple: !!ask.multiple, ...(cut ? { cut } : {}), options }
   }
   const whole = nextLine(text, ask)
   const next = whole && whole.length > 200 ? whole.slice(0, 197).trimEnd() + '…' : whole

@@ -23,3 +23,9 @@ read again each time, so old ones are covered. Tests: `shared/ask-block.test.ts`
 (COVE_PERF_DATA, DECISIONS_SHOTS).
 A check that looks for words in a question (`askRisk`, `releaseGoPick`, `personOnly`) reads such a field a second time through `jsonWords`, in
 addition to the text: in JSON a line break is `\n` stuck to the next word, so "build\ndelete" showed no risk. A new word check does the same.
+
+**What an agent writes beside its question can only make an answer harder** (2027-01-02: with a saved release go "Deploy it to production?" was
+answered "Yes" because its scope said "fix the typo"). `releaseGoPick` looks for the small fix in the question alone, and a risk in ANY part
+(`goRisk`: release, deploy, store, merge, deletion, login, permission…) keeps the question for the person, also "fix the brace and cut 2.1.5".
+With a scope the sentence before the block is kept as `cut`, for the risk checks only (`pendingAsk`). "Asked again" after a self-answer goes by the
+words, whatever the scope (`sameWords`). Tests: "a scope never makes an answer easier" in `shared/ask-answer.test.ts`, `main/ask-answerer.test.ts`.
