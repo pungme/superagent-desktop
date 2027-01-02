@@ -361,4 +361,19 @@ describe('a status call with a field that is no text says that it was not read w
     expect(askRisk(back(ask({ scope: 'commit 1a2b3c4' })))).toBeNull()
     expect(extractAsk(askBlockOf(call(ask({ cut: 'then delete it' }))))!.cut).toContain('delete it')
   })
+  it.each([{ text: 'Deploy it' }, { value: 1 }, { label: ' ', hint: 'Deploy it' }, { label: null }, {}])('a choice without a label: %j', (odd) => {
+    const a = ask({}, [{ label: 'Yes' }, { label: 'No' }, odd])
+    for (const card of [pendingAsk(askBlockOf(call(a)))!, pendingAsk('```ask\n' + JSON.stringify(a) + '\n```')!]) {
+      expect(card).toMatchObject({ unread: true })
+      expect(card.options.map((o) => o.label)).toEqual(['Yes', 'No'])
+      expect(askRisk(card)).not.toBeNull()
+      for (const pick of ['Yes', 'No']) expect(obviousPick(card, pick, 'it is clearly fine to do').ok).toBe(false)
+    }
+  })
+  it('more text than is read says so, also when stored and read back', () => {
+    const long = ask({}, [{ label: 'Yes', hint: 'a lighter tone '.repeat(8_000) }, { label: 'No' }])
+    const c = parseStatusCall({ state: 'needs_you', summary: 's', ask: long })!
+    expect(c.ask!.unread).toBe(true)
+    expect(statusOfRow({ kind: 'tool', data: JSON.stringify({ name: 'agent_status', agentStatus: c }) })!.ask!.unread).toBe(true)
+  })
 })

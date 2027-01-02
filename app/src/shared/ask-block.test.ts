@@ -156,7 +156,9 @@ describe('a field that is no text is still drawn, compared and sent as text', ()
       question: '{"en":"Which?"}',
       next: '["build","test"]',
       scope: 's',
-      options: [{ label: 'Short' }, { label: '7', hint: '{"why":"low"}' }, { label: 'Tall' }]
+      options: [{ label: 'Short' }, { label: '7', hint: '{"why":"low"}' }, { label: 'Tall' }],
+      // The two choices without a label are not shown, and the question says so.
+      unread: true
     })
     expect(pendingAsk(raw('"next":{"do":"it"}'))?.next).toBe('{"do":"it"}')
   })

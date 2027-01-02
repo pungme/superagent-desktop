@@ -14,7 +14,7 @@
  * Background: 2026-12-01 #124 answered its own "OK to switch the Wi-Fi to DHCP?" and changed the
  * network. A permission prompt is never an ask block and is never answered through this.
  */
-import { jsonWords, type ChoiceSpec } from './ask-block'
+import { jsonWords, tooLong, type ChoiceSpec } from './ask-block'
 import { norm } from './ask-link'
 
 export type Pick = { ok: true; labels: string[] } | { ok: false; why: string }
@@ -210,12 +210,6 @@ export function findProof(
 // ---- self-answering ---------------------------------------------------------------------
 
 /**
- * What a question must never be answered for the person: releases and deploys, merges, anything
- * destructive, mail, ticket changes, payments, credentials and logins, system or network settings,
- * permissions. Read over the question, every option (label and hint) and the `next` line; one hit
- * anywhere refuses, because an option the person has not clearly allowed in advance is theirs.
- */
-/**
  * The act of putting something out, in words that say nothing by themselves ("live", "out", "store", "users"): only
  * together, on one line. Measured on the questions agents really asked (2027-01-02): "live" alone caught the Live
  * Activity, a live page and where people live: 40 of 322 questions without a risk, this 17, most of them rightly. The
@@ -241,6 +235,12 @@ const PUT_OUT = new RegExp(
   'i'
 )
 
+/**
+ * What a question must never be answered for the person: releases and deploys, merges, anything
+ * destructive, mail, ticket changes, payments, credentials and logins, system or network settings,
+ * permissions. Read over the question, every option (label and hint) and the `next` line; one hit
+ * anywhere refuses, because an option the person has not clearly allowed in advance is theirs.
+ */
 const RISK: [string, RegExp][] = [
   [
     'a release or deploy',
@@ -291,11 +291,13 @@ const shownWords = (spec: ChoiceSpec): string[] => [
 /** What the shown words leave out (`ChoiceSpec.cut`). */
 const cutWords = (spec: ChoiceSpec): string[] => [spec.cut ?? '', ...spec.options.map((o) => o.cut ?? '')]
 
-/** A field nobody could read (`ChoiceSpec.unread`) may hold any of them. */
+/** What nobody could read (`ChoiceSpec.unread`) may hold any of them; so may more text than is read here. */
 const UNREAD = 'something that could not be read'
+const notRead = (spec: ChoiceSpec): boolean => !!spec.unread || tooLong(spec)
 
 /** The first risk category an ask touches (its scope counts: the person may not have read it), or null when none of its words does. */
 export function askRisk(spec: ChoiceSpec): string | null {
+  if (tooLong(spec)) return UNREAD
   const parts = [...shownWords(spec), ...cutWords(spec)]
   // The words inside a field that is JSON only when its text alone shows none: they never rename a risk found without them.
   return firstRisk(parts.join('\n')) ?? firstRisk(parts.map(jsonWords).join('\n')) ?? (spec.unread ? UNREAD : null)
@@ -396,7 +398,7 @@ export function releaseGoPick(
   basisText: string
 ): { ok: true; label: string } | { ok: false; why: string } {
   if (!isReleaseGoRule(basisText)) return { ok: false, why: 'the saved decision is no release go' }
-  if (spec.unread) return { ok: false, why: `this question holds ${UNREAD}` }
+  if (notRead(spec)) return { ok: false, why: `this question holds ${UNREAD}` }
   const parts = [...shownWords(spec), ...cutWords(spec)]
   if (NOT_COVERED.test(parts.join('\n')) || NOT_COVERED.test(parts.map(jsonWords).join('\n')))
     return {
@@ -466,7 +468,7 @@ export function obviousPick(
   const own = askRisk({ options: [opt] })
   if (own) return { ok: false, why: `the option itself touches ${own}: only the person answers it` }
   if (!askRisk(spec)) return { ok: true, label: opt.label }
-  if (spec.unread) return { ok: false, why: `this question holds ${UNREAD}: only the person answers it` }
+  if (notRead(spec)) return { ok: false, why: `this question holds ${UNREAD}: only the person answers it` }
   if (!INACTION.test(opt.label))
     return {
       ok: false,

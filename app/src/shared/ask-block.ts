@@ -16,7 +16,7 @@ export interface ChoiceSpec {
   next?: string
   /** A technical question in plain words, by the agent itself (ask-plain.ts): read it with `plainOf`. */
   plain?: string
-  /** A field was nested too deep to read and was left out: never harmless (`askRisk`). */
+  /** Not all of it was read: a field nested too deep, a choice without a label, or too much text (`tooLong`). Never harmless (`askRisk`). */
   unread?: true
   /** Words that belong to the question and are not shown with it: what was shortened or left out for display, whole (an
    *  option has its own), and the sentence before a block with a scope. Read by the risk checks only, never drawn and no
@@ -101,6 +101,21 @@ export function tooDeep(v: unknown): boolean {
   return false
 }
 
+/** More text than anybody puts in a question (the longest message kept so far has 41 KB); reading some MB for risky words holds the app up for seconds. */
+export const TOO_LONG = 100_000
+
+/** Is there more text in a question than the risk checks read? All of it counts together, shown or not. */
+export function tooLong(spec: Pick<ChoiceSpec, 'question' | 'scope' | 'next' | 'cut' | 'options'>): boolean {
+  let n = 0
+  for (const t of [spec.question, spec.scope, spec.next, spec.cut]) n += t?.length ?? 0
+  for (const o of spec.options) n += o.label.length + (o.hint?.length ?? 0) + (o.cut?.length ?? 0)
+  return n > TOO_LONG
+}
+
+/** A question with too much text says so itself: it is never harmless because nobody read it. */
+export const markLong = <T extends Pick<ChoiceSpec, 'question' | 'scope' | 'next' | 'cut' | 'options' | 'unread'>>(spec: T): T =>
+  tooLong(spec) ? { ...spec, unread: true } : spec
+
 /** A field of an ask block as text: words as they are, anything else an agent wrote there as its JSON; undefined when there is none. */
 export function fieldText(v: unknown): string | undefined {
   if (v == null || v === '') return undefined
@@ -149,7 +164,7 @@ const asWritten = (_key: string, v: unknown, at?: { source?: string }): unknown 
  * A parsed block with every field a reader draws or compares as text. An agent once wrote
  * `"scope": {"commit": …}`: drawn as it was, it took the whole conversation down (2027-01-02). It is never
  * dropped, the answer stays tied to it. Options that say nothing are left out; null when none is left.
- * Only a field nested too deep to read is left out, and the question then says so (`unread`).
+ * A field nested too deep to read, or a choice without a label, is left out, and the question then says so (`unread`).
  */
 export function textSpec(value: unknown): ChoiceSpec | null {
   if (!value || typeof value !== 'object') return null
@@ -164,17 +179,18 @@ export function textSpec(value: unknown): ChoiceSpec | null {
     const [l, h] = [fieldText(read(label)), fieldText(read(hint))]
     const { cut, ...others } = shallow(more)
     const c = fieldText(cut)
+    if (!l?.trim() && o && typeof o === 'object') unread = true
     return l?.trim() ? [{ ...others, label: l, ...(h ? { hint: h } : {}), ...(c ? { cut: c } : {}) }] : []
   })
   if (!said.length) return null
   const text = { question: fieldText(read(question)), scope: fieldText(read(scope)), next: fieldText(read(next)), cut: fieldText(read(rest.cut)) }
   const { cut: _cut, ...more } = shallow(rest)
-  return {
+  return markLong({
     ...more,
     ...Object.fromEntries(Object.entries(text).filter(([, t]) => t !== undefined)),
     options: said,
     ...(unread ? { unread: true } : {})
-  } as ChoiceSpec
+  } as ChoiceSpec)
 }
 
 export function parseChoiceSpec(source: string): ChoiceSpec | null {
@@ -246,24 +262,28 @@ export function forConductor(text: string, max = 2400): string {
 export function pendingAsk(text: string): ChoiceSpec | null {
   const ask = extractAsk(text)
   if (!ask) return null
+  // The line before the block loses its "_" to be shown; in a name ({"ship_it":true}) it parts two words.
+  const named = ask.next || !text.includes('_') ? undefined : nextLine(text, ask, /[`*#>]+/g)
+  // Of a very long message only the end was looked at for that line.
+  const unread = ask.unread || (!ask.next && lastBlockAt(text) > TOO_LONG) ? { unread: true as const } : {}
   // With a scope the block is the question's identity (shared/ask-link.ts `askSig`): passed on as it was written.
   if (ask.scope) {
     const options = ask.options.filter((o) => o && typeof o.label === 'string')
     // The sentence before the block is no part of it, but it says what comes next: the risk checks read it all the same.
-    return { ...ask, multiple: !!ask.multiple, ...joinCut(ask.cut, ask.next ? undefined : nextLine(text, ask)), options }
+    return markLong({ ...ask, multiple: !!ask.multiple, ...joinCut(ask.cut, ...(ask.next ? [] : [nextLine(text, ask), named])), ...unread, options })
   }
   const whole = nextLine(text, ask)
   const next = whole && whole.length > 200 ? whole.slice(0, 197).trimEnd() + '…' : whole
   const valid = ask.options.filter((o) => o && typeof o.label === 'string')
   // The options that are not shown count too: what the question offers is risky or not as the agent wrote it.
   const hidden = valid.slice(8).flatMap((o): [unknown, undefined][] => [[o.label, undefined], [o.hint, undefined], [o.cut, undefined]])
-  const cut = joinCut(ask.cut, cutFrom([whole, next], ...hidden).cut)
-  return {
+  const cut = joinCut(ask.cut, cutFrom([whole, next], ...hidden).cut, named === whole ? undefined : named)
+  return markLong({
     question: ask.question,
     multiple: !!ask.multiple,
     ...(next ? { next } : {}),
     ...(ask.plain ? { plain: ask.plain } : {}),
-    ...(ask.unread ? { unread: true as const } : {}),
+    ...unread,
     ...cut,
     options: valid.slice(0, 8).map((o) => {
       const label = o.label.slice(0, 120)
@@ -271,7 +291,7 @@ export function pendingAsk(text: string): ChoiceSpec | null {
       const gone = joinCut(o.cut, cutFrom([o.label, label], [o.hint, hint]).cut)
       return { label, ...(hint ? { hint } : {}), ...gone }
     })
-  }
+  })
 }
 
 function plainForQuestion(text: string): string {
@@ -309,24 +329,29 @@ export function endsOnQuestion(text: string): string | null {
   return q
 }
 
+/** Where a message's last ask block starts, -1 without one. */
+function lastBlockAt(text: string): number {
+  let at = -1
+  for (const m of text.matchAll(new RegExp(ASK_RE.source, 'g'))) at = m.index
+  return at
+}
+
 /**
  * One line on what happens after the choice: the block's own `next` when the agent wrote one,
  * else the last sentence of its prose right before the block (where agents say "Next I'd …"),
  * when that is not just the question again.
  */
-function nextLine(text: string, ask: ChoiceSpec): string | undefined {
+function nextLine(text: string, ask: ChoiceSpec, marks = /[`*_#>]+/g): string | undefined {
   const own = typeof ask.next === 'string' ? ask.next.replace(/\s+/g, ' ').trim() : ''
   if (own) return own
-  const m = new RegExp(ASK_RE.source, 'g')
-  let at = -1
-  let r: RegExpExecArray | null
-  while ((r = m.exec(text))) at = r.index
+  const at = lastBlockAt(text)
   if (at < 0) return undefined
   const prose = text
-    .slice(0, at)
+    .slice(Math.max(0, at - TOO_LONG), at)
     .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/[`*_#>]+/g, '')
+    // Bounded: thousands of "![" without an end took seconds.
+    .replace(/!\[[^\]]{0,10000}\]\([^)]{0,10000}\)/g, ' ')
+    .replace(marks, '')
     .trim()
   const para =
     prose

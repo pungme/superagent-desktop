@@ -5,7 +5,7 @@
  * and boss-gate.ts; the safety floor (askRisk) is never loosened here: a risky ask is always the person's.
  */
 import { askRisk } from './ask-answer'
-import { jsonWords, type ChoiceSpec } from './ask-block'
+import { jsonWords, tooLong, type ChoiceSpec } from './ask-block'
 
 /** Questions only the person can settle by being there: a click, a sign-in, a code, a device. */
 export const PERSON_ONLY =
@@ -13,6 +13,7 @@ export const PERSON_ONLY =
 
 /** Whether only the person can settle it, also when a field is JSON (`jsonWords`). */
 export function personOnly(spec: ChoiceSpec): boolean {
+  if (spec.unread || tooLong(spec)) return true
   const parts = [spec.question ?? '', spec.next ?? '', spec.cut ?? '', ...spec.options.flatMap((o) => [o.label, o.hint ?? '', o.cut ?? ''])]
   return PERSON_ONLY.test(parts.join(' ')) || PERSON_ONLY.test(parts.map(jsonWords).join('\n'))
 }

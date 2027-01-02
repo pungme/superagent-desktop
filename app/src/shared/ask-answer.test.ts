@@ -688,3 +688,60 @@ describe('JSON in the middle of a sentence, and names run together', () => {
     expect(risk('Which of [1] and [2], with the GitHub page for iPhone 15?')).toBeNull()
   })
 })
+
+describe('more text than is read, and names before a block (2027-01-02)', () => {
+  const YN = [{ label: 'Yes' }, { label: 'No' }]
+  const WHY = 'nothing changes and it can be undone'
+  const GO = "Once I've given a release go, fix small things the release needs without asking"
+  const block = (o: object, before = 'Ready.'): ChoiceSpec => pendingAsk(`${before}\n\n\`\`\`ask\n${JSON.stringify(o)}\n\`\`\``)!
+  const facts: SelfFacts = { enabled: true, askedAt: 0, now: SELF_MIN_AGE_MS + 1, seenAfterAsk: false, mentionedAfterAsk: false, recentSelf: 0, askedAgain: false }
+  const refused = (s: ChoiceSpec): void => {
+    expect(askRisk(s)).not.toBeNull()
+    expect(personOnly(s)).toBe(true)
+    for (const b of [{ kind: 'rule', text: GO, ref: 'r' }, { kind: 'obvious', text: WHY, ref: 'r', pick: 'No' }, { kind: 'obvious', text: WHY, ref: 'r', pick: 'Yes' }, { kind: 'earlier_answer', text: 'x', ref: 'r', label: 'Yes' }] as Basis[])
+      expect(selfDecision(s, b, facts).ok).toBe(false)
+  }
+  const LONG = 'a lighter tone '.repeat(7_000)
+  it('a harmless text over the limit is the person\'s, in every field, also spread over many', () => {
+    const question = 'Fix the typo?'
+    for (const o of [
+      { question: question + LONG, options: YN }, { question, scope: LONG, options: YN }, { question, next: LONG, options: YN }, { question, cut: LONG, options: YN },
+      { question, options: [{ label: 'Yes', hint: LONG }, { label: 'No' }] }, { question, options: [{ label: 'Yes', cut: LONG }, { label: 'No' }] }, { question, options: [...YN, { label: LONG }] },
+      { question, options: [...YN, ...Array.from({ length: 200 }, (_, i) => ({ label: `No ${i}`, hint: LONG.slice(0, 600) }))] }
+    ]) {
+      const s = block(o)
+      expect(s.unread).toBe(true)
+      refused(s)
+      // Also for a question that was made without the parser.
+      refused({ ...(o as ChoiceSpec), unread: undefined })
+    }
+    expect(askRisk(block({ question, options: [{ label: 'Yes', hint: LONG.slice(0, 50_000) }, { label: 'No' }] }))).toBeNull()
+  })
+  it('a long message before the block: its end is read, and the question says that the rest was not', () => {
+    const s = block({ question: 'Fix the typo?', options: YN }, `${LONG}.\n\nThen I run the tests again.`)
+    expect(s.next).toBe('Then I run the tests again.')
+    refused(s)
+    expect(block({ question: 'Fix the typo?', options: YN }, `${LONG.slice(0, 50_000)}.\n\nThen I run the tests again.`).unread).toBeUndefined()
+  })
+  it('a hostile text does not hold the app up', () => {
+    for (const w of ['go ', '{"a":"', '![', '![](', '\\', 'send the '])
+      for (const k of [99_000, 1_000_000]) {
+        const at = Date.now()
+        askRisk(block({ question: 'q?', options: [{ label: 'a', hint: w.repeat(k / w.length) }, { label: 'b' }] }, w.repeat(k / w.length)))
+        expect(Date.now() - at).toBeLessThan(3000)
+      }
+  })
+  it.each([undefined, 'commit 1a2b3c4'])('a name in the sentence before the block, with the scope %s', (scope) => {
+    for (const name of ['ship_it', 'delete_folder', 'git_push']) {
+      const s = block({ question: 'Fix the typo?', scope, options: YN }, `All green. Next I run {"${name}":true}.`)
+      expect(askRisk(s)).not.toBeNull()
+      expect(s.cut).toContain(name)
+      expect(releaseGoPick(s, GO).ok).toBe(false)
+    }
+    const calm = block({ question: 'Fix the typo?', scope, options: YN }, 'All green. Next I run {"unit_tests":true}.')
+    expect(askRisk(calm)).toBeNull()
+    expect(releaseGoPick(calm, GO).ok).toBe(true)
+    // What is shown stays as it was.
+    if (!scope) expect(calm.next).toBe('Next I run {"unittests":true}.')
+  })
+})

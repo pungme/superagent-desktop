@@ -16,7 +16,7 @@
  *   a call is read from its words as before.
  */
 import { DONE_BY_TOOL, statusLine } from './conductor-state'
-import { cutFrom, fieldText, parseChoiceSpec, tooDeep } from './ask-block'
+import { cutFrom, fieldText, markLong, parseChoiceSpec, tooDeep } from './ask-block'
 import { askSig } from './ask-link'
 import { plainOf } from './ask-plain'
 import { describeWait, parseWait, type WaitSpec } from './agent-wait'
@@ -42,7 +42,7 @@ export interface StatusAsk {
   next?: string
   /** A technical question in plain words (shared/ask-plain.ts). */
   plain?: string
-  /** A field was no text, or nested too deep to read (`ChoiceSpec.unread`). */
+  /** Not all of it was read: a field that is no text or nested too deep, a choice without a label, too much text (`ChoiceSpec.unread`). */
   unread?: true
 }
 
@@ -92,7 +92,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
   if (o.withdraw_ask === true) out.withdraw_ask = true
   const a = o.ask as Record<string, unknown> | undefined
   if (a && typeof a === 'object' && Array.isArray(a.options)) {
-    // A field that is no text is not shown here: the question then says that not all of it was read.
+    // A field that is no text, or a choice without a label, is not shown here: the question then says that not all of it was read.
     const lost = (v: unknown): boolean => v != null && typeof v !== 'string'
     const unread =
       tooDeep(a) ||
@@ -100,7 +100,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
       lost(a.next) ||
       lost(a.cut) ||
       (a.options as unknown[]).some((x) =>
-        x && typeof x === 'object' ? Array.isArray(x) || lost((x as { label?: unknown }).label) || lost((x as { hint?: unknown }).hint) || lost((x as { cut?: unknown }).cut) : lost(x)
+        x && typeof x === 'object' ? Array.isArray(x) || !clip((x as { label?: unknown }).label, 120) || lost((x as { hint?: unknown }).hint) || lost((x as { cut?: unknown }).cut) : lost(x)
       )
     const all = (a.options as unknown[])
       .map((x) =>
@@ -130,7 +130,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
       ...all.slice(8).flatMap((x): [unknown, undefined][] => [[x.label, undefined], [x.hint, undefined], [x.cut, undefined]])
     )
     if (question && options.length) {
-      out.ask = {
+      out.ask = markLong<StatusAsk>({
         question,
         options,
         ...gone,
@@ -139,7 +139,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
         ...(a.multiple === true ? { multiple: true } : {}),
         ...(clip(a.next, 200) ? { next: clip(a.next, 200) } : {}),
         ...(plainOf({ plain: a.plain, question }) ? { plain: plainOf({ plain: a.plain, question }) } : {})
-      }
+      })
     }
   }
   return out
