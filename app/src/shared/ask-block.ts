@@ -122,6 +122,43 @@ export function fieldText(v: unknown): string | undefined {
   return typeof v === 'string' ? v : stable(v)
 }
 
+type Fields = Record<string, (v: unknown) => boolean>
+const ANY = (): boolean => true
+/**
+ * The fields of a question the code reads or writes itself, each with the shape it has then. `agent` and `ask` are the
+ * relay's (`withAskRef`); pictures are never a field, they come from the message (`askImagesIn`). A new field that is
+ * read or written somewhere belongs here, or its words count as the agent's own.
+ */
+export const QUESTION_FIELDS: Fields = {
+  question: ANY,
+  scope: ANY,
+  next: ANY,
+  options: ANY,
+  cut: ANY,
+  unread: ANY,
+  multiple: (v) => typeof v === 'boolean',
+  // Information only, in whatever shape: nothing judges a question by it (ask-plain.ts).
+  plain: ANY,
+  agent: (v) => typeof v === 'number' || (typeof v === 'string' && /^\s*#?\d{1,6}\s*$/.test(v)),
+  ask: (v) => typeof v === 'string' && /^\s*#?\d{1,6}\/[0-9a-f]{8}\s*$/.test(v)
+}
+export const OPTION_FIELDS: Fields = { label: ANY, hint: ANY, cut: ANY }
+
+/**
+ * What an agent wrote in fields nobody reads (`{"label":"Yes","description":"Deploys it"}`), for `cut`: each with its
+ * name, which can say it all (`"deploys":true`), and as JSON, so that it never looks like the rest of a shortened hint
+ * (`shownHint`). One nested too deep is left out: whoever calls says `unread` then. Nothing that `had` already holds.
+ */
+export function extraWords(o: object, known: Fields, had?: unknown): string | undefined {
+  const held = `${GAP}${typeof had === 'string' ? had : ''}${GAP}`
+  return joinCut(
+    ...Object.entries(o)
+      .filter(([k, v]) => v != null && !(Object.hasOwn(known, k) && known[k](v)) && !tooDeep(v))
+      .map(([k, v]) => stable({ [k]: v }))
+      .filter((t) => !held.includes(`${GAP}${t}${GAP}`))
+  ).cut
+}
+
 const ESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
 
 /**
@@ -165,29 +202,31 @@ const asWritten = (_key: string, v: unknown, at?: { source?: string }): unknown 
  * `"scope": {"commit": …}`: drawn as it was, it took the whole conversation down (2027-01-02). It is never
  * dropped, the answer stays tied to it. Options that say nothing are left out; null when none is left.
  * A field nested too deep to read, or a choice without a label, is left out, and the question then says so (`unread`).
+ * A field nobody reads is left out too, its words go to `cut` (`extraWords`).
  */
 export function textSpec(value: unknown): ChoiceSpec | null {
   if (!value || typeof value !== 'object') return null
   let unread = false
   const read = <T>(v: T): T | undefined => (tooDeep(v) ? ((unread = true), undefined) : v)
-  const shallow = (o: Record<string, unknown>): Record<string, unknown> =>
-    Object.fromEntries(Object.entries(o).filter(([, v]) => v === undefined || read(v) !== undefined))
   const { question, scope, next, options, ...rest } = value as Record<string, unknown>
   if (!Array.isArray(options)) return null
   const said = options.flatMap((o: unknown) => {
-    const { label, hint, ...more } = (o && typeof o === 'object' && !Array.isArray(o) ? o : { label: o }) as Record<string, unknown>
-    const [l, h] = [fieldText(read(label)), fieldText(read(hint))]
-    const { cut, ...others } = shallow(more)
-    const c = fieldText(cut)
+    const all = (o && typeof o === 'object' && !Array.isArray(o) ? o : { label: o }) as Record<string, unknown>
+    Object.values(all).forEach(read)
+    const [l, h, c] = [all.label, all.hint, all.cut].map((v) => fieldText(read(v)))
+    const cut = joinCut(c, extraWords(all, OPTION_FIELDS, c))
     if (!l?.trim() && o && typeof o === 'object') unread = true
-    return l?.trim() ? [{ ...others, label: l, ...(h ? { hint: h } : {}), ...(c ? { cut: c } : {}) }] : []
+    return l?.trim() ? [{ label: l, ...(h ? { hint: h } : {}), ...cut }] : []
   })
   if (!said.length) return null
-  const text = { question: fieldText(read(question)), scope: fieldText(read(scope)), next: fieldText(read(next)), cut: fieldText(read(rest.cut)) }
-  const { cut: _cut, ...more } = shallow(rest)
+  const text = { question: fieldText(read(question)), scope: fieldText(read(scope)), next: fieldText(read(next)) }
+  const own = fieldText(read(rest.cut))
+  // A known field stays as it is; one in a shape nobody reads also counts as words.
+  const more = Object.fromEntries(Object.entries(rest).filter(([k, v]) => read(v) !== undefined && k !== 'cut' && Object.hasOwn(QUESTION_FIELDS, k)))
   return markLong({
     ...more,
     ...Object.fromEntries(Object.entries(text).filter(([, t]) => t !== undefined)),
+    ...joinCut(own, extraWords(rest, QUESTION_FIELDS, own)),
     options: said,
     ...(unread ? { unread: true } : {})
   } as ChoiceSpec)

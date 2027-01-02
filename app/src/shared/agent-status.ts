@@ -16,7 +16,7 @@
  *   a call is read from its words as before.
  */
 import { DONE_BY_TOOL, statusLine } from './conductor-state'
-import { cutFrom, fieldText, markLong, parseChoiceSpec, tooDeep } from './ask-block'
+import { cutFrom, extraWords, fieldText, markLong, OPTION_FIELDS, parseChoiceSpec, QUESTION_FIELDS, tooDeep } from './ask-block'
 import { askSig } from './ask-link'
 import { plainOf } from './ask-plain'
 import { describeWait, parseWait, type WaitSpec } from './agent-wait'
@@ -115,7 +115,8 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
                 ...cutFrom(
                   [(x as { label?: unknown }).label, clip((x as { label?: unknown }).label, 120)],
                   [(x as { hint?: unknown }).hint, clip((x as { hint?: unknown }).hint, 200)],
-                  [(x as { cut?: unknown }).cut, undefined]
+                  [(x as { cut?: unknown }).cut, undefined],
+                  [extraWords(x, OPTION_FIELDS, (x as { cut?: unknown }).cut), undefined]
                 )
               }
             : { label: '' }
@@ -127,6 +128,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
       [a.question, question],
       [a.next, clip(a.next, 200)],
       [a.cut, undefined],
+      [extraWords(a, QUESTION_FIELDS, a.cut), undefined],
       ...all.slice(8).flatMap((x): [unknown, undefined][] => [[x.label, undefined], [x.hint, undefined], [x.cut, undefined]])
     )
     if (question && options.length) {
