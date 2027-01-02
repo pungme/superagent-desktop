@@ -132,7 +132,12 @@ export function isAboutOthers(said: string, isOurs: (agent: string) => boolean):
 
 const NEXT_STEP = new RegExp(String.raw`^(?:then )?(?:i |i will |i'll )?(?:${ORDER})(?: and close (?:it|@o))?[ .!]*$`, 'u')
 const DECLINES = /^(?:no|nope|nein|not yet|not now|noch nicht|cancel)[ .!]*$/
-const REVISION = /^(?:(?:commit|commits|branch|version|build|main|master|@o|\S*\d\S*)[ .,;:()@→-]*)+$/
+/** A commit, a version or a number, each whole: any run with a digit in it let "header-parked-v2" and JSON without spaces through (check of 3fdc1457). */
+const REVISION =
+  /^(?:(?:commits?|branch|version|build|main|master|@o|(?=[a-f]*\d)[\da-f]{7,40}|v?\d+(?:\.\d+)*(?:-(?:alpha|beta|rc)\.?\d+)?)(?=$|[ .,;:()@→])[ .,;:()@→]*)+$/
+
+/** "No", "Not yet": nothing but a no. */
+export const isPlainNo = (said: string): boolean => DECLINES.test(said.toLowerCase().trim())
 
 /** A short text of another agent's ask block (`scope`, `next`, a button, a hint) that plainly means that agent's merge, a no, or a revision. */
 export function isPlainBlockText(said: string, isOurs: (agent: string) => boolean): boolean {

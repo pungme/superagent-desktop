@@ -17,7 +17,7 @@
 import { wordsLeaveOut } from './close-picks'
 import { agentsIn, agentsOf, goOf, isAgent, type Answered } from './answered-by'
 import { extractAsks, withoutAsk } from './ask-block'
-import { isAboutOthers, isMergeQuestion, isPlainBlockText, isPlainOrder, isUnderWay, mayAgree } from './plain-order'
+import { isAboutOthers, isMergeQuestion, isPlainBlockText, isPlainNo, isPlainOrder, isUnderWay, mayAgree } from './plain-order'
 
 export interface StateChange {
   /** The kind, in words: "a deploy or release". */
@@ -678,8 +678,8 @@ export function mergeGoOf(
     const told = e.told ?? (e.heard ? [e.heard] : [])
     const held = Math.max(0, ...told.filter((t) => mayHold(t.text, ours, whose === 'another' ? e.answers?.question : undefined)).map((t) => t.at))
     if (whose === 'another' && (plain || !agentsIn(answer).some(ours))) {
-      // "Yes, only that one for now", "yes, but nothing else today": the person puts the rest off themselves.
-      if (!plain && (AFFIRMATION.test(answer) || /^\s*(?:ja|jo|jep|klar)\b|\b(?:only|rest|remaining|others?|nur|andere\w*)\b/i.test(answer))) return null
+      // Anything but a plain answer may put the rest off: "Yes, only that one", or the button "Header waits" (also on an older card).
+      if (!plain && !isPlainNo(answer)) return null
       // "Merge #777 and wait with the header agent?" / "yes", also on an older card.
       const question = e.answers?.question ?? ''
       if (plain && question && mayHold(question, ours, question)) return null
