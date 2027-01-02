@@ -239,7 +239,7 @@ describe('the go to merge one agent (mergeGoAt)', () => {
     'nobody should merge #102', 'cancel, merge #103 instead of #102', 'merge #103 after #102', '#102 is done, merge #103', 'merge them all except #102',
     'stop, wait', 'merge it, wait, no', 'hold on, merge it', "you can't merge #102", '#102 and #103 look good, merge it', 'wait for CI on #102'
   ])('no go for #102: %s', (t) => expect(at(t)).toBeNull())
-  it.each(['stop asking, merge it', 'hold on, merge #102 now', 'merge #102 and wait with #103', 'cancel, merge #102 instead of #103', 'merge #102 once #101 is in', 'merge them all except #103'])(
+  it.each(['stop asking, merge it', 'hold on, merge #102 now', 'merge #102 and wait with #103', 'cancel, merge #102 instead of #103', 'merge them all except #103'])(
     'a go for #102: %s',
     (t) => expect(at(t)).toBe(1)
   )
@@ -284,6 +284,45 @@ describe('the go to merge one agent (mergeGoAt)', () => {
     expect(yes('Close #102?', '#102')).toBeNull()
     expect(yes('Merge #103 into main?', '#103')).toBeNull()
     expect(yes('Merge #102 now or after the beta?', '#102')).toBeNull()
+  })
+  // Review of a2a12741, finding 2: an order with a limit is no go, and takes an earlier one back.
+  it.each([
+    'ask me before you merge #102', 'show me #102 before you merge it', "I'll merge #102 myself", 'merge #102 when I say so', 'merge #102 tomorrow',
+    'ask me before you merge it', 'tell me before merging #102', 'before you merge #102, show me', 'merge #102 later', 'merge it after I looked', 'merge #102 once I am back',
+    'merge it if I say yes', 'let me merge #102', 'let me look at it first', 'not until I have seen it', 'check with me first', 'merge #102 once the tests pass',
+    "merge it as soon as I'm back", 'once the tests pass', "as soon as I'm back", 'once the tests pass, merge #102', 'if the tests pass, merge it', 'merge #102, but only after the beta',
+    'merge #102, but ask me first', 'merge #102 and ask me first', 'merge #102 once #101 is in', 'merge #102 after the beta', 'I would merge #102 tomorrow', 'I want to look at #102 before you merge it',
+    'show me #102, then merge it', 'always ask me before a merge', 'maybe tomorrow', 'merge it on my word', 'I’ll merge #102 myself', 'don’t merge #102', 'can I look before you merge it?',
+    'not today', 'merge it soon', 'ask first', 'this needs my ok first', 'need to check #102 first', 'give me a minute, then merge it', 'we should merge #102 next', 'nicht mergen',
+    'merge #102 in an hour', 'tomorrow, merge #102', 'merge #102 and #103 tomorrow',
+    'frag mich bevor du #102 mergst', 'zeig mir #102 bevor du es merged', 'merge #102 wenn ich es sage', 'merge #102 morgen', 'merge #102 später', 'merge #102 sobald ich zurück bin',
+    'ich merge #102 selbst', 'merge #102 noch nicht', 'merge #102 nicht', 'lass mich erst schauen'
+  ])('limited, so no go and an earlier one is off: %s', (t) => {
+    expect(at(t)).toBeNull()
+    expect(at('merge #102', t)).toBeNull()
+    expect(at('merge it', t)).toBeNull()
+    // The go was used by a merge: these words are no fresh one.
+    expect(mergeGoAt([{ text: 'merge #102', at: 1 }, { text: t, at: 2 }], REF, 1)).toBeNull()
+  })
+  it.each([
+    'merge it', 'merge #102 and close it', 'merge them all', 'yes, merge it', 'can you merge it?', 'could you merge #102 please?', 'merge it now', 'I want you to merge #102',
+    'merge it and tell me when it is done', 'merge #102 and let me know if it fails', 'merge it, if it fails ping me', 'merge #102, once it is merged start #103', 'merge it as soon as possible',
+    'merge it even if CI is red', 'merge #102 first', 'merge it after all', 'merge #102 once again', 'merge #102 before you merge #103', 'merge #102 before the beta', 'I looked at it. Merge it',
+    'I tested it after the update, merge it', 'fix the typo and merge it', 'merge #102, and ask me before you merge #103', 'merge #102 nach main', 'ja, merge #102 bitte'
+  ])('a plain order stays a go: %s', (t) => expect(at(t)).toBe(1))
+  it.each([
+    'ask me before you merge #103', 'show me #103 before you merge it', "I'll merge #103 myself", 'merge #103 tomorrow', 'tell me when you merge it', 'see you tomorrow',
+    'show me the login page', 'why did you not ask me before you merged?', 'can I merge it?', 'after the update the sidebar looks wrong in dark mode'
+  ])('says nothing against #102: %s', (t) => {
+    expect(at(t)).toBeNull()
+    expect(at('merge #102', t)).toBe(1)
+  })
+  it('a yes with a limit is no go; a plain yes still is', () => {
+    const yes = (text: string, question = 'Merge #102 into main (1 commit, after the review)?'): number | null =>
+      at({ text, answers: { agent: '#102', question, binds: true } })
+    for (const t of ['yes', 'yes, do it', 'ok, and tell me when it is done']) expect(yes(t)).toBe(1)
+    for (const t of ['yes, tomorrow', 'ok once the tests pass', 'yes, but ask me before', 'yes, after the beta', 'Merge after the beta']) expect(yes(t)).toBeNull()
+    expect(yes('yes', 'Merge #102 after the beta?')).toBeNull()
   })
   it('is used up by the merge it was given for', () => {
     const said = [{ text: 'merge #102', at: 5 }]

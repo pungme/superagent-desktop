@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { buildManifest, type ConductorSession } from './conductor'
 import { clipTail, extractAsk, forConductor, pendingAsk, withoutAsk } from './ask-block'
+import { askKey, askRef, askSig, askThread, matchRelayed, withAskRef } from './ask-link'
+import { parseStatusCall } from './agent-status'
 
 // The block exactly as it appeared in the agent pane (one line, as models write it).
 const ASK =
@@ -103,5 +105,77 @@ describe('what happens next, for the card and the phone', () => {
   it('never the question again, and nothing when there is no prose', () => {
     expect(pendingAsk(`Go ahead with the fix?\n\n${ASK}`)?.next).toBeUndefined()
     expect(pendingAsk(ASK)?.next).toBeUndefined()
+  })
+})
+
+describe('a field that is no text is still drawn, compared and sent as text', () => {
+  /** The block as the agent's message holds it, its fields written in raw JSON. */
+  const raw = (fields: string, options = '[{"label":"Short"},{"label":"Tall"}]'): string =>
+    'Ready.\n\n```ask\n{"question":"Which header?",' + (fields ? fields + ',' : '') + `"options":${options}}\n\`\`\``
+  const scopeOf = (json: string): unknown => extractAsk(raw(`"scope":${json}`))?.scope
+  const sig = (json: string): string => askSig(extractAsk(raw(`"scope":${json}`))!)
+
+  it.each([
+    ['words', '"commit 1a2b3c4, test site"', 'commit 1a2b3c4, test site'],
+    ['an object', '{"commit":"1a2b3c4","target":"the test site"}', '{"commit":"1a2b3c4","target":"the test site"}'],
+    ['its keys in another order', '{"target":"the test site","commit":"1a2b3c4"}', '{"commit":"1a2b3c4","target":"the test site"}'],
+    ['a list', '["1a2b3c4","test"]', '["1a2b3c4","test"]'],
+    ['a number', '41', '41'],
+    ['zero', '0', '0'],
+    ['a yes or no', 'false', 'false'],
+    ['an empty object', '{}', '{}'],
+    ['a key of the language itself', '{"__proto__":"x"}', '{"__proto__":"x"}'],
+    ['nothing', 'null', undefined],
+    ['empty words', '""', undefined]
+  ])('a scope that is %s', (_n, json, text) => {
+    expect(scopeOf(json)).toBe(text)
+    expect(pendingAsk(raw(`"scope":${json}`))?.scope).toBe(text)
+  })
+
+  it.each([
+    ['{"commit":"1a2b3c4"}', '{"commit":"1a2b3c5"}'],
+    ['{"a":{"b":1}}', '{"a":{"b":2}}'],
+    ['["a","b"]', '["b","a"]'],
+    ['["a,b"]', '["a","b"]'],
+    ['{"version":1.10}', '{"version":1.1}'],
+    ['2.10', '2.1'],
+    ['12345678901234567890', '12345678901234567891'],
+    ['{"__proto__":"x"}', '{}'],
+    ['{}', 'null']
+  ])('%s and %s are two questions', (a, b) => expect(sig(a)).not.toBe(sig(b)))
+
+  it('the same scope with its keys in another order, also inside it, is one question', () => {
+    expect(sig('{"a":{"x":1,"y":[2]},"b":3}')).toBe(sig('{"b":3,"a":{"y":[2],"x":1}}'))
+  })
+
+  it('every other field is text or absent', () => {
+    const a = extractAsk(
+      '```ask\n{"question":{"en":"Which?"},"next":["build","test"],"scope":"s","options":["Short",{"label":7,"hint":{"why":"low"}},{"label":"Tall","hint":null},null,{},{"label":" "}]}\n```'
+    )!
+    expect(a).toEqual({
+      question: '{"en":"Which?"}',
+      next: '["build","test"]',
+      scope: 's',
+      options: [{ label: 'Short' }, { label: '7', hint: '{"why":"low"}' }, { label: 'Tall' }]
+    })
+    expect(pendingAsk(raw('"next":{"do":"it"}'))?.next).toBe('{"do":"it"}')
+  })
+  it('a block none of whose options says anything is no question', () => {
+    expect(extractAsk(raw('', '[null,{},{"hint":"x"}]'))).toBeNull()
+  })
+
+  it('a stored old question reads the same in every place, and its relayed copy still finds it', () => {
+    const text = raw('"scope":{"target":"the test site","commit":"1a2b3c4"}')
+    const [stored] = askThread([{ kind: 'assistant', text, at: 1000 }])
+    expect(stored.closed).toBeUndefined()
+    expect(stored.spec.scope).toBe('{"commit":"1a2b3c4","target":"the test site"}')
+    expect(askKey('w', pendingAsk(text)!)).toBe(askKey('w', stored.spec))
+    const copy = extractAsk(withAskRef(text, 224))!
+    expect(copy).toMatchObject({ scope: stored.spec.scope, agent: 224, ask: askRef(224, stored.spec) })
+    expect(matchRelayed(copy, [{ chatId: 'w', ticket: 224, title: 'Header', spec: stored.spec, at: 1000 }])?.chatId).toBe('w')
+  })
+  it('a status call keeps such a scope too', () => {
+    const ask = { question: 'Which?', scope: { b: 1, a: 2 }, options: [{ label: 'A' }, { label: 'B' }] }
+    expect(parseStatusCall({ state: 'needs_you', summary: 's', ask })?.ask?.scope).toBe('{"a":2,"b":1}')
   })
 })
