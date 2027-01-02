@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { buildManifest, type ConductorSession } from './conductor'
-import { clipTail, extractAsk, forConductor, jsonWords, pendingAsk, withoutAsk } from './ask-block'
+import { clipTail, extractAsk, forConductor, jsonWords, OPTION_FIELDS, pendingAsk, QUESTION_FIELDS, shownHint, TOO_LONG, withoutAsk, type ChoiceSpec } from './ask-block'
 import { askKey, askRef, askSig, askThread, matchRelayed, withAskRef } from './ask-link'
-import { parseStatusCall } from './agent-status'
+import { askBlockOf, parseStatusCall, withStatus, type StatusAsk } from './agent-status'
+import { askRisk, obviousPick, releaseGoPick } from './ask-answer'
+import { personOnly } from './settle-first'
 
 // The block exactly as it appeared in the agent pane (one line, as models write it).
 const ASK =
@@ -156,7 +158,9 @@ describe('a field that is no text is still drawn, compared and sent as text', ()
       question: '{"en":"Which?"}',
       next: '["build","test"]',
       scope: 's',
-      options: [{ label: 'Short' }, { label: '7', hint: '{"why":"low"}' }, { label: 'Tall' }]
+      options: [{ label: 'Short' }, { label: '7', hint: '{"why":"low"}' }, { label: 'Tall' }],
+      // The two choices without a label are not shown, and the question says so.
+      unread: true
     })
     expect(pendingAsk(raw('"next":{"do":"it"}'))?.next).toBe('{"do":"it"}')
   })
@@ -185,11 +189,115 @@ describe('jsonWords: the words in a field that is JSON', () => {
     expect(jsonWords('{"a\\tb":"c\\u0041\\nd"}')).toContain('{"a\tb":"cA\nd"}')
     expect(jsonWords('["C:\\\\new"]')).toContain('["C:\\new"]')
     expect(jsonWords('{"git_push":"autoDeploy"}')).toContain('git push auto Deploy')
+    expect(jsonWords('{"setDNSNow":"cut215"}')).toContain('set DNS Now cut 215')
+    expect(jsonWords('Then {"a":"b\\nc"}')).toContain('Then a b c')
+    expect(jsonWords('build\\ndelete')).toContain('build\ndelete')
   })
   it('leaves plain words alone, and ends on any text', () => {
-    for (const t of [undefined, '', 'build\\ndelete', 'C:\\new [x]', '7']) expect(jsonWords(t)).toBe('')
+    for (const t of [undefined, '', 'build, then delete', 'C:\\Users [x]', 'see {it}', '7']) expect(jsonWords(t)).toBe('')
     const at = Date.now()
     jsonWords('[' + '\\'.repeat(200_000) + '{"'.repeat(100_000))
     expect(Date.now() - at).toBeLessThan(2000)
+  })
+})
+
+describe('fields nobody reads: their words reach the risk checks and nothing else', () => {
+  type Raw = { options: unknown[] } & Record<string, unknown>
+  const block = (ask: Raw): string => 'Here it is.\n\n```ask\n' + JSON.stringify(ask) + '\n```'
+  const call = (ask: Raw): ChoiceSpec => parseStatusCall({ state: 'needs_you', summary: 's', ask })!.ask!
+  // Each way a question reaches a check: as a block, with a scope, as a call, and both once more as they were kept.
+  const routes: [string, (ask: Raw) => ChoiceSpec][] = [
+    ['block', (a) => pendingAsk(block(a))!],
+    ['block with a scope', (a) => pendingAsk(block({ scope: 'the header', ...a }))!],
+    ['relayed block', (a) => pendingAsk(withAskRef(block(a), 224))!],
+    ['status call', call],
+    ['stored call', (a) => call(call(a) as unknown as Raw)],
+    ['call as a block', (a) => pendingAsk(askBlockOf(call(a) as StatusAsk))!]
+  ]
+  const calm: Raw = { question: 'Fix the typo in the header?', options: [{ label: 'Yes', hint: 'Fast' }, { label: 'No' }] }
+  const onYes = (more: object): Raw => ({ ...calm, options: [{ label: 'Yes', hint: 'Fast', ...more }, { label: 'No' }] })
+
+  const RISKY: [string, Raw][] = [
+    ['a description', onYes({ description: 'Deploys it' })],
+    ['only its name', onYes({ autoDeploy: true })],
+    ['only a name, with null', onYes({ 'deploys it': null })],
+    ['only a name of the question, with null', { ...calm, 'deploys it': null }],
+    ['the summary', { ...calm, plain: 'Deploys it to everyone' }],
+    ['the end of a summary that is cut', { ...calm, plain: 'It is fine. '.repeat(50) + 'Then it deploys it.' }],
+    ['a summary that is no text', { ...calm, plain: { en: 'Deploys it' } }],
+    ['a list', onYes({ steps: ['build', { then: 'x\ndelete the folder' }] })],
+    ['a field of the question', { ...calm, details: 'Puts it live for all users' }],
+    ['a field of the question on a choice', onYes({ next: 'Merge it' })],
+    ['a known field in a shape nobody reads', { ...calm, agent: 'deploys it', multiple: 'and merges it' }],
+    ['a choice that is not shown', { ...calm, options: [...'abcdefgh'].map((label): unknown => ({ label })).concat({ label: 'i', why: 'Deploys it' }) }]
+  ]
+  for (const [route, read] of routes) {
+    it.each(RISKY)(`${route}: %s is a risk`, (_name, ask) => {
+      const spec = read(ask)
+      expect(askRisk(spec)).toBeTruthy()
+      expect(releaseGoPick(spec, 'Fix small things the release needs without asking').ok).toBe(false)
+      expect(obviousPick(spec, 'Yes', 'It is the small fix that was asked for').ok).toBe(false)
+    })
+
+    it(`${route}: a harmless field changes nothing but \`cut\``, () => {
+      expect(askRisk(read(calm))).toBeNull()
+      const spec = read({
+        ...onYes({ description: 'Fast and small', recommended: true, id: 'a', value: 1, icon: null }),
+        id: 'q1',
+        why: 'It reads better'
+      })
+      expect(askRisk(spec)).toBeNull()
+      expect(personOnly(spec)).toBe(false)
+      expect(spec.unread).toBeUndefined()
+      expect(askSig(spec)).toBe(askSig(read(calm)))
+      // Never drawn: no field of its own, and the hint does not look shortened.
+      expect(Object.keys(spec.options[0]).sort()).toEqual(['cut', 'hint', 'label'])
+      expect(shownHint(spec.options[0])).toBe('Fast')
+      expect(spec).not.toHaveProperty('why')
+    })
+
+    it(`${route}: a summary can only add a risk, and changes nothing else`, () => {
+      const plain = 'It changes one word.'
+      const spec = read({ ...calm, plain })
+      expect(spec).toEqual({ ...read(calm), plain })
+      expect(askSig(spec)).toBe(askSig(read(calm)))
+      expect(askRisk(spec)).toBeNull()
+      const risky = { ...calm, question: 'Deploy it?' }
+      expect(askRisk(read({ ...risky, plain }))).toBe(askRisk(read(risky)))
+      expect(personOnly(read({ ...calm, plain: 'You click it on your phone.' }))).toBe(true)
+      // Nor does a choice that does nothing settle it then.
+      expect(obviousPick(read({ ...calm, plain: 'Deploys it to everyone' }), 'No', 'Nothing has to change here').ok).toBe(false)
+      expect(read({ ...calm, plain: 'a '.repeat(TOO_LONG / 2 + 1) }).unread).toBe(true)
+      expect(read({ ...calm, plain: 'a '.repeat(TOO_LONG / 4) }).unread).toBeUndefined()
+    })
+
+    it(`${route}: a known field with null is no words`, () => {
+      const spec = read({ ...calm, multiple: null, plain: null, agent: null, ask: null, next: null, unread: null, cut: null })
+      expect(spec.cut).toBeUndefined()
+      expect(askRisk(spec)).toBeNull()
+    })
+
+    it(`${route}: too deep is unread, and the words count towards the limit`, () => {
+      let deep: unknown = 'x'
+      for (let i = 0; i < 300; i++) deep = [deep]
+      for (const ask of [onYes({ deep }), { ...calm, deep }]) expect(read(ask).unread).toBe(true)
+      const half = 'a '.repeat(TOO_LONG / 4)
+      expect(read(onYes({ a: half })).unread).toBeUndefined()
+      expect(read({ ...onYes({ a: half }), b: half }).unread).toBe(true)
+    })
+  }
+
+  it('a summary put into the block of the reply brings what is not shown of it', () => {
+    const c = parseStatusCall({ state: 'needs_you', summary: 's', ask: { ...calm, plain: 'It is fine. '.repeat(50) + 'Then it deploys it.' } })!
+    expect(askRisk(pendingAsk(withStatus(block(calm), c))!)).toBeTruthy()
+  })
+
+  it('the fields the code writes itself are no words, however often a question is read', () => {
+    const once = extractAsk(withAskRef(block({ ...calm, multiple: true, plain: 'It changes one word.', next: 'I fix it' }), 224))!
+    expect(once.cut).toBeUndefined()
+    for (const k of Object.keys(once)) expect(QUESTION_FIELDS).toHaveProperty(k)
+    for (const k of Object.keys(once.options[0])) expect(OPTION_FIELDS).toHaveProperty(k)
+    const odd = extractAsk(block({ ...onYes({ why: 'Short' }), agent: 'somebody', why: 'Better' }))!
+    expect(extractAsk(block(odd as unknown as Raw))).toEqual(odd)
   })
 })
