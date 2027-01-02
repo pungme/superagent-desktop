@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { shortUse } from '../src/shared/keys'
 import { rig } from './_user-apps'
 import { startDecisions } from './decisions-app'
+import { pressAsk } from './stand-in'
 
 /**
  * "allow should always be on the right" (2027-01-01): on every card the plain yes is the last button and the one
@@ -144,8 +145,9 @@ test('real data: the Conductor’s one card, for a command, a key and a login', 
     let card = await open(page)
     await yesIsRight(card.locator('.perm-btns'), [/^Deny/, /^Auto-allow all$/, /^Allow\s*⌘/], 'the Conductor’s card, a command')
     await d.shoot('conductor-command')
-    await card.getByTestId('approval-strip-deny').click()
-    await gate
+    // The card may have come this moment (the saved key's stood there first) and takes no press yet: that one would do nothing.
+    await pressAsk(card.getByTestId('approval-strip-deny'))
+    expect(await gate).toContain('deny')
     const key = d.tool(two, 'run_with_key', { what_for: 'A test chat.', keys: [{ key: 'openrouter-dev', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }], commands: [[process.execPath, d.chatScript, 'mia']] })
     card = await open(page)
     console.log('after the no:', (await card.innerText()).slice(0, 300))
@@ -153,7 +155,7 @@ test('real data: the Conductor’s one card, for a command, a key and a login', 
     await page.waitForTimeout(900)
     await yesIsRight(card.locator('.easy-guard-actions'), [/^Deny$/, /^Always allow$/, /^Allow for 1 hour$/, /^Allow once$/], 'the Conductor’s card, a key')
     await d.shoot('conductor-key')
-    await card.getByTestId('key-use-deny').click()
+    await pressAsk(card.getByTestId('key-use-deny'))
     expect(await key).toContain('the person said no')
   } finally {
     await d.close()

@@ -57,7 +57,7 @@ require('readline').createInterface({ input: process.stdin }).on('line', (l) => 
 export async function pressAsk(button: Locator, timeout = 30_000): Promise<void> {
   await button.waitFor({ timeout })
   const box = (cls: string): string => `contains(concat(" ", normalize-space(@class), " "), " ${cls} ")`
-  const paused = button.locator(`xpath=ancestor::*[${box('easy-pause')} or ${box('easy-guard-actions')}]`)
+  const paused = button.locator(`xpath=ancestor::*[${box('easy-pause')} or ${box('easy-guard-actions')} or ${box('dec')}]`)
   // The box is there at all: were it renamed, "nothing waits" would be true of any page.
   await expect(paused).not.toHaveCount(0)
   await expect(button.locator(`xpath=ancestor::*[${box('wait')}]`)).toHaveCount(0)
